@@ -57,6 +57,7 @@ import referralRoutes from "./routes/referrals.js";
 import tenantVisibilityRoutes from "./routes/tenant-visibility.js";
 import onboardingRoutes from "./routes/onboarding.js";
 import userGuideRoutes from "./routes/user-guide.js";
+import publicWebsiteRoutes from "./routes/publicWebsite.js";
 import widgetsRouter from "../routes/widgets.js";
 import creditDebitNotesRouter from "../routes/credit-debit-notes.js";
 import procurementRouter from "./routes/procurement.js";
@@ -222,6 +223,7 @@ const ensureServiceModuleSchema = async (req, res, next) => {
 
 // API routes
 app.use("/api/auth", authRoutes);
+app.use("/api/public", publicWebsiteRoutes);
 app.use("/api/onboarding", onboardingRoutes);
 app.use("/api/purchases", purchaseRoutes);
 app.use("/api/sales", salesRoutes);

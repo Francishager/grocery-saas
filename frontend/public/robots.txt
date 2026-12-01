@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /login
+Disallow: /tenant/
+Disallow: /saas-admin/
+Disallow: /api/
+
+Sitemap: https://jibusales.app/sitemap.xml

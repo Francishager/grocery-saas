@@ -72,6 +72,11 @@ const ServiceBusinessPage = lazy(() => import('@/pages/ServiceBusinessPage'))
 const SalonPage = lazy(() => import('@/pages/SalonPage'))
 const SalonStylistsPage = lazy(() => import('@/pages/SalonStylistsPage'))
 const PublicServiceFeedbackPage = lazy(() => import('@/pages/PublicServiceFeedbackPage'))
+const PublicWebsite = lazy(() => import('@/pages/public/PublicWebsite'))
+const DemoRequestsPage = lazy(() => import('@/pages/SaaSAdmin/DemoRequestsPage'))
+const PublicAIConversationsPage = lazy(() => import('@/pages/SaaSAdmin/PublicAIConversationsPage'))
+const PublicTestimonialsPage = lazy(() => import('@/pages/SaaSAdmin/PublicTestimonialsPage'))
+const PublicWebsiteToolsPage = lazy(() => import('@/pages/SaaSAdmin/PublicWebsiteToolsPage'))
 const UserProfilePage = lazy(() => import('@/pages/UserProfilePage'))
 const ReferralPage = lazy(() => import('@/pages/ReferralPage'))
 const ExpensesPage = lazy(() => import('@/pages/expenses/ExpensesPage'))
@@ -170,6 +175,14 @@ function App() {
       <Suspense fallback={<div className="flex min-h-[40vh] items-center justify-center px-4 text-sm text-muted-foreground" role="status">Loading page...</div>}>
       <Routes>
         {/* ========== Public Routes ========== */}
+        <Route path="/" element={<PublicWebsite page="home" />} />
+        <Route path="/features" element={<PublicWebsite page="features" />} />
+        <Route path="/solutions" element={<PublicWebsite page="solutions" />} />
+        <Route path="/solutions/:industry" element={<PublicWebsite page="industry" />} />
+        <Route path="/pricing" element={<PublicWebsite page="pricing" />} />
+        <Route path="/about" element={<PublicWebsite page="about" />} />
+        <Route path="/contact" element={<PublicWebsite page="contact" />} />
+        <Route path="/book-a-demo" element={<PublicWebsite page="demo" />} />
         <Route path="/login" element={
           <PublicRoute redirectTo="/tenant/dashboard">
             <LoginPage />
@@ -203,6 +216,10 @@ function App() {
         >
           <Route index element={<Navigate to="/saas/dashboard" replace />} />
           <Route path="dashboard" element={<SaaSAdminDashboard />} />
+          <Route path="demo-requests" element={<DemoRequestsPage />} />
+          <Route path="ai-conversations" element={<PublicAIConversationsPage />} />
+          <Route path="testimonials" element={<PublicTestimonialsPage />} />
+          <Route path="website-tools" element={<PublicWebsiteToolsPage />} />
           <Route path="businesses" element={<BusinessesPage />} />
           <Route path="provision" element={<ProvisionPage />} />
           <Route path="plans" element={<PlansPage />} />

@@ -14,7 +14,7 @@
     "test:notifications:browser": "node tests/notifications.browser.mjs",
     "prebuild": "npm run test:reports && npm run test:sales && npm run test:currency && npm run test:notifications && npm run test:permissions && npm run test:auth",
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && node scripts/generate-public-seo-pages.mjs",
     "deploy": "npx wrangler deploy",
     "lint": "eslint .",
     "preview": "vite preview"

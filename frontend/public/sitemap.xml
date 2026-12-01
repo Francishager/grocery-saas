@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://jibusales.app/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>
+  <url><loc>https://jibusales.app/features</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://jibusales.app/solutions</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://jibusales.app/solutions/retail</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
+  <url><loc>https://jibusales.app/solutions/hardware</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
+  <url><loc>https://jibusales.app/solutions/restaurants-bars</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
+  <url><loc>https://jibusales.app/solutions/rental-services</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
+  <url><loc>https://jibusales.app/solutions/salons-spas</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
+  <url><loc>https://jibusales.app/solutions/clinics-pharmacies</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
+  <url><loc>https://jibusales.app/solutions/property-management</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>
+  <url><loc>https://jibusales.app/pricing</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://jibusales.app/about</loc><changefreq>monthly</changefreq><priority>0.6</priority></url>
+  <url><loc>https://jibusales.app/contact</loc><changefreq>yearly</changefreq><priority>0.5</priority></url>
+  <url><loc>https://jibusales.app/book-a-demo</loc><changefreq>yearly</changefreq><priority>0.7</priority></url>
+</urlset>

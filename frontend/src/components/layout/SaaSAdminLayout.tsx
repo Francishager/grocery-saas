@@ -1,5 +1,5 @@
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom'
-import { LayoutDashboard, Building2, CreditCard, Settings, Mail, Users, Wallet, LogOut, Menu, Shield, Activity, Sun, Moon, Gift, BookOpen, Factory, Store, Fuel, KeyRound, LoaderCircle } from 'lucide-react'
+import { LayoutDashboard, Building2, CreditCard, Settings, Mail, Users, Wallet, LogOut, Menu, Shield, Activity, Sun, Moon, Gift, BookOpen, Factory, Store, Fuel, KeyRound, LoaderCircle, CalendarClock, MessageCircle, Quote, BarChart3 } from 'lucide-react'
 import { useState } from 'react'
 import { cn } from '@/lib/utils'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
@@ -12,6 +12,10 @@ import { AppErrorBoundary } from '@/components/AppErrorBoundary'
 
 const navItems: Array<{ to: string; label: string; icon: typeof LayoutDashboard; permission: string; permissions?: string[] }> = [
   { to: '/saas/dashboard', label: 'Dashboard', icon: LayoutDashboard, permission: 'view_platform_analytics' },
+  { to: '/saas/demo-requests', label: 'Demo Requests', icon: CalendarClock, permission: 'view_platform_analytics' },
+  { to: '/saas/ai-conversations', label: 'Website AI Chats', icon: MessageCircle, permission: 'view_platform_analytics' },
+  { to: '/saas/testimonials', label: 'Testimonials', icon: Quote, permission: 'view_platform_analytics' },
+  { to: '/saas/website-tools', label: 'Website Tools', icon: BarChart3, permission: 'view_platform_analytics' },
   { to: '/saas/businesses', label: 'Businesses', icon: Building2, permission: 'view_all_tenants' },
   { to: '/saas/plans', label: 'Plans & Pricing', icon: CreditCard, permission: 'view_tenant_billing' },
   { to: '/saas/features', label: 'Features', icon: Settings, permission: 'view_tenant_billing', permissions: ['view_tenant_billing', 'view_all_tenants'] },
