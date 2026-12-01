@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { MessageCircle, Send, Sparkles, X } from 'lucide-react'
+import AdvisorMarkdown from '@/components/AdvisorMarkdown'
 
 type ChatMessage = { role: 'user' | 'assistant'; content: string }
 const businessTypes = ['Retail & wholesale', 'Hardware & building supplies', 'Restaurants & bars', 'Rental services', 'Salons & spas', 'Clinics & pharmacies', 'Property management', 'Other']
@@ -45,13 +46,13 @@ export default function PublicSalesAssistant() {
           <label>Business type <span>Optional</span><select value={businessType} onChange={event => setBusinessType(event.target.value)}><option value="">Choose a business type</option>{businessTypes.map(type => <option key={type} value={type}>{type}</option>)}</select></label>
           <button type="submit">Start chatting <Send size={14} /></button><button type="button" className="public-ai-skip" onClick={() => setProfileStep(false)}>Skip for now</button>
         </form>}
-        {messages.map((message, index) => <div key={`${index}-${message.role}`} className={`public-ai-bubble ${message.role}`}><p>{message.content}</p></div>)}
+        {messages.map((message, index) => <div key={`${index}-${message.role}`} className={`public-ai-bubble ${message.role}`}>{message.role === 'assistant' ? <AdvisorMarkdown>{message.content}</AdvisorMarkdown> : <p>{message.content}</p>}</div>)}
         {busy && <div className="public-ai-bubble assistant public-ai-thinking" role="status"><span /><span /><span /> <small>Thinking</small></div>}
         {error && <p className="public-ai-error" role="alert">{error}</p>}
         {demoOffer && <Link className="public-ai-demo-cta" to={`/book-a-demo${demoQuery ? `?${demoQuery}` : ''}`} onClick={() => setOpen(false)}>Arrange a demo <Send size={15} /></Link>}
         {!messages.length && !profileStep && <div className="public-ai-suggestions"><button type="button" onClick={() => void send(undefined, 'What can JibuSales help my business manage?')}>Explore JibuSales</button><button type="button" onClick={() => void send(undefined, 'I would like to book a demo.')}>Book a demo</button></div>}
       </div>
-      <form className="public-ai-compose" onSubmit={send}><textarea value={draft} onChange={event => setDraft(event.target.value)} placeholder="Ask about JibuSales…" maxLength={1400} rows={1} aria-label="Message JibuSales AI" onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send() } }} /><button type="submit" disabled={busy || !draft.trim()} aria-label="Send message"><Send size={17} /></button></form>
+      <form className="public-ai-compose" onSubmit={send}><textarea value={draft} onChange={event => setDraft(event.target.value)} placeholder="Ask about JibuSales…" rows={1} aria-label="Message JibuSales AI" onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send() } }} /><button type="submit" disabled={busy || !draft.trim()} aria-label="Send message"><Send size={17} /></button></form>
       <p className="public-ai-privacy"><Sparkles size={12} /> AI chat may be reviewed by JibuSales for support and is retained up to 90 days. Don’t share passwords or private business/customer information.</p>
     </section>}
     <button className="public-ai-launcher" type="button" onClick={() => setOpen(value => !value)} aria-label={open ? 'Close JibuSales AI' : 'Chat with JibuSales AI'}>{open ? <X size={22} /> : <><MessageCircle size={21} /><span>Chat with us</span></>}</button>

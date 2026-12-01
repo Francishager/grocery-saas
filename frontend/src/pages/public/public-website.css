@@ -63,16 +63,21 @@
 .public-nav-wrap{min-width:0}
 .public-nav{gap:clamp(13px,1.8vw,24px)}
 .public-testimonials{background:#e8f1ef}
+.testimonial-section-heading{max-width:none}
+.testimonial-section-heading h2{font-size:clamp(26px,3vw,40px);text-wrap:balance}
 .testimonial-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
 .testimonial-item{position:relative;min-width:0;margin:0;padding:24px;background:#fff;border-top:3px solid #72aaa3;box-shadow:0 10px 28px #173a3b0b}
 .testimonial-mark{display:block;color:#087e83;font-family:Georgia,serif;font-size:46px;line-height:.8}
 .testimonial-item blockquote{min-height:96px;margin:12px 0 22px;color:#31474b;font-size:15px;line-height:1.7}
 .testimonial-item figcaption{display:grid;gap:4px;padding-top:13px;border-top:1px solid var(--line);font-size:12px}
 .testimonial-item figcaption strong{color:#17343a}.testimonial-item figcaption span{color:var(--muted)}
+.testimonial-item blockquote .space-y-3{font-size:inherit;line-height:inherit}
+.testimonial-item blockquote .space-y-3 p{margin:0}
 .testimonial-empty{padding:27px;border:1px dashed #a7c5be;background:#f5faf8;color:#34545b}
 .testimonial-empty>span{font-weight:700}.testimonial-empty p{margin:6px 0 0;color:var(--muted);font-size:14px}
 @media(max-width:900px){.public-nav{gap:13px;font-size:12px}.public-header .public-brand img{width:42px;height:42px;max-width:42px}.public-brand>span{font-size:18px}}
 @media(max-width:700px){.public-header .public-brand img,.public-footer .public-brand img{width:40px;height:40px;max-width:40px}.public-brand>span{font-size:18px}.testimonial-grid{grid-template-columns:1fr}.testimonial-item blockquote{min-height:0}}
+@media(min-width:1024px){.testimonial-section-heading h2{white-space:nowrap}}
 .testimonial-grid{grid-template-columns:1fr}
 .testimonial-item{display:grid;grid-template-columns:minmax(100px,150px) minmax(0,1fr);gap:20px;align-items:stretch;padding:0;overflow:hidden}
 .testimonial-photo{width:100%;height:100%;min-height:200px;max-height:260px;object-fit:cover;background:#e3eeeb}

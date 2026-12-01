@@ -11,6 +11,10 @@ import { deleteCloudinaryAsset, safeCloudinaryId, uploadBufferToCloudinary } fro
 const router = Router()
 const limitDemoRequests = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 5, policyName: 'public-demo-requests' })
 const limitPublicAssistant = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 30, policyName: 'public-sales-assistant' })
+const MAX_PUBLIC_ASSISTANT_MESSAGES = 2000
+const MAX_PUBLIC_ASSISTANT_TRANSCRIPT_CHARS = 1_000_000
+const MAX_PUBLIC_ASSISTANT_CONTEXT_MESSAGES = 11
+const MAX_PUBLIC_ASSISTANT_CONTEXT_CHARS = 100_000
 const limitSiteView = createRateLimiter({ windowMs: 60 * 1000, max: 60, policyName: 'public-site-view' })
 const limitPublicReads = createRateLimiter({ windowMs: 60 * 1000, max: 180, policyName: 'public-content-reads' })
 const testimonialImageUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } })
@@ -64,18 +68,30 @@ router.post('/assistant', limitPublicAssistant, async (req, res) => {
     if (!/^[0-9a-f-]{36}$/i.test(conversationId)) throw advisorError(400, 'Start a new chat and try again.', 'INVALID_CHAT')
     const visitorName = clean(body.visitorName).slice(0, 80)
     const businessType = clean(body.businessType).slice(0, 100)
-    if (!Array.isArray(body.messages) || !body.messages.length || body.messages.length > 12) throw advisorError(400, 'Start a new conversation or send up to 12 messages.', 'INVALID_CHAT')
+    if (!Array.isArray(body.messages) || !body.messages.length || body.messages.length > MAX_PUBLIC_ASSISTANT_MESSAGES) throw advisorError(400, 'Please start a new conversation to continue chatting.', 'INVALID_CHAT')
     let totalLength = 0
     const messages = body.messages.map((message, index) => {
-      if (!message || !['user', 'assistant'].includes(message.role) || message.role !== (index % 2 === 0 ? 'user' : 'assistant') || typeof message.content !== 'string' || !message.content.trim() || message.content.length > 1400) {
-        throw advisorError(400, 'Messages must alternate between visitor and assistant and stay under 1,400 characters.', 'INVALID_CHAT')
+      if (!message || !['user', 'assistant'].includes(message.role) || message.role !== (index % 2 === 0 ? 'user' : 'assistant') || typeof message.content !== 'string' || !message.content.trim()) {
+        throw advisorError(400, 'Messages must alternate between visitor and assistant.', 'INVALID_CHAT')
       }
       totalLength += message.content.length
       return { role: message.role, content: message.content.trim() }
     })
-    if (messages.at(-1).role !== 'user' || totalLength > 8000) throw advisorError(400, 'Please start a fresh conversation.', 'INVALID_CHAT')
+    if (messages.at(-1).role !== 'user' || totalLength > MAX_PUBLIC_ASSISTANT_TRANSCRIPT_CHARS) throw advisorError(400, 'This conversation is too large to continue. Please start a new chat.', 'INVALID_CHAT')
+    const contextMessages = []
+    let contextLength = 0
+    for (let index = messages.length - 1; index >= 0 && contextMessages.length < MAX_PUBLIC_ASSISTANT_CONTEXT_MESSAGES; index -= 1) {
+      const message = messages[index]
+      if (contextLength + message.content.length > MAX_PUBLIC_ASSISTANT_CONTEXT_CHARS) {
+        if (contextMessages.length === 0) throw advisorError(400, 'This message is too large to process. Please split it into smaller parts.', 'INVALID_CHAT')
+        break
+      }
+      contextLength += message.content.length
+      contextMessages.unshift(message)
+    }
+    if (contextMessages[0]?.role === 'assistant') contextMessages.shift()
     const result = await requestBusinessAdvice({
-      messages,
+      messages: contextMessages,
       context: {},
       signal: AbortSignal.timeout(20000),
       maxTokens: 450,
