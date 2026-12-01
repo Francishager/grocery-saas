@@ -1,7 +1,7 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react'
 import { ImagePlus, MessageSquareQuote, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
-import { appNotify } from '@/lib/appFeedback'
+import { appConfirm, appNotify } from '@/lib/appFeedback'
 
 type Testimonial = { id: string; personName: string; businessName: string; businessType: string | null; quote: string; imageUrl: string | null; published: boolean; displayOrder: number }
 type FormState = Omit<Testimonial, 'id'>
@@ -69,7 +69,7 @@ export default function PublicTestimonialsPage() {
     } catch (error) { appNotify(error instanceof Error ? error.message : 'Could not remove testimonial image.') }
   }
   const remove = async (item: Testimonial) => {
-    if (!window.confirm(`Remove the testimonial from ${item.businessName}?`)) return
+    if (!(await appConfirm(`Remove the testimonial from ${item.businessName}?`))) return
     try {
       const response = await apiFetch(`/api/public/testimonials/${item.id}`, { method: 'DELETE' })
       const data = await response.json().catch(() => ({}))

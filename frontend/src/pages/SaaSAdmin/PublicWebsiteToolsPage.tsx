@@ -1,7 +1,7 @@
 import { FormEvent, useCallback, useEffect, useState } from 'react'
 import { BarChart3, ImagePlus, Megaphone, Pencil, Plus, RefreshCw, Save, Trash2, X } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
-import { appNotify } from '@/lib/appFeedback'
+import { appConfirm, appNotify } from '@/lib/appFeedback'
 
 type Announcement = { id: string; title: string; message: string; imageUrl: string | null; ctaLabel: string | null; ctaPath: string | null; targetPaths: string[]; active: boolean; startsAt: string | null; endsAt: string | null; frequencyHours: number }
 type VisitAnalytics = { total: number; today: number; byPage: Array<{ path: string; views: number }>; byDay: Array<{ date: string; views: number }>; windowDays: number; metric: string }
@@ -54,7 +54,7 @@ export default function PublicWebsiteToolsPage() {
     finally { setSaving(false) }
   }
   const remove = async (item: Announcement) => {
-    if (!window.confirm(`Delete “${item.title}”?`)) return
+    if (!(await appConfirm(`Delete “${item.title}”?`))) return
     try {
       const response = await apiFetch(`/api/public/announcements/${item.id}`, { method: 'DELETE' })
       const data = await response.json().catch(() => ({}))
