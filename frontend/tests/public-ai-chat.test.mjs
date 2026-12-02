@@ -104,6 +104,9 @@ test('public testimonials render admin-authored Markdown and keep the desktop he
   assert.match(admin, /<AdvisorMarkdown>\{item\.quote\}<\/AdvisorMarkdown>/);
   assert.match(admin, /\*\*bold\*\*/);
   assert.match(styles, /@media\(min-width:1024px\)\{\.testimonial-section-heading h2\{white-space:nowrap\}\}/);
+  assert.match(styles, /\.testimonial-photo\{width:128px;height:128px;aspect-ratio:1;align-self:center/);
+  assert.match(styles, /@media\(max-width:600px\)\{\.testimonial-item\{grid-template-columns:96px minmax\(0,1fr\)/);
+  assert.doesNotMatch(styles, /\.testimonial-photo\{width:100%;height:100%;min-height:200px/);
 });
 
 test('public site header keeps its logo aligned and collapses navigation on phones and tablets', () => {
