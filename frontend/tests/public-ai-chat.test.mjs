@@ -16,6 +16,21 @@ test('public AI chat accepts long drafts and keeps a rolling conversation contex
   assert.doesNotMatch(backend, /message\.content\.length\s*>\s*1400|totalLength\s*>\s*8000/);
 });
 
+test('public marketing pages stay for visitors and route signed-in app users to their dashboard', () => {
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const publicRoutes = app.slice(app.indexOf('{/* ========== Public Routes ========== */}'), app.indexOf('<Route path="/waiter/login"'));
+  assert.match(app, /function PublicWebsiteRoute\(\{ page \}:[\s\S]*?<PublicRoute><PublicWebsite page=\{page\} \/><\/PublicRoute>/);
+  assert.equal((publicRoutes.match(/element=\{<PublicWebsiteRoute page=/g) || []).length, 8);
+  assert.match(app, /const dest = isPlatformUser\(\) \? '\/saas\/dashboard' : redirectTo/);
+});
+
+test('native app opens the business login instead of the public marketing homepage', () => {
+  const mobileEntry = readFileSync(new URL('../../mobile/src/app/index.tsx', import.meta.url), 'utf8');
+  assert.match(mobileEntry, /const WEB_APP_URL = `\$\{WEB_APP_BASE_URL\}\/tenant\/login`/);
+  assert.match(mobileEntry, /source=\{\{ uri: WEB_APP_URL \}\}/);
+  assert.match(mobileEntry, /Linking\.openURL\(WEB_APP_URL\)/);
+});
+
 test('visitor identity is sent on every turn and business name persists for support review', () => {
   assert.match(component, /const \[businessName, setBusinessName\] = useState\(''\)/);
   assert.match(component, /businessName:\s*businessName\.trim\(\)/);

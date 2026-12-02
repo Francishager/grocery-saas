@@ -22,7 +22,8 @@ import NativeThermalPrinter from '../../modules/thermal-printer/src';
 
 const DEFAULT_WEB_APP_URL = 'https://jibusales.jibusales00.workers.dev';
 const configuredWebAppUrl = (process.env.EXPO_PUBLIC_WEB_APP_URL || DEFAULT_WEB_APP_URL).replace(/\/$/, '');
-const WEB_APP_URL = /^https:\/\//i.test(configuredWebAppUrl) ? configuredWebAppUrl : DEFAULT_WEB_APP_URL;
+const WEB_APP_BASE_URL = /^https:\/\//i.test(configuredWebAppUrl) ? configuredWebAppUrl : DEFAULT_WEB_APP_URL;
+const WEB_APP_URL = `${WEB_APP_BASE_URL}/tenant/login`;
 const APP_ORIGIN = getOrigin(WEB_APP_URL);
 const BRIDGE_ORIGIN = APP_ORIGIN;
 const brandGreen = '#16764a';

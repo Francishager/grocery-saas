@@ -116,6 +116,10 @@ function PublicRoute({ children, redirectTo = '/tenant/dashboard' }: { children:
   return <>{children}</>
 }
 
+function PublicWebsiteRoute({ page }: { page: 'home' | 'features' | 'solutions' | 'industry' | 'pricing' | 'about' | 'contact' | 'demo' }) {
+  return <PublicRoute><PublicWebsite page={page} /></PublicRoute>
+}
+
 function SecurityEnrollmentGate({ children }: { children: ReactNode }) {
   const location = useLocation()
   const { isAuthenticated, isPlatformUser, tokens, updateUser, user } = useJWTAuth()
@@ -181,14 +185,14 @@ function App() {
       <Suspense fallback={<div className="flex min-h-[40vh] items-center justify-center px-4 text-sm text-muted-foreground" role="status">Loading page...</div>}>
       <Routes key={user?.tenantId || 'public'}>
         {/* ========== Public Routes ========== */}
-        <Route path="/" element={<PublicWebsite page="home" />} />
-        <Route path="/features" element={<PublicWebsite page="features" />} />
-        <Route path="/solutions" element={<PublicWebsite page="solutions" />} />
-        <Route path="/solutions/:industry" element={<PublicWebsite page="industry" />} />
-        <Route path="/pricing" element={<PublicWebsite page="pricing" />} />
-        <Route path="/about" element={<PublicWebsite page="about" />} />
-        <Route path="/contact" element={<PublicWebsite page="contact" />} />
-        <Route path="/book-a-demo" element={<PublicWebsite page="demo" />} />
+        <Route path="/" element={<PublicWebsiteRoute page="home" />} />
+        <Route path="/features" element={<PublicWebsiteRoute page="features" />} />
+        <Route path="/solutions" element={<PublicWebsiteRoute page="solutions" />} />
+        <Route path="/solutions/:industry" element={<PublicWebsiteRoute page="industry" />} />
+        <Route path="/pricing" element={<PublicWebsiteRoute page="pricing" />} />
+        <Route path="/about" element={<PublicWebsiteRoute page="about" />} />
+        <Route path="/contact" element={<PublicWebsiteRoute page="contact" />} />
+        <Route path="/book-a-demo" element={<PublicWebsiteRoute page="demo" />} />
         <Route path="/waiter/login" element={<WaiterPortalPage />} />
         <Route path="/waiter/orders" element={<WaiterPortalPage />} />
         <Route path="/waiter/*" element={<Navigate to="/waiter/login" replace />} />
