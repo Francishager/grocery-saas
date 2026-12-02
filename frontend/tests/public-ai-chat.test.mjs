@@ -113,7 +113,10 @@ test('public testimonials render admin-authored Markdown and keep the desktop he
   assert.match(admin, /\*\*bold\*\*/);
   assert.match(styles, /@media\(min-width:1024px\)\{\.testimonial-section-heading h2\{white-space:nowrap\}\}/);
   assert.match(styles, /\.testimonial-item\{display:flex;flex-direction:column;align-items:stretch/);
-  assert.match(styles, /\.testimonial-photo\{display:block;width:100%;height:auto;aspect-ratio:16\/9/);
+  assert.match(website, /testimonials\.map\(item => <figure className="testimonial-item" key=\{item\.id\}/);
+  assert.doesNotMatch(website, /\.\.\.testimonials, \.\.\.testimonials/);
+  assert.match(styles, /\.testimonial-photo\{display:block;width:100%;height:auto;aspect-ratio:4\/3;object-fit:cover;object-position:50% 20%/);
+  assert.match(styles, /\.testimonial-marquee\{overflow-x:auto/);
   assert.match(styles, /\.testimonial-copy\{min-width:0;padding:18px 20px 20px\}/);
   assert.doesNotMatch(styles, /\.testimonial-photo\{width:100%;height:100%;min-height:200px/);
 });

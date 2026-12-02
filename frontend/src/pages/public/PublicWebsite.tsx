@@ -126,12 +126,36 @@ function HomePage() {
 
 function TestimonialsSection() {
   const [testimonials, setTestimonials] = useState<Array<{ id: string; quote: string; imageUrl: string; personName: string; businessName: string; businessType: string | null }>>([])
+  const marqueeRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     let active = true
     fetch('/api/public/testimonials').then(response => response.ok ? response.json() : { testimonials: [] }).then(data => { if (active) setTestimonials(data.testimonials || []) }).catch(() => { if (active) setTestimonials([]) })
     return () => { active = false }
   }, [])
-  return <section className="public-section public-testimonials"><div className="public-section-heading testimonial-section-heading"><span className="public-eyebrow">Customer voices</span><h2>Experiences from businesses using JibuSales</h2><p>First-hand perspectives from business owners and teams.</p></div>{testimonials.length ? <div className="testimonial-marquee" aria-label="Customer testimonials"><div className="testimonial-track">{[...testimonials, ...testimonials].map((item, index) => <figure className="testimonial-item" key={`${item.id}-${index}`} aria-hidden={index >= testimonials.length}><img className="testimonial-photo" src={item.imageUrl} alt={index < testimonials.length ? `${item.personName} from ${item.businessName}` : ''} loading="lazy" decoding="async" /><div className="testimonial-copy"><span className="testimonial-mark">“</span><blockquote><AdvisorMarkdown>{item.quote}</AdvisorMarkdown></blockquote><figcaption><strong>{item.personName}</strong><span>{item.businessName}{item.businessType ? ` · ${item.businessType}` : ''}</span></figcaption></div></figure>)}</div></div> : <div className="testimonial-empty"><span>Customer stories</span><p>We’re gathering approved stories from JibuSales customers. Check back soon.</p></div>}</section>
+  useEffect(() => {
+    const marquee = marqueeRef.current
+    if (!marquee || testimonials.length < 2 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+
+    let frame = 0
+    let previousTime = 0
+    let direction = 1
+    const advance = (time: number) => {
+      if (previousTime && !marquee.matches(':hover') && !marquee.contains(document.activeElement)) {
+        const maxScroll = marquee.scrollWidth - marquee.clientWidth
+        const elapsed = Math.min((time - previousTime) / 1000, 0.05)
+        if (maxScroll > 0) {
+          if (marquee.scrollLeft >= maxScroll - 1) direction = -1
+          else if (marquee.scrollLeft <= 0) direction = 1
+          marquee.scrollLeft = Math.max(0, Math.min(maxScroll, marquee.scrollLeft + direction * 22 * elapsed))
+        }
+      }
+      previousTime = time
+      frame = window.requestAnimationFrame(advance)
+    }
+    frame = window.requestAnimationFrame(advance)
+    return () => window.cancelAnimationFrame(frame)
+  }, [testimonials.length])
+  return <section className="public-section public-testimonials"><div className="public-section-heading testimonial-section-heading"><span className="public-eyebrow">Customer voices</span><h2>Experiences from businesses using JibuSales</h2><p>First-hand perspectives from business owners and teams.</p></div>{testimonials.length ? <div ref={marqueeRef} className="testimonial-marquee" aria-label="Customer testimonials" tabIndex={0}><div className="testimonial-track">{testimonials.map(item => <figure className="testimonial-item" key={item.id}><img className="testimonial-photo" src={item.imageUrl} alt={`${item.personName} from ${item.businessName}`} loading="lazy" decoding="async" /><div className="testimonial-copy"><span className="testimonial-mark">“</span><blockquote><AdvisorMarkdown>{item.quote}</AdvisorMarkdown></blockquote><figcaption><strong>{item.personName}</strong><span>{item.businessName}{item.businessType ? ` · ${item.businessType}` : ''}</span></figcaption></div></figure>)}</div></div> : <div className="testimonial-empty"><span>Customer stories</span><p>We’re gathering approved stories from JibuSales customers. Check back soon.</p></div>}</section>
 }
 function IndustryGrid() { return <div className="industry-grid">{industries.map(item => { const Icon = item.icon; return <Link className="industry-link" to={`/solutions/${item.slug}`} key={item.slug}><span className="industry-icon"><Icon size={20} /></span><span><strong>{item.title}</strong><small>{item.text}</small></span><ArrowRight className="industry-arrow" size={18} /></Link> })}</div> }
 
