@@ -59,7 +59,7 @@ function Header() {
     <button className="public-menu-toggle" aria-label={menuOpen ? 'Close navigation' : 'Open navigation'} onClick={() => setMenuOpen(value => !value)}>{menuOpen ? <X /> : <Menu />}</button>
     <nav className={menuOpen ? 'public-nav public-nav-open' : 'public-nav'} aria-label="Main navigation">
       {links.map(([label, to]) => <Link key={to} to={to} onClick={() => setMenuOpen(false)}>{label}</Link>)}
-      <Link className="public-nav-login" to="/tenant/login">Log in</Link>
+      <a className="public-nav-login" href="https://app.jibusales.app/login">Log in</a>
       <Link className="public-button public-button-small" to="/book-a-demo" onClick={() => setMenuOpen(false)}>Book a demo <ArrowRight size={16} /></Link>
     </nav>
   </div></header>
@@ -68,7 +68,7 @@ function Header() {
 function Footer() {
   return <footer className="public-footer"><div className="public-footer-inner">
     <Link to="/" className="public-brand"><img src="/jibusales_logo.svg" alt="" /><span>jibuSales</span></Link><p>Business operations and financial management, connected.</p>
-    <div className="public-footer-links"><Link to="/features">Features</Link><Link to="/solutions">Solutions</Link><Link to="/pricing">Pricing</Link><Link to="/about">About</Link><Link to="/contact">Contact</Link><Link to="/tenant/login">Log in</Link></div>
+    <div className="public-footer-links"><Link to="/features">Features</Link><Link to="/solutions">Solutions</Link><Link to="/pricing">Pricing</Link><Link to="/about">About</Link><Link to="/contact">Contact</Link><a href="https://app.jibusales.app/login">Log in</a></div>
     <small>© {new Date().getFullYear()} JibuSales</small>
   </div></footer>
 }

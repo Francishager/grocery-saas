@@ -489,7 +489,7 @@ export function TenantLayout() {
     sessionStorage.removeItem('restaurant.waiterKioskMode')
     setWaiterMode(false)
     logout()
-    navigate('/tenant/login')
+    navigate('/login')
   }
   const handleWaiterSignOut = () => {
     sessionStorage.removeItem('restaurant.activeWaiterId')

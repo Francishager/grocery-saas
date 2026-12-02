@@ -16,10 +16,10 @@ test('public AI chat accepts long drafts and keeps a rolling conversation contex
   assert.doesNotMatch(backend, /message\.content\.length\s*>\s*1400|totalLength\s*>\s*8000/);
 });
 
-test('public marketing pages stay for visitors and route signed-in app users to their dashboard', () => {
+test('public marketing pages remain independent of app authentication state', () => {
   const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   const publicRoutes = app.slice(app.indexOf('{/* ========== Public Routes ========== */}'), app.indexOf('<Route path="/waiter/login"'));
-  assert.match(app, /function PublicWebsiteRoute\(\{ page \}:[\s\S]*?<PublicRoute><PublicWebsite page=\{page\} \/><\/PublicRoute>/);
+  assert.match(app, /function PublicWebsiteRoute\(\{ page \}:[\s\S]*?return <PublicWebsite page=\{page\} \/>/);
   assert.equal((publicRoutes.match(/element=\{<PublicWebsiteRoute page=/g) || []).length, 8);
   assert.match(app, /const dest = isPlatformUser\(\) \? '\/saas\/dashboard' : redirectTo/);
 });
@@ -33,9 +33,10 @@ test('tenant login remains reachable even when stale cached auth data exists', (
   assert.match(loginPage, /login\(email, password, 'tenant'\)/);
 });
 
-test('native app opens the business login instead of the public marketing homepage', () => {
+test('native app opens the canonical app-subdomain login', () => {
   const mobileEntry = readFileSync(new URL('../../mobile/src/app/index.tsx', import.meta.url), 'utf8');
-  assert.match(mobileEntry, /const WEB_APP_URL = `\$\{WEB_APP_BASE_URL\}\/tenant\/login`/);
+  assert.match(mobileEntry, /const DEFAULT_WEB_APP_URL = 'https:\/\/app\.jibusales\.app'/);
+  assert.match(mobileEntry, /const WEB_APP_URL = `\$\{WEB_APP_BASE_URL\}\/login`/);
   assert.match(mobileEntry, /source=\{\{ uri: WEB_APP_URL \}\}/);
   assert.match(mobileEntry, /Linking\.openURL\(WEB_APP_URL\)/);
 });

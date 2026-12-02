@@ -72,7 +72,7 @@ test('Cloudflare Worker proxies API paths and leaves static assets on the asset 
   }
 });
 
-test('Cloudflare Worker serves the tenant app shell directly for both login paths without redirecting', async () => {
+test('Cloudflare Worker keeps the public homepage public and sends root-domain login to the app subdomain', async () => {
   const worker = loadTypeScriptModule(sourceRoot + '/worker.ts').default;
   const requestedAssets = [];
   const env = {
@@ -80,15 +80,45 @@ test('Cloudflare Worker serves the tenant app shell directly for both login path
     ASSETS: { fetch: async request => { requestedAssets.push(request.url); return new Response('app shell'); } },
   };
 
-  for (const path of ['/login', '/tenant/login']) {
+  const homepage = await worker.fetch(new Request('https://jibusales.app/'), env);
+  assert.equal(homepage.status, 200);
+  assert.equal(requestedAssets.at(-1), 'https://jibusales.app/');
+
+  const legacyAppPath = await worker.fetch(new Request('https://jibusales.app/dashboard?tab=sales'), env);
+  assert.equal(legacyAppPath.status, 302);
+  assert.equal(legacyAppPath.headers.get('location'), 'https://app.jibusales.app/dashboard?tab=sales');
+
+  for (const path of ['/login?next=1', '/tenant/login']) {
     const response = await worker.fetch(new Request(`https://jibusales.app${path}`), env);
-    assert.equal(response.status, 200);
-    assert.equal(await response.text(), 'app shell');
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.get('location'), `https://app.jibusales.app${path.startsWith('/login') ? path : '/login'}`);
   }
-  assert.deepEqual(requestedAssets, [
-    'https://jibusales.app/tenant/index.html',
-    'https://jibusales.app/tenant/index.html',
-  ]);
+});
+
+test('Cloudflare Worker serves app navigations from the app shell and leaves assets intact', async () => {
+  const worker = loadTypeScriptModule(sourceRoot + '/worker.ts').default;
+  const requestedAssets = [];
+  const env = {
+    API_ORIGIN: 'https://grocery-saas-production-e339.up.railway.app',
+    ASSETS: { fetch: async request => { requestedAssets.push(request.url); return new Response('app shell'); } },
+  };
+
+  const root = await worker.fetch(new Request('https://app.jibusales.app/'), env);
+  assert.equal(root.status, 302);
+  assert.equal(root.headers.get('location'), 'https://app.jibusales.app/login');
+
+  for (const path of ['/login', '/dashboard', '/saas/login']) {
+    const response = await worker.fetch(new Request(`https://app.jibusales.app${path}`), env);
+    assert.equal(response.status, 200);
+    assert.equal(requestedAssets.at(-1), 'https://app.jibusales.app/tenant/index.html');
+  }
+
+  const marketing = await worker.fetch(new Request('https://app.jibusales.app/features?from=app'), env);
+  assert.equal(marketing.status, 302);
+  assert.equal(marketing.headers.get('location'), 'https://jibusales.app/features?from=app');
+
+  await worker.fetch(new Request('https://app.jibusales.app/assets/app.js'), env);
+  assert.equal(requestedAssets.at(-1), 'https://app.jibusales.app/assets/app.js');
 });
 
 test('proxy marks upstream transport failure so login can use its offline fallback', async () => {

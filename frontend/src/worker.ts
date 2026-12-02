@@ -17,9 +17,33 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const requestUrl = new URL(request.url)
     if (requestUrl.pathname !== '/api' && !requestUrl.pathname.startsWith('/api/')) {
-      const assetRequest = requestUrl.pathname === '/login' || requestUrl.pathname.startsWith('/tenant/')
-        ? new Request(new URL('/tenant/index.html', request.url), request)
-        : request
+      const hostname = requestUrl.hostname.toLowerCase()
+      const isAppHost = hostname === 'app.jibusales.app'
+        || hostname === 'jibusales.jibusales00.workers.dev'
+        || hostname === 'grocery-saas.grocerysaas.workers.dev'
+      const appOrigin = 'https://app.jibusales.app'
+      const isAppAsset = /^\/(assets|img|\.well-known)\//.test(requestUrl.pathname)
+        || /\.[a-z0-9]+$/i.test(requestUrl.pathname)
+      const isMarketingPath = requestUrl.pathname === '/'
+        || /^\/(features|solutions(?:\/[^/]+)?|pricing|about|contact|book-a-demo)$/.test(requestUrl.pathname)
+
+      if (isAppHost && isMarketingPath && requestUrl.pathname !== '/') {
+        return withSecurityHeaders(Response.redirect(`https://jibusales.app${requestUrl.pathname}${requestUrl.search}`, 302))
+      }
+      if (isAppHost && requestUrl.pathname === '/') {
+        return withSecurityHeaders(Response.redirect(`${appOrigin}/login${requestUrl.search}`, 302))
+      }
+      if (!isAppHost && (requestUrl.pathname === '/login' || requestUrl.pathname === '/tenant/login')) {
+        return withSecurityHeaders(Response.redirect(`${appOrigin}/login${requestUrl.search}`, 302))
+      }
+      if (!isAppHost && !isMarketingPath && !isAppAsset) {
+        return withSecurityHeaders(Response.redirect(`${appOrigin}${requestUrl.pathname}${requestUrl.search}`, 302))
+      }
+
+      const assetPath = isAppHost && !isAppAsset ? '/tenant/index.html' : requestUrl.pathname
+      const assetRequest = assetPath === requestUrl.pathname
+        ? request
+        : new Request(new URL(assetPath, request.url), request)
       const response = await env.ASSETS.fetch(assetRequest)
       if (requestUrl.pathname.startsWith('/assets/') && response.headers.get('content-type')?.includes('text/html')) {
         return withSecurityHeaders(new Response('Asset not found', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }))

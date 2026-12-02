@@ -13,7 +13,7 @@ import './lib/utils'
 import './index.css'
 
 const API_URL = getApiBaseUrl()
-const isAppRoute = window.location.pathname.startsWith('/tenant/')
+const isAppRoute = window.location.hostname === 'app.jibusales.app' || window.location.pathname.startsWith('/tenant/')
 const updateServiceWorker = isAppRoute ? registerSW({
   immediate: true,
   onNeedRefresh: notifyPwaUpdateAvailable,
@@ -35,9 +35,11 @@ const updateServiceWorker = isAppRoute ? registerSW({
 setPwaUpdateServiceWorker(updateServiceWorker)
 
 if ('serviceWorker' in navigator) {
-  void navigator.serviceWorker.getRegistrations().then(registrations => Promise.all(
-    registrations.filter(registration => new URL(registration.scope).pathname === '/').map(registration => registration.unregister()),
-  )).catch(() => undefined)
+  if (!isAppRoute) {
+    void navigator.serviceWorker.getRegistrations().then(registrations => Promise.all(
+      registrations.filter(registration => new URL(registration.scope).pathname === '/').map(registration => registration.unregister()),
+    )).catch(() => undefined)
+  }
 }
 
 createRoot(document.getElementById('root')!).render(

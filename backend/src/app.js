@@ -157,6 +157,8 @@ const configuredOrigins = [process.env.ALLOWED_ORIGINS, process.env.FRONTEND_ORI
   .map((s) => s.trim())
   .filter(Boolean);
 const allowedOrigins = new Set([
+  "https://app.jibusales.app",
+  "https://jibusales.app",
   "https://jibusales.jibusales00.workers.dev",
   "https://grocery-saas.grocerysaas.workers.dev",
   ...configuredOrigins,

@@ -117,7 +117,7 @@ function PublicRoute({ children, redirectTo = '/tenant/dashboard' }: { children:
 }
 
 function PublicWebsiteRoute({ page }: { page: 'home' | 'features' | 'solutions' | 'industry' | 'pricing' | 'about' | 'contact' | 'demo' }) {
-  return <PublicRoute><PublicWebsite page={page} /></PublicRoute>
+  return <PublicWebsite page={page} />
 }
 
 function SecurityEnrollmentGate({ children }: { children: ReactNode }) {

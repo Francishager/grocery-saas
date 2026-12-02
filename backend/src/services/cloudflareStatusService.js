@@ -1,5 +1,5 @@
 const CLOUDFLARE_STATUS_URL = 'https://www.cloudflarestatus.com/api/v2/summary.json';
-const DEFAULT_FRONTEND_URL = 'https://jibusales.jibusales00.workers.dev';
+const DEFAULT_FRONTEND_URL = 'https://app.jibusales.app';
 const CACHE_TTL_MS = 60_000;
 const STALE_TTL_MS = 10 * 60_000;
 

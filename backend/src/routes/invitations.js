@@ -123,7 +123,7 @@ router.post("/", authenticateToken, requirePlatformAdmin, async (req, res) => {
     const plan = planId ? await prisma.plan.findUnique({ where: { id: planId } }) : null;
     const displayBusinessName = businessName || businessDetail(invitationMessage, "Business name");
     try {
-      const frontUrl = process.env.FRONTEND_ORIGIN || `http://localhost:${process.env.PORT || 3000}`;
+      const frontUrl = process.env.FRONTEND_ORIGIN || "https://app.jibusales.app";
       const acceptUrl = `${frontUrl}/accept-invitation/${token}`;
       await sendMail(email, "You're invited to join",
         `<p>Hello ${name || ""},</p>
@@ -176,7 +176,7 @@ router.post("/:id/resend", authenticateToken, requirePlatformAdmin, async (req, 
     let emailSent = false;
     let emailError = null;
     try {
-      const frontUrl = process.env.FRONTEND_ORIGIN || `http://localhost:${process.env.PORT || 3000}`;
+      const frontUrl = process.env.FRONTEND_ORIGIN || "https://app.jibusales.app";
       const businessName = businessDetail(inv.message, "Business name");
       await sendMail(inv.email, "Invitation resent",
         `<p>Hello ${inv.name || ""},</p>

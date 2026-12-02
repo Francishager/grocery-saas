@@ -11,7 +11,7 @@ import { useJWTAuth } from '@/contexts/JWTAuthContext'
 
 export default function ForgotPasswordPage() {
   const [searchParams] = useSearchParams()
-  const loginPath = searchParams.get('returnTo') === '/saas/login' ? '/saas/login' : '/tenant/login'
+  const loginPath = searchParams.get('returnTo') === '/saas/login' ? '/saas/login' : '/login'
   const [email, setEmail] = useState(searchParams.get('email') || '')
   const [otp, setOtp] = useState('')
   const [newPassword, setNewPassword] = useState('')

@@ -38,9 +38,11 @@ export function webAuthnContext(req) {
     .filter(Boolean)
     .flatMap(value => value.split(','))
     .map(value => value.trim().replace(/\/$/, ''))
-  const allowedOrigins = configuredOrigins.length
-    ? configuredOrigins
-    : ['https://jibusales.jibusales00.workers.dev']
+  const allowedOrigins = [...new Set([
+    'https://app.jibusales.app',
+    'https://jibusales.jibusales00.workers.dev',
+    ...configuredOrigins,
+  ])]
   if (process.env.NODE_ENV !== 'production') allowedOrigins.push('http://localhost:5173', 'http://127.0.0.1:5173')
   if (!origin || !allowedOrigins.includes(origin)) throw new Error('This app origin is not configured for passkeys.')
   const hostname = new URL(origin).hostname

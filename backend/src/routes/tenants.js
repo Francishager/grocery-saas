@@ -446,7 +446,7 @@ async function processPesapalNotification(req, res, isIpn) {
   if (!trackingId || !merchantReference) return res.status(400).json({ error: "Pesapal tracking ID and merchant reference are required" });
   if (!payment) {
     if (isIpn) return res.status(200).json({ orderNotificationType: payload.OrderNotificationType || "IPNCHANGE", orderTrackingId: trackingId, orderMerchantReference: merchantReference, status: 200 });
-    const origin = process.env.FRONTEND_ORIGIN || process.env.FRONTEND_URL || "http://localhost:5173";
+    const origin = process.env.FRONTEND_ORIGIN || process.env.FRONTEND_URL || "https://app.jibusales.app";
     return res.redirect(302, `${origin.replace(/\/$/, "")}/tenant/dashboard?billingError=payment_not_found`);
   }
   if (payment) {
@@ -456,7 +456,7 @@ async function processPesapalNotification(req, res, isIpn) {
   if (isIpn) {
     return res.status(200).json({ orderNotificationType: payload.OrderNotificationType || "IPNCHANGE", orderTrackingId: trackingId, orderMerchantReference: merchantReference, status: 200 });
   }
-  const origin = process.env.FRONTEND_ORIGIN || process.env.FRONTEND_URL || "http://localhost:5173";
+  const origin = process.env.FRONTEND_ORIGIN || process.env.FRONTEND_URL || "https://app.jibusales.app";
   const returnPath = payment?.checkoutReturnPath === "/saas/subscriptions" ? "/saas/subscriptions" : payment?.checkoutReturnPath === "/tenant/settings" ? "/tenant/settings" : "/tenant/dashboard";
   return res.redirect(302, `${origin.replace(/\/$/, "")}${returnPath}?billingRef=${encodeURIComponent(merchantReference)}`);
 }
@@ -466,7 +466,7 @@ router.get("/billing-reminder/pesapal/callback", async (req, res) => {
     return await processPesapalNotification(req, res, false);
   } catch (err) {
     console.error("Pesapal callback verification failed:", err);
-    const origin = process.env.FRONTEND_ORIGIN || process.env.FRONTEND_URL || "http://localhost:5173";
+    const origin = process.env.FRONTEND_ORIGIN || process.env.FRONTEND_URL || "https://app.jibusales.app";
     const paymentReference = String(req.query.OrderMerchantReference || req.query.merchantReference || "");
     const payment = paymentReference ? await prisma.subscriptionPayment.findUnique({ where: { merchantReference: paymentReference }, select: { checkoutReturnPath: true } }).catch(() => null) : null;
     const path = payment?.checkoutReturnPath === "/saas/subscriptions" ? "/saas/subscriptions" : payment?.checkoutReturnPath === "/tenant/settings" ? "/tenant/settings" : "/tenant/dashboard";

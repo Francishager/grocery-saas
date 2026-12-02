@@ -127,7 +127,7 @@ function alreadyProvisionedPayload(tenant, ownerEmail) {
 }
 
 function frontendOrigin() {
-  return process.env.FRONTEND_ORIGIN || `http://localhost:${process.env.PORT || 3000}`;
+  return process.env.FRONTEND_ORIGIN || "https://app.jibusales.app";
 }
 
 function subscriptionPayload(tenant) {

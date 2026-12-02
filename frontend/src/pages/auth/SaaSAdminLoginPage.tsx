@@ -122,7 +122,7 @@ export default function SaaSAdminLoginPage() {
             <div className="text-center">
               <p className="text-sm text-slate-400 mb-2">Are you a business owner?</p>
               <Link 
-                to="/tenant/login"
+                to="/login"
                 className="inline-flex items-center gap-2 text-sm text-blue-400 hover:text-blue-300"
               >
                 <Building className="h-4 w-4" />
