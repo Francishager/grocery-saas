@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addAdvisorPeopleContext } from '../src/services/advisorPeopleContext.js';
 import { fetchAdvisorResearch, researchTopic } from '../src/services/advisorResearch.js';
+import { normalizePublicFinancialReport } from '../src/services/publicAssistantKnowledge.js';
 const now = new Date('2026-09-13T12:00:00Z');
 const context = () => ({ period: { from: '2026-09-01T00:00:00Z', to: now.toISOString() }, sources: [], limitations: [] });
 function fixture(permissions) {
@@ -88,4 +89,25 @@ test('public reference research works without an extra API key and discloses fai
   assert.equal(result.kind, 'business-reference'); assert.equal(result.status, 'available');
   const failed = await fetchAdvisorResearch('Improve marketing', { searchKey: '', fetchImpl: async () => { throw new Error('private details'); } });
   assert.equal(failed.status, 'unavailable'); assert.deepEqual(failed.sources, []); assert(!JSON.stringify(failed).includes('private details'));
+});
+
+test('market and competitor research uses a general query rather than forwarding the visitor prompt', () => {
+  const topic = researchTopic('Research current market trends for my business and compare competitors');
+  assert.equal(topic.query, 'small business market trends industry benchmarks data');
+  assert.deepEqual(topic.titles, ['Market analysis', 'Market trend']);
+});
+
+test('public financial report accepts only bounded numeric aggregates and a valid currency', () => {
+  const report = normalizePublicFinancialReport({
+    title: 'Daily trading', period: 'Today', currency: 'ugx', revenue: 850000,
+    costOfGoodsSold: 500000, operatingExpenses: 'unknown', cashSales: 650000,
+    creditSales: 200000, collections: -5, additionalFigures: [{ label: 'Orders', amount: 12 }, { label: 'Bad', amount: '12' }],
+    assumptions: ['Visitor-provided totals'],
+  });
+  assert.equal(report.currency, 'UGX');
+  assert.equal(report.revenue, 850000);
+  assert.equal(report.operatingExpenses, null);
+  assert.equal(report.collections, null);
+  assert.deepEqual(report.additionalFigures, [{ label: 'Orders', amount: 12 }]);
+  assert.equal(normalizePublicFinancialReport({ revenue: null, additionalFigures: [] }), null);
 });

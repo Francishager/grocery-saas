@@ -4,7 +4,7 @@ import { apiFetch } from '@/lib/api'
 import { appNotify } from '@/lib/appFeedback'
 
 type TranscriptMessage = { role: 'user' | 'assistant'; content: string }
-type Conversation = { id: string; visitorName: string | null; businessType: string | null; messages: TranscriptMessage[]; createdAt: string; updatedAt: string }
+type Conversation = { id: string; visitorName: string | null; businessName: string | null; businessType: string | null; messages: TranscriptMessage[]; createdAt: string; updatedAt: string }
 const dateLabel = (value: string) => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
 
 export default function PublicAIConversationsPage() {
@@ -23,7 +23,7 @@ export default function PublicAIConversationsPage() {
     finally { setLoading(false) }
   }, [])
   useEffect(() => { void load() }, [load])
-  const filtered = useMemo(() => conversations.filter(item => `${item.visitorName || ''} ${item.businessType || ''} ${item.messages.map(message => message.content).join(' ')}`.toLowerCase().includes(query.toLowerCase())), [conversations, query])
+  const filtered = useMemo(() => conversations.filter(item => `${item.visitorName || ''} ${item.businessName || ''} ${item.businessType || ''} ${item.messages.map(message => message.content).join(' ')}`.toLowerCase().includes(query.toLowerCase())), [conversations, query])
 
   return <section className="space-y-5">
     <header className="flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-semibold uppercase text-teal-700">Public website support</p><h1 className="mt-1 text-2xl font-semibold">Website AI chats</h1><p className="mt-1 text-sm text-muted-foreground">Review visitor conversations and the business needs they raise. Transcripts are retained for up to 90 days.</p></div><button className="inline-flex h-10 items-center gap-2 rounded-md border bg-background px-3 text-sm font-medium hover:bg-muted" onClick={() => void load()} disabled={loading}><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />Refresh</button></header>
@@ -32,7 +32,7 @@ export default function PublicAIConversationsPage() {
       const isOpen = expanded === item.id
       return <article key={item.id} className="p-4">
         <button type="button" className="grid w-full gap-2 text-left sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_180px_24px] sm:items-center" onClick={() => setExpanded(isOpen ? null : item.id)} aria-expanded={isOpen}>
-          <span className="min-w-0"><strong className="block truncate text-sm">{item.visitorName || 'Visitor'}</strong><small className="text-xs text-muted-foreground">{item.businessType || 'Business type not shared'}</small></span>
+          <span className="min-w-0"><strong className="block truncate text-sm">{item.visitorName || 'Visitor'}</strong><small className="block truncate text-xs text-muted-foreground">{item.businessName || item.businessType || 'Business details not shared'}</small></span>
           <span className="truncate text-xs text-muted-foreground">{item.messages.find(message => message.role === 'user')?.content || 'No message'}</span>
           <time className="text-xs text-muted-foreground" dateTime={item.updatedAt}>{dateLabel(item.updatedAt)}</time>
           <span className="text-right text-muted-foreground">{isOpen ? '−' : '+'}</span>

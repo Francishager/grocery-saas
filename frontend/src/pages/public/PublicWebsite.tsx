@@ -91,7 +91,7 @@ function DemoForm() {
   return <form className="demo-form" onSubmit={submit}><div className="demo-form-grid">
     <label>Your name<input name="name" autoComplete="name" required maxLength={120} defaultValue={searchParams.get('name') || ''} placeholder="Full name" /></label>
     <label>Work email<input name="email" autoComplete="email" type="email" required maxLength={180} placeholder="you@business.com" /></label>
-    <label>Business name<input name="businessName" autoComplete="organization" required maxLength={160} placeholder="Business name" /></label>
+    <label>Business name<input name="businessName" autoComplete="organization" required maxLength={160} defaultValue={searchParams.get('businessName') || ''} placeholder="Business name" /></label>
     <label>Phone number<input name="phone" autoComplete="tel" type="tel" maxLength={40} placeholder="Country code + number" /></label>
     <label className="demo-form-wide">Business type<select name="businessType" defaultValue={searchParams.get('businessType') || ''}><option value="" disabled>Select the closest fit</option>{industries.map(item => <option key={item.slug} value={item.title}>{item.title}</option>)}<option value="Other">Other</option></select></label>
     <label className="demo-form-wide">What would you like to improve?<textarea name="message" rows={4} maxLength={1500} placeholder="Tell us briefly about your business and what you want to manage better." /></label>
