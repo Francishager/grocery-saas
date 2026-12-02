@@ -31,6 +31,15 @@ test('visitor identity is sent on every turn and business name persists for supp
   assert.match(admin, /item\.businessName/);
 });
 
+test('public assistant asks for visitor details or skip before greeting and revealing the composer', () => {
+  assert.doesNotMatch(component, /public-ai-bubble assistant"><p>Hi, I’m the JibuSales AI guide/);
+  assert.match(component, /onSubmit=\{event => \{ event\.preventDefault\(\); startChat\(true\) \}\}/);
+  assert.match(component, /onClick=\{\(\) => startChat\(false\)\}/);
+  assert.match(component, /Hi \$\{name\}, welcome to JibuSales/);
+  assert.match(component, /!profileStep && <form className="public-ai-compose"/);
+  assert.match(component, /!profileStep && <p className="public-ai-privacy"/);
+});
+
 test('public assistant has maintained JibuSales knowledge, task skills, and bounded conversation memory', () => {
   const knowledge = readFileSync(new URL('../../backend/src/services/publicAssistantKnowledge.js', import.meta.url), 'utf8');
   assert.match(backend, /publicAssistantKnowledge, publicAssistantSkills/);
