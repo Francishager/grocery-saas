@@ -107,10 +107,10 @@ test('Cloudflare Worker serves app navigations from the app shell and leaves ass
   assert.equal(root.status, 302);
   assert.equal(root.headers.get('location'), 'https://app.jibusales.app/login');
 
-  for (const path of ['/login', '/dashboard', '/saas/login']) {
+  for (const path of ['/login', '/tenant/', '/dashboard', '/saas/login']) {
     const response = await worker.fetch(new Request(`https://app.jibusales.app${path}`), env);
     assert.equal(response.status, 200);
-    assert.equal(requestedAssets.at(-1), 'https://app.jibusales.app/tenant/index.html');
+    assert.equal(requestedAssets.at(-1), 'https://app.jibusales.app/index.html');
   }
 
   const marketing = await worker.fetch(new Request('https://app.jibusales.app/features?from=app'), env);

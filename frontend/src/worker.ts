@@ -40,7 +40,9 @@ export default {
         return withSecurityHeaders(Response.redirect(`${appOrigin}${requestUrl.pathname}${requestUrl.search}`, 302))
       }
 
-      const assetPath = isAppHost && !isAppAsset ? '/tenant/index.html' : requestUrl.pathname
+      // Serve the root SPA shell directly. Requesting /tenant/index.html can be
+      // normalized by the static asset layer back to /tenant/, creating a redirect loop.
+      const assetPath = isAppHost && !isAppAsset ? '/index.html' : requestUrl.pathname
       const assetRequest = assetPath === requestUrl.pathname
         ? request
         : new Request(new URL(assetPath, request.url), request)
