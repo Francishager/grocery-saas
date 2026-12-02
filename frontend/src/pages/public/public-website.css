@@ -130,3 +130,17 @@
 .public-popup-content .public-button{margin-top:22px}
 @keyframes public-popup-fade{from{opacity:0}to{opacity:1}}
 @media(max-width:600px){.testimonial-item{grid-template-columns:84px minmax(0,1fr);gap:14px}.testimonial-photo{min-height:150px}.testimonial-copy{padding:16px 12px 16px 0}.testimonial-mark{font-size:36px}.public-popup{grid-template-columns:1fr;max-width:430px}.public-popup-image{height:180px;min-height:0;max-height:180px}.public-popup-content{padding:24px}.public-popup-content h2{font-size:24px}}
+@media(max-width:820px){
+  .public-site{padding-top:66px}
+  .public-header{height:66px}
+  .public-nav-wrap{padding:0 16px;gap:12px}
+  .public-header .public-brand{min-width:0;flex:0 1 auto;gap:8px}
+  .public-header .public-brand img{width:40px;height:40px;max-width:40px}
+  .public-header .public-brand>span{font-size:18px}
+  .public-menu-toggle{display:flex;flex:none}
+  .public-nav{display:none;position:absolute;top:65px;left:0;right:0;padding:12px 16px 18px;background:#fff;border-bottom:1px solid var(--line);box-shadow:0 14px 24px #15253416;align-items:stretch;gap:0;flex-direction:column}
+  .public-nav.public-nav-open{display:flex}
+  .public-nav>a:not(.public-button){padding:12px 4px;border-bottom:1px solid #e9eeee}
+  .public-nav .public-nav-login{margin:0}
+  .public-nav .public-button{margin-top:14px}
+}

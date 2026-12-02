@@ -30,3 +30,10 @@ test('public testimonials render admin-authored Markdown and keep the desktop he
   assert.match(admin, /\*\*bold\*\*/);
   assert.match(styles, /@media\(min-width:1024px\)\{\.testimonial-section-heading h2\{white-space:nowrap\}\}/);
 });
+
+test('public site header keeps its logo aligned and collapses navigation on phones and tablets', () => {
+  const styles = readFileSync(new URL('../src/pages/public/public-website.css', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(html, /name="viewport" content="width=device-width, initial-scale=1\.0"/);
+  assert.match(styles, /@media\(max-width:820px\)[\s\S]*?\.public-header \.public-brand img\{width:40px;height:40px;max-width:40px\}[\s\S]*?\.public-menu-toggle\{display:flex;flex:none\}[\s\S]*?\.public-nav\.public-nav-open\{display:flex\}/);
+});
