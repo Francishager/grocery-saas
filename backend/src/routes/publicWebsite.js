@@ -28,6 +28,7 @@ let testimonialSchemaReady
 let announcementSchemaReady
 let siteViewSchemaReady
 let heroSchemaReady
+let assistantCleanupLastRun = 0
 
 const defaultHeroSlides = [
   { slot: 1, eyebrow: 'See the whole business', title: 'Bring everyday business into one clear view.', description: 'Connect sales, stock and money movements so the next decision is easier to make.', imageUrl: 'https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?auto=format&fit=crop&w=1400&q=78' },
@@ -80,9 +81,6 @@ router.post('/assistant', limitPublicAssistant, async (req, res) => {
     const visitorName = clean(body.visitorName).slice(0, 80)
     const businessName = clean(body.businessName).slice(0, 120)
     const businessType = clean(body.businessType).slice(0, 100)
-    await ensureAssistantSchema()
-    const priorConversation = await prisma.$queryRaw`SELECT conversation_memory AS "memory" FROM public_ai_conversations WHERE id = ${conversationId} LIMIT 1`
-    const conversationMemory = clean(priorConversation[0]?.memory).slice(0, 1600)
     if (!Array.isArray(body.messages) || !body.messages.length || body.messages.length > MAX_PUBLIC_ASSISTANT_MESSAGES) throw advisorError(400, 'Please start a new conversation to continue chatting.', 'INVALID_CHAT')
     let totalLength = 0
     const messages = body.messages.map((message, index) => {
@@ -93,6 +91,14 @@ router.post('/assistant', limitPublicAssistant, async (req, res) => {
       return { role: message.role, content: message.content.trim() }
     })
     if (messages.at(-1).role !== 'user' || totalLength > MAX_PUBLIC_ASSISTANT_TRANSCRIPT_CHARS) throw advisorError(400, 'This conversation is too large to continue. Please start a new chat.', 'INVALID_CHAT')
+    let conversationMemory = ''
+    try {
+      await ensureAssistantSchema()
+      const priorConversation = await prisma.$queryRaw`SELECT conversation_memory AS "memory" FROM public_ai_conversations WHERE id = ${conversationId} LIMIT 1`
+      conversationMemory = clean(priorConversation[0]?.memory).slice(0, 1000)
+    } catch (error) {
+      console.warn('Public AI memory read failed; continuing without stored memory:', error?.code || 'STORAGE_UNAVAILABLE')
+    }
     const pricingQuestion = /\b(price|pricing|cost|how much|subscription|plan|afford|usd|dollar|ugx)\b/i.test(messages.at(-1).content)
     let rateQuote = null
     if (pricingQuestion) {
@@ -127,28 +133,44 @@ router.post('/assistant', limitPublicAssistant, async (req, res) => {
     try { parsed = JSON.parse(result.reply) } catch { throw advisorError(502, 'JibuSales AI returned an unreadable response. Please try again.', 'AI_INVALID_RESPONSE') }
     if (typeof parsed.reply !== 'string' || !parsed.reply.trim()) throw advisorError(502, 'JibuSales AI returned an incomplete response. Please try again.', 'AI_INVALID_RESPONSE')
     const reply = parsed.reply.slice(0, 1800)
-    const nextMemory = typeof parsed.memory === 'string' ? clean(parsed.memory).slice(0, 1600) : conversationMemory
+    const nextMemory = typeof parsed.memory === 'string' ? clean(parsed.memory).slice(0, 1000) : conversationMemory
     const financialReport = normalizePublicFinancialReport(parsed.report)
     const transcript = [...messages, { role: 'assistant', content: reply }]
-    await prisma.$executeRaw`
-      INSERT INTO public_ai_conversations (id, visitor_name, business_name, business_type, conversation_memory, messages)
-      VALUES (${conversationId}, ${visitorName || null}, ${businessName || null}, ${businessType || null}, ${nextMemory || null}, ${JSON.stringify(transcript)}::jsonb)
-      ON CONFLICT (id) DO UPDATE SET
-        visitor_name = COALESCE(EXCLUDED.visitor_name, public_ai_conversations.visitor_name),
-        business_name = COALESCE(EXCLUDED.business_name, public_ai_conversations.business_name),
-        business_type = COALESCE(EXCLUDED.business_type, public_ai_conversations.business_type),
-        conversation_memory = COALESCE(EXCLUDED.conversation_memory, public_ai_conversations.conversation_memory),
-        messages = EXCLUDED.messages,
-        updated_at = NOW()
-    `
-    await prisma.$executeRaw`DELETE FROM public_ai_conversations WHERE updated_at < NOW() - INTERVAL '90 days'`
+    try {
+      await ensureAssistantSchema()
+      await prisma.$executeRaw`
+        INSERT INTO public_ai_conversations (id, visitor_name, business_name, business_type, conversation_memory, messages)
+        VALUES (${conversationId}, ${visitorName || null}, ${businessName || null}, ${businessType || null}, ${nextMemory || null}, ${JSON.stringify(transcript)}::jsonb)
+        ON CONFLICT (id) DO UPDATE SET
+          visitor_name = COALESCE(EXCLUDED.visitor_name, public_ai_conversations.visitor_name),
+          business_name = COALESCE(EXCLUDED.business_name, public_ai_conversations.business_name),
+          business_type = COALESCE(EXCLUDED.business_type, public_ai_conversations.business_type),
+          conversation_memory = COALESCE(EXCLUDED.conversation_memory, public_ai_conversations.conversation_memory),
+          messages = EXCLUDED.messages,
+          updated_at = NOW()
+      `
+      void cleanupExpiredPublicAssistantConversations()
+    } catch (error) {
+      console.warn('Public AI conversation save failed; returning the reply without stored history:', error?.code || 'STORAGE_UNAVAILABLE')
+    }
     res.json({ reply, offerDemo: parsed.offerDemo === true, report: financialReport })
   } catch (error) {
-    if (!error.statusCode) console.error('Public JibuSales AI request failed:', error.code || error.message || 'Unknown error')
+    console.error('Public JibuSales AI request failed:', error.code || error.statusCode || 'UNEXPECTED_ERROR')
     if (error.statusCode === 429) res.set('Retry-After', '60')
     res.status(error.statusCode || 503).json({ error: error.statusCode ? error.message : 'JibuSales AI is temporarily unavailable. Please use Book a demo or Contact.', code: error.code || 'AI_UNAVAILABLE' })
   }
 })
+
+async function cleanupExpiredPublicAssistantConversations() {
+  const now = Date.now()
+  if (now - assistantCleanupLastRun < 24 * 60 * 60 * 1000) return
+  assistantCleanupLastRun = now
+  try {
+    await prisma.$executeRaw`DELETE FROM public_ai_conversations WHERE updated_at < NOW() - INTERVAL '90 days'`
+  } catch (error) {
+    console.warn('Public AI conversation cleanup failed:', error?.code || 'STORAGE_UNAVAILABLE')
+  }
+}
 
 async function ensureAssistantSchema() {
   if (!assistantSchemaReady) assistantSchemaReady = (async () => {

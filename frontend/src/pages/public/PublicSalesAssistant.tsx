@@ -70,7 +70,7 @@ export default function PublicSalesAssistant() {
         </div>)}
         {reportError && <p className="public-ai-error" role="alert">{reportError}</p>}
         {busy && <div className="public-ai-bubble assistant public-ai-thinking" role="status"><span /><span /><span /> <small>Thinking</small></div>}
-        {error && <p className="public-ai-error" role="alert">{error}</p>}
+        {error && <div className="public-ai-error-wrap"><p className="public-ai-error" role="alert">{error}</p><button type="button" className="public-ai-retry" onClick={() => void send(undefined, draft)} disabled={busy || !draft.trim()}>Try again</button></div>}
         {demoOffer && <Link className="public-ai-demo-cta" to={`/book-a-demo${demoQuery ? `?${demoQuery}` : ''}`} onClick={() => setOpen(false)}>Arrange a demo <Send size={15} /></Link>}
         {!messages.length && !profileStep && <div className="public-ai-suggestions"><button type="button" onClick={() => void send(undefined, 'What can JibuSales help my business manage?')}>Explore JibuSales</button><button type="button" onClick={() => void send(undefined, 'Can you help me analyze my business numbers and prepare a report?')}>Analyze my numbers</button><button type="button" onClick={() => void send(undefined, 'I would like to book a demo.')}>Book a demo</button></div>}
       </div>

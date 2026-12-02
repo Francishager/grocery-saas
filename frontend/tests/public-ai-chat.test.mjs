@@ -91,6 +91,14 @@ test('public assistant can attach local Excel/PDF exports for visitor-provided a
   assert.match(report, /pdf\.save/);
 });
 
+test('public chat keeps answering through conversation-storage failures and offers retry for transient failures', () => {
+  assert.match(backend, /Public AI memory read failed; continuing without stored memory/);
+  assert.match(backend, /Public AI conversation save failed; returning the reply without stored history/);
+  assert.match(backend, /cleanupExpiredPublicAssistantConversations\(\)/);
+  assert.match(backend, /assistantCleanupLastRun < 24 \* 60 \* 60 \* 1000/);
+  assert.match(component, /className="public-ai-retry" onClick=\{\(\) => void send\(undefined, draft\)\}/);
+});
+
 test('public AI assistant replies render Markdown formatting instead of literal markers', () => {
   assert.match(component, /import AdvisorMarkdown from '@\/components\/AdvisorMarkdown'/);
   assert.match(component, /message\.role === 'assistant' \? <AdvisorMarkdown>/);
@@ -104,8 +112,9 @@ test('public testimonials render admin-authored Markdown and keep the desktop he
   assert.match(admin, /<AdvisorMarkdown>\{item\.quote\}<\/AdvisorMarkdown>/);
   assert.match(admin, /\*\*bold\*\*/);
   assert.match(styles, /@media\(min-width:1024px\)\{\.testimonial-section-heading h2\{white-space:nowrap\}\}/);
-  assert.match(styles, /\.testimonial-photo\{width:128px;height:128px;aspect-ratio:1;align-self:center/);
-  assert.match(styles, /@media\(max-width:600px\)\{\.testimonial-item\{grid-template-columns:96px minmax\(0,1fr\)/);
+  assert.match(styles, /\.testimonial-item\{display:flex;flex-direction:column;align-items:stretch/);
+  assert.match(styles, /\.testimonial-photo\{display:block;width:100%;height:auto;aspect-ratio:16\/9/);
+  assert.match(styles, /\.testimonial-copy\{min-width:0;padding:18px 20px 20px\}/);
   assert.doesNotMatch(styles, /\.testimonial-photo\{width:100%;height:100%;min-height:200px/);
 });
 
