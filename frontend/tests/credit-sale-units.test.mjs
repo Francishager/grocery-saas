@@ -62,3 +62,10 @@ test('credit sale add-item action follows the item rows instead of the section h
   assert.ok(addAnotherItem > firstItemRow)
   assert.doesNotMatch(source.slice(sectionStart, firstItemRow), /Add another item/)
 })
+
+test('sales inventory pagination stays compact on mobile and bounds numbered links', () => {
+  assert.match(salesPage, /const paginationPages = Array\.from\(new Set\(\[1, currentPage - 1, currentPage, currentPage \+ 1, totalPages\]/)
+  assert.match(salesPage, /Page \{currentPage\} of \{totalPages\}/)
+  assert.match(salesPage, /hidden flex-wrap items-center justify-center gap-1 sm:flex/)
+  assert.doesNotMatch(salesPage, /Array\.from\(\{ length: totalPages \}/)
+})

@@ -183,11 +183,12 @@ function App() {
         <Route path="/about" element={<PublicWebsite page="about" />} />
         <Route path="/contact" element={<PublicWebsite page="contact" />} />
         <Route path="/book-a-demo" element={<PublicWebsite page="demo" />} />
-        <Route path="/login" element={
+        <Route path="/tenant/login" element={
           <PublicRoute redirectTo="/tenant/dashboard">
             <LoginPage />
           </PublicRoute>
         } />
+        <Route path="/login" element={<Navigate to="/tenant/login" replace />} />
         <Route path="/saas/login" element={
           <PublicRoute redirectTo="/saas/dashboard">
             <SaaSAdminLoginPage />

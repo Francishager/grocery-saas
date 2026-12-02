@@ -43,7 +43,7 @@ export function Layout() {
   const { user, logout, isPlatformUser } = useJWTAuth()
   const navigate = useNavigate()
 
-  const handleLogout = () => { logout(); navigate('/login') }
+  const handleLogout = () => { logout(); navigate('/tenant/login') }
 
   const isSaasAdmin = isPlatformUser()
   const navItems = isSaasAdmin ? saasAdminNavItems : businessNavItems

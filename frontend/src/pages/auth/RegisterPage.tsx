@@ -18,7 +18,7 @@ export default function RegisterPage() {
         </CardHeader>
         <CardContent className="space-y-4 text-center">
           <p className="text-sm text-muted-foreground">Ask your business owner or JibuSales Admin for an invitation link. If you already received one, open it from your invitation email.</p>
-          <Button asChild className="w-full"><Link to="/login">Go to sign in</Link></Button>
+          <Button asChild className="w-full"><Link to="/tenant/login">Go to sign in</Link></Button>
         </CardContent>
       </Card>
     </div>

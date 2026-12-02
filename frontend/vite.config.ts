@@ -17,6 +17,7 @@ export default defineConfig(({ mode }) => {
         srcDir: 'src',
         filename: 'sw.ts',
         includeAssets: ['favicon.ico', 'img/jibusales_logo.png'],
+        scope: '/tenant/',
         manifest: {
           name: 'jibuSales',
           short_name: 'jibuSales',
@@ -25,8 +26,8 @@ export default defineConfig(({ mode }) => {
           background_color: '#0f172a',
           display: 'standalone',
           orientation: 'portrait',
-          scope: '/',
-          start_url: '/',
+          scope: '/tenant/',
+          start_url: '/tenant/login',
           icons: [
             {
               src: '/img/jibusales_logo.png',

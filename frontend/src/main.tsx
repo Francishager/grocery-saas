@@ -13,7 +13,8 @@ import './lib/utils'
 import './index.css'
 
 const API_URL = getApiBaseUrl()
-const updateServiceWorker = registerSW({
+const isAppRoute = window.location.pathname.startsWith('/tenant/')
+const updateServiceWorker = isAppRoute ? registerSW({
   immediate: true,
   onNeedRefresh: notifyPwaUpdateAvailable,
   onNeedReload: () => window.location.reload(),
@@ -30,8 +31,14 @@ const updateServiceWorker = registerSW({
     window.addEventListener('online', checkForUpdates)
   },
   onRegisterError: (error) => console.warn('JibuSales app update checks could not start:', error),
-})
+}) : async () => undefined
 setPwaUpdateServiceWorker(updateServiceWorker)
+
+if ('serviceWorker' in navigator) {
+  void navigator.serviceWorker.getRegistrations().then(registrations => Promise.all(
+    registrations.filter(registration => new URL(registration.scope).pathname === '/').map(registration => registration.unregister()),
+  )).catch(() => undefined)
+}
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

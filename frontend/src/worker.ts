@@ -17,7 +17,13 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const requestUrl = new URL(request.url)
     if (requestUrl.pathname !== '/api' && !requestUrl.pathname.startsWith('/api/')) {
-      const response = await env.ASSETS.fetch(request)
+      if (requestUrl.pathname === '/login') {
+        return Response.redirect(new URL(`/tenant/login${requestUrl.search}`, request.url), 302)
+      }
+      const assetRequest = requestUrl.pathname.startsWith('/tenant/')
+        ? new Request(new URL('/tenant/index.html', request.url), request)
+        : request
+      const response = await env.ASSETS.fetch(assetRequest)
       if (requestUrl.pathname.startsWith('/assets/') && response.headers.get('content-type')?.includes('text/html')) {
         return withSecurityHeaders(new Response('Asset not found', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }))
       }

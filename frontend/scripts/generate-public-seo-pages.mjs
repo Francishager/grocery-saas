@@ -3,6 +3,7 @@ import path from 'node:path'
 
 const output = path.resolve('dist')
 const template = await readFile(path.join(output, 'index.html'), 'utf8')
+const publicTemplate = template.replace(/\s*<link rel="manifest" href="[^"]+">/i, '')
 const entries = [
   ['/', 'JibuSales | Business Management Software for Growing Businesses', 'Manage sales, inventory, purchasing, customers, accounting and branches in one connected business management platform.', 'business management software, SME software, sales and inventory software, accounting platform'],
   ['/features', 'Business Management Features | JibuSales', 'Explore JibuSales tools for sales, inventory, purchasing, accounting, receivables, reporting, teams and business operations.', 'sales software, inventory management, accounting software, receivables, business reporting'],
@@ -26,7 +27,7 @@ function escapeHtml(value) {
 
 for (const [route, title, description, keywords] of entries) {
   const canonical = `https://jibusales.app${route === '/' ? '/' : route}`
-  let html = template
+  let html = publicTemplate
     .replace(/<title>.*?<\/title>/, `<title>${escapeHtml(title)}</title>`)
     .replace(/<meta name="description" content="[^"]*"\s*\/>/, `<meta name="description" content="${escapeHtml(description)}" />`)
     .replace(/<meta name="keywords" content="[^"]*"\s*\/>/, `<meta name="keywords" content="${escapeHtml(keywords)}" />`)
@@ -50,3 +51,11 @@ for (const [route, title, description, keywords] of entries) {
   await mkdir(path.dirname(target), { recursive: true })
   await writeFile(target, html)
 }
+
+const appShell = template
+  .replace(/<title>.*?<\/title>/, '<title>JibuSales Business Workspace</title>')
+  .replace(/<meta name="description" content="[^"]*"\s*\/>/, '<meta name="description" content="Sign in to the JibuSales business workspace." />')
+  .replace(/<link rel="canonical" href="[^"]*"\s*\/>/, '')
+  .replace(/<meta name="robots" content="[^"]*"\s*\/>/, '<meta name="robots" content="noindex,nofollow" />')
+await mkdir(path.join(output, 'tenant'), { recursive: true })
+await writeFile(path.join(output, 'tenant', 'index.html'), appShell)

@@ -823,6 +823,13 @@ export default function SalesPage() {
   const pageStartIdx = (currentPage - 1) * ITEMS_PER_PAGE
   const pageEndIdx = pageStartIdx + ITEMS_PER_PAGE
   const paginatedInventory = filteredInventory.slice(pageStartIdx, pageEndIdx)
+  const paginationPages = Array.from(new Set([1, currentPage - 1, currentPage, currentPage + 1, totalPages]
+    .filter(page => page >= 1 && page <= totalPages))).sort((a, b) => a - b)
+  const paginationItems: Array<number | 'ellipsis'> = []
+  paginationPages.forEach((page, index) => {
+    if (index > 0 && page - paginationPages[index - 1] > 1) paginationItems.push('ellipsis')
+    paginationItems.push(page)
+  })
 
   // Separate items by type for display
   const sellableItems = paginatedInventory.filter((item) => (item as any).itemType !== 'rental')
@@ -1123,18 +1130,24 @@ export default function SalesPage() {
                     >
                       Previous
                     </Button>
-                    <div className="flex flex-wrap items-center justify-center gap-1">
-                      {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
+                    <span className="px-2 text-xs text-muted-foreground sm:hidden" aria-live="polite">
+                      Page {currentPage} of {totalPages}
+                    </span>
+                    <div className="hidden flex-wrap items-center justify-center gap-1 sm:flex" aria-label="Choose sales item page">
+                      {paginationItems.map((item, index) => item === 'ellipsis' ? (
+                        <span key={`ellipsis-${index}`} className="px-1 text-sm text-muted-foreground" aria-hidden="true">…</span>
+                      ) : (
                         <button
-                          key={page}
-                          onClick={() => setCurrentPage(page)}
+                          key={item}
+                          onClick={() => setCurrentPage(item)}
+                          aria-current={currentPage === item ? 'page' : undefined}
                           className={`px-2 py-1 rounded text-sm ${
-                            currentPage === page
+                            currentPage === item
                               ? 'bg-primary text-primary-foreground'
                               : 'border hover:bg-muted'
                           }`}
                         >
-                          {page}
+                          {item}
                         </button>
                       ))}
                     </div>
