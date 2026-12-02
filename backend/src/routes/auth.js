@@ -16,6 +16,7 @@ import { createRateLimiter } from "../middleware/rateLimit.js";
 import { createSessionTokens } from "../utils/sessionTokens.js";
 import { authenticationOptions, hasBusinessSwitchSecuritySetup, registrationOptions, requiresBusinessSwitchSecurity, verifyBusinessSwitch, verifyRegistration } from '../services/userSecurity.js';
 import { loginPortalMatchesUser } from '../utils/loginPortal.js';
+import { hasTenantOwnerAccess } from '../utils/businessMembership.js';
 
 const router = Router();
 const ipKey = (req) => req.headers?.['cf-connecting-ip'] || req.ip || req.socket?.remoteAddress || 'unknown';
@@ -91,13 +92,13 @@ async function getTenantSessionContext(user, tenantId) {
   const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
   if (!tenant) return null;
   let membership = null;
-  if (tenantId !== user.tenantId) {
+  if (tenantId !== user.tenantId && tenant.ownerId !== user.id) {
     membership = await prisma.tenantMembership.findUnique({
       where: { userId_tenantId: { userId: user.id, tenantId } },
       select: { role: true, isActive: true },
     });
-    if (!membership?.isActive || membership.role !== 'owner') return null;
   }
+  if (tenantId !== user.tenantId && !hasTenantOwnerAccess(user.id, tenant, membership)) return null;
   const crossTenantOwner = tenantId !== user.tenantId;
   return {
     tenant,
@@ -274,6 +275,15 @@ router.post('/security/passkey/switch/options', authenticateToken, securityActio
 router.get('/businesses', authenticateToken, async (req, res) => {
   try {
     let memberships = []
+    let ownedTenants = []
+    try {
+      ownedTenants = await prisma.tenant.findMany({
+        where: { ownerId: req.user.id },
+        select: { id: true, name: true, slug: true, businessType: true, status: true, logo: true },
+      })
+    } catch (ownerLookupError) {
+      console.error('Primary business ownership lookup failed:', ownerLookupError.message)
+    }
     try {
       memberships = await prisma.tenantMembership.findMany({ where: { userId: req.user.id, isActive: true, role: 'owner' }, include: { tenant: { select: { id: true, name: true, slug: true, businessType: true, status: true, logo: true } } } })
     } catch (membershipError) {
@@ -281,6 +291,7 @@ router.get('/businesses', authenticateToken, async (req, res) => {
       console.error('Business membership lookup failed; returning current business only:', membershipError.message)
     }
     const byId = new Map();
+    for (const item of ownedTenants) byId.set(item.id, item)
     for (const item of memberships.map((membership) => membership.tenant)) if (item) byId.set(item.id, item);
     if (req.user.tenantId && !byId.has(req.user.tenantId)) {
       const current = await prisma.tenant.findUnique({ where: { id: req.user.tenantId }, select: { id: true, name: true, slug: true, businessType: true, status: true, logo: true } });

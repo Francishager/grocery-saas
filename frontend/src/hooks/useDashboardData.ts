@@ -8,6 +8,8 @@ export interface DashboardDataAccess {
   finance: boolean
   expenses: boolean
   inventory: boolean
+  topProducts?: boolean
+  paymentMethods?: boolean
   customers: boolean
   wallets: boolean
   receivables: boolean
@@ -40,7 +42,9 @@ function maskKpis(value: DashboardKpis, access: DashboardDataAccess): DashboardK
   }
 }
 
-export function useDashboardData(enabled: boolean, online: boolean, scopeKey: string, access: DashboardDataAccess) {
+export function useDashboardData(enabled: boolean, online: boolean, scopeKey: string, access: DashboardDataAccess = {
+  sales: true, finance: true, expenses: true, inventory: true, customers: true, wallets: true, receivables: true, tax: true,
+}) {
   const [kpis, setKpis] = useState<DashboardKpis | null>(null)
   const [salesChart, setSalesChart] = useState<SalesChartData | null>(null)
   const [profitLoss, setProfitLoss] = useState<ProfitLossData | null>(null)
@@ -75,8 +79,8 @@ export function useDashboardData(enabled: boolean, online: boolean, scopeKey: st
           expenses: access.expenses ? charts.salesChart.expenses : [],
         })
         setProfitLoss(access.finance ? charts.profitLoss : null)
-        setTopProducts(access.sales && access.inventory ? charts.topProducts : [])
-        setPaymentMethods(access.sales ? charts.paymentMethods : [])
+        setTopProducts((access.topProducts ?? (access.sales && access.inventory)) ? charts.topProducts : [])
+        setPaymentMethods((access.paymentMethods ?? access.sales) ? charts.paymentMethods : [])
         setDailyPerf(null)
         setIsOfflineData(true)
       } catch {
@@ -104,12 +108,12 @@ export function useDashboardData(enabled: boolean, online: boolean, scopeKey: st
       kpiRequest,
       ...(access.sales || access.expenses ? [section(dashboardApi.getSalesChart(controller.signal), setSalesChart)] : []),
       ...(access.finance ? [section(dashboardApi.getProfitLoss(controller.signal), setProfitLoss)] : []),
-      ...(access.sales && access.inventory ? [section(dashboardApi.getTopProducts(controller.signal), setTopProducts)] : []),
-      ...(access.sales ? [section(dashboardApi.getPaymentMethods(controller.signal), setPaymentMethods)] : []),
+      ...((access.topProducts ?? (access.sales && access.inventory)) ? [section(dashboardApi.getTopProducts(controller.signal), setTopProducts)] : []),
+      ...((access.paymentMethods ?? access.sales) ? [section(dashboardApi.getPaymentMethods(controller.signal), setPaymentMethods)] : []),
       ...(access.sales || access.finance ? [section(dashboardApi.getDailyPerformance(controller.signal), setDailyPerf)] : []),
     ])
     if (current()) setRefreshing(false)
-  }, [enabled, online, scopeKey, access.sales, access.finance, access.expenses, access.inventory, access.customers, access.wallets, access.receivables, access.tax])
+  }, [enabled, online, scopeKey, access.sales, access.finance, access.expenses, access.inventory, access.topProducts, access.paymentMethods, access.customers, access.wallets, access.receivables, access.tax])
 
   useEffect(() => {
     setKpis(null)

@@ -96,13 +96,22 @@ export default function DashboardPage() {
   const online = useOnlineStatus()
   const dashboardEnabled = Boolean(user?.tenantId) && hasFeature('dashboard')
   const canViewCustomerWallet = hasFeature('customers.wallet') && hasPermission('canViewCustomerWallet')
-  const canViewSalesDashboard = hasPermission('canViewSale') || hasPermission('canViewReportSalesSummary') || hasPermission('canViewReportSalesDaily')
+  const canViewSalesDashboard = hasAnyFeature(['sales', 'sales.pos', 'sales.orders'])
+    && (hasPermission('canViewSale') || hasPermission('canViewReportSalesSummary') || hasPermission('canViewReportSalesDaily'))
+  const canViewTopProductsDashboard = hasAnyFeature(['sales', 'sales.pos', 'sales.orders'])
+    && hasAnyFeature(['inventory', 'inventory.products'])
+    && hasPermission('canViewProduct')
+    && (hasPermission('canViewSale') || hasPermission('canViewReportSalesByProduct'))
+  const canViewPaymentMethodsDashboard = hasAnyFeature(['sales', 'sales.pos', 'sales.orders'])
+    && (hasPermission('canViewSale') || hasPermission('canViewReportSalesSummary'))
   const canViewFinancialDashboard = hasFeature('reports.financial') && hasPermission('canViewReportFinancialProfitLoss')
   const dashboardAccess = {
     sales: canViewSalesDashboard,
     finance: canViewFinancialDashboard,
     expenses: hasPermission('canViewExpense'),
-    inventory: hasPermission('canViewProduct'),
+    inventory: hasAnyFeature(['inventory', 'inventory.products']) && hasPermission('canViewProduct'),
+    topProducts: canViewTopProductsDashboard,
+    paymentMethods: canViewPaymentMethodsDashboard,
     customers: hasPermission('canViewCustomer'),
     wallets: canViewCustomerWallet,
     receivables: hasPermission('canViewReceivable'),
@@ -686,9 +695,9 @@ export default function DashboardPage() {
       </div></section>}
 
       {/* Bottom Row — only show for enabled features */}
-      {(hasFeature('inventory') && hasPermission('canViewProduct') && canViewSalesDashboard || hasFeature('sales') && hasPermission('canViewSale')) && <div className="grid gap-4 xl:grid-cols-2">
+      {(canViewTopProductsDashboard || canViewPaymentMethodsDashboard) && <div className="grid gap-4 xl:grid-cols-2">
         {/* Top Products */}
-        {hasFeature('inventory') && hasPermission('canViewProduct') && canViewSalesDashboard && (
+        {canViewTopProductsDashboard && (
         <Card className="min-w-0">
           <CardHeader>
             <CardTitle>Top Selling Products</CardTitle>
@@ -713,7 +722,7 @@ export default function DashboardPage() {
         )}
 
         {/* Payment Methods Pie */}
-        {hasFeature('sales') && hasPermission('canViewSale') && (
+        {canViewPaymentMethodsDashboard && (
         <Card className="min-w-0">
           <CardHeader>
             <CardTitle>Payment Methods</CardTitle>

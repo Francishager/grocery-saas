@@ -8,6 +8,7 @@ import { workingHoursAccessPayload } from '../src/utils/workingHours.js';
 import { shouldSuspendForSubscriptionPayment } from '../src/utils/subscriptionPricing.js';
 import { getSubscriptionPaymentProgress } from '../src/utils/subscriptionPayments.js';
 import { getJwtSecret } from '../src/utils/jwtSecret.js';
+import { hasTenantOwnerAccess } from '../src/utils/businessMembership.js';
 
 // Platform admin roles
 const PLATFORM_ROLES = ['saas_admin', 'platform_admin', 'super_admin'];
@@ -173,24 +174,11 @@ export const authenticateToken = async (req, res, next) => {
     const requestedTenantId = decoded.activeTenantId || decoded.tenantId || currentUser.tenantId;
     let effectiveRole = currentUser.role;
     let crossTenantOwner = false;
-    if (requestedTenantId && requestedTenantId !== currentUser.tenantId) {
-      const membership = await prisma.tenantMembership.findUnique({
-        where: { userId_tenantId: { userId: currentUser.id, tenantId: requestedTenantId } },
-        select: { role: true, isActive: true },
-      });
-      if (!membership?.isActive || membership.role !== 'owner') {
-        return res.status(403).json({ message: 'You do not have access to this business.', code: 'TENANT_ACCESS_REVOKED' });
-      }
-      crossTenantOwner = true;
-      effectiveRole = 'owner';
-    }
-    const tenantId = requestedTenantId;
-    decoded = { ...decoded, ...currentUser, tenantId, activeTenantId: tenantId, role: effectiveRole };
     let tenant = null;
-    if (tenantId) {
+    if (requestedTenantId) {
       tenant = await prisma.tenant.findUnique({
-        where: { id: tenantId },
-        select: { id: true, name: true, slug: true, status: true, trialEndsAt: true, subscriptionEnd: true, gracePeriodDays: true, paymentReminderStatus: true, timezone: true, workingHours: true },
+        where: { id: requestedTenantId },
+        select: { id: true, ownerId: true, name: true, slug: true, status: true, trialEndsAt: true, subscriptionEnd: true, gracePeriodDays: true, paymentReminderStatus: true, timezone: true, workingHours: true },
       });
       if (!tenant && !isPlatformAdminUser(decoded)) {
         return res.status(403).json({
@@ -199,6 +187,21 @@ export const authenticateToken = async (req, res, next) => {
           code: 'TENANT_NOT_FOUND',
         });
       }
+    }
+    if (requestedTenantId && requestedTenantId !== currentUser.tenantId) {
+      const membership = await prisma.tenantMembership.findUnique({
+        where: { userId_tenantId: { userId: currentUser.id, tenantId: requestedTenantId } },
+        select: { role: true, isActive: true },
+      });
+      if (!hasTenantOwnerAccess(currentUser.id, tenant, membership)) {
+        return res.status(403).json({ message: 'You do not have access to this business.', code: 'TENANT_ACCESS_REVOKED' });
+      }
+      crossTenantOwner = true;
+      effectiveRole = 'owner';
+    }
+    const tenantId = requestedTenantId;
+    decoded = { ...decoded, ...currentUser, tenantId, activeTenantId: tenantId, role: effectiveRole };
+    if (tenantId) {
       const tenantBlock = await enforceTenantSubscriptionAccess(tenant, decoded);
       const allowedBillingAccess = tenantBlock && (
         (tenantBlock.code === 'SUBSCRIPTION_PAYMENT_REQUIRED' && isTenantBillingRequest(req)) ||

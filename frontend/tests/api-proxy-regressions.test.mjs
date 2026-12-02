@@ -139,3 +139,9 @@ test('proxy marks upstream transport failure so login can use its offline fallba
     console.error = originalConsoleError;
   }
 });
+
+test('dashboard only fetches Sales and Inventory details when the active business has those features', () => {
+  const dashboard = readFileSync(new URL('../src/pages/DashboardPage.tsx', import.meta.url), 'utf8');
+  assert.match(dashboard, /hasAnyFeature\(\['sales', 'sales\.pos', 'sales\.orders'\]\)[\s\S]{0,180}canViewSale/);
+  assert.match(dashboard, /inventory: hasAnyFeature\(\['inventory', 'inventory\.products'\]\) && hasPermission\('canViewProduct'\)/);
+});

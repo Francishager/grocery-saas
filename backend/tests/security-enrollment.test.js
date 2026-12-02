@@ -35,6 +35,17 @@ test('every cross-business switch compares against the active session tenant, in
   assert.ok(source.indexOf('const context = await getTenantSessionContext(baseUser, targetTenantId)') < source.indexOf('const securityRequired = targetTenantId'))
 })
 
+test('primary ownership can authorize switching even when a legacy business is missing its membership row', async () => {
+  const source = await read('../src/utils/businessMembership.js')
+  const auth = await read('../src/routes/auth.js')
+  const middleware = await read('../middleware/auth.js')
+  assert.match(source, /tenant\.ownerId === userId/)
+  assert.match(source, /membership\?\.isActive === true && membership\.role === 'owner'/)
+  assert.match(auth, /where: \{ ownerId: req\.user\.id \}/)
+  assert.match(auth, /hasTenantOwnerAccess\(user\.id, tenant, membership\)/)
+  assert.match(middleware, /hasTenantOwnerAccess\(currentUser\.id, tenant, membership\)/)
+})
+
 test('passkey assertions verify the challenge, exact origin, relying-party ID, user verification, and consume the challenge once', async () => {
   const source = await read('../src/services/userSecurity.js')
   assert.match(source, /expectedChallenge: challenge\.challenge/)
