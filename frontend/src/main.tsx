@@ -13,7 +13,7 @@ import './lib/utils'
 import './index.css'
 
 const API_URL = getApiBaseUrl()
-const isAppRoute = window.location.hostname === 'app.jibusales.app' || window.location.pathname.startsWith('/tenant/')
+const isAppRoute = ['core.jibusales.app', 'app.jibusales.app'].includes(window.location.hostname) || window.location.pathname.startsWith('/tenant/')
 const updateServiceWorker = isAppRoute ? registerSW({
   immediate: true,
   onNeedRefresh: notifyPwaUpdateAvailable,

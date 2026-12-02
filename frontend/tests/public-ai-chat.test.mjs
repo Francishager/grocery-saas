@@ -35,7 +35,7 @@ test('tenant login remains reachable even when stale cached auth data exists', (
 
 test('native app opens the canonical app-subdomain login', () => {
   const mobileEntry = readFileSync(new URL('../../mobile/src/app/index.tsx', import.meta.url), 'utf8');
-  assert.match(mobileEntry, /const DEFAULT_WEB_APP_URL = 'https:\/\/app\.jibusales\.app'/);
+  assert.match(mobileEntry, /const DEFAULT_WEB_APP_URL = 'https:\/\/core\.jibusales\.app'/);
   assert.match(mobileEntry, /const WEB_APP_URL = `\$\{WEB_APP_BASE_URL\}\/login`/);
   assert.match(mobileEntry, /source=\{\{ uri: WEB_APP_URL \}\}/);
   assert.match(mobileEntry, /Linking\.openURL\(WEB_APP_URL\)/);

@@ -1,8 +1,37 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { selectAuthenticationCredentials } from '../src/services/userSecurity.js'
 
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8')
+
+test('passkey switch selects credentials for the current or a compatible stored relying-party ID', () => {
+  const credentials = [
+    { credentialId: 'parent-domain', rpId: 'jibusales.app' },
+    { credentialId: 'exact-origin', rpId: 'core.jibusales.app' },
+    { credentialId: 'unrelated-domain', rpId: 'jibusales00.workers.dev' },
+    { credentialId: 'sibling-domain', rpId: 'app.jibusales.app' },
+  ]
+
+  assert.deepEqual(
+    selectAuthenticationCredentials(credentials, 'core.jibusales.app', 'core.jibusales.app'),
+    { rpID: 'core.jibusales.app', credentials: [credentials[1]] },
+  )
+  assert.deepEqual(
+    selectAuthenticationCredentials([credentials[0]], 'core.jibusales.app', 'core.jibusales.app'),
+    { rpID: 'jibusales.app', credentials: [credentials[0]] },
+  )
+  assert.equal(selectAuthenticationCredentials([credentials[2]], 'core.jibusales.app', 'core.jibusales.app'), null)
+  assert.equal(selectAuthenticationCredentials([credentials[3]], 'core.jibusales.app', 'core.jibusales.app'), null)
+})
+
+test('legacy passkeys without an RP ID can be challenged only against the current origin RP ID', () => {
+  const legacyCredential = { credentialId: 'legacy', rpId: '' }
+  assert.deepEqual(
+    selectAuthenticationCredentials([legacyCredential], 'core.jibusales.app', 'core.jibusales.app'),
+    { rpID: 'core.jibusales.app', credentials: [legacyCredential] },
+  )
+})
 
 test('only multi-business owners are gated from normal authenticated APIs, while security endpoints bypass the gate', async () => {
   const source = await read('../middleware/auth.js')

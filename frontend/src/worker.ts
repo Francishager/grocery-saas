@@ -18,15 +18,19 @@ export default {
     const requestUrl = new URL(request.url)
     if (requestUrl.pathname !== '/api' && !requestUrl.pathname.startsWith('/api/')) {
       const hostname = requestUrl.hostname.toLowerCase()
-      const isAppHost = hostname === 'app.jibusales.app'
+      const isAppHost = hostname === 'core.jibusales.app'
+        || hostname === 'app.jibusales.app'
         || hostname === 'jibusales.jibusales00.workers.dev'
         || hostname === 'grocery-saas.grocerysaas.workers.dev'
-      const appOrigin = 'https://app.jibusales.app'
+      const appOrigin = 'https://core.jibusales.app'
       const isAppAsset = /^\/(assets|img|\.well-known)\//.test(requestUrl.pathname)
         || /\.[a-z0-9]+$/i.test(requestUrl.pathname)
       const isMarketingPath = requestUrl.pathname === '/'
         || /^\/(features|solutions(?:\/[^/]+)?|pricing|about|contact|book-a-demo)$/.test(requestUrl.pathname)
 
+      if (hostname === 'app.jibusales.app' && !isMarketingPath) {
+        return withSecurityHeaders(Response.redirect(`${appOrigin}${requestUrl.pathname}${requestUrl.search}`, 302))
+      }
       if (isAppHost && isMarketingPath && requestUrl.pathname !== '/') {
         return withSecurityHeaders(Response.redirect(`https://jibusales.app${requestUrl.pathname}${requestUrl.search}`, 302))
       }

@@ -10,7 +10,7 @@ Native printer code and permissions are included in the app binary. After changi
 
 ## Business-switch passkeys
 
-The app can enroll and use passkeys through Android Credential Manager and the iOS passkey APIs. The Android association is included at `frontend/public/.well-known/assetlinks.json` for package `com.jibusales.app` and the current EAS preview/production signing certificate. Deploy the frontend so `https://app.jibusales.app/.well-known/assetlinks.json` is live before testing Android passkeys. iOS passkeys still require an Apple Associated Domains entitlement and an `apple-app-site-association` file for the app's Apple team and bundle ID.
+The app can enroll and use passkeys through Android Credential Manager and the iOS passkey APIs. The Android association is included at `frontend/public/.well-known/assetlinks.json` for package `com.jibusales.app` and the current EAS preview/production signing certificate. Deploy the frontend so `https://core.jibusales.app/.well-known/assetlinks.json` is live before testing Android passkeys. iOS passkeys still require an Apple Associated Domains entitlement and an `apple-app-site-association` file for the app's Apple team and bundle ID.
 
 Passkey changes include native code. Build and install the new app version (`1.0.4`) before testing fingerprint/passkey switching. Password confirmation remains available as the fallback.
 
@@ -22,7 +22,7 @@ npm install
 npx expo start
 ```
 
-The app defaults to `https://app.jibusales.app`. To target another web origin, create `.env.local` from `.env.example` and set `EXPO_PUBLIC_WEB_APP_URL` before starting/building. This value is public client configuration, not a secret. Authentication and permissions are handled by the existing web app and API.
+The app defaults to `https://core.jibusales.app`. To target another web origin, create `.env.local` from `.env.example` and set `EXPO_PUBLIC_WEB_APP_URL` before starting/building. This value is public client configuration, not a secret. Authentication and permissions are handled by the existing web app and API.
 
 ## Build a shareable Android APK
 

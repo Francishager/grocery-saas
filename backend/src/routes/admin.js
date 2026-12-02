@@ -127,7 +127,7 @@ function alreadyProvisionedPayload(tenant, ownerEmail) {
 }
 
 function frontendOrigin() {
-  return process.env.FRONTEND_ORIGIN || "https://app.jibusales.app";
+  return process.env.FRONTEND_ORIGIN || "https://core.jibusales.app";
 }
 
 function subscriptionPayload(tenant) {

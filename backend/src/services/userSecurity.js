@@ -32,6 +32,28 @@ export function hasBusinessSwitchSecuritySetup(user) {
   return Boolean(user?.securitySetupCompletedAt && ['passkey', 'password'].includes(user?.businessSwitchSecurityMethod))
 }
 
+export function selectAuthenticationCredentials(credentials, hostname, preferredRpID) {
+  const normalizedHostname = hostname.toLowerCase()
+  const normalizedPreferredRpID = preferredRpID.toLowerCase()
+  const credentialsForRpID = rpID => credentials.filter(item => String(item.rpId || '').trim().toLowerCase() === rpID)
+  const preferredCredentials = credentialsForRpID(normalizedPreferredRpID)
+  if (preferredCredentials.length) return { rpID: normalizedPreferredRpID, credentials: preferredCredentials }
+
+  const compatibleRpIDs = [...new Set(credentials
+    .map(item => String(item.rpId || '').trim().toLowerCase())
+    .filter(rpID => rpID && (normalizedHostname === rpID || normalizedHostname.endsWith(`.${rpID}`))))]
+    .sort((left, right) => right.length - left.length)
+  if (compatibleRpIDs.length) {
+    const rpID = compatibleRpIDs[0]
+    return { rpID, credentials: credentialsForRpID(rpID) }
+  }
+
+  const legacyCredentials = credentials.filter(item => !String(item.rpId || '').trim())
+  return legacyCredentials.length
+    ? { rpID: normalizedPreferredRpID, credentials: legacyCredentials }
+    : null
+}
+
 export function webAuthnContext(req) {
   const origin = String(req.headers.origin || '').replace(/\/$/, '')
   const configuredOrigins = [process.env.WEBAUTHN_ORIGIN, process.env.FRONTEND_ORIGIN, process.env.ALLOWED_ORIGINS]
@@ -39,6 +61,7 @@ export function webAuthnContext(req) {
     .flatMap(value => value.split(','))
     .map(value => value.trim().replace(/\/$/, ''))
   const allowedOrigins = [...new Set([
+    'https://core.jibusales.app',
     'https://app.jibusales.app',
     'https://jibusales.jibusales00.workers.dev',
     ...configuredOrigins,
@@ -108,9 +131,14 @@ export async function verifyRegistration(req, user, response, name) {
 }
 
 export async function authenticationOptions(req, user, targetTenantId) {
-  const { origin, rpID } = webAuthnContext(req)
-  const credentials = await prisma.securityPasskey.findMany({ where: { userId: user.id, rpId: rpID }, select: { credentialId: true, transports: true } })
-  if (!credentials.length) throw new Error('No passkey is registered for this account.')
+  const { origin, rpID: preferredRpID } = webAuthnContext(req)
+  const passkeys = await prisma.securityPasskey.findMany({
+    where: { userId: user.id },
+    select: { credentialId: true, transports: true, rpId: true },
+  })
+  const selected = selectAuthenticationCredentials(passkeys, new URL(origin).hostname, preferredRpID)
+  if (!selected) throw new Error('No passkey is registered for this account.')
+  const { rpID, credentials } = selected
   const options = await generateAuthenticationOptions({
     rpID,
     allowCredentials: credentials.map(item => ({ id: item.credentialId, transports: item.transports })),

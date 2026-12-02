@@ -20,7 +20,7 @@ import { Directory } from 'expo-file-system';
 import { Passkey, type PasskeyCreateRequest, type PasskeyGetRequest } from 'react-native-passkey';
 import NativeThermalPrinter from '../../modules/thermal-printer/src';
 
-const DEFAULT_WEB_APP_URL = 'https://app.jibusales.app';
+const DEFAULT_WEB_APP_URL = 'https://core.jibusales.app';
 const configuredWebAppUrl = (process.env.EXPO_PUBLIC_WEB_APP_URL || DEFAULT_WEB_APP_URL).replace(/\/$/, '');
 const WEB_APP_BASE_URL = /^https:\/\//i.test(configuredWebAppUrl) ? configuredWebAppUrl : DEFAULT_WEB_APP_URL;
 const WEB_APP_URL = `${WEB_APP_BASE_URL}/login`;
