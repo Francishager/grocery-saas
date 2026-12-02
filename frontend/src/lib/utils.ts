@@ -71,6 +71,13 @@ export function getTenantCurrency(fallback = DEFAULT_SYSTEM_CURRENCY): string {
   return normalizeCurrency(getTenantFormattingSettings().currency, fallback)
 }
 
+export function clearTenantFormattingSettings(): void {
+  if (typeof window === 'undefined') return
+  window.localStorage.removeItem(TENANT_SETTINGS_CACHE_KEY)
+  window.localStorage.removeItem('app_settings')
+  window.localStorage.removeItem('global_store')
+}
+
 export function cacheTenantFormattingSettings(settings?: TenantFormattingSettings | Record<string, any> | null): void {
   if (!settings || typeof window === 'undefined') return
 

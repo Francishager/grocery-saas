@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, ReactNode } from 'react'
-import { Routes, Route, Navigate } from 'react-router-dom'
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { Toaster } from '@/components/ui/toaster'
 import { AppFeedback } from '@/lib/appFeedback'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
@@ -11,6 +11,7 @@ import { getApiAuthEndpoint } from '@/lib/apiConfig'
  
 
 const LoginPage = lazy(() => import('@/pages/auth/LoginPage'))
+const WaiterPortalPage = lazy(() => import('@/pages/auth/WaiterPortalPage'))
 const SecurityEnrollmentPage = lazy(() => import('@/pages/auth/SecurityEnrollmentPage'))
 const SaaSAdminLoginPage = lazy(() => import('@/pages/auth/SaaSAdminLoginPage'))
 const RegisterPage = lazy(() => import('@/pages/auth/RegisterPage'))
@@ -116,6 +117,7 @@ function PublicRoute({ children, redirectTo = '/tenant/dashboard' }: { children:
 }
 
 function SecurityEnrollmentGate({ children }: { children: ReactNode }) {
+  const location = useLocation()
   const { isAuthenticated, isPlatformUser, tokens, updateUser, user } = useJWTAuth()
   const [state, setState] = useState<'checking' | 'required' | 'ready' | 'error'>('checking')
   const [error, setError] = useState('')
@@ -147,6 +149,8 @@ function SecurityEnrollmentGate({ children }: { children: ReactNode }) {
     return () => { cancelled = true }
   }, [isAuthenticated, isPlatformUser, tokens?.accessToken, user?.role, user?.securityScopeVersion, user?.securitySetupRequired, attempt])
 
+  if (location.pathname.startsWith('/waiter/')) return <>{children}</>
+
   const shouldCheckSecurity = user?.role === 'owner' || Boolean(user?.securitySetupRequired)
   if (!isAuthenticated || !shouldCheckSecurity || isPlatformUser()) return <>{children}</>
   if (user.securityScopeVersion === 1) {
@@ -160,20 +164,22 @@ function SecurityEnrollmentGate({ children }: { children: ReactNode }) {
 }
 
 function App() {
+  const location = useLocation()
+  const isWaiterRoute = location.pathname.startsWith('/waiter/')
   const { isAuthenticated, isPlatformUser, user } = useJWTAuth()
   useEffect(() => {
-    if (!isAuthenticated || user?.securitySetupRequired !== false || isPlatformUser()) return
+    if (isWaiterRoute || !isAuthenticated || user?.securitySetupRequired !== false || isPlatformUser()) return
     let cancelled = false
     void import('@/db/sync').then(({ initSync }) => {
       if (!cancelled) return initSync()
     }).catch((error) => console.error('Offline data sync could not start:', error))
     return () => { cancelled = true }
-  }, [isAuthenticated, isPlatformUser, user?.securitySetupRequired])
+  }, [isAuthenticated, isPlatformUser, user?.securitySetupRequired, isWaiterRoute])
 
   return (
     <SecurityEnrollmentGate>
       <Suspense fallback={<div className="flex min-h-[40vh] items-center justify-center px-4 text-sm text-muted-foreground" role="status">Loading page...</div>}>
-      <Routes>
+      <Routes key={user?.tenantId || 'public'}>
         {/* ========== Public Routes ========== */}
         <Route path="/" element={<PublicWebsite page="home" />} />
         <Route path="/features" element={<PublicWebsite page="features" />} />
@@ -183,6 +189,9 @@ function App() {
         <Route path="/about" element={<PublicWebsite page="about" />} />
         <Route path="/contact" element={<PublicWebsite page="contact" />} />
         <Route path="/book-a-demo" element={<PublicWebsite page="demo" />} />
+        <Route path="/waiter/login" element={<WaiterPortalPage />} />
+        <Route path="/waiter/orders" element={<WaiterPortalPage />} />
+        <Route path="/waiter/*" element={<Navigate to="/waiter/login" replace />} />
         <Route path="/tenant/login" element={
           <PublicRoute redirectTo="/tenant/dashboard">
             <LoginPage />

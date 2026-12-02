@@ -152,13 +152,13 @@ class FeatureAccessService {
         this.usageLimits = data.usageLimit
         // Cache for offline use
         if (this.usageLimits) {
-          localStorage.setItem('cachedUsageLimits', JSON.stringify(this.usageLimits))
+          localStorage.setItem(`cachedUsageLimits:${tenantId}`, JSON.stringify(this.usageLimits))
         }
       }
     } catch (error) {
       console.error('Failed to load usage limits:', error)
       // Try cached limits
-      const cached = localStorage.getItem('cachedUsageLimits')
+      const cached = localStorage.getItem(`cachedUsageLimits:${tenantId}`)
       if (cached) {
         try { this.usageLimits = JSON.parse(cached) } catch {}
       }
@@ -321,6 +321,7 @@ class FeatureAccessService {
     this.features = {}
     this.usageLimits = null
     localStorage.removeItem('cachedFeatures')
+    localStorage.removeItem('cachedUsageLimits')
     this.loading = false
     this.loadingTenantId = null
     this.loadedTenantId = null

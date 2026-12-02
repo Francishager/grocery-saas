@@ -31,6 +31,7 @@ COPY tests ./tests
 RUN npm run test:reports
 RUN npm run test:permissions
 RUN npm run test:security
+RUN npm run test:waiter-portal
 RUN npm run test:owner-welcome
 RUN npm run test:provisioning
 RUN npm run test:property

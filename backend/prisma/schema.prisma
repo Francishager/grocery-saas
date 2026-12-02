@@ -4902,8 +4902,8 @@ model RestaurantOrder {
   table               RestaurantTable? @relation(fields: [tableId], references: [id], onDelete: SetNull)
   waiterId            String?
   waiter              Waiter?          @relation(fields: [waiterId], references: [id], onDelete: SetNull)
-  userId              String // who created the order (cashier/waiter)
-  user                User             @relation(fields: [userId], references: [id])
+  userId              String? // null for isolated waiter-only sessions; waiterId records that actor
+  user                User?            @relation(fields: [userId], references: [id])
   customerId          String?
   customer            Customer?        @relation(fields: [customerId], references: [id], onDelete: SetNull)
   orderType           OrderType        @default(dine_in)

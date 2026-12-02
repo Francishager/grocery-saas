@@ -31,6 +31,7 @@ const requiredScripts = [
   'ensure-tenant-memberships-schema.js',
   'ensure-tenant-contact-email-nonunique.js',
   'ensure-bar-feature.js',
+  'ensure-waiter-order-attribution-schema.js',
   'ensure-clinic-pharmacy-schema.js',
   'ensure-business-messaging-schema.js',
   'ensure-jibu-network-schema.js',

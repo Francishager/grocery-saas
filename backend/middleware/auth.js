@@ -147,6 +147,10 @@ export const authenticateToken = async (req, res, next) => {
     return res.status(403).json({ message: 'Invalid token' });
   }
 
+  if (decoded?.typ === 'restaurant_waiter_only') {
+    return res.status(403).json({ message: 'Waiter sessions cannot access the business account API.', code: 'WAITER_PORTAL_ONLY' });
+  }
+
   try {
     // Resolve permissions from the single source of truth.
     // - saas_admin: wildcard "*" (bypasses all checks)

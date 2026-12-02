@@ -1,4 +1,5 @@
 import express from 'express'
+import { randomUUID } from 'node:crypto'
 import prisma from '../src/db.js'
 import { authenticateToken, requireAnyPermission, requirePermission } from '../middleware/auth.js'
 import { getTenantFeatures, hasFeatureAccess, requireAnyFeature, requireFeature } from '../middleware/featureCheck.js'
@@ -27,6 +28,33 @@ const waiterPinLimiter = createRateLimiter({
   max: 6,
   keyGenerator: req => `${req.user?.id || 'unknown'}:${req.params.id || 'unknown'}:${req.ip || 'unknown'}`,
 })
+const waiterLoginLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  keyGenerator: req => `${String(req.body?.businessSlug || '').toLowerCase()}:${String(req.body?.code || '').toLowerCase()}:${req.ip || 'unknown'}`,
+})
+
+async function readWaiterSession(req) {
+  let claims
+  try { claims = jwt.verify(String(req.headers['x-jibusales-waiter-session'] || ''), getJwtSecret()) } catch { return null }
+  if (claims?.typ !== 'restaurant_waiter_only' || !claims.tenantId || !claims.waiterId) return null
+  const [tenant, waiter, features] = await Promise.all([
+    prisma.tenant.findFirst({ where: { id: claims.tenantId, status: 'active' }, select: { id: true, name: true, slug: true, address: true, phone: true, email: true, logo: true, currency: true, receiptFooter: true, businessType: true } }),
+    prisma.waiter.findFirst({ where: { id: claims.waiterId, tenantId: claims.tenantId, isActive: true }, select: { id: true, tenantId: true, branchId: true, name: true, code: true, pinHash: true, pinUpdatedAt: true } }),
+    getTenantFeatures(claims.tenantId),
+  ])
+  if (!tenant || !waiter?.pinHash || !waiter.pinUpdatedAt || claims.pinUpdatedAt !== waiter.pinUpdatedAt.getTime()) return null
+  if (!hasFeatureAccess(features, 'restaurant.waiters') || (!hasFeatureAccess(features, 'restaurant.orders') && !hasFeatureAccess(features, 'bar'))) return null
+  return { tenant, waiter, features }
+}
+
+function waiterSessionRequired(req, res, next) {
+  readWaiterSession(req).then(session => {
+    if (!session) return res.status(401).json({ error: 'Waiter session expired or unavailable. Sign in again.' })
+    req.waiterSession = session
+    next()
+  }).catch(() => res.status(503).json({ error: 'Waiter sign-in is temporarily unavailable.' }))
+}
 const menuImageUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 2 * 1024 * 1024, files: 1 },
@@ -125,6 +153,22 @@ function waiterDetailsFromEmployee(employee) {
   }
 }
 
+async function uniqueWaiterCode(tenantId, value, excludeId = null) {
+  let code = String(value || '').trim().slice(0, 32)
+  if (!code) {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      code = `WS-${Math.random().toString(36).slice(2, 9).toUpperCase()}`
+      const existing = await prisma.waiter.findFirst({ where: { tenantId, code: { equals: code, mode: 'insensitive' }, ...(excludeId ? { id: { not: excludeId } } : {}) }, select: { id: true } })
+      if (!existing) return code
+    }
+    throw Object.assign(new Error('Could not generate a unique waiter code. Try again.'), { statusCode: 503 })
+  }
+  if (!/^[A-Za-z0-9_-]{2,32}$/.test(code)) throw Object.assign(new Error('Waiter code must be 2–32 letters, numbers, dashes, or underscores.'), { statusCode: 400 })
+  const existing = await prisma.waiter.findFirst({ where: { tenantId, code: { equals: code, mode: 'insensitive' }, ...(excludeId ? { id: { not: excludeId } } : {}) }, select: { id: true } })
+  if (existing) throw Object.assign(new Error('That waiter code is already used in this business.'), { statusCode: 409 })
+  return code
+}
+
 // =====================================================
 // TABLES
 // =====================================================
@@ -187,15 +231,130 @@ router.post('/tables/merge', authenticateToken, requirePermission('canEditRestau
 // =====================================================
 // WAITERS
 // =====================================================
+router.post('/waiter-session/login', waiterLoginLimiter, async (req, res) => {
+  try {
+    const businessSlug = String(req.body?.businessSlug || '').trim().toLowerCase()
+    const code = String(req.body?.code || '').trim().toLowerCase()
+    const pin = String(req.body?.pin || '')
+    if (!businessSlug || !code || !/^\d{4,8}$/.test(pin)) return res.status(400).json({ error: 'Enter the business URL, waiter code, and 4–8 digit PIN.' })
+    const tenant = await prisma.tenant.findFirst({ where: { slug: businessSlug, status: 'active' }, select: { id: true, name: true, slug: true, address: true, phone: true, email: true, logo: true, currency: true, receiptFooter: true, businessType: true } })
+    if (!tenant) return res.status(401).json({ error: 'Business or waiter credentials were not recognized.' })
+    const features = await getTenantFeatures(tenant.id)
+    if (!hasFeatureAccess(features, 'restaurant.waiters') || (!hasFeatureAccess(features, 'restaurant.orders') && !hasFeatureAccess(features, 'bar'))) {
+      return res.status(403).json({ error: 'Waiter sign-in is not enabled for this business.' })
+    }
+    const matches = await prisma.waiter.findMany({
+      where: { tenantId: tenant.id, isActive: true, code: { equals: code, mode: 'insensitive' } },
+      select: { id: true, name: true, branchId: true, pinHash: true, pinUpdatedAt: true },
+      take: 2,
+    })
+    if (matches.length !== 1 || !matches[0].pinHash || !/^\d{4,8}$/.test(pin) || !await bcrypt.compare(pin, matches[0].pinHash)) {
+      return res.status(401).json({ error: 'Business or waiter credentials were not recognized.' })
+    }
+    const waiter = matches[0]
+    const token = jwt.sign({ typ: 'restaurant_waiter_only', tenantId: tenant.id, waiterId: waiter.id, pinUpdatedAt: waiter.pinUpdatedAt.getTime() }, getJwtSecret(), { expiresIn: '8h' })
+    res.json({ token, expiresInSeconds: 28800, waiter: { id: waiter.id, name: waiter.name }, business: { name: tenant.name, slug: tenant.slug, logo: tenant.logo } })
+  } catch (error) { handleBranchError(res, error) }
+})
+
+router.get('/waiter-session/me', waiterSessionRequired, (req, res) => {
+  const { tenant, waiter } = req.waiterSession
+  res.json({ waiter: { id: waiter.id, name: waiter.name }, business: { name: tenant.name, slug: tenant.slug, logo: tenant.logo } })
+})
+
+router.get('/waiter-session/menu', waiterSessionRequired, async (req, res) => {
+  try {
+    const { tenant, waiter, features } = req.waiterSession
+    const barOnly = hasFeatureAccess(features, 'bar') && !hasFeatureAccess(features, 'restaurant')
+    const entries = await prisma.restaurantMenuEntry.findMany({
+      where: { tenantId: tenant.id, branchId: waiter.branchId, isAvailable: true, ...(barOnly ? { station: 'bar' } : {}), product: { isActive: true } },
+      select: { id: true, productId: true, category: true, station: true, price: true, product: { select: { id: true, name: true, image: true } } },
+      orderBy: [{ category: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }],
+    })
+    const tables = hasFeatureAccess(features, 'restaurant.tables')
+      ? await prisma.restaurantTable.findMany({ where: { tenantId: tenant.id, branchId: waiter.branchId, isActive: true }, select: { id: true, name: true, status: true }, orderBy: { name: 'asc' } })
+      : []
+    res.json({ entries, tables: tables.filter(table => table.status === 'available'), barOnly, business: { name: tenant.name, address: tenant.address, phone: tenant.phone, email: tenant.email, logo: tenant.logo, currency: tenant.currency, receiptFooter: tenant.receiptFooter } })
+  } catch (error) { handleBranchError(res, error) }
+})
+
+router.get('/waiter-session/orders', waiterSessionRequired, async (req, res) => {
+  try {
+    const { tenant, waiter } = req.waiterSession
+    const orders = await prisma.restaurantOrder.findMany({
+      where: { tenantId: tenant.id, branchId: waiter.branchId, waiterId: waiter.id },
+      select: { id: true, orderNo: true, orderType: true, status: true, subtotal: true, total: true, specialInstructions: true, createdAt: true, table: { select: { name: true } }, items: { select: { id: true, quantity: true, price: true, total: true, station: true, specialInstructions: true, product: { select: { name: true } } } } },
+      orderBy: { createdAt: 'desc' }, take: 100,
+    })
+    res.json(orders)
+  } catch (error) { handleBranchError(res, error) }
+})
+
+router.post('/waiter-session/orders', waiterSessionRequired, async (req, res) => {
+  try {
+    const { tenant, waiter, features } = req.waiterSession
+    const { tableId, orderType, items, specialInstructions } = req.body || {}
+    const barOnly = hasFeatureAccess(features, 'bar') && !hasFeatureAccess(features, 'restaurant')
+    const effectiveOrderType = barOnly ? 'bar' : orderType
+    if (!['dine_in', 'takeaway', 'delivery', 'bar'].includes(effectiveOrderType)) return res.status(400).json({ error: 'Choose a valid order type.' })
+    if (effectiveOrderType === 'bar' && !hasFeatureAccess(features, 'bar')) return res.status(403).json({ error: 'Bar service is not enabled.' })
+    if (effectiveOrderType === 'dine_in') {
+      if (!hasFeatureAccess(features, 'restaurant.tables') || !tableId) return res.status(400).json({ error: 'Choose an available table for dine-in.' })
+      const table = await prisma.restaurantTable.findFirst({ where: { id: tableId, tenantId: tenant.id, branchId: waiter.branchId, isActive: true, status: 'available' }, select: { id: true } })
+      if (!table) return res.status(400).json({ error: 'That table is no longer available. Refresh and choose another.' })
+    }
+    if (!Array.isArray(items) || items.length < 1 || items.length > 60 || items.some(item => !item.productId || !Number.isInteger(Number(item.quantity)) || Number(item.quantity) < 1 || Number(item.quantity) > 999)) return res.status(400).json({ error: 'Add valid menu items and quantities.' })
+    const productIds = [...new Set(items.map(item => String(item.productId)))]
+    const menuEntries = await prisma.restaurantMenuEntry.findMany({ where: { tenantId: tenant.id, branchId: waiter.branchId, productId: { in: productIds }, isAvailable: true, product: { isActive: true } }, select: { productId: true, price: true, station: true, product: { select: { name: true } } } })
+    const menu = new Map(menuEntries.map(entry => [entry.productId, entry]))
+    if (menu.size !== productIds.length || (barOnly && menuEntries.some(entry => entry.station !== 'bar')) || (effectiveOrderType === 'bar' && menuEntries.some(entry => entry.station !== 'bar'))) return res.status(400).json({ error: 'One or more selected items are unavailable for this service.' })
+    const orderItems = items.map(item => {
+      const entry = menu.get(String(item.productId))
+      const quantity = Number(item.quantity)
+      const total = Number(entry.price) * quantity
+      return { productId: entry.productId, quantity, price: Number(entry.price), discount: 0, total, station: entry.station, specialInstructions: String(item.specialInstructions || '').trim().slice(0, 250) || null }
+    })
+    const subtotal = orderItems.reduce((sum, item) => sum + item.total, 0)
+    const orderNo = `ORD-${Date.now()}-${randomUUID().slice(0, 8).toUpperCase()}`
+    const order = await prisma.$transaction(async tx => {
+      if (effectiveOrderType === 'dine_in') {
+        const claimed = await tx.restaurantTable.updateMany({ where: { id: tableId, tenantId: tenant.id, branchId: waiter.branchId, isActive: true, status: 'available' }, data: { status: 'occupied' } })
+        if (claimed.count !== 1) throw Object.assign(new Error('That table was just assigned to another order. Refresh and choose another.'), { statusCode: 409 })
+      }
+      return tx.restaurantOrder.create({
+        data: { orderNo, tenantId: tenant.id, branchId: waiter.branchId, tableId: effectiveOrderType === 'dine_in' ? tableId : null, waiterId: waiter.id, userId: null, orderType: effectiveOrderType, status: 'pending', subtotal, total: subtotal, specialInstructions: String(specialInstructions || '').trim().slice(0, 500) || null, items: { create: orderItems } },
+        select: {
+          id: true, orderNo: true, orderType: true, status: true, subtotal: true, total: true, specialInstructions: true, createdAt: true,
+          table: { select: { name: true } },
+          items: { select: { id: true, quantity: true, price: true, total: true, station: true, specialInstructions: true, product: { select: { name: true } } } },
+        },
+      })
+    })
+    res.status(201).json(order)
+  } catch (error) { handleBranchError(res, error) }
+})
+
+router.post('/waiter-session/orders/:id/served', waiterSessionRequired, async (req, res) => {
+  try {
+    const { tenant, waiter } = req.waiterSession
+    const order = await prisma.restaurantOrder.findFirst({ where: { id: req.params.id, tenantId: tenant.id, branchId: waiter.branchId, waiterId: waiter.id }, select: { id: true, status: true } })
+    if (!order) return res.status(404).json({ error: 'Order not found in this waiter account.' })
+    if (order.status !== 'ready') return res.status(409).json({ error: 'An order can be marked served only after it is ready.' })
+    await prisma.restaurantOrder.update({ where: { id: order.id }, data: { status: 'served' } })
+    await prisma.restaurantOrderItem.updateMany({ where: { orderId: order.id, status: 'ready' }, data: { status: 'served' } })
+    res.json({ message: 'Order marked as served.' })
+  } catch (error) { handleBranchError(res, error) }
+})
+
 router.get('/waiters', authenticateToken, requirePermission('canViewRestaurant'), requireFeature('restaurant.waiters'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const waiters = await prisma.waiter.findMany({
       where: scopedWhere(scope),
-      select: { id: true, name: true, phone: true, code: true, isActive: true, branchId: true, employeeId: true, pinHash: true, _count: { select: { orders: true, tips: true } } },
+      select: { id: true, name: true, phone: true, code: true, isActive: true, branchId: true, employeeId: true, pinHash: true, tenant: { select: { slug: true } }, _count: { select: { orders: true, tips: true } } },
       orderBy: { name: 'asc' }
     })
-    res.json(waiters.map(({ pinHash, ...waiter }) => ({ ...waiter, hasPin: Boolean(pinHash) })))
+    res.json(waiters.map(({ pinHash, tenant, ...waiter }) => ({ ...waiter, businessSlug: tenant.slug, hasPin: Boolean(pinHash) })))
   } catch (error) { handleBranchError(res, error) }
 })
 
@@ -219,8 +378,9 @@ router.post('/waiters', authenticateToken, requirePermission('canCreateRestauran
     const employeeDetails = employee ? waiterDetailsFromEmployee(employee) : null
     if (!(employeeDetails?.name || name?.trim())) return res.status(400).json({ error: 'Waiter name is required' })
     if (!/^\d{4,8}$/.test(String(pin || ''))) return res.status(400).json({ error: 'Set a PIN with 4 to 8 digits.' })
+    const loginCode = await uniqueWaiterCode(scope.tenantId, code)
     const waiter = await prisma.waiter.create({
-      data: { name: employeeDetails?.name || name, phone: employeeDetails ? employeeDetails.phone : phone, code, employeeId: employee?.id || null, pinHash: await bcrypt.hash(String(pin), 12), pinUpdatedAt: new Date(), tenantId: scope.tenantId, branchId: employee?.branchId || scope.branchId }
+      data: { name: employeeDetails?.name || name, phone: employeeDetails ? employeeDetails.phone : phone, code: loginCode, employeeId: employee?.id || null, pinHash: await bcrypt.hash(String(pin), 12), pinUpdatedAt: new Date(), tenantId: scope.tenantId, branchId: employee?.branchId || scope.branchId }
     })
     const { pinHash: _pinHash, pinUpdatedAt: _pinUpdatedAt, ...safeWaiter } = waiter
     res.status(201).json({ ...safeWaiter, hasPin: true })
@@ -235,6 +395,7 @@ router.put('/waiters/:id', authenticateToken, requirePermission('canEditRestaura
     const { name, phone, code, isActive, pin, employeeId } = req.body
     if (pin !== undefined && pin !== '' && !/^\d{4,8}$/.test(String(pin))) return res.status(400).json({ error: 'PIN must contain 4 to 8 digits.' })
     const employee = employeeId ? await findLinkableHrEmployee(req, scope, employeeId) : null
+    const loginCode = code === undefined ? existing.code : await uniqueWaiterCode(scope.tenantId, code, existing.id)
     const retainedEmployee = employeeId === undefined && existing.employeeId
       ? await prisma.employee.findFirst({ where: { id: existing.employeeId, tenantId: scope.tenantId }, select: { id: true, firstName: true, middleName: true, lastName: true, phone: true, branchId: true } })
       : null
@@ -245,7 +406,7 @@ router.put('/waiters/:id', authenticateToken, requirePermission('canEditRestaura
       data: {
         name: employeeDetails?.name || name,
         phone: employeeDetails ? employeeDetails.phone : phone,
-        code,
+        code: loginCode,
         isActive,
         ...(employeeId !== undefined ? { employeeId: employee?.id || null, ...(employee ? { branchId: employee.branchId || scope.branchId } : {}) } : {}),
         ...(pin ? { pinHash: await bcrypt.hash(String(pin), 12), pinUpdatedAt: new Date() } : {}),

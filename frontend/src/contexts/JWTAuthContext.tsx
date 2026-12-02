@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useCallback, ReactNode, use
 import { featureAccessService } from '@/services/featureAccessService'
 import { isLoginTransportError } from '@/lib/authNetworkError'
 import { getApiAuthEndpoint } from '@/lib/apiConfig'
+import { clearTenantFormattingSettings } from '@/lib/utils'
 import { startAuthentication } from '@simplewebauthn/browser'
 
 async function authenticateWithBusinessPasskey(options: Record<string, unknown>) {
@@ -9,7 +10,7 @@ async function authenticateWithBusinessPasskey(options: Record<string, unknown>)
   if (typeof window !== 'undefined') {
     const nativeWindow = window as Window & { JibuNativePasskey?: { get?: (request: Record<string, unknown>) => Promise<Record<string, unknown>> } }
     if (nativeWindow.JibuNativePasskey?.get) assertion = await nativeWindow.JibuNativePasskey.get(options)
-    else assertion = await startAuthentication({ optionsJSON: options as Parameters<typeof startAuthentication>[0]['optionsJSON'] }) as unknown as Record<string, unknown>
+    else assertion = await startAuthentication({ optionsJSON: options as unknown as Parameters<typeof startAuthentication>[0]['optionsJSON'] }) as unknown as Record<string, unknown>
   } else {
     throw new Error('Passkey verification is unavailable. Use password confirmation instead.')
   }
@@ -177,15 +178,15 @@ export const JWTAuthProvider: React.FC<JWTAuthProviderProps> = ({
 
   const offlineCacheKey = 'offline_auth_cache'
 
-  const refreshOnboardingStatus = useCallback(async () => {
-    if (!tokens?.accessToken) {
+  const refreshOnboardingStatus = useCallback(async (accessToken = tokens?.accessToken) => {
+    if (!accessToken) {
       setHasCompletedOnboarding(false)
       return
     }
 
     try {
       const response = await fetch(`${resolvedApiEndpoint.replace(/\/api\/auth$/, '')}/api/onboarding/status`, {
-        headers: { Authorization: `Bearer ${tokens.accessToken}` },
+        headers: { Authorization: `Bearer ${accessToken}` },
       })
       if (response.ok) {
         const data = await response.json()
@@ -273,7 +274,7 @@ export const JWTAuthProvider: React.FC<JWTAuthProviderProps> = ({
       setTokens(tokenData)
       persistAuth(userData, tokenData)
       localStorage.setItem(SESSION_ACTIVITY_STORAGE_KEY, String(Date.now()))
-      await refreshOnboardingStatus()
+      await refreshOnboardingStatus(data.tokens?.accessToken)
       // Reset feature access service on login so stale features from previous session don't persist
       featureAccessService.reset()
       onLogin?.(userData, tokenData)
@@ -490,6 +491,8 @@ export const JWTAuthProvider: React.FC<JWTAuthProviderProps> = ({
     if (!tokens?.accessToken) throw new Error('Sign in again to switch businesses.')
     setLoading(true)
     setError(null)
+    let resumeDataSync: (() => void) | null = null
+    let didSwitchBusiness = false
     try {
       let confirmation: Record<string, unknown> = {}
       let securityMethod = user?.businessSwitchSecurityMethod || null
@@ -538,6 +541,7 @@ export const JWTAuthProvider: React.FC<JWTAuthProviderProps> = ({
         if (!confirmationPassword) throw new Error('Confirm your password before switching businesses.')
         confirmation = { confirmationPassword }
       }
+      resumeDataSync = await import('@/db/sync').then(({ prepareBusinessSwitch }) => prepareBusinessSwitch())
       const response = await fetch(`${resolvedApiEndpoint}/switch-business`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokens.accessToken}` },
@@ -553,18 +557,27 @@ export const JWTAuthProvider: React.FC<JWTAuthProviderProps> = ({
         }
         throw new Error(data.error || data.message || 'Could not switch business.')
       }
+      await import('@/db/index').then(({ clearTenantData }) => clearTenantData({ preserveSyncQueue: true }))
+      clearTenantFormattingSettings()
       setUser(data.user)
       setTokens(data.tokens)
       persistAuth(data.user, data.tokens)
       localStorage.setItem(SESSION_ACTIVITY_STORAGE_KEY, String(Date.now()))
       featureAccessService.reset()
-      await refreshOnboardingStatus()
+      await refreshOnboardingStatus(data.tokens?.accessToken)
       onLogin?.(data.user, data.tokens)
+      didSwitchBusiness = true
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Could not switch business.'
       setError(message)
       throw err
     } finally {
+      resumeDataSync?.()
+      if (didSwitchBusiness) {
+        void import('@/db/sync').then(({ syncAll }) => syncAll()).catch(() => {
+          console.warn('New business data will sync when the connection is available.')
+        })
+      }
       setLoading(false)
     }
   }, [tokens?.accessToken, user?.businessSwitchSecurityMethod, user?.role, user?.isPlatformUser, resolvedApiEndpoint, refreshOnboardingStatus, onLogin, updateUser])

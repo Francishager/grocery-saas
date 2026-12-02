@@ -1,0 +1,202 @@
+import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { LogOut, Minus, Plus, Printer, RefreshCw, UtensilsCrossed } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Badge } from '@/components/ui/badge'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { buildApiUrl } from '@/lib/apiConfig'
+import { buildReceiptPreviewFromData } from '@/lib/receiptPreview'
+import { printReceiptInBrowser } from '@/lib/receiptPrint'
+import { useJWTAuth } from '@/contexts/JWTAuthContext'
+
+const SESSION_KEY = 'jibusales.waiter.session'
+type MenuEntry = { id: string; productId: string; category: string; station: string; price: number; product: { id: string; name: string; image?: string | null } }
+type WaiterOrder = { id: string; orderNo: string; orderType: string; status: string; subtotal: number; total: number; specialInstructions?: string | null; createdAt: string; table?: { name: string } | null; items: Array<{ id: string; quantity: number; price: number; total: number; station: string; specialInstructions?: string | null; product: { name: string } }> }
+type PortalData = { entries: MenuEntry[]; tables: Array<{ id: string; name: string; status: string }>; barOnly: boolean; business: { name: string; address?: string | null; phone?: string | null; email?: string | null; logo?: string | null; currency?: string | null; receiptFooter?: string | null }; waiter: { id: string; name: string } }
+
+async function waiterRequest(path: string, token: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers)
+  headers.set('X-JibuSales-Waiter-Session', token)
+  const response = await fetch(buildApiUrl(`/api/restaurant/waiter-session${path}`), {
+    ...init,
+    headers,
+  })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(data.error || 'The waiter service is unavailable.')
+  return data
+}
+
+export default function WaiterPortalPage() {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const { isAuthenticated, logout } = useJWTAuth()
+  const isLogin = location.pathname === '/waiter/login'
+  const [sessionReady, setSessionReady] = useState(false)
+  const [token, setToken] = useState(() => sessionStorage.getItem(SESSION_KEY) || '')
+  const [businessSlug, setBusinessSlug] = useState(() => new URLSearchParams(window.location.search).get('business') || '')
+  const [code, setCode] = useState('')
+  const [pin, setPin] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [portal, setPortal] = useState<PortalData | null>(null)
+  const [orders, setOrders] = useState<WaiterOrder[]>([])
+  const [orderType, setOrderType] = useState('dine_in')
+  const [tableId, setTableId] = useState('')
+  const [instructions, setInstructions] = useState('')
+  const [quantities, setQuantities] = useState<Record<string, number>>({})
+
+  useEffect(() => {
+    let active = true
+    const clearBusinessLogin = async () => {
+      if (!isAuthenticated) { setSessionReady(true); return }
+      try { await logout() } finally { if (active) setSessionReady(true) }
+    }
+    void clearBusinessLogin()
+    return () => { active = false }
+  }, [isAuthenticated, logout])
+
+  const loadPortal = useCallback(async (sessionToken = token) => {
+    if (!sessionToken) return
+    setBusy(true)
+    setError('')
+    try {
+      const [menuData, orderData] = await Promise.all([
+        waiterRequest('/menu', sessionToken),
+        waiterRequest('/orders', sessionToken),
+      ])
+      setPortal({ ...menuData, waiter: (await waiterRequest('/me', sessionToken)).waiter })
+      setOrders(orderData)
+      if (menuData.barOnly) setOrderType('bar')
+      else if (!menuData.tables?.length && orderType === 'dine_in') setOrderType('takeaway')
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Waiter session ended.'
+      setError(message)
+      if (/session expired|sign in again/i.test(message)) signOut()
+    } finally { setBusy(false) }
+  }, [token, orderType])
+
+  useEffect(() => {
+    if (isLogin) return
+    if (!token) { navigate('/waiter/login', { replace: true }); return }
+    void loadPortal(token)
+  }, [isLogin, token, navigate, loadPortal])
+
+  const groupedMenu = useMemo(() => portal?.entries.reduce<Record<string, MenuEntry[]>>((groups, entry) => {
+    ;(groups[entry.category || 'Menu'] ||= []).push(entry)
+    return groups
+  }, {}) || {}, [portal?.entries])
+
+  function signOut() {
+    sessionStorage.removeItem(SESSION_KEY)
+    setToken('')
+    setPortal(null)
+    setOrders([])
+    navigate('/waiter/login', { replace: true })
+  }
+
+  async function handleLogin(event: FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const response = await fetch(buildApiUrl('/api/restaurant/waiter-session/login'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ businessSlug: businessSlug.trim().toLowerCase(), code: code.trim(), pin }),
+      })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(data.error || 'Could not sign in.')
+      sessionStorage.setItem(SESSION_KEY, data.token)
+      setToken(data.token)
+      setPin('')
+      navigate('/waiter/orders', { replace: true })
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not sign in.') }
+    finally { setBusy(false) }
+  }
+
+  async function createOrder() {
+    if (!token) return
+    const items = Object.entries(quantities).filter(([, quantity]) => quantity > 0).map(([productId, quantity]) => ({ productId, quantity }))
+    if (!items.length) { setError('Choose at least one menu item.'); return }
+    setBusy(true)
+    setError('')
+    try {
+      await waiterRequest('/orders', token, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderType, tableId: orderType === 'dine_in' ? tableId : null, specialInstructions: instructions, items }) })
+      setQuantities({})
+      setInstructions('')
+      setTableId('')
+      await loadPortal(token)
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Order could not be saved.') }
+    finally { setBusy(false) }
+  }
+
+  function printOrder(order: WaiterOrder) {
+    if (!portal) return
+    const receipt = buildReceiptPreviewFromData({
+      receiptNo: order.orderNo,
+      business: portal.business,
+      cashier: portal.waiter.name,
+      createdAt: order.createdAt,
+      paymentMethod: 'Not paid',
+      subtotal: order.subtotal,
+      total: order.total,
+      items: order.items.map(item => ({ id: item.id, name: item.product.name, quantity: item.quantity, price: item.price, total: item.total })),
+    })
+    receipt.documentTitle = 'Order Copy'
+    receipt.cashierLabel = 'Waiter'
+    receipt.amountLabel = 'ORDER TOTAL'
+    receipt.additionalDetails = [
+      { label: 'Order type', value: order.orderType.replace('_', ' ') },
+      ...(order.table?.name ? [{ label: 'Table', value: order.table.name }] : []),
+      { label: 'Status', value: order.status },
+      ...(order.specialInstructions ? [{ label: 'Instructions', value: order.specialInstructions }] : []),
+      { label: 'Payment status', value: 'Pending at cashier' },
+    ]
+    printReceiptInBrowser(receipt, order.orderNo)
+  }
+
+  async function markServed(orderId: string) {
+    if (!token) return
+    setBusy(true)
+    setError('')
+    try { await waiterRequest(`/orders/${orderId}/served`, token, { method: 'POST' }); await loadPortal(token) }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not update order.') }
+    finally { setBusy(false) }
+  }
+
+  if (!sessionReady) return <main className="grid min-h-screen place-items-center bg-background text-muted-foreground">Preparing waiter sign-in…</main>
+
+  if (isLogin || !token) return <main className="grid min-h-screen place-items-center bg-muted/30 p-4 text-foreground">
+    <Card className="w-full max-w-md shadow-lg">
+      <CardHeader className="items-center text-center"><div className="mb-2 grid h-12 w-12 place-items-center rounded-lg bg-primary text-primary-foreground"><UtensilsCrossed className="h-6 w-6" /></div><CardTitle className="text-xl">Waiter sign-in</CardTitle><p className="text-sm text-muted-foreground">Sign in to your business order workspace.</p></CardHeader>
+      <CardContent><form onSubmit={handleLogin} className="space-y-4">
+        <div className="space-y-2"><Label htmlFor="waiter-business">Business URL / slug</Label><Input id="waiter-business" autoComplete="organization" value={businessSlug} onChange={event => setBusinessSlug(event.target.value)} placeholder="Your business URL name" required /></div>
+        <div className="space-y-2"><Label htmlFor="waiter-code">Waiter code</Label><Input id="waiter-code" autoComplete="username" value={code} onChange={event => setCode(event.target.value)} placeholder="e.g. WS-8K2LQ" required /></div>
+        <div className="space-y-2"><Label htmlFor="waiter-pin">Waiter PIN</Label><Input id="waiter-pin" type="password" inputMode="numeric" autoComplete="current-password" maxLength={8} value={pin} onChange={event => setPin(event.target.value.replace(/\D/g, '').slice(0, 8))} placeholder="4–8 digits" required /></div>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        <Button type="submit" className="w-full" disabled={busy || !sessionReady}>{busy ? 'Signing in…' : 'Sign in to orders'}</Button>
+      </form></CardContent>
+    </Card>
+  </main>
+
+  if (!portal) return <main className="grid min-h-screen place-items-center p-4"><div className="max-w-md text-center"><p role="alert" className="text-sm text-destructive">{error || 'Could not load waiter orders.'}</p><Button className="mt-4" onClick={() => void loadPortal(token)} disabled={busy}><RefreshCw className="mr-2 h-4 w-4" />Try again</Button><Button className="mt-4 ml-2" variant="outline" onClick={signOut}>Sign out</Button></div></main>
+
+  return <main className="min-h-screen bg-muted/20 pb-10 text-foreground">
+    <header className="sticky top-0 z-20 border-b bg-background/95 shadow-sm backdrop-blur"><div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3"><div className="flex min-w-0 items-center gap-3">{portal.business.logo ? <img src={portal.business.logo} alt="" className="h-9 w-9 rounded object-contain" /> : <div className="grid h-9 w-9 place-items-center rounded bg-primary text-primary-foreground"><UtensilsCrossed className="h-5 w-5" /></div>}<div className="min-w-0"><p className="truncate font-semibold">{portal.business.name}</p><p className="truncate text-xs text-muted-foreground">Waiter · {portal.waiter.name}</p></div></div><div className="flex shrink-0 gap-2"><Button variant="outline" size="icon" aria-label="Refresh orders" onClick={() => void loadPortal(token)} disabled={busy}><RefreshCw className="h-4 w-4" /></Button><Button variant="outline" size="sm" onClick={signOut}><LogOut className="mr-2 h-4 w-4" /><span className="hidden sm:inline">Sign out</span></Button></div></div></header>
+    <div className="mx-auto grid max-w-5xl gap-6 px-4 py-5 lg:grid-cols-[1.1fr_.9fr]">
+      <section className="space-y-4"><div><h1 className="text-xl font-semibold">Menu</h1><p className="text-sm text-muted-foreground">Create customer orders; prices and items are controlled by the business.</p></div>
+        {Object.entries(groupedMenu).map(([category, entries]) => <section key={category}><h2 className="mb-2 text-sm font-semibold text-muted-foreground">{category}</h2><div className="grid gap-2 sm:grid-cols-2">{entries.map(entry => <Card key={entry.id}><CardContent className="flex items-center gap-3 p-3">{entry.product.image ? <img src={entry.product.image} alt="" className="h-12 w-12 rounded object-cover" /> : <div className="grid h-12 w-12 shrink-0 place-items-center rounded bg-muted"><UtensilsCrossed className="h-5 w-5 text-muted-foreground" /></div>}<div className="min-w-0 flex-1"><p className="truncate font-medium">{entry.product.name}</p><p className="text-sm text-muted-foreground">{Number(entry.price).toLocaleString()} UGX</p></div><div className="flex items-center gap-1"><Button variant="outline" size="icon" aria-label={`Remove one ${entry.product.name}`} onClick={() => setQuantities(current => ({ ...current, [entry.productId]: Math.max(0, (current[entry.productId] || 0) - 1) }))}><Minus className="h-4 w-4" /></Button><span className="w-6 text-center tabular-nums">{quantities[entry.productId] || 0}</span><Button size="icon" aria-label={`Add one ${entry.product.name}`} onClick={() => setQuantities(current => ({ ...current, [entry.productId]: Math.min(999, (current[entry.productId] || 0) + 1) }))}><Plus className="h-4 w-4" /></Button></div></CardContent></Card>)}</div></section>)}
+        {!portal.entries.length && <Card><CardContent className="py-8 text-center text-sm text-muted-foreground">No available menu items. Ask a manager to update the menu.</CardContent></Card>}
+      </section>
+      <section className="space-y-4"><Card><CardHeader><CardTitle className="text-base">New order</CardTitle></CardHeader><CardContent className="space-y-4">
+        {!portal.barOnly && <div className="space-y-2"><Label>Order type</Label><Select value={orderType} onValueChange={setOrderType}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{portal.tables.length > 0 && <SelectItem value="dine_in">Dine in</SelectItem>}<SelectItem value="takeaway">Takeaway</SelectItem><SelectItem value="delivery">Delivery</SelectItem></SelectContent></Select> {orderType === 'dine_in' && <Select value={tableId} onValueChange={setTableId}><SelectTrigger><SelectValue placeholder="Choose available table" /></SelectTrigger><SelectContent>{portal.tables.map(table => <SelectItem key={table.id} value={table.id}>{table.name}</SelectItem>)}</SelectContent></Select>}</div>}
+        <div className="space-y-2"><Label>Order instructions</Label><Input value={instructions} maxLength={500} onChange={event => setInstructions(event.target.value)} placeholder="Optional notes for preparation" /></div>
+        <div className="flex items-center justify-between border-t pt-3"><span className="text-sm text-muted-foreground">Estimated total</span><strong>{portal.entries.reduce((sum, entry) => sum + (quantities[entry.productId] || 0) * Number(entry.price), 0).toLocaleString()} UGX</strong></div>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}<Button className="w-full" disabled={busy || !portal.entries.length || (orderType === 'dine_in' && !tableId)} onClick={() => void createOrder()}>{busy ? 'Saving…' : 'Send order'}</Button>
+      </CardContent></Card>
+      <Card><CardHeader className="flex-row items-center justify-between space-y-0"><CardTitle className="text-base">My orders</CardTitle><Badge variant="secondary">{orders.length}</Badge></CardHeader><CardContent className="space-y-3">{orders.map(order => <article key={order.id} className="rounded-md border bg-background p-3"><div className="flex items-start justify-between gap-2"><div><p className="font-semibold">{order.orderNo}</p><p className="text-xs capitalize text-muted-foreground">{order.orderType.replace('_', ' ')}{order.table?.name ? ` · ${order.table.name}` : ''} · {new Date(order.createdAt).toLocaleString()}</p></div><Badge variant={order.status === 'ready' ? 'default' : 'outline'}>{order.status}</Badge></div><ul className="my-2 space-y-1 text-sm">{order.items.map(item => <li key={item.id} className="flex justify-between gap-3"><span>{item.quantity} × {item.product.name}</span><span className="tabular-nums">{Number(item.total).toLocaleString()}</span></li>)}</ul><div className="flex items-center justify-between border-t pt-2"><strong>{Number(order.total).toLocaleString()} UGX</strong><div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => printOrder(order)}><Printer className="mr-1 h-4 w-4" />Print</Button>{order.status === 'ready' && <Button size="sm" disabled={busy} onClick={() => void markServed(order.id)}>Mark served</Button>}</div></div></article>)}{!orders.length && <p className="py-5 text-center text-sm text-muted-foreground">No orders yet.</p>}</CardContent></Card></section>
+    </div>
+  </main>
+}

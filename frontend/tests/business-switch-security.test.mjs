@@ -48,7 +48,7 @@ test('Android Digital Asset Links associates the app with the JibuSales passkey 
 test('business switch offers native passkey verification and a password fallback', async () => {
   const auth = await read('../src/contexts/JWTAuthContext.tsx')
   const layout = await read('../src/components/layout/TenantLayout.tsx')
-  assert.match(auth, /startAuthentication\(\{ optionsJSON: options as Parameters/)
+  assert.match(auth, /startAuthentication\(\{ optionsJSON: options as unknown as Parameters/)
   assert.match(auth, /securityAssertion/)
   assert.match(auth, /JibuNativePasskey\?\.get/)
   assert.match(auth, /authenticateWithBusinessPasskey\(options\)/)

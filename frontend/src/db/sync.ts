@@ -5,6 +5,8 @@ export type SyncStatus = 'idle' | 'syncing' | 'offline' | 'error'
 
 let currentStatus: SyncStatus = navigator.onLine ? 'idle' : 'offline'
 const listeners = new Set<(s: SyncStatus) => void>()
+let syncAllPromise: Promise<void> | null = null
+let businessSwitchSyncPaused = false
 
 export function getSyncStatus(): SyncStatus {
   return currentStatus
@@ -13,6 +15,15 @@ export function getSyncStatus(): SyncStatus {
 export function onSyncStatusChange(cb: (s: SyncStatus) => void): () => void {
   listeners.add(cb)
   return () => listeners.delete(cb)
+}
+
+function getActiveTenantId(): string | null {
+  try {
+    const user = JSON.parse(localStorage.getItem('auth_user') || 'null')
+    return user?.activeTenantId || user?.tenantId || user?.tenant?.id || null
+  } catch {
+    return null
+  }
 }
 
 function setStatus(s: SyncStatus) {
@@ -329,7 +340,10 @@ export async function pullAll(): Promise<void> {
 // ─── Push: send queued mutations to API ───
 
 export async function pushQueue(): Promise<void> {
-  const items = await db.syncQueue.orderBy('createdAt').toArray()
+  const activeTenantId = getActiveTenantId()
+  if (!activeTenantId) return
+  const items = (await db.syncQueue.orderBy('createdAt').toArray())
+    .filter(item => item.tenantId === activeTenantId)
   if (items.length === 0) return
 
   setStatus('syncing')
@@ -404,22 +418,63 @@ export async function queueMutation(
   recordId: string,
   data?: any
 ): Promise<void> {
+  const tenantId = getActiveTenantId()
+  if (!tenantId) throw new Error('Sign in to this business before saving offline changes.')
   await db.syncQueue.add({
-    table, operation, recordId, data,
+    table, operation, recordId, data, tenantId,
     createdAt: new Date().toISOString(),
     attempts: 0,
   })
 }
 
+async function flushPendingForBusinessSwitch(): Promise<void> {
+  if (!navigator.onLine) throw new Error('Reconnect to the internet and sync pending changes before switching businesses.')
+  const activeTenantId = getActiveTenantId()
+  if (!activeTenantId) throw new Error('The current business could not be identified. Sign in again before switching.')
+
+  const queued = await db.syncQueue.toArray()
+  if (queued.some(item => !item.tenantId)) {
+    throw new Error('Some older offline changes are not linked to a business, so they cannot be safely synced during a switch. Open the original business online and resolve its pending sync first.')
+  }
+
+  await pushQueue()
+  const remaining = (await db.syncQueue.toArray()).filter(item => item.tenantId === activeTenantId)
+  if (remaining.length) {
+    throw new Error(`${remaining.length} offline change${remaining.length === 1 ? '' : 's'} could not be synced. The business was not switched; retry after resolving the sync issue.`)
+  }
+}
+
+export async function prepareBusinessSwitch(): Promise<() => void> {
+  if (businessSwitchSyncPaused) throw new Error('A business switch is already in progress.')
+  businessSwitchSyncPaused = true
+  try {
+    if (syncAllPromise) await syncAllPromise
+    await flushPendingForBusinessSwitch()
+    return () => { businessSwitchSyncPaused = false }
+  } catch (error) {
+    businessSwitchSyncPaused = false
+    throw error
+  }
+}
+
 // ─── Full sync: pull then push ───
 
 export async function syncAll(): Promise<void> {
-  if (!navigator.onLine) {
-    setStatus('offline')
-    return
+  if (businessSwitchSyncPaused) return
+  if (syncAllPromise) return syncAllPromise
+  syncAllPromise = (async () => {
+    if (!navigator.onLine) {
+      setStatus('offline')
+      return
+    }
+    await pushQueue()
+    await pullAll()
+  })()
+  try {
+    await syncAllPromise
+  } finally {
+    syncAllPromise = null
   }
-  await pushQueue()
-  await pullAll()
 }
 
 // ─── Auto-sync on reconnect ───

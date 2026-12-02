@@ -183,6 +183,9 @@ export default function LoginPage() {
                 Forgot password?
               </Link>
             </div>
+            <div className="text-center">
+              <Link to="/waiter/login" className="text-sm font-medium text-primary hover:underline">Waiter sign-in</Link>
+            </div>
             <div className="border-t pt-4">
               <p className="mb-2 text-center text-xs text-muted-foreground">Need help with your business account?</p>
               <SupportContactLinks compact className="justify-center" message="Hello JibuSales Support Team, I need help accessing my business account." />

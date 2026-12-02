@@ -306,6 +306,7 @@ export interface SyncQueueItem {
   operation: 'create' | 'update' | 'delete'
   recordId: string
   data?: any
+  tenantId?: string
   createdAt: string
   attempts: number
   lastError?: string
@@ -390,7 +391,7 @@ class GroceryDB extends Dexie {
 export const db = new GroceryDB()
 
 /** Clear all tenant-scoped tables — call on logout to prevent cross-tenant data leakage */
-export async function clearTenantData() {
+export async function clearTenantData(options: { preserveSyncQueue?: boolean } = {}) {
   await Promise.all([
     db.products.clear(),
     db.sales.clear(),
@@ -415,7 +416,7 @@ export async function clearTenantData() {
     db.staff.clear(),
     db.cashAccounts.clear(),
     db.cashTransactions.clear(),
-    db.syncQueue.clear(),
+    ...(options.preserveSyncQueue ? [] : [db.syncQueue.clear()]),
     db.syncMeta.clear(),
   ])
 }
