@@ -473,10 +473,10 @@ export function TenantLayout() {
         setSwitchPassword('')
         setSwitchError(confirmationPassword ? (error instanceof Error ? error.message : 'Could not switch business.') : '')
       }
-      else if (user?.businessSwitchSecurityMethod === 'passkey') {
+      else if (usePasskey || code === 'PASSKEY_NOT_REGISTERED_FOR_APP' || code === 'PASSKEY_CHALLENGE_FAILED' || user?.businessSwitchSecurityMethod === 'passkey') {
         setPendingBusinessTarget(nextTenantId)
         setSwitchPassword('')
-        setSwitchError('Passkey confirmation did not complete. Confirm your account password to continue.')
+        setSwitchError(error instanceof Error ? error.message : 'Passkey confirmation did not complete. Confirm your account password to continue.')
       } else appNotify(error instanceof Error ? error.message : 'Could not switch business.')
     } finally {
       setSwitchingBusiness(false)

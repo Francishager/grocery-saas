@@ -533,7 +533,11 @@ export const JWTAuthProvider: React.FC<JWTAuthProviderProps> = ({
             body: JSON.stringify({ tenantId }),
           })
           const options = await optionsResponse.json().catch(() => ({}))
-          if (!optionsResponse.ok) throw new Error(options.error || 'Could not request passkey confirmation.')
+          if (!optionsResponse.ok) {
+            const passkeyError = new Error(options.error || 'Could not request passkey confirmation.') as Error & { code?: string }
+            passkeyError.code = options.code || 'PASSKEY_CHALLENGE_FAILED'
+            throw passkeyError
+          }
           const securityAssertion = await authenticateWithBusinessPasskey(options)
           confirmation = { securityAssertion }
         }

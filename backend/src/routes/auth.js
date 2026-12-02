@@ -268,7 +268,13 @@ router.post('/security/passkey/switch/options', authenticateToken, securityActio
     res.json(await authenticationOptions(req, { id: req.user.id }, targetTenantId))
   } catch (error) {
     console.error('Passkey switch challenge failed:', error.code || error.message)
-    res.status(400).json({ error: error.message || 'Could not request passkey confirmation.' })
+    if (error.message === 'No passkey is registered for this account.') {
+      return res.status(409).json({
+        code: 'PASSKEY_NOT_REGISTERED_FOR_APP',
+        error: 'This passkey is not registered for the JibuSales app address. Confirm your password to switch, then register a passkey again from this app.',
+      })
+    }
+    res.status(400).json({ code: 'PASSKEY_CHALLENGE_FAILED', error: error.message || 'Could not request passkey confirmation.' })
   }
 })
 

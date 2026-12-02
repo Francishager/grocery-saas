@@ -56,6 +56,7 @@ test('business switch offers native passkey verification and a password fallback
   assert.match(layout, /JibuSales needs to verify it’s you/)
   assert.match(layout, /Confirm your identity with a biometric or your JibuSales password/)
   assert.match(layout, /Verify with fingerprint \/ biometric/)
+  assert.match(layout, /usePasskey \|\| code === 'PASSKEY_NOT_REGISTERED_FOR_APP'/)
   assert.match(layout, /if \(!confirmationPassword && !usePasskey\) \{\s*setPendingBusinessTarget\(nextTenantId\)/)
   assert.doesNotMatch(auth, /Complete account security setup before switching businesses\./)
 })
@@ -63,6 +64,7 @@ test('business switch offers native passkey verification and a password fallback
 test('server refuses to switch unless the assertion has a fresh challenge and verified user presence', async () => {
   const security = await read('../../backend/src/services/userSecurity.js')
   const route = await read('../../backend/src/routes/auth.js')
+  const auth = await read('../src/contexts/JWTAuthContext.tsx')
   assert.match(security, /purpose: 'business-switch', targetTenantId, expiresAt: \{ gt: new Date\(\) \}/)
   assert.match(security, /requireUserVerification: true/)
   assert.match(security, /!result\.verified \|\| !result\.authenticationInfo\.userVerified/)
@@ -70,6 +72,8 @@ test('server refuses to switch unless the assertion has a fresh challenge and ve
   assert.match(route, /if \(req\.body\?\.securityAssertion\) \{\s*await verifyBusinessSwitch/)
   assert.match(route, /else if \(req\.body\?\.confirmationPassword && await bcrypt\.compare/)
   assert.match(route, /Passkey confirmation failed\. Use your account password to recover this switch/)
+  assert.match(route, /PASSKEY_NOT_REGISTERED_FOR_APP/)
+  assert.match(auth, /passkeyError\.code = options\.code \|\| 'PASSKEY_CHALLENGE_FAILED'/)
 })
 
 test('security enrollment is server-scoped to owners with multiple businesses and requires a configured method', async () => {
