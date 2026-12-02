@@ -72,6 +72,25 @@ test('Cloudflare Worker proxies API paths and leaves static assets on the asset 
   }
 });
 
+test('Cloudflare Worker serves the tenant app shell directly for both login paths without redirecting', async () => {
+  const worker = loadTypeScriptModule(sourceRoot + '/worker.ts').default;
+  const requestedAssets = [];
+  const env = {
+    API_ORIGIN: 'https://grocery-saas-production-e339.up.railway.app',
+    ASSETS: { fetch: async request => { requestedAssets.push(request.url); return new Response('app shell'); } },
+  };
+
+  for (const path of ['/login', '/tenant/login']) {
+    const response = await worker.fetch(new Request(`https://jibusales.app${path}`), env);
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), 'app shell');
+  }
+  assert.deepEqual(requestedAssets, [
+    'https://jibusales.app/tenant/index.html',
+    'https://jibusales.app/tenant/index.html',
+  ]);
+});
+
 test('proxy marks upstream transport failure so login can use its offline fallback', async () => {
   const worker = loadTypeScriptModule(sourceRoot + '/worker.ts').default;
   const originalFetch = globalThis.fetch;

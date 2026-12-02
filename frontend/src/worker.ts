@@ -17,10 +17,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const requestUrl = new URL(request.url)
     if (requestUrl.pathname !== '/api' && !requestUrl.pathname.startsWith('/api/')) {
-      if (requestUrl.pathname === '/login') {
-        return Response.redirect(new URL(`/tenant/login${requestUrl.search}`, request.url), 302)
-      }
-      const assetRequest = requestUrl.pathname.startsWith('/tenant/')
+      const assetRequest = requestUrl.pathname === '/login' || requestUrl.pathname.startsWith('/tenant/')
         ? new Request(new URL('/tenant/index.html', request.url), request)
         : request
       const response = await env.ASSETS.fetch(assetRequest)

@@ -197,7 +197,7 @@ function App() {
         <Route path="/waiter/orders" element={<WaiterPortalPage />} />
         <Route path="/waiter/*" element={<Navigate to="/waiter/login" replace />} />
         <Route path="/tenant/login" element={<LoginPage />} />
-        <Route path="/login" element={<Navigate to="/tenant/login" replace />} />
+        <Route path="/login" element={<LoginPage />} />
         <Route path="/saas/login" element={
           <PublicRoute redirectTo="/saas/dashboard">
             <SaaSAdminLoginPage />

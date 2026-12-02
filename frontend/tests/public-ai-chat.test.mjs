@@ -28,6 +28,7 @@ test('tenant login remains reachable even when stale cached auth data exists', (
   const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   const loginPage = readFileSync(new URL('../src/pages/auth/LoginPage.tsx', import.meta.url), 'utf8');
   assert.match(app, /<Route path="\/tenant\/login" element=\{<LoginPage \/>\} \/>/);
+  assert.match(app, /<Route path="\/login" element=\{<LoginPage \/>\} \/>/);
   assert.doesNotMatch(loginPage, /if \(isAuthenticated\) \{[\s\S]{0,220}navigate\('\/tenant\/dashboard'/);
   assert.match(loginPage, /login\(email, password, 'tenant'\)/);
 });
