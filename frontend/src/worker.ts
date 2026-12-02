@@ -40,9 +40,8 @@ export default {
         return withSecurityHeaders(Response.redirect(`${appOrigin}${requestUrl.pathname}${requestUrl.search}`, 302))
       }
 
-      // Serve the root SPA shell directly. Requesting /tenant/index.html can be
-      // normalized by the static asset layer back to /tenant/, creating a redirect loop.
-      const assetPath = isAppHost && !isAppAsset ? '/index.html' : requestUrl.pathname
+      // Fetching the asset root lets Cloudflare return its SPA shell without redirecting.
+      const assetPath = isAppHost && !isAppAsset ? '/' : requestUrl.pathname
       const assetRequest = assetPath === requestUrl.pathname
         ? request
         : new Request(new URL(assetPath, request.url), request)
