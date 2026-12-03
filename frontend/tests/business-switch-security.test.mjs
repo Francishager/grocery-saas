@@ -19,10 +19,15 @@ test('app enables business-switch security by default and preserves its owner-on
 
 test('security setup offers server-verified passkey enrollment and password-confirmation fallback', async () => {
   const page = await read('../src/pages/auth/SecurityEnrollmentPage.tsx')
+  const profile = await read('../src/pages/UserProfilePage.tsx')
+  const app = await read('../src/App.tsx')
   assert.match(page, /startRegistration\(\{ optionsJSON: options \}\)/)
   assert.match(page, /security\/passkey\/register\/verify/)
   assert.match(page, /security\/password-method/)
   assert.match(page, /autoComplete="current-password"/)
+  assert.match(profile, /navigate\('\/tenant\/profile\/security'\)/)
+  assert.match(app, /path="profile\/security" element=\{user\?\.role === 'owner' \? <SecurityEnrollmentPage \/> : <Navigate to="\/tenant\/profile" replace \/>\}/)
+  assert.doesNotMatch(page, /status && !status\.setupRequired\) return/)
 })
 
 test('Android and iOS native app bridge cryptographically verified device passkeys', async () => {

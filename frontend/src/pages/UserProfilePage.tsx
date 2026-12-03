@@ -1,5 +1,6 @@
 import { useState, useRef } from 'react'
-import { User, Camera, Lock, Save, Loader2 } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { User, Camera, Lock, Save, Loader2, Fingerprint } from 'lucide-react'
 import { authApi } from '@/lib/api'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { useLanguage } from '@/contexts/LanguageContext'
@@ -11,6 +12,7 @@ import { useToast } from '@/hooks/use-toast'
 
 export default function UserProfilePage() {
   const { user, updateUser } = useJWTAuth()
+  const navigate = useNavigate()
   const isBusinessOwner = user?.role === 'owner'
   const { language, languages, setLanguage, t } = useLanguage()
   const { toast } = useToast()
@@ -165,6 +167,14 @@ export default function UserProfilePage() {
           )}
         </CardContent>
       </Card>
+
+      {isBusinessOwner && <Card>
+        <CardHeader><CardTitle className="flex items-center gap-2"><Fingerprint className="h-5 w-5" />Business switch security</CardTitle></CardHeader>
+        <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm text-muted-foreground">Add device verification with fingerprint, Face ID, or a passkey, and keep password confirmation as a fallback.</p>
+          <Button variant="outline" onClick={() => navigate('/tenant/profile/security')} className="shrink-0">Manage verification</Button>
+        </CardContent>
+      </Card>}
 
       {/* Change Password */}
       <Card>

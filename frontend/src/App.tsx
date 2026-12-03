@@ -359,6 +359,7 @@ function App() {
           <Route path="trash" element={<TrashPage />} />
           <Route path="staff" element={<FeatureGuard feature="settings.users"><StaffPage /></FeatureGuard>} />
           <Route path="profile" element={<UserProfilePage />} />
+          <Route path="profile/security" element={user?.role === 'owner' ? <SecurityEnrollmentPage /> : <Navigate to="/tenant/profile" replace />} />
           <Route path="referrals" element={<FeatureGuard feature="referrals"><ReferralPage /></FeatureGuard>} />
           <Route path="settings" element={<FeatureGuard feature="settings" permission="canViewSettings"><BusinessSettingsPage /></FeatureGuard>} />
           <Route path="tax" element={<FeatureGuard feature="settings.taxes"><TaxManagementPage /></FeatureGuard>} />
