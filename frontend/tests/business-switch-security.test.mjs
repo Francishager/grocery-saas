@@ -25,6 +25,8 @@ test('security setup offers server-verified passkey enrollment and password-conf
   assert.match(page, /security\/passkey\/register\/verify/)
   assert.match(page, /security\/password-method/)
   assert.match(page, /autoComplete="current-password"/)
+  assert.match(page, /id="passkey-security-password"[\s\S]*Set up device verification/)
+  assert.match(page, /onSubmit=\{enrollPasskey\}/)
   assert.match(profile, /navigate\('\/tenant\/profile\/security'\)/)
   assert.match(app, /path="profile\/security" element=\{user\?\.role === 'owner' \? <SecurityEnrollmentPage \/> : <Navigate to="\/tenant\/profile" replace \/>\}/)
   assert.doesNotMatch(page, /status && !status\.setupRequired\) return/)
