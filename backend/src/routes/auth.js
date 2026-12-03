@@ -14,7 +14,7 @@ import { auditLog } from "../utils/audit.js";
 import { getJwtSecret } from "../utils/jwtSecret.js";
 import { createRateLimiter } from "../middleware/rateLimit.js";
 import { createSessionTokens } from "../utils/sessionTokens.js";
-import { authenticationOptions, hasBusinessSwitchSecuritySetup, isBusinessSwitchSecurityEnabled, registrationOptions, requiresBusinessSwitchSecurity, verifyBusinessSwitch, verifyRegistration } from '../services/userSecurity.js';
+import { authenticationOptions, hasBusinessSwitchSecuritySetup, isBusinessSwitchSecurityEnabled, registrationOptions, requiresBusinessSwitchSecurity, selectAuthenticationCredentials, verifyBusinessSwitch, verifyRegistration, webAuthnContext } from '../services/userSecurity.js';
 import { loginPortalMatchesUser } from '../utils/loginPortal.js';
 import { hasTenantOwnerAccess } from '../utils/businessMembership.js';
 
@@ -200,15 +200,23 @@ router.post("/login", loginIpLimiter, loginIdentityLimiter, async (req, res) => 
 
 router.get('/security/status', authenticateToken, async (req, res) => {
   try {
-    const [user, passkeyCount] = await Promise.all([
+    const [user, passkeys] = await Promise.all([
       prisma.user.findUnique({ where: { id: req.user.id }, select: { securitySetupCompletedAt: true, businessSwitchSecurityMethod: true } }),
-      prisma.securityPasskey.count({ where: { userId: req.user.id } }),
+      prisma.securityPasskey.findMany({ where: { userId: req.user.id }, select: { credentialId: true, transports: true, rpId: true } }),
     ])
     const setupRequired = Boolean(await requiresBusinessSwitchSecurity(req.user) && !hasBusinessSwitchSecuritySetup(user))
+    let passkeyAvailable = false
+    try {
+      const { origin, rpID } = webAuthnContext(req)
+      passkeyAvailable = Boolean(selectAuthenticationCredentials(passkeys, new URL(origin).hostname, rpID))
+    } catch {
+      passkeyAvailable = false
+    }
     res.json({
       setupRequired,
       method: user?.businessSwitchSecurityMethod || null,
-      passkeyCount,
+      passkeyCount: passkeys.length,
+      passkeyAvailable,
     })
   } catch (error) {
     console.error('Security status lookup failed:', error.code || error.message)
@@ -262,7 +270,6 @@ router.post('/security/passkey/register/verify', authenticateToken, securityActi
 
 router.post('/security/passkey/switch/options', authenticateToken, securityActionLimiter, async (req, res) => {
   try {
-    if (req.user.businessSwitchSecurityMethod !== 'passkey') return res.status(409).json({ error: 'Passkey confirmation is not selected for this account.' })
     const targetTenantId = String(req.body?.tenantId || '').trim()
     if (!targetTenantId) return res.status(400).json({ error: 'Choose a business first.' })
     res.json(await authenticationOptions(req, { id: req.user.id }, targetTenantId))
@@ -323,25 +330,20 @@ router.post('/switch-business', authenticateToken, securityActionLimiter, async 
     if (!context) return res.status(403).json({ error: 'You do not have access to that business.', code: 'TENANT_ACCESS_DENIED' });
     // Compare with the active session tenant, not the user's primary tenant: returning home is also a switch.
     const securityRequired = targetTenantId !== (req.user.activeTenantId || req.user.tenantId)
+      && await requiresBusinessSwitchSecurity(baseUser)
     try {
       if (isBusinessSwitchSecurityEnabled() && securityRequired && !hasBusinessSwitchSecuritySetup(baseUser)) {
         return res.status(428).json({ error: 'Set up business-switch security before switching businesses.', code: 'SECURITY_SETUP_REQUIRED' })
       }
       if (isBusinessSwitchSecurityEnabled() && securityRequired) {
-        if (baseUser.businessSwitchSecurityMethod === 'passkey') {
-          if (req.body?.securityAssertion) {
-            await verifyBusinessSwitch(req, baseUser, targetTenantId, req.body.securityAssertion)
-          } else if (req.body?.confirmationPassword && await bcrypt.compare(String(req.body.confirmationPassword), baseUser.password)) {
-            await prisma.userSecurityChallenge.deleteMany({ where: { userId: baseUser.id, purpose: 'business-switch', targetTenantId } })
-          } else {
-            throw new Error('Passkey confirmation failed. Use your account password to recover this switch.')
-          }
-        } else if (baseUser.businessSwitchSecurityMethod === 'password') {
-          if (!req.body?.confirmationPassword || !(await bcrypt.compare(String(req.body.confirmationPassword), baseUser.password))) {
-            throw new Error('Password confirmation failed. The business was not switched.')
-          }
-        } else {
+        if (req.body?.securityAssertion) {
+          await verifyBusinessSwitch(req, baseUser, targetTenantId, req.body.securityAssertion)
+        } else if (req.body?.confirmationPassword && await bcrypt.compare(String(req.body.confirmationPassword), baseUser.password)) {
+          await prisma.userSecurityChallenge.deleteMany({ where: { userId: baseUser.id, purpose: 'business-switch', targetTenantId } })
+        } else if (!hasBusinessSwitchSecuritySetup(baseUser)) {
           return res.status(428).json({ error: 'Complete account security setup before switching businesses.', code: 'SECURITY_SETUP_REQUIRED' })
+        } else {
+          throw new Error('Confirm with your device passkey or account password. The business was not switched.')
         }
       }
     } catch (verificationError) {

@@ -437,11 +437,26 @@ export function TenantLayout() {
   const [switchPassword, setSwitchPassword] = useState('')
   const [switchError, setSwitchError] = useState('')
   const [switchPasskeyUnavailable, setSwitchPasskeyUnavailable] = useState(false)
+  const [switchPasskeyAvailable, setSwitchPasskeyAvailable] = useState(false)
   const onboardingStorageKey = user?.id ? `jibu_sales_onboarding_seen_${user.id}` : 'jibu_sales_onboarding_seen_guest'
   const { theme, toggleTheme } = useTheme()
   const { canAccessFeature, loading } = useFeatureAccess()
   const navigate = useNavigate()
   const location = useLocation()
+  useEffect(() => {
+    if (!pendingBusinessTarget || !tokens?.accessToken || user?.role !== 'owner') {
+      setSwitchPasskeyAvailable(false)
+      return
+    }
+    const controller = new AbortController()
+    fetch(`${getApiBaseUrl()}/api/auth/security/status`, {
+      headers: { Authorization: `Bearer ${tokens.accessToken}` },
+      signal: controller.signal,
+    }).then(async response => response.ok ? response.json() : null)
+      .then(status => setSwitchPasskeyAvailable(Boolean(status?.passkeyAvailable)))
+      .catch(() => setSwitchPasskeyAvailable(false))
+    return () => controller.abort()
+  }, [pendingBusinessTarget, tokens?.accessToken, user?.role])
   useEffect(() => {
     if (!tokens?.accessToken || !tenantId || user?.isPlatformUser) { setBusinesses([]); return }
     const controller = new AbortController()
@@ -453,7 +468,7 @@ export function TenantLayout() {
   }, [tokens?.accessToken, tenantId, user?.isPlatformUser])
   const handleBusinessSwitch = async (nextTenantId: string, confirmationPassword?: string, usePasskey = false) => {
     if (!nextTenantId || nextTenantId === tenantId) return
-    if (!BUSINESS_SWITCH_SECURITY_ENABLED) {
+    if (!BUSINESS_SWITCH_SECURITY_ENABLED || user?.role !== 'owner' || businesses.length < 2) {
       setSwitchingBusiness(true)
       try {
         await switchBusiness(nextTenantId)
@@ -474,7 +489,7 @@ export function TenantLayout() {
     }
     setSwitchingBusiness(true)
     try {
-      await switchBusiness(nextTenantId, confirmationPassword, businesses.length > 1)
+      await switchBusiness(nextTenantId, confirmationPassword, user?.role === 'owner' && businesses.length > 1, usePasskey)
       navigate('/tenant/dashboard', { replace: true })
       setPendingBusinessTarget('')
       setSwitchPassword('')
@@ -489,10 +504,10 @@ export function TenantLayout() {
         setSwitchPassword('')
         setSwitchError(confirmationPassword ? (error instanceof Error ? error.message : 'Could not switch business.') : '')
       }
-      else if (usePasskey || code === 'PASSKEY_NOT_REGISTERED_FOR_APP' || code === 'PASSKEY_CHALLENGE_FAILED' || user?.businessSwitchSecurityMethod === 'passkey') {
+      else if (usePasskey || code === 'PASSKEY_NOT_REGISTERED_FOR_APP' || code === 'PASSKEY_CHALLENGE_FAILED') {
         setPendingBusinessTarget(nextTenantId)
         setSwitchPassword('')
-        setSwitchPasskeyUnavailable(true)
+        setSwitchPasskeyUnavailable(code === 'PASSKEY_NOT_REGISTERED_FOR_APP' || code === 'PASSKEY_CHALLENGE_FAILED')
         setSwitchError(error instanceof Error ? error.message : 'Passkey confirmation did not complete. Confirm your account password to continue.')
       } else appNotify(error instanceof Error ? error.message : 'Could not switch business.')
     } finally {
@@ -1346,9 +1361,9 @@ export function TenantLayout() {
         {pendingBusinessTarget && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4" role="presentation">
           <section role="dialog" aria-modal="true" aria-labelledby="business-switch-security-title" className="w-full max-w-sm rounded-lg border bg-card p-5 text-card-foreground shadow-xl">
             <h2 id="business-switch-security-title" className="text-base font-semibold">JibuSales needs to verify it’s you</h2>
-            <p className="mt-1 text-sm text-muted-foreground">Confirm your identity with a biometric or your JibuSales password to open {businesses.find(item => item.id === pendingBusinessTarget)?.name || 'the selected business'}.</p>
-            {user?.businessSwitchSecurityMethod === 'passkey' && !switchPasskeyUnavailable && <Button type="button" variant="outline" className="mt-4 w-full" disabled={switchingBusiness} onClick={() => void handleBusinessSwitch(pendingBusinessTarget, undefined, true)}><Fingerprint className="mr-2 h-4 w-4" />{switchingBusiness ? 'Verifying…' : 'Verify with fingerprint / biometric'}</Button>}
-            <form className="mt-4 space-y-3" onSubmit={event => { event.preventDefault(); void handleBusinessSwitch(pendingBusinessTarget, switchPassword) }}>
+            <p className="mt-1 text-sm text-muted-foreground">Choose a secure way to open {businesses.find(item => item.id === pendingBusinessTarget)?.name || 'the selected business'}. Your biometric stays on this device.</p>
+            {switchPasskeyAvailable && !switchPasskeyUnavailable && <Button type="button" variant="outline" className="mt-4 w-full" disabled={switchingBusiness} onClick={() => void handleBusinessSwitch(pendingBusinessTarget, undefined, true)}><Fingerprint className="mr-2 h-4 w-4" />{switchingBusiness ? 'Verifying…' : 'Use Face ID, fingerprint or passkey'}</Button>}
+            <form className="mt-4 space-y-3 border-t pt-4" onSubmit={event => { event.preventDefault(); void handleBusinessSwitch(pendingBusinessTarget, switchPassword) }}>
               <input type="text" name="username" autoComplete="username" value={user?.email || ''} readOnly tabIndex={-1} aria-hidden="true" className="hidden" />
               <label className="block space-y-1.5 text-sm font-medium">JibuSales password
                 <input type="password" name="password" autoComplete="current-password" required value={switchPassword} onChange={event => setSwitchPassword(event.target.value)} className="h-10 w-full rounded-md border bg-background px-3 text-sm font-normal" aria-label="JibuSales password" placeholder="Enter your password" autoFocus={switchPasskeyUnavailable} />

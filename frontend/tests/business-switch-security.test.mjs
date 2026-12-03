@@ -4,11 +4,11 @@ import { readFile } from 'node:fs/promises'
 
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8')
 
-test('app keeps business-switch security opt-in and preserves its verification gate for later', async () => {
+test('app enables business-switch security by default and preserves its owner-only verification gate', async () => {
   const app = await read('../src/App.tsx')
   const config = await read('../src/lib/businessSwitchSecurity.ts')
   assert.match(app, /SecurityEnrollmentGate/)
-  assert.match(config, /VITE_BUSINESS_SWITCH_SECURITY_ENABLED === 'true'/)
+  assert.match(config, /VITE_BUSINESS_SWITCH_SECURITY_ENABLED !== 'false'/)
   assert.match(app, /BUSINESS_SWITCH_SECURITY_ENABLED &&/)
   assert.match(app, /user\?\.role === 'owner' \|\| Boolean\(user\?\.securitySetupRequired\)/)
   assert.match(app, /\/security\/status/)
@@ -25,7 +25,7 @@ test('security setup offers server-verified passkey enrollment and password-conf
   assert.match(page, /autoComplete="current-password"/)
 })
 
-test('Android app bridges passkey enrollment and authentication to native Credential Manager', async () => {
+test('Android and iOS native app bridge cryptographically verified device passkeys', async () => {
   const app = await read('../../mobile/src/app/index.tsx')
   assert.match(app, /type:'passkey\.get'/)
   assert.match(app, /type:'passkey\.create'/)
@@ -33,9 +33,11 @@ test('Android app bridges passkey enrollment and authentication to native Creden
   assert.match(app, /Passkey\.create\(request\.options as unknown as PasskeyCreateRequest\)/)
   const getPasskey = app.slice(app.indexOf("if (request.type === 'passkey.get')"), app.indexOf("} else if (request.type === 'passkey.create')"))
   assert.match(getPasskey, /request\.options\.userVerification !== 'required'/)
-  assert.match(getPasskey, /LocalAuthentication\.authenticateAsync\([\s\S]*disableDeviceFallback: true[\s\S]*biometricsSecurityLevel: 'strong'/)
-  assert.ok(getPasskey.indexOf('if (!biometric.success) throw') < getPasskey.indexOf('Passkey.get('))
+  assert.doesNotMatch(getPasskey, /LocalAuthentication|authenticateAsync/)
   assert.match(getPasskey, /assertion\.response\?\.signature/)
+  const appConfig = JSON.parse(await read('../../mobile/app.json'))
+  assert.ok(appConfig.expo.ios.associatedDomains.includes('webcredentials:core.jibusales.app'))
+  assert.match(appConfig.expo.ios.infoPlist.NSFaceIDUsageDescription, /switching business accounts/)
 })
 
 test('Android Digital Asset Links associates the app with the JibuSales passkey origin', async () => {
@@ -57,8 +59,7 @@ test('business switch offers native passkey verification and a password fallback
   assert.match(auth, /authenticateWithBusinessPasskey\(options\)/)
   assert.match(auth, /const statusResponse = await fetch\(`\$\{resolvedApiEndpoint\}\/security\/status`/)
   assert.match(layout, /JibuSales needs to verify it’s you/)
-  assert.match(layout, /Confirm your identity with a biometric or your JibuSales password/)
-  assert.match(layout, /Verify with fingerprint \/ biometric/)
+  assert.match(layout, /Use Face ID, fingerprint or passkey/)
   assert.match(layout, /usePasskey \|\| code === 'PASSKEY_NOT_REGISTERED_FOR_APP'/)
   assert.match(layout, /!switchPasskeyUnavailable/)
   assert.match(layout, /autoComplete="username"/)
@@ -67,11 +68,11 @@ test('business switch offers native passkey verification and a password fallback
   assert.doesNotMatch(auth, /Complete account security setup before switching businesses\./)
 })
 
-test('disabled switch verification calls the business switch directly without opening a prompt', async () => {
+test('explicitly disabled verification and non-owner switching do not display owner security prompts', async () => {
   const auth = await read('../src/contexts/JWTAuthContext.tsx')
   const layout = await read('../src/components/layout/TenantLayout.tsx')
   assert.match(auth, /if \(BUSINESS_SWITCH_SECURITY_ENABLED\) \{[\s\S]*security\/status/)
-  assert.match(layout, /if \(!BUSINESS_SWITCH_SECURITY_ENABLED\) \{[\s\S]*await switchBusiness\(nextTenantId\)/)
+  assert.match(layout, /if \(!BUSINESS_SWITCH_SECURITY_ENABLED \|\| user\?\.role !== 'owner' \|\| businesses\.length < 2\) \{[\s\S]*await switchBusiness\(nextTenantId\)/)
 })
 
 test('server refuses to switch unless the assertion has a fresh challenge and verified user presence', async () => {
@@ -84,11 +85,18 @@ test('server refuses to switch unless the assertion has a fresh challenge and ve
   assert.match(security, /Business-switch confirmation was already used/)
   assert.match(route, /if \(req\.body\?\.securityAssertion\) \{\s*await verifyBusinessSwitch/)
   assert.match(route, /else if \(req\.body\?\.confirmationPassword && await bcrypt\.compare/)
-  assert.match(route, /Passkey confirmation failed\. Use your account password to recover this switch/)
+  assert.match(route, /Confirm with your device passkey or account password\. The business was not switched\./)
   assert.match(route, /PASSKEY_NOT_REGISTERED_FOR_APP/)
   assert.match(route, /Login error:", err\?\.code \|\| err\?\.name \|\| "UNKNOWN_ERROR"/)
   assert.doesNotMatch(route, /console\.error\("Refresh token error:", err\)/)
   assert.match(auth, /passkeyError\.code = options\.code \|\| 'PASSKEY_CHALLENGE_FAILED'/)
+})
+
+test('Apple passkey association is served from the app Worker using configured team and bundle IDs', async () => {
+  const worker = await read('../src/worker.ts')
+  assert.match(worker, /APPLE_TEAM_ID/)
+  assert.match(worker, /apple-app-site-association/)
+  assert.match(worker, /webcredentials: \{ apps: \[`\$\{teamId\}\.\$\{bundleId\}`\] \}/)
 })
 
 test('security enrollment is server-scoped to owners with multiple businesses and requires a configured method', async () => {

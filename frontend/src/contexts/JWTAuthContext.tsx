@@ -86,7 +86,7 @@ export interface JWTAuthContextValue {
   /** Refresh tokens */
   refreshTokens: () => Promise<boolean>
   /** Switch to another SaaS-admin-authorized business */
-  switchBusiness: (tenantId: string, confirmationPassword?: string, requireVerification?: boolean) => Promise<void>
+  switchBusiness: (tenantId: string, confirmationPassword?: string, requireVerification?: boolean, usePasskey?: boolean) => Promise<void>
   /** Update user */
   updateUser: (updates: Partial<User>) => void
   /** Check if user has permission */
@@ -488,7 +488,7 @@ export const JWTAuthProvider: React.FC<JWTAuthProviderProps> = ({
     })
   }, [tokens])
 
-  const switchBusiness = useCallback(async (tenantId: string, confirmationPassword?: string, requireVerification = false) => {
+  const switchBusiness = useCallback(async (tenantId: string, confirmationPassword?: string, requireVerification = false, usePasskey = false) => {
     if (!tokens?.accessToken) throw new Error('Sign in again to switch businesses.')
     setLoading(true)
     setError(null)
@@ -520,33 +520,26 @@ export const JWTAuthProvider: React.FC<JWTAuthProviderProps> = ({
           setupError.code = 'SECURITY_SETUP_REQUIRED'
           throw setupError
         }
-        if (securityMethod === 'password' && !confirmationPassword) {
-          const confirmationError = new Error('Confirm your account password before switching businesses.') as Error & { code?: string }
+        if (requireVerification && confirmationPassword) {
+          Object.assign(confirmation, { confirmationPassword })
+        } else if (requireVerification && usePasskey) {
+          const optionsResponse = await fetch(`${resolvedApiEndpoint}/security/passkey/switch/options`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokens.accessToken}` },
+            body: JSON.stringify({ tenantId }),
+          })
+          const options = await optionsResponse.json().catch(() => ({}))
+          if (!optionsResponse.ok) {
+            const passkeyError = new Error(options.error || 'Could not request passkey confirmation.') as Error & { code?: string }
+            passkeyError.code = options.code || 'PASSKEY_CHALLENGE_FAILED'
+            throw passkeyError
+          }
+          const securityAssertion = await authenticateWithBusinessPasskey(options)
+          Object.assign(confirmation, { securityAssertion })
+        } else if (requireVerification) {
+          const confirmationError = new Error('Choose device verification or enter your account password.') as Error & { code?: string }
           confirmationError.code = 'SECURITY_CONFIRMATION_REQUIRED'
           throw confirmationError
-        }
-        if (securityMethod === 'passkey') {
-          if (confirmationPassword) {
-            Object.assign(confirmation, { confirmationPassword })
-          } else {
-            const optionsResponse = await fetch(`${resolvedApiEndpoint}/security/passkey/switch/options`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokens.accessToken}` },
-              body: JSON.stringify({ tenantId }),
-            })
-            const options = await optionsResponse.json().catch(() => ({}))
-            if (!optionsResponse.ok) {
-              const passkeyError = new Error(options.error || 'Could not request passkey confirmation.') as Error & { code?: string }
-              passkeyError.code = options.code || 'PASSKEY_CHALLENGE_FAILED'
-              throw passkeyError
-            }
-            const securityAssertion = await authenticateWithBusinessPasskey(options)
-            Object.assign(confirmation, { securityAssertion })
-          }
-        }
-        if (securityMethod === 'password') {
-          if (!confirmationPassword) throw new Error('Confirm your password before switching businesses.')
-          Object.assign(confirmation, { confirmationPassword })
         }
       }
       resumeDataSync = await import('@/db/sync').then(({ prepareBusinessSwitch }) => prepareBusinessSwitch())

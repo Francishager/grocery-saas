@@ -1,5 +1,7 @@
 interface Env {
   API_ORIGIN: string
+  APPLE_TEAM_ID?: string
+  IOS_APP_BUNDLE_ID?: string
   ASSETS: { fetch(request: Request): Promise<Response> }
 }
 
@@ -16,6 +18,17 @@ function withSecurityHeaders(response: Response): Response {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const requestUrl = new URL(request.url)
+    if (requestUrl.pathname === '/.well-known/apple-app-site-association') {
+      const teamId = (env.APPLE_TEAM_ID || '').trim()
+      const bundleId = (env.IOS_APP_BUNDLE_ID || 'com.jibusales.app').trim()
+      if (teamId && /^[A-Z0-9]{10}$/.test(teamId) && /^[A-Za-z0-9.-]+$/.test(bundleId)) {
+        return withSecurityHeaders(Response.json({
+          applinks: {},
+          webcredentials: { apps: [`${teamId}.${bundleId}`] },
+        }, { headers: { 'Cache-Control': 'public, max-age=3600' } }))
+      }
+      return withSecurityHeaders(Response.json({ error: 'Apple app association is not configured.' }, { status: 503 }))
+    }
     if (requestUrl.pathname !== '/api' && !requestUrl.pathname.startsWith('/api/')) {
       const hostname = requestUrl.hostname.toLowerCase()
       const isAppHost = hostname === 'core.jibusales.app'

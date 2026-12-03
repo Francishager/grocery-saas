@@ -5,12 +5,13 @@ import { isBusinessSwitchSecurityEnabled, requiresBusinessSwitchSecurity, select
 
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8')
 
-test('business-switch security is disabled by default and can be re-enabled explicitly', async () => {
+test('business-switch security is enabled by default and can be explicitly disabled', async () => {
   const previous = process.env.BUSINESS_SWITCH_SECURITY_ENABLED
   try {
     delete process.env.BUSINESS_SWITCH_SECURITY_ENABLED
+    assert.equal(isBusinessSwitchSecurityEnabled(), true)
+    process.env.BUSINESS_SWITCH_SECURITY_ENABLED = 'false'
     assert.equal(isBusinessSwitchSecurityEnabled(), false)
-    assert.equal(await requiresBusinessSwitchSecurity({ id: 'owner-id', role: 'owner', tenantId: 'tenant-id' }), false)
     process.env.BUSINESS_SWITCH_SECURITY_ENABLED = 'true'
     assert.equal(isBusinessSwitchSecurityEnabled(), true)
   } finally {
@@ -75,7 +76,16 @@ test('every cross-business switch compares against the active session tenant, in
   assert.match(source, /bcrypt\.compare\(String\(req\.body\.confirmationPassword\), baseUser\.password\)/)
   assert.match(source, /const context = await getTenantSessionContext\(baseUser, targetTenantId\)/)
   assert.match(source, /const securityRequired = targetTenantId !== \(req\.user\.activeTenantId \|\| req\.user\.tenantId\)/)
+  assert.match(source, /&& await requiresBusinessSwitchSecurity\(baseUser\)/)
   assert.ok(source.indexOf('const context = await getTenantSessionContext(baseUser, targetTenantId)') < source.indexOf('const securityRequired = targetTenantId'))
+})
+
+test('passkey and password are independent valid choices for an enrolled owner switch', async () => {
+  const source = await read('../src/routes/auth.js')
+  assert.doesNotMatch(source, /businessSwitchSecurityMethod !== 'passkey'/)
+  assert.match(source, /passkeyAvailable/)
+  assert.match(source, /if \(req\.body\?\.securityAssertion\) \{\s*await verifyBusinessSwitch/)
+  assert.match(source, /else if \(req\.body\?\.confirmationPassword && await bcrypt\.compare/)
 })
 
 test('primary ownership can authorize switching even when a legacy business is missing its membership row', async () => {

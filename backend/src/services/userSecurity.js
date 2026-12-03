@@ -10,7 +10,7 @@ import prisma from '../db.js'
 const challengeTtlMs = 5 * 60 * 1000
 
 export function isBusinessSwitchSecurityEnabled() {
-  return process.env.BUSINESS_SWITCH_SECURITY_ENABLED === 'true'
+  return process.env.BUSINESS_SWITCH_SECURITY_ENABLED !== 'false'
 }
 
 export async function requiresBusinessSwitchSecurity({ id, role, tenantId }) {
