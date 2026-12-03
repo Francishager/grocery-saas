@@ -1,0 +1,12 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+
+const read = path => readFile(new URL(path, import.meta.url), 'utf8')
+
+test('waiter sign-in requests only the waiter code and PIN', async () => {
+  const page = await read('../src/pages/auth/WaiterPortalPage.tsx')
+  assert.ok(!page.includes('businessSlug'))
+  assert.ok(page.includes('JSON.stringify({ code: code.trim(), pin })'))
+  assert.ok(!page.includes('Business URL / slug'))
+})

@@ -16,10 +16,6 @@ test('waiter sign-in uses a dedicated, rate-limited credential flow and token ty
   assert.ok(!login.includes('authenticateToken'));
   assert.ok(source.includes("claims?.typ !== 'restaurant_waiter_only'"));
   assert.ok(source.includes('claims.pinUpdatedAt !== waiter.pinUpdatedAt.getTime()'));
-  const page = await read('../../frontend/src/pages/auth/WaiterPortalPage.tsx');
-  assert.ok(!page.includes('businessSlug'));
-  assert.ok(page.includes('JSON.stringify({ code: code.trim(), pin })'));
-  assert.ok(!page.includes('Business URL / slug'));
 });
 
 test('waiter data endpoints are restricted to the waiter and cannot finalize payments or edit menu prices', async () => {
