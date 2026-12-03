@@ -60,6 +60,16 @@ test('business chats support image captions and deduplicate sends by message ID 
   assert.match(networkChat, /clientMessageId/);
 });
 
+test('floating chat polling is visibility-aware, slower, and prevents overlapping requests', () => {
+  assert.match(chat, /let inFlight = false/);
+  assert.match(chat, /document\.visibilityState !== 'visible'/);
+  assert.match(chat, /setInterval\(\(\) => void refresh\(\), 15_000\)/);
+  assert.match(chat, /setInterval\(\(\) => void refresh\(\), 4000\)/);
+  assert.match(chat, /setInterval\(\(\) => void refreshNetworkMessages\(\), 5000\)/);
+  assert.doesNotMatch(chat, /setInterval\(\(\) => void refreshConversations\(\), 5000\)/);
+  assert.doesNotMatch(chat, /setInterval\(\(\) => void refreshNetworkMessages\(\), 2200\)/);
+});
+
 test('JibuSales Network incoming messages use the shared popup notification flow', () => {
   assert.match(chat, /seenNetworkMessages/);
   assert.match(chat, /latestUnread\?: NetworkMessage/);

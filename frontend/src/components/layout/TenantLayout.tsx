@@ -435,6 +435,7 @@ export function TenantLayout() {
   const [pendingBusinessTarget, setPendingBusinessTarget] = useState('')
   const [switchPassword, setSwitchPassword] = useState('')
   const [switchError, setSwitchError] = useState('')
+  const [switchPasskeyUnavailable, setSwitchPasskeyUnavailable] = useState(false)
   const onboardingStorageKey = user?.id ? `jibu_sales_onboarding_seen_${user.id}` : 'jibu_sales_onboarding_seen_guest'
   const { theme, toggleTheme } = useTheme()
   const { canAccessFeature, loading } = useFeatureAccess()
@@ -455,6 +456,7 @@ export function TenantLayout() {
       setPendingBusinessTarget(nextTenantId)
       setSwitchPassword('')
       setSwitchError('')
+      setSwitchPasskeyUnavailable(false)
       return
     }
     setSwitchingBusiness(true)
@@ -463,6 +465,7 @@ export function TenantLayout() {
       navigate('/tenant/dashboard', { replace: true })
       setPendingBusinessTarget('')
       setSwitchPassword('')
+      setSwitchPasskeyUnavailable(false)
     } catch (error) {
       const code = (error as Error & { code?: string })?.code
       if (code === 'SECURITY_SETUP_REQUIRED') {
@@ -476,6 +479,7 @@ export function TenantLayout() {
       else if (usePasskey || code === 'PASSKEY_NOT_REGISTERED_FOR_APP' || code === 'PASSKEY_CHALLENGE_FAILED' || user?.businessSwitchSecurityMethod === 'passkey') {
         setPendingBusinessTarget(nextTenantId)
         setSwitchPassword('')
+        setSwitchPasskeyUnavailable(true)
         setSwitchError(error instanceof Error ? error.message : 'Passkey confirmation did not complete. Confirm your account password to continue.')
       } else appNotify(error instanceof Error ? error.message : 'Could not switch business.')
     } finally {
@@ -1330,12 +1334,15 @@ export function TenantLayout() {
           <section role="dialog" aria-modal="true" aria-labelledby="business-switch-security-title" className="w-full max-w-sm rounded-lg border bg-card p-5 text-card-foreground shadow-xl">
             <h2 id="business-switch-security-title" className="text-base font-semibold">JibuSales needs to verify it’s you</h2>
             <p className="mt-1 text-sm text-muted-foreground">Confirm your identity with a biometric or your JibuSales password to open {businesses.find(item => item.id === pendingBusinessTarget)?.name || 'the selected business'}.</p>
-            {user?.businessSwitchSecurityMethod === 'passkey' && <Button type="button" variant="outline" className="mt-4 w-full" disabled={switchingBusiness} onClick={() => void handleBusinessSwitch(pendingBusinessTarget, undefined, true)}><Fingerprint className="mr-2 h-4 w-4" />{switchingBusiness ? 'Verifying…' : 'Verify with fingerprint / biometric'}</Button>}
+            {user?.businessSwitchSecurityMethod === 'passkey' && !switchPasskeyUnavailable && <Button type="button" variant="outline" className="mt-4 w-full" disabled={switchingBusiness} onClick={() => void handleBusinessSwitch(pendingBusinessTarget, undefined, true)}><Fingerprint className="mr-2 h-4 w-4" />{switchingBusiness ? 'Verifying…' : 'Verify with fingerprint / biometric'}</Button>}
             <form className="mt-4 space-y-3" onSubmit={event => { event.preventDefault(); void handleBusinessSwitch(pendingBusinessTarget, switchPassword) }}>
-              <input type="password" autoComplete="current-password" required value={switchPassword} onChange={event => setSwitchPassword(event.target.value)} className="h-10 w-full rounded-md border bg-background px-3 text-sm" aria-label="JibuSales password" />
+              <input type="text" name="username" autoComplete="username" value={user?.email || ''} readOnly tabIndex={-1} aria-hidden="true" className="hidden" />
+              <label className="block space-y-1.5 text-sm font-medium">JibuSales password
+                <input type="password" name="password" autoComplete="current-password" required value={switchPassword} onChange={event => setSwitchPassword(event.target.value)} className="h-10 w-full rounded-md border bg-background px-3 text-sm font-normal" aria-label="JibuSales password" placeholder="Enter your password" autoFocus={switchPasskeyUnavailable} />
+              </label>
               {switchError && <p role="alert" className="text-sm text-destructive">{switchError}</p>}
               <div className="flex justify-end gap-2">
-                <Button type="button" variant="outline" onClick={() => { setPendingBusinessTarget(''); setSwitchPassword(''); setSwitchError('') }}>Cancel</Button>
+                <Button type="button" variant="outline" onClick={() => { setPendingBusinessTarget(''); setSwitchPassword(''); setSwitchError(''); setSwitchPasskeyUnavailable(false) }}>Cancel</Button>
                 <Button type="submit" disabled={switchingBusiness || !switchPassword}>{switchingBusiness ? 'Verifying…' : 'Confirm'}</Button>
               </div>
             </form>

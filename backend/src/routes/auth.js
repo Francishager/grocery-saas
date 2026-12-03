@@ -193,7 +193,7 @@ router.post("/login", loginIpLimiter, loginIdentityLimiter, async (req, res) => 
       tokens,
     });
   } catch (err) {
-    console.error("Login error:", err.message);
+    console.error("Login error:", err?.code || err?.name || "UNKNOWN_ERROR");
     res.status(500).json({ message: "Internal server error" });
   }
 });
@@ -368,7 +368,7 @@ router.post('/switch-business', authenticateToken, securityActionLimiter, async 
     await logAuthenticationEvent(req, 'business_switched', { ...baseUser, tenantId: targetTenantId });
     return res.json({ user: responseUser, tokens, activeTenantId: targetTenantId });
   } catch (error) {
-    console.error('Business switch failed:', error.message);
+    console.error('Business switch failed:', error?.code || error?.name || 'UNKNOWN_ERROR');
     res.status(500).json({ error: 'Could not switch business. Please retry.' });
   }
 });
@@ -429,7 +429,7 @@ router.post("/refresh", refreshLimiter, async (req, res) => {
       tokens,
     });
   } catch (err) {
-    console.error("Refresh token error:", err);
+    console.error("Refresh token error:", err?.code || err?.name || "UNKNOWN_ERROR");
     res.status(500).json({ message: "Internal server error" });
   }
 });
@@ -545,7 +545,7 @@ router.put("/profile", authenticateToken, async (req, res) => {
     const tenantFeatures = context?.sessionUser.tenantId ? await getTenantFeatures(context.sessionUser.tenantId) : new Set();
     res.json({ message: "Profile updated", user: await userPayload(context?.sessionUser || user, userPerm, tenantFeatures) });
   } catch (err) {
-    console.error("Update profile error:", err);
+    console.error("Update profile error:", err?.code || err?.name || "UNKNOWN_ERROR");
     res.status(500).json({ error: "Failed to update profile" });
   }
 });

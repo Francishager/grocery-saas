@@ -31,7 +31,7 @@ const waiterPinLimiter = createRateLimiter({
 const waiterLoginLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
   max: 10,
-  keyGenerator: req => `${String(req.body?.businessSlug || '').toLowerCase()}:${String(req.body?.code || '').toLowerCase()}:${req.ip || 'unknown'}`,
+  keyGenerator: req => `${String(req.body?.code || '').trim().toLowerCase()}:${req.ip || 'unknown'}`,
 })
 
 async function readWaiterSession(req) {
@@ -233,25 +233,29 @@ router.post('/tables/merge', authenticateToken, requirePermission('canEditRestau
 // =====================================================
 router.post('/waiter-session/login', waiterLoginLimiter, async (req, res) => {
   try {
-    const businessSlug = String(req.body?.businessSlug || '').trim().toLowerCase()
     const code = String(req.body?.code || '').trim().toLowerCase()
     const pin = String(req.body?.pin || '')
-    if (!businessSlug || !code || !/^\d{4,8}$/.test(pin)) return res.status(400).json({ error: 'Enter the business URL, waiter code, and 4–8 digit PIN.' })
-    const tenant = await prisma.tenant.findFirst({ where: { slug: businessSlug, status: 'active' }, select: { id: true, name: true, slug: true, address: true, phone: true, email: true, logo: true, currency: true, receiptFooter: true, businessType: true } })
-    if (!tenant) return res.status(401).json({ error: 'Business or waiter credentials were not recognized.' })
+    if (!/^[a-z0-9_-]{2,32}$/i.test(code) || !/^\d{4,8}$/.test(pin)) return res.status(400).json({ error: 'Enter your waiter code and 4–8 digit PIN.' })
+    const candidates = await prisma.waiter.findMany({
+      where: { isActive: true, code: { equals: code, mode: 'insensitive' }, pinHash: { not: null }, pinUpdatedAt: { not: null }, tenant: { status: 'active' } },
+      select: {
+        id: true, tenantId: true, name: true, branchId: true, pinHash: true, pinUpdatedAt: true,
+        tenant: { select: { id: true, name: true, slug: true, address: true, phone: true, email: true, logo: true, currency: true, receiptFooter: true, businessType: true } },
+      },
+      take: 21,
+    })
+    if (candidates.length > 20) return res.status(401).json({ error: 'Waiter credentials were not recognized. Check your code and PIN.' })
+    const verified = []
+    for (const candidate of candidates) {
+      if (await bcrypt.compare(pin, candidate.pinHash)) verified.push(candidate)
+    }
+    if (verified.length !== 1) return res.status(401).json({ error: 'Waiter credentials were not recognized. Check your code and PIN.' })
+    const waiter = verified[0]
+    const tenant = waiter.tenant
     const features = await getTenantFeatures(tenant.id)
     if (!hasFeatureAccess(features, 'restaurant.waiters') || (!hasFeatureAccess(features, 'restaurant.orders') && !hasFeatureAccess(features, 'bar'))) {
       return res.status(403).json({ error: 'Waiter sign-in is not enabled for this business.' })
     }
-    const matches = await prisma.waiter.findMany({
-      where: { tenantId: tenant.id, isActive: true, code: { equals: code, mode: 'insensitive' } },
-      select: { id: true, name: true, branchId: true, pinHash: true, pinUpdatedAt: true },
-      take: 2,
-    })
-    if (matches.length !== 1 || !matches[0].pinHash || !/^\d{4,8}$/.test(pin) || !await bcrypt.compare(pin, matches[0].pinHash)) {
-      return res.status(401).json({ error: 'Business or waiter credentials were not recognized.' })
-    }
-    const waiter = matches[0]
     const token = jwt.sign({ typ: 'restaurant_waiter_only', tenantId: tenant.id, waiterId: waiter.id, pinUpdatedAt: waiter.pinUpdatedAt.getTime() }, getJwtSecret(), { expiresIn: '8h' })
     res.json({ token, expiresInSeconds: 28800, waiter: { id: waiter.id, name: waiter.name }, business: { name: tenant.name, slug: tenant.slug, logo: tenant.logo } })
   } catch (error) { handleBranchError(res, error) }

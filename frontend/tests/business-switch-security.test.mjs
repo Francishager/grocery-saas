@@ -57,6 +57,9 @@ test('business switch offers native passkey verification and a password fallback
   assert.match(layout, /Confirm your identity with a biometric or your JibuSales password/)
   assert.match(layout, /Verify with fingerprint \/ biometric/)
   assert.match(layout, /usePasskey \|\| code === 'PASSKEY_NOT_REGISTERED_FOR_APP'/)
+  assert.match(layout, /!switchPasskeyUnavailable/)
+  assert.match(layout, /autoComplete="username"/)
+  assert.match(layout, /autoComplete="current-password"/)
   assert.match(layout, /if \(!confirmationPassword && !usePasskey\) \{\s*setPendingBusinessTarget\(nextTenantId\)/)
   assert.doesNotMatch(auth, /Complete account security setup before switching businesses\./)
 })
@@ -73,6 +76,8 @@ test('server refuses to switch unless the assertion has a fresh challenge and ve
   assert.match(route, /else if \(req\.body\?\.confirmationPassword && await bcrypt\.compare/)
   assert.match(route, /Passkey confirmation failed\. Use your account password to recover this switch/)
   assert.match(route, /PASSKEY_NOT_REGISTERED_FOR_APP/)
+  assert.match(route, /Login error:", err\?\.code \|\| err\?\.name \|\| "UNKNOWN_ERROR"/)
+  assert.doesNotMatch(route, /console\.error\("Refresh token error:", err\)/)
   assert.match(auth, /passkeyError\.code = options\.code \|\| 'PASSKEY_CHALLENGE_FAILED'/)
 })
 

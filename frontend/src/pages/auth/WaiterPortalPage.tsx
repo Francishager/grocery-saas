@@ -36,7 +36,6 @@ export default function WaiterPortalPage() {
   const isLogin = location.pathname === '/waiter/login'
   const [sessionReady, setSessionReady] = useState(false)
   const [token, setToken] = useState(() => sessionStorage.getItem(SESSION_KEY) || '')
-  const [businessSlug, setBusinessSlug] = useState(() => new URLSearchParams(window.location.search).get('business') || '')
   const [code, setCode] = useState('')
   const [pin, setPin] = useState('')
   const [busy, setBusy] = useState(false)
@@ -104,7 +103,7 @@ export default function WaiterPortalPage() {
     try {
       const response = await fetch(buildApiUrl('/api/restaurant/waiter-session/login'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ businessSlug: businessSlug.trim().toLowerCase(), code: code.trim(), pin }),
+        body: JSON.stringify({ code: code.trim(), pin }),
       })
       const data = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(data.error || 'Could not sign in.')
@@ -172,7 +171,6 @@ export default function WaiterPortalPage() {
     <Card className="w-full max-w-md shadow-lg">
       <CardHeader className="items-center text-center"><div className="mb-2 grid h-12 w-12 place-items-center rounded-lg bg-primary text-primary-foreground"><UtensilsCrossed className="h-6 w-6" /></div><CardTitle className="text-xl">Waiter sign-in</CardTitle><p className="text-sm text-muted-foreground">Sign in to your business order workspace.</p></CardHeader>
       <CardContent><form onSubmit={handleLogin} className="space-y-4">
-        <div className="space-y-2"><Label htmlFor="waiter-business">Business URL / slug</Label><Input id="waiter-business" autoComplete="organization" value={businessSlug} onChange={event => setBusinessSlug(event.target.value)} placeholder="Your business URL name" required /></div>
         <div className="space-y-2"><Label htmlFor="waiter-code">Waiter code</Label><Input id="waiter-code" autoComplete="username" value={code} onChange={event => setCode(event.target.value)} placeholder="e.g. WS-8K2LQ" required /></div>
         <div className="space-y-2"><Label htmlFor="waiter-pin">Waiter PIN</Label><Input id="waiter-pin" type="password" inputMode="numeric" autoComplete="current-password" maxLength={8} value={pin} onChange={event => setPin(event.target.value.replace(/\D/g, '').slice(0, 8))} placeholder="4–8 digits" required /></div>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

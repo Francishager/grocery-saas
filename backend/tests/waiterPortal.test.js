@@ -9,10 +9,17 @@ test('waiter sign-in uses a dedicated, rate-limited credential flow and token ty
   const login = source.match(/router\.post\('\/waiter-session\/login'[\s\S]*?\n\}\)/)?.[0] || '';
   assert.ok(login.includes('waiterLoginLimiter'));
   assert.ok(login.includes('bcrypt.compare'));
+  assert.ok(login.includes('code: { equals: code, mode: \'insensitive\' }'));
+  assert.ok(login.includes('verified.length !== 1'));
+  assert.ok(!login.includes('businessSlug'));
   assert.ok(login.includes("typ: 'restaurant_waiter_only'"));
   assert.ok(!login.includes('authenticateToken'));
   assert.ok(source.includes("claims?.typ !== 'restaurant_waiter_only'"));
   assert.ok(source.includes('claims.pinUpdatedAt !== waiter.pinUpdatedAt.getTime()'));
+  const page = await read('../../frontend/src/pages/auth/WaiterPortalPage.tsx');
+  assert.ok(!page.includes('businessSlug'));
+  assert.ok(page.includes('JSON.stringify({ code: code.trim(), pin })'));
+  assert.ok(!page.includes('Business URL / slug'));
 });
 
 test('waiter data endpoints are restricted to the waiter and cannot finalize payments or edit menu prices', async () => {

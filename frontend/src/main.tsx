@@ -14,6 +14,20 @@ import './index.css'
 
 const API_URL = getApiBaseUrl()
 const isAppRoute = ['core.jibusales.app', 'app.jibusales.app'].includes(window.location.hostname) || window.location.pathname.startsWith('/tenant/')
+if (isAppRoute) {
+  document.title = 'JibuSales Business'
+  document.querySelector('meta[name="description"]')?.setAttribute('content', 'Manage sales, inventory, customers, payments and business records with JibuSales.')
+  document.querySelector('meta[name="keywords"]')?.remove()
+  document.querySelector('link[rel="canonical"]')?.remove()
+  document.querySelectorAll('meta[property^="og:"], meta[name^="twitter:"]').forEach(meta => meta.remove())
+  let robots = document.querySelector<HTMLMetaElement>('meta[name="robots"]')
+  if (!robots) {
+    robots = document.createElement('meta')
+    robots.name = 'robots'
+    document.head.appendChild(robots)
+  }
+  robots.content = 'noindex, nofollow'
+}
 const updateServiceWorker = isAppRoute ? registerSW({
   immediate: true,
   onNeedRefresh: notifyPwaUpdateAvailable,

@@ -192,8 +192,15 @@ export function BusinessChatWidget() {
     if (!enabled || !canView) return
     seenMessages.current = null
     seenNetworkMessages.current = null
-    void refreshConversations()
-    const timer = window.setInterval(() => void refreshConversations(), 5000)
+    let active = true
+    let inFlight = false
+    const refresh = async () => {
+      if (!active || inFlight || document.visibilityState !== 'visible') return
+      inFlight = true
+      try { await refreshConversations() } finally { inFlight = false }
+    }
+    void refresh()
+    const timer = window.setInterval(() => void refresh(), 15_000)
     return () => window.clearInterval(timer)
   }, [enabled, canView, refreshConversations])
 
@@ -256,15 +263,23 @@ export function BusinessChatWidget() {
 
   useEffect(() => {
     if (!open || !selected) return
-    const timer = window.setInterval(() => {
-      void api<{ messages: Message[]; peerTyping: boolean }>(`/conversations/${selected.id}/messages`)
-        .then(({ messages: rows, peerTyping: isPeerTyping }) => {
+    let active = true
+    let inFlight = false
+    const refresh = async () => {
+      if (!active || inFlight || document.visibilityState !== 'visible') return
+      inFlight = true
+      try {
+        const { messages: rows, peerTyping: isPeerTyping } = await api<{ messages: Message[]; peerTyping: boolean }>(`/conversations/${selected.id}/messages`)
+        if (active) {
           setMessages(rows)
           setPeerTyping(isPeerTyping)
-        })
-        .catch(() => {})
-    }, 1800)
+        }
+      } catch { /* Keep the current thread visible through brief connection loss. */ }
+      finally { inFlight = false }
+    }
+    const timer = window.setInterval(() => void refresh(), 4000)
     return () => {
+      active = false
       window.clearInterval(timer)
       if (typingTimeout.current !== null) window.clearTimeout(typingTimeout.current)
       typingTimeout.current = null
@@ -276,16 +291,20 @@ export function BusinessChatWidget() {
   useEffect(() => {
     if (!open || !selectedNetwork) return
     let active = true
+    let inFlight = false
     const refreshNetworkMessages = async () => {
+      if (!active || inFlight || document.visibilityState !== 'visible') return
+      inFlight = true
       try {
         const result = await networkApi<{ messages: NetworkMessage[]; status: NetworkChat['status'] }>(`/chats/${selectedNetwork.id}/messages`)
         if (!active) return
         setNetworkMessages(result.messages)
         setSelectedNetwork((current) => current?.id === selectedNetwork.id ? { ...current, status: result.status } : current)
       } catch { /* Retain the visible thread through brief network interruptions. */ }
+      finally { inFlight = false }
     }
     void refreshNetworkMessages()
-    const timer = window.setInterval(() => void refreshNetworkMessages(), 2200)
+    const timer = window.setInterval(() => void refreshNetworkMessages(), 5000)
     return () => { active = false; window.clearInterval(timer) }
   }, [open, selectedNetwork?.id])
 
