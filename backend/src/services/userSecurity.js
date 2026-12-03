@@ -9,7 +9,12 @@ import prisma from '../db.js'
 
 const challengeTtlMs = 5 * 60 * 1000
 
+export function isBusinessSwitchSecurityEnabled() {
+  return process.env.BUSINESS_SWITCH_SECURITY_ENABLED === 'true'
+}
+
 export async function requiresBusinessSwitchSecurity({ id, role, tenantId }) {
+  if (!isBusinessSwitchSecurityEnabled()) return false
   if (!id) return false
   const [memberships, ownedTenants] = await Promise.all([
     prisma.tenantMembership.findMany({

@@ -14,7 +14,7 @@ import { auditLog } from "../utils/audit.js";
 import { getJwtSecret } from "../utils/jwtSecret.js";
 import { createRateLimiter } from "../middleware/rateLimit.js";
 import { createSessionTokens } from "../utils/sessionTokens.js";
-import { authenticationOptions, hasBusinessSwitchSecuritySetup, registrationOptions, requiresBusinessSwitchSecurity, verifyBusinessSwitch, verifyRegistration } from '../services/userSecurity.js';
+import { authenticationOptions, hasBusinessSwitchSecuritySetup, isBusinessSwitchSecurityEnabled, registrationOptions, requiresBusinessSwitchSecurity, verifyBusinessSwitch, verifyRegistration } from '../services/userSecurity.js';
 import { loginPortalMatchesUser } from '../utils/loginPortal.js';
 import { hasTenantOwnerAccess } from '../utils/businessMembership.js';
 
@@ -324,10 +324,10 @@ router.post('/switch-business', authenticateToken, securityActionLimiter, async 
     // Compare with the active session tenant, not the user's primary tenant: returning home is also a switch.
     const securityRequired = targetTenantId !== (req.user.activeTenantId || req.user.tenantId)
     try {
-      if (securityRequired && !hasBusinessSwitchSecuritySetup(baseUser)) {
+      if (isBusinessSwitchSecurityEnabled() && securityRequired && !hasBusinessSwitchSecuritySetup(baseUser)) {
         return res.status(428).json({ error: 'Set up business-switch security before switching businesses.', code: 'SECURITY_SETUP_REQUIRED' })
       }
-      if (securityRequired) {
+      if (isBusinessSwitchSecurityEnabled() && securityRequired) {
         if (baseUser.businessSwitchSecurityMethod === 'passkey') {
           if (req.body?.securityAssertion) {
             await verifyBusinessSwitch(req, baseUser, targetTenantId, req.body.securityAssertion)

@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useCallback, ReactNode, use
 import { featureAccessService } from '@/services/featureAccessService'
 import { isLoginTransportError } from '@/lib/authNetworkError'
 import { getApiAuthEndpoint } from '@/lib/apiConfig'
+import { BUSINESS_SWITCH_SECURITY_ENABLED } from '@/lib/businessSwitchSecurity'
 import { clearTenantFormattingSettings } from '@/lib/utils'
 import { startAuthentication } from '@simplewebauthn/browser'
 
@@ -494,56 +495,59 @@ export const JWTAuthProvider: React.FC<JWTAuthProviderProps> = ({
     let resumeDataSync: (() => void) | null = null
     let didSwitchBusiness = false
     try {
-      let confirmation: Record<string, unknown> = {}
-      let securityMethod = user?.businessSwitchSecurityMethod || null
-      const statusResponse = await fetch(`${resolvedApiEndpoint}/security/status`, {
-        headers: { Authorization: `Bearer ${tokens.accessToken}` },
-      })
-      const securityStatus = await statusResponse.json().catch(() => ({}))
-      if (!statusResponse.ok) throw new Error(securityStatus.error || 'Could not verify account security.')
-      securityMethod = securityStatus.method || null
-      updateUser({
-        securitySetupRequired: Boolean(securityStatus.setupRequired),
-        businessSwitchSecurityMethod: securityMethod,
-        securityScopeVersion: 1,
-      })
-      if (securityStatus.setupRequired) {
-        const setupError = new Error('Set up business-switch security before switching businesses.') as Error & { code?: string }
-        setupError.code = 'SECURITY_SETUP_REQUIRED'
-        throw setupError
-      }
-      if (requireVerification && !securityMethod) {
-        updateUser({ securitySetupRequired: true, securityScopeVersion: 1 })
-        const setupError = new Error('Set up account security before switching businesses.') as Error & { code?: string }
-        setupError.code = 'SECURITY_SETUP_REQUIRED'
-        throw setupError
-      }
-      if (securityMethod === 'password' && !confirmationPassword) {
-        const confirmationError = new Error('Confirm your account password before switching businesses.') as Error & { code?: string }
-        confirmationError.code = 'SECURITY_CONFIRMATION_REQUIRED'
-        throw confirmationError
-      }
-      if (securityMethod === 'passkey') {
-        if (confirmationPassword) {
-          confirmation = { confirmationPassword }
-        } else {
-          const optionsResponse = await fetch(`${resolvedApiEndpoint}/security/passkey/switch/options`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokens.accessToken}` },
-            body: JSON.stringify({ tenantId }),
-          })
-          const options = await optionsResponse.json().catch(() => ({}))
-          if (!optionsResponse.ok) {
-            const passkeyError = new Error(options.error || 'Could not request passkey confirmation.') as Error & { code?: string }
-            passkeyError.code = options.code || 'PASSKEY_CHALLENGE_FAILED'
-            throw passkeyError
-          }
-          const securityAssertion = await authenticateWithBusinessPasskey(options)
-          confirmation = { securityAssertion }
+      const confirmation: Record<string, unknown> = {}
+      if (BUSINESS_SWITCH_SECURITY_ENABLED) {
+        let securityMethod = user?.businessSwitchSecurityMethod || null
+        const statusResponse = await fetch(`${resolvedApiEndpoint}/security/status`, {
+          headers: { Authorization: `Bearer ${tokens.accessToken}` },
+        })
+        const securityStatus = await statusResponse.json().catch(() => ({}))
+        if (!statusResponse.ok) throw new Error(securityStatus.error || 'Could not verify account security.')
+        securityMethod = securityStatus.method || null
+        updateUser({
+          securitySetupRequired: Boolean(securityStatus.setupRequired),
+          businessSwitchSecurityMethod: securityMethod,
+          securityScopeVersion: 1,
+        })
+        if (securityStatus.setupRequired) {
+          const setupError = new Error('Set up business-switch security before switching businesses.') as Error & { code?: string }
+          setupError.code = 'SECURITY_SETUP_REQUIRED'
+          throw setupError
         }
-      } else if (securityMethod === 'password') {
-        if (!confirmationPassword) throw new Error('Confirm your password before switching businesses.')
-        confirmation = { confirmationPassword }
+        if (requireVerification && !securityMethod) {
+          updateUser({ securitySetupRequired: true, securityScopeVersion: 1 })
+          const setupError = new Error('Set up account security before switching businesses.') as Error & { code?: string }
+          setupError.code = 'SECURITY_SETUP_REQUIRED'
+          throw setupError
+        }
+        if (securityMethod === 'password' && !confirmationPassword) {
+          const confirmationError = new Error('Confirm your account password before switching businesses.') as Error & { code?: string }
+          confirmationError.code = 'SECURITY_CONFIRMATION_REQUIRED'
+          throw confirmationError
+        }
+        if (securityMethod === 'passkey') {
+          if (confirmationPassword) {
+            Object.assign(confirmation, { confirmationPassword })
+          } else {
+            const optionsResponse = await fetch(`${resolvedApiEndpoint}/security/passkey/switch/options`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokens.accessToken}` },
+              body: JSON.stringify({ tenantId }),
+            })
+            const options = await optionsResponse.json().catch(() => ({}))
+            if (!optionsResponse.ok) {
+              const passkeyError = new Error(options.error || 'Could not request passkey confirmation.') as Error & { code?: string }
+              passkeyError.code = options.code || 'PASSKEY_CHALLENGE_FAILED'
+              throw passkeyError
+            }
+            const securityAssertion = await authenticateWithBusinessPasskey(options)
+            Object.assign(confirmation, { securityAssertion })
+          }
+        }
+        if (securityMethod === 'password') {
+          if (!confirmationPassword) throw new Error('Confirm your password before switching businesses.')
+          Object.assign(confirmation, { confirmationPassword })
+        }
       }
       resumeDataSync = await import('@/db/sync').then(({ prepareBusinessSwitch }) => prepareBusinessSwitch())
       const response = await fetch(`${resolvedApiEndpoint}/switch-business`, {

@@ -8,6 +8,7 @@ import { FeatureGuard } from '@/components/FeatureGuard'
 import { servicePagePermissions } from '@/lib/servicePermissions'
 import { PwaRefreshControl } from '@/components/PwaRefreshControl'
 import { getApiAuthEndpoint } from '@/lib/apiConfig'
+import { BUSINESS_SWITCH_SECURITY_ENABLED } from '@/lib/businessSwitchSecurity'
  
 
 const LoginPage = lazy(() => import('@/pages/auth/LoginPage'))
@@ -128,7 +129,7 @@ function SecurityEnrollmentGate({ children }: { children: ReactNode }) {
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
-    const shouldCheckSecurity = user?.role === 'owner' || Boolean(user?.securitySetupRequired)
+    const shouldCheckSecurity = BUSINESS_SWITCH_SECURITY_ENABLED && (user?.role === 'owner' || Boolean(user?.securitySetupRequired))
     if (!isAuthenticated || !tokens?.accessToken || !shouldCheckSecurity || isPlatformUser()) { setState('ready'); return }
     if (user.securityScopeVersion === 1) {
       setState(user.securitySetupRequired ? 'required' : 'ready')
@@ -155,7 +156,7 @@ function SecurityEnrollmentGate({ children }: { children: ReactNode }) {
 
   if (location.pathname.startsWith('/waiter/')) return <>{children}</>
 
-  const shouldCheckSecurity = user?.role === 'owner' || Boolean(user?.securitySetupRequired)
+  const shouldCheckSecurity = BUSINESS_SWITCH_SECURITY_ENABLED && (user?.role === 'owner' || Boolean(user?.securitySetupRequired))
   if (!isAuthenticated || !shouldCheckSecurity || isPlatformUser()) return <>{children}</>
   if (user.securityScopeVersion === 1) {
     if (!user.securitySetupRequired) return <>{children}</>
@@ -172,7 +173,7 @@ function App() {
   const isWaiterRoute = location.pathname.startsWith('/waiter/')
   const { isAuthenticated, isPlatformUser, user } = useJWTAuth()
   useEffect(() => {
-    if (isWaiterRoute || !isAuthenticated || user?.securitySetupRequired !== false || isPlatformUser()) return
+    if (isWaiterRoute || !isAuthenticated || (BUSINESS_SWITCH_SECURITY_ENABLED && user?.securitySetupRequired !== false) || isPlatformUser()) return
     let cancelled = false
     void import('@/db/sync').then(({ initSync }) => {
       if (!cancelled) return initSync()

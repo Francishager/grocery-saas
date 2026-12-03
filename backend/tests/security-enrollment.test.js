@@ -1,9 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { selectAuthenticationCredentials } from '../src/services/userSecurity.js'
+import { isBusinessSwitchSecurityEnabled, requiresBusinessSwitchSecurity, selectAuthenticationCredentials } from '../src/services/userSecurity.js'
 
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8')
+
+test('business-switch security is disabled by default and can be re-enabled explicitly', async () => {
+  const previous = process.env.BUSINESS_SWITCH_SECURITY_ENABLED
+  try {
+    delete process.env.BUSINESS_SWITCH_SECURITY_ENABLED
+    assert.equal(isBusinessSwitchSecurityEnabled(), false)
+    assert.equal(await requiresBusinessSwitchSecurity({ id: 'owner-id', role: 'owner', tenantId: 'tenant-id' }), false)
+    process.env.BUSINESS_SWITCH_SECURITY_ENABLED = 'true'
+    assert.equal(isBusinessSwitchSecurityEnabled(), true)
+  } finally {
+    if (previous === undefined) delete process.env.BUSINESS_SWITCH_SECURITY_ENABLED
+    else process.env.BUSINESS_SWITCH_SECURITY_ENABLED = previous
+  }
+})
 
 test('passkey switch selects credentials for the current or a compatible stored relying-party ID', () => {
   const credentials = [

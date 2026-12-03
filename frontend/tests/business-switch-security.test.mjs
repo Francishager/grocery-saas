@@ -4,9 +4,12 @@ import { readFile } from 'node:fs/promises'
 
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8')
 
-test('app verifies server enrollment status before rendering authenticated routes and fails closed', async () => {
+test('app keeps business-switch security opt-in and preserves its verification gate for later', async () => {
   const app = await read('../src/App.tsx')
+  const config = await read('../src/lib/businessSwitchSecurity.ts')
   assert.match(app, /SecurityEnrollmentGate/)
+  assert.match(config, /VITE_BUSINESS_SWITCH_SECURITY_ENABLED === 'true'/)
+  assert.match(app, /BUSINESS_SWITCH_SECURITY_ENABLED &&/)
   assert.match(app, /user\?\.role === 'owner' \|\| Boolean\(user\?\.securitySetupRequired\)/)
   assert.match(app, /\/security\/status/)
   assert.match(app, /state === 'error'/)
@@ -62,6 +65,13 @@ test('business switch offers native passkey verification and a password fallback
   assert.match(layout, /autoComplete="current-password"/)
   assert.match(layout, /if \(!confirmationPassword && !usePasskey\) \{\s*setPendingBusinessTarget\(nextTenantId\)/)
   assert.doesNotMatch(auth, /Complete account security setup before switching businesses\./)
+})
+
+test('disabled switch verification calls the business switch directly without opening a prompt', async () => {
+  const auth = await read('../src/contexts/JWTAuthContext.tsx')
+  const layout = await read('../src/components/layout/TenantLayout.tsx')
+  assert.match(auth, /if \(BUSINESS_SWITCH_SECURITY_ENABLED\) \{[\s\S]*security\/status/)
+  assert.match(layout, /if \(!BUSINESS_SWITCH_SECURITY_ENABLED\) \{[\s\S]*await switchBusiness\(nextTenantId\)/)
 })
 
 test('server refuses to switch unless the assertion has a fresh challenge and verified user presence', async () => {

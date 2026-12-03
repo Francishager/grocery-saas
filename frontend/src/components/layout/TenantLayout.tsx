@@ -7,6 +7,7 @@ import { LayoutDashboard, ShoppingCart, Package, TrendingUp, LogOut, Menu, Users
 import { useState, useEffect, type ComponentType } from 'react'
 import { cacheTenantFormattingSettings, cn } from '@/lib/utils'
 import { getApiBaseUrl } from '@/lib/apiConfig'
+import { BUSINESS_SWITCH_SECURITY_ENABLED } from '@/lib/businessSwitchSecurity'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { appNotify } from '@/lib/appFeedback'
 import { useLanguage } from '@/contexts/LanguageContext'
@@ -452,6 +453,18 @@ export function TenantLayout() {
   }, [tokens?.accessToken, tenantId, user?.isPlatformUser])
   const handleBusinessSwitch = async (nextTenantId: string, confirmationPassword?: string, usePasskey = false) => {
     if (!nextTenantId || nextTenantId === tenantId) return
+    if (!BUSINESS_SWITCH_SECURITY_ENABLED) {
+      setSwitchingBusiness(true)
+      try {
+        await switchBusiness(nextTenantId)
+        navigate('/tenant/dashboard', { replace: true })
+      } catch (error) {
+        appNotify(error instanceof Error ? error.message : 'Could not switch business.')
+      } finally {
+        setSwitchingBusiness(false)
+      }
+      return
+    }
     if (!confirmationPassword && !usePasskey) {
       setPendingBusinessTarget(nextTenantId)
       setSwitchPassword('')
