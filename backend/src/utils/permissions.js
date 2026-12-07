@@ -233,6 +233,10 @@ const PERMISSION_TO_FEATURES = {
   canCreateCRM: ['crm', 'rentals'],
   canEditCRM: ['crm', 'rentals'],
   canDeleteCRM: ['crm', 'rentals'],
+  canViewEmailMarketing: ['crm', 'customers.email_marketing'],
+  canCreateEmailCampaign: ['crm', 'customers.email_marketing'],
+  canEditEmailCampaign: ['crm', 'customers.email_marketing'],
+  canDeleteEmailCampaign: ['crm', 'customers.email_marketing'],
   canViewPropertyManagement: ['property_management.landlord', 'property_management.agent'],
   canViewPropertyPortfolio: ['property_management.landlord', 'property_management.agent'],
   canViewPropertyCollections: ['property_management.landlord', 'property_management.agent'],
@@ -500,6 +504,7 @@ export const ALL_PERMISSION_KEYS = [
   "canViewRental", "canCreateRental", "canEditRental", "canDeleteRental",
   "canProcessRentalReturn", "canCancelRental", "canRecordRentalPayment", "canRefundRentalDeposit", "canRefundRentalAdvance", "canViewRentalCreditNotes", "canCreateRentalCreditNote", "canEditRentalCreditNote", "canRefundRentalCreditNote", "canForfeitRentalDeposit", "canGenerateRentalContract", "canManageRentalSourcing", "canRecordRentalSupplierPayment",
   "canViewPlanner", "canManagePlanner", "canViewCRM", "canCreateCRM", "canEditCRM", "canDeleteCRM",
+  "canViewEmailMarketing", "canCreateEmailCampaign", "canEditEmailCampaign", "canDeleteEmailCampaign",
   "canViewPropertyManagement", "canViewPropertyPortfolio", "canViewPropertyCollections", "canViewPropertyStatements", "canViewTenantPersonalDetails", "canManageTenantPersonalDetails", "canCreateTenantPersonalDetails", "canEditTenantPersonalDetails",
   "canManagePropertyOwners", "canManageProperties", "canManagePropertyUnits", "canCreatePropertyOwners", "canEditPropertyOwners", "canCreateProperties", "canEditProperties", "canCreatePropertyUnits", "canEditPropertyUnits",
   "canCreateTenancies", "canEditTenancies", "canEndTenancies", "canReactivateTenancies", "canManageTenancies", "canEditRentPeriods", "canRecordRentPayment", "canRecordTenantDeposit",
@@ -575,6 +580,7 @@ export const PERMISSION_CATEGORIES = [
   { id: 'tax', name: 'Tax' },
   { id: 'services', name: 'Services' },
   { id: 'rentals', name: 'Rentals' },
+  { id: 'email_marketing', name: 'Email Marketing' },
   { id: 'restaurant', name: 'Restaurant & Bar' },
   { id: 'clinic_management', name: 'Clinic Management' },
   { id: 'pharmacy_management', name: 'Pharmacy Management' },
@@ -1207,6 +1213,10 @@ const PERMISSION_DETAIL_OVERRIDES = {
   canCreateCRM: { name: 'Create CRM records', description: 'Create prospects, interactions, support cases, and campaign drafts.' },
   canEditCRM: { name: 'Edit CRM records', description: 'Update CRM records and share records you own with selected teammates.' },
   canDeleteCRM: { name: 'Delete CRM records', description: 'Delete CRM workspace records.' },
+  canViewEmailMarketing: { name: 'View email marketing', description: 'View email campaigns, templates, images, and send quotas.' },
+  canCreateEmailCampaign: { name: 'Create email campaigns', description: 'Create email campaigns, upload images, and save email templates.' },
+  canEditEmailCampaign: { name: 'Edit and send email campaigns', description: 'Update draft campaigns, schedule them, and send campaigns to recipients.' },
+  canDeleteEmailCampaign: { name: 'Delete email campaigns', description: 'Delete email campaigns, templates, and uploaded images.' },
   canViewPropertyManagement: { name: 'Property Management (Legacy)', description: 'Legacy access to property portfolio pages. Payment collections and tenancy statements require their dedicated permissions.' },
   canViewPropertyPortfolio: { name: 'View property portfolio', description: 'View landlords, properties, units, tenancy details, occupancy, and portfolio summaries.' },
   canViewPropertyCollections: { name: 'View property collections', description: 'View rent and deposit payment history and reprint payment receipts.' },
@@ -1551,6 +1561,7 @@ function permissionCategoryForKey(key) {
   if (key.includes('Rental')) return 'rentals';
   if (key.includes('Planner')) return 'planner';
   if (key.includes('CRM')) return 'crm';
+  if (key.includes('EmailMarketing') || key.includes('EmailCampaign')) return 'email_marketing';
   if (key.includes('Property') || key.includes('Properties') || key.includes('Tenanc') || key.includes('RentPayment') || key.includes('RentPromise') || key.includes('RentPeriod') || key.includes('TenantDeposit') || key.includes('OwnerPayout')) return 'property_management';
   if (key.includes('BarQueue')) return 'bar_operations';
   if (key.includes('SalonStylist')) return 'salon_stylists';

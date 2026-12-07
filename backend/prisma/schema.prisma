@@ -1201,6 +1201,10 @@ model UserPermission {
   canCreateCRM                           Boolean  @default(false)
   canEditCRM                             Boolean  @default(false)
   canDeleteCRM                           Boolean  @default(false)
+  canViewEmailMarketing                  Boolean  @default(false)
+  canCreateEmailCampaign                 Boolean  @default(false)
+  canEditEmailCampaign                   Boolean  @default(false)
+  canDeleteEmailCampaign                 Boolean  @default(false)
   // Property Management
   canViewPropertyManagement              Boolean  @default(false)
   canViewPropertyPortfolio               Boolean  @default(false)

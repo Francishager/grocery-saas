@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ComponentType, type FormEvent, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Activity, CalendarDays, ChevronLeft, ChevronRight, CircleHelp, Megaphone, Plus, Search, Share2, Ticket, Users, X } from 'lucide-react'
 import { AIWritingAssist } from '@/components/AIWritingAssist'
 import { RichTextArea, RichTextDisplay } from '@/components/RichTextArea'
@@ -15,7 +15,6 @@ import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { useFeatureAccess } from '@/services/featureAccessService'
 import { appConfirm } from '@/lib/appFeedback'
 import { RecordShareDialog, type RecordShare, type SharePerson } from '@/components/RecordShareDialog'
-import EmailCampaignForm from '@/components/EmailCampaignForm'
 import { emailMarketingApi } from '@/lib/api'
 
 type Customer = { id: string; name: string; phone?: string | null; email?: string | null; updatedAt?: string; rentalCount?: number; activeRentalCount?: number; overdueRentalCount?: number; lifetimeRentalValue?: number; outstandingBalance?: number; lastHireDate?: string | null; nextReturnDate?: string | null }
@@ -35,10 +34,13 @@ export default function CRMPage() {
   const { toast } = useToast()
   const { hasPermission, user } = useJWTAuth()
   const { hasFeature } = useFeatureAccess()
+  const navigate = useNavigate()
   const hasRentals = hasFeature('rentals')
   const canCreate = hasPermission('canCreateCRM') || (hasRentals && hasPermission('canCreateRental'))
   const canEdit = hasPermission('canEditCRM') || (hasRentals && hasPermission('canEditRental'))
   const canDelete = hasPermission('canDeleteCRM') || (hasRentals && hasPermission('canDeleteRental'))
+  const canViewEmailMarketing = hasPermission('canViewEmailMarketing')
+  const canCreateEmailCampaign = hasPermission('canCreateEmailCampaign')
   const canViewPhone = hasPermission('canViewCustomerPhone')
   const canViewEmail = hasPermission('canViewCustomerEmail')
   const canViewFinancial = hasPermission('canViewCustomerBalance')
@@ -76,8 +78,6 @@ export default function CRMPage() {
   const [sharePeople, setSharePeople] = useState<SharePerson[]>([])
   const [shareLoading, setShareLoading] = useState(false)
   const [shareSaving, setShareSaving] = useState(false)
-  const [emailCampaignFormOpen, setEmailCampaignFormOpen] = useState(false)
-  const [editingEmailCampaign, setEditingEmailCampaign] = useState<any>(null)
   const [emailCampaigns, setEmailCampaigns] = useState<any[]>([])
 
   const load = useCallback(async () => {
@@ -88,7 +88,7 @@ export default function CRMPage() {
       const [crm, saved, campaigns] = await Promise.all([
         rentalsApi.crmOverview({ from: from.toISOString(), to: to.toISOString(), page, limit: 25, search: search.trim() || undefined }),
         rentalsApi.crmWorkspace(),
-        emailMarketingApi.listCampaigns().catch(() => ({ campaigns: [] }))
+        canViewEmailMarketing ? emailMarketingApi.listCampaigns().catch(() => ({ campaigns: [] })) : Promise.resolve({ campaigns: [] })
       ])
       setCustomers(crm?.customers || [])
       setPagination(crm?.customerPagination || { page: 1, limit: 25, total: 0, pages: 0 })
@@ -98,7 +98,7 @@ export default function CRMPage() {
     } catch (error: any) {
       toast({ title: 'CRM could not load', description: error?.message || 'Check your connection and retry.', variant: 'destructive' })
     } finally { setLoading(false) }
-  }, [month, page, search, toast])
+  }, [month, page, search, toast, canViewEmailMarketing])
 
   useEffect(() => { const timer = window.setTimeout(() => void load(), search ? 250 : 0); return () => window.clearTimeout(timer) }, [load, search])
   useEffect(() => { const timer = window.setInterval(() => void load(), 60_000); return () => window.clearInterval(timer) }, [load])
@@ -235,7 +235,7 @@ export default function CRMPage() {
     } finally { setConversionSaving(false) }
   }
   const changeMonth = (direction: number) => setMonth(current => new Date(current.getFullYear(), current.getMonth() + direction, 1))
-  const nav = [ ['overview', 'Overview'], ['pipeline', 'Sales pipeline'], ['contacts', 'Contacts'], ['activities', 'Activities'], ['support', 'Support'], ['marketing', 'Marketing'] ] as const
+  const nav = ([ ['overview', 'Overview'], ['pipeline', 'Sales pipeline'], ['contacts', 'Contacts'], ['activities', 'Activities'], ['support', 'Support'], ['marketing', 'Marketing'] ] as const).filter(([id]) => id !== 'marketing' || canViewEmailMarketing)
 
   return <main className="mx-auto w-full max-w-[1600px] space-y-5 p-4 sm:p-6">
     <header className="flex flex-wrap items-end justify-between gap-3">
@@ -266,24 +266,13 @@ export default function CRMPage() {
       <RecordList records={workspace.cases} customers={customers} canEdit={recordCanEdit} canDelete={recordCanDelete} canShare={recordCanShare} onShare={record => void openShare('cases', record)} onEdit={record => openForm('cases', record)} onDelete={record => void removeRecord('cases', record.id)} labelKey="status" dateKeyName="dueAt" empty="No support cases yet." />
     </RecordSection>}
 
-    {tab === 'marketing' && <RecordSection canCreate={canCreate} title="Email Marketing" description="Create and send professional email campaigns to your customers." action="Create campaign" onAdd={() => {
-      setEditingEmailCampaign(null)
-      setEmailCampaignFormOpen(true)
+    {tab === 'marketing' && canViewEmailMarketing && <RecordSection canCreate={canCreateEmailCampaign} title="Email Marketing" description="Create and send professional email campaigns to your customers." action="Create campaign" onAdd={() => {
+      navigate('/tenant/email-marketing/campaigns/new')
     }}>
       <div className="mb-4 flex gap-2 rounded-md border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-100"><CircleHelp className="mt-0.5 h-4 w-4 shrink-0" /><p>Email delivery requires customer consent and a configured delivery provider; CRM will not send messages without those safeguards.</p></div>
       <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-5">{audienceSegments.map(segment => <div key={segment} className="rounded-md border p-3"><p className="text-xs capitalize text-muted-foreground">{segment}</p><p className="mt-1 font-semibold tabular-nums">{segmentCounts[segment] ?? '—'}</p></div>)}</div>
-      {emailCampaigns.length ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{emailCampaigns.map(campaign => <Card key={campaign.id}><CardContent className="space-y-3 p-4"><div className="flex items-start gap-3"><span className="rounded-md bg-primary/10 p-2 text-primary"><Megaphone className="h-4 w-4" /></span><div className="min-w-0 flex-1"><p className="font-medium">{campaign.name}</p><p className="text-sm text-muted-foreground capitalize">{campaign.status}</p></div></div><p className="text-sm font-medium">{campaign.subject || 'No subject'}</p><p className="text-sm text-muted-foreground">{campaign.recipientCount || 0} recipients</p><div className="flex justify-end gap-2 border-t pt-2"><Button size="sm" variant="ghost" onClick={() => {
-        setEditingEmailCampaign(campaign)
-        setEmailCampaignFormOpen(true)
-      }}>Edit</Button><Button size="sm" variant="ghost" onClick={() => void removeEmailCampaign(campaign.id)} aria-label="Delete campaign"><X className="h-4 w-4" /></Button></div></CardContent></Card>)}</div> : <Empty text="No email campaigns created yet." />}
+      {emailCampaigns.length ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{emailCampaigns.map(campaign => <Card key={campaign.id}><CardContent className="space-y-3 p-4"><div className="flex items-start gap-3"><span className="rounded-md bg-primary/10 p-2 text-primary"><Megaphone className="h-4 w-4" /></span><div className="min-w-0 flex-1"><p className="font-medium">{campaign.name}</p><p className="text-sm text-muted-foreground capitalize">{campaign.status}</p></div></div><p className="text-sm font-medium">{campaign.subject || 'No subject'}</p><p className="text-sm text-muted-foreground">{campaign.recipientCount || 0} recipients</p><div className="flex justify-end gap-2 border-t pt-2"><Button size="sm" variant="ghost" onClick={() => navigate(`/tenant/email-marketing/campaigns/${campaign.id}`)}>Edit</Button><Button size="sm" variant="ghost" onClick={() => void removeEmailCampaign(campaign.id)} aria-label="Delete campaign"><X className="h-4 w-4" /></Button></div></CardContent></Card>)}</div> : <Empty text="No email campaigns created yet." />}
     </RecordSection>}
-
-    <EmailCampaignForm
-      open={emailCampaignFormOpen}
-      onClose={() => setEmailCampaignFormOpen(false)}
-      onSuccess={load}
-      editingCampaign={editingEmailCampaign}
-    />
 
     {loading && <p className="text-xs text-muted-foreground">Refreshing CRM data…</p>}
 
@@ -292,11 +281,10 @@ export default function CRMPage() {
     <Dialog open={formOpen} onOpenChange={setFormOpen}><DialogContent className="max-w-xl"><DialogHeader><DialogTitle>{editing ? 'Update' : 'New'} {formType === 'leads' ? 'opportunity' : formType === 'activities' ? 'interaction' : 'support case'}</DialogTitle><DialogDescription>CRM records are saved to this business workspace and linked to existing customers.</DialogDescription></DialogHeader><form className="space-y-4" onSubmit={saveForm}>
       <Field label={<>{formType === 'leads' ? 'Opportunity' : formType === 'cases' ? 'Issue summary' : 'Subject'} {(formType === 'leads' || formType === 'cases' || formType === 'activities') && <AIWritingAssist module="crm" field={formType === 'leads' ? 'opportunity' : formType === 'cases' ? 'support case summary' : 'interaction subject'} onUse={text => updateField('title', text)} />}</>}><Input required maxLength={180} value={form.title} onChange={e => updateField('title', e.target.value)} /></Field>
       {formType === 'leads' && <><Field label="Prospect or business name"><Input required maxLength={180} value={form.prospectName} onChange={e => updateField('prospectName', e.target.value)} placeholder="Name to use when converting to customer" /></Field><Field label="Contact person"><Input maxLength={180} value={form.contactName} onChange={e => updateField('contactName', e.target.value)} /></Field>{canViewPhone && <Field label="Phone"><Input type="tel" maxLength={80} value={form.contactPhone} onChange={e => updateField('contactPhone', e.target.value)} /></Field>}{canViewEmail && <Field label="Email"><Input type="email" maxLength={180} value={form.contactEmail} onChange={e => updateField('contactEmail', e.target.value)} /></Field>}</>}
-      {formType !== 'campaigns' && <Field label="Customer (optional)"><select className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={form.customerId} onChange={e => updateField('customerId', e.target.value)}><option value="">Unlinked</option>{customers.map(customer => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></Field>}
+      <Field label="Customer (optional)"><select className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={form.customerId} onChange={e => updateField('customerId', e.target.value)}><option value="">Unlinked</option>{customers.map(customer => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></Field>
       {formType === 'leads' && <><Field label="Stage"><select className="h-10 w-full rounded-md border bg-background px-3 text-sm capitalize" value={form.stage} onChange={e => updateField('stage', e.target.value)}>{stages.filter(stage => stage !== 'won' || form.stage === 'won').map(stage => <option key={stage} value={stage}>{stage}</option>)}</select></Field><Field label="Estimated value"><Input type="number" min="0" step="0.01" value={form.estimatedValue} onChange={e => updateField('estimatedValue', e.target.value)} /></Field><Field label="Source"><Input value={form.source} onChange={e => updateField('source', e.target.value)} placeholder="Referral, campaign, walk-in…" /></Field><Field label="Next action"><Input value={form.nextAction} onChange={e => updateField('nextAction', e.target.value)} /></Field><Field label="Next action date"><Input type="datetime-local" value={form.nextActionAt} onChange={e => updateField('nextActionAt', e.target.value)} /></Field><Field label={<>Notes <AIWritingAssist module="crm" field="lead notes" onUse={text => updateField('notes', text)} /></>}><RichTextArea id="crm-lead-notes" value={form.notes} onChange={value => updateField('notes', value)} placeholder="Add lead notes…" /></Field></>}
       {formType === 'activities' && <><Field label="Type"><select className="h-10 w-full rounded-md border bg-background px-3 text-sm capitalize" value={form.kind} onChange={e => updateField('kind', e.target.value)}>{kinds.map(kind => <option key={kind} value={kind}>{kind.replace('_', ' ')}</option>)}</select></Field><Field label="Interaction date"><Input type="datetime-local" required value={form.occurredAt} onChange={e => updateField('occurredAt', e.target.value)} /></Field><Field label="Follow-up date"><Input type="datetime-local" value={form.nextFollowUpAt} onChange={e => updateField('nextFollowUpAt', e.target.value)} /></Field><ColorPicker value={form.color} onChange={value => updateField('color', value)} /><Field label={<>Notes <AIWritingAssist module="crm" field="interaction notes" onUse={text => updateField('details', text)} /></>}><RichTextArea id="crm-activity-notes" value={form.details} onChange={value => updateField('details', value)} placeholder="Add interaction notes…" /></Field></>}
       {formType === 'cases' && <><Field label={<>Details <AIWritingAssist module="crm" field="support case details" onUse={text => updateField('details', text)} /></>}><RichTextArea id="crm-case-details" value={form.details} onChange={value => updateField('details', value)} placeholder="Add case details…" /></Field><Field label="Status"><select className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={form.status || 'open'} onChange={e => updateField('status', e.target.value)}>{['open', 'in_progress', 'waiting', 'resolved', 'closed'].map(status => <option key={status} value={status}>{status.replace('_', ' ')}</option>)}</select></Field><Field label="Priority"><select className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={form.priority} onChange={e => updateField('priority', e.target.value)}>{['low', 'normal', 'high', 'urgent'].map(priority => <option key={priority}>{priority}</option>)}</select></Field><Field label="Due date"><Input type="datetime-local" value={form.dueAt} onChange={e => updateField('dueAt', e.target.value)} /></Field><ColorPicker value={form.color} onChange={value => updateField('color', value)} /></>}
-      {formType === 'campaigns' && null}
       <div className="flex justify-end gap-2 border-t pt-3"><Button type="button" variant="outline" onClick={() => setFormOpen(false)}>Cancel</Button><Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button></div>
     </form></DialogContent></Dialog>
 

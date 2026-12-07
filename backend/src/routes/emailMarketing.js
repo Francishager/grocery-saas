@@ -4,11 +4,11 @@ import multer from 'multer';
 import { v2 as cloudinary } from 'cloudinary';
 import prisma from '../db.js';
 import { authenticateToken, requirePermission, requireTenant } from '../../middleware/auth.js';
-import { requireFeature } from '../../middleware/featureCheck.js';
+import { requireAnyFeature } from '../../middleware/featureCheck.js';
 import { sendMail } from '../../mailer.js';
 
 const router = Router();
-const access = [authenticateToken, requireTenant, requireFeature('crm')];
+const access = [authenticateToken, requireTenant, requireAnyFeature(['crm', 'customers.email_marketing'])];
 
 // Configure Cloudinary
 cloudinary.config({
@@ -41,7 +41,7 @@ const DEFAULT_EMAIL_PRICING = {
 };
 
 // Get tenant's email quota
-router.get('/quota', ...access, requirePermission('canViewCRM'), async (req, res) => {
+router.get('/quota', ...access, requirePermission('canViewEmailMarketing'), async (req, res) => {
   try {
     const tenantId = req.user.tenantId || req.user.tenant_id;
     
@@ -88,7 +88,7 @@ router.get('/quota', ...access, requirePermission('canViewCRM'), async (req, res
 });
 
 // List email campaigns
-router.get('/campaigns', ...access, requirePermission('canViewCRM'), async (req, res) => {
+router.get('/campaigns', ...access, requirePermission('canViewEmailMarketing'), async (req, res) => {
   try {
     const tenantId = req.user.tenantId || req.user.tenant_id;
     const { status, page = 1, limit = 25 } = req.query;
@@ -138,7 +138,7 @@ router.get('/campaigns', ...access, requirePermission('canViewCRM'), async (req,
 });
 
 // Get single campaign
-router.get('/campaigns/:id', ...access, requirePermission('canViewCRM'), async (req, res) => {
+router.get('/campaigns/:id', ...access, requirePermission('canViewEmailMarketing'), async (req, res) => {
   try {
     const tenantId = req.user.tenantId || req.user.tenant_id;
     const campaign = await prisma.emailCampaign.findFirst({
@@ -178,7 +178,7 @@ router.get('/campaigns/:id', ...access, requirePermission('canViewCRM'), async (
 });
 
 // Create email campaign
-router.post('/campaigns', ...access, requirePermission('canCreateCRM'), async (req, res) => {
+router.post('/campaigns', ...access, requirePermission('canCreateEmailCampaign'), async (req, res) => {
   try {
     const tenantId = req.user.tenantId || req.user.tenant_id;
     const {
@@ -310,7 +310,7 @@ router.post('/campaigns', ...access, requirePermission('canCreateCRM'), async (r
 });
 
 // Update email campaign
-router.put('/campaigns/:id', ...access, requirePermission('canEditCRM'), async (req, res) => {
+router.put('/campaigns/:id', ...access, requirePermission('canEditEmailCampaign'), async (req, res) => {
   try {
     const tenantId = req.user.tenantId || req.user.tenant_id;
     const {
@@ -440,7 +440,7 @@ router.put('/campaigns/:id', ...access, requirePermission('canEditCRM'), async (
 });
 
 // Delete email campaign
-router.delete('/campaigns/:id', ...access, requirePermission('canDeleteCRM'), async (req, res) => {
+router.delete('/campaigns/:id', ...access, requirePermission('canDeleteEmailCampaign'), async (req, res) => {
   try {
     const tenantId = req.user.tenantId || req.user.tenant_id;
 
@@ -468,7 +468,7 @@ router.delete('/campaigns/:id', ...access, requirePermission('canDeleteCRM'), as
 });
 
 // Preview campaign recipients
-router.get('/campaigns/:id/preview-recipients', ...access, requirePermission('canViewCRM'), async (req, res) => {
+router.get('/campaigns/:id/preview-recipients', ...access, requirePermission('canViewEmailMarketing'), async (req, res) => {
   try {
     const tenantId = req.user.tenantId || req.user.tenant_id;
 
@@ -547,7 +547,7 @@ router.get('/campaigns/:id/preview-recipients', ...access, requirePermission('ca
 });
 
 // Send campaign immediately
-router.post('/campaigns/:id/send', ...access, requirePermission('canEditCRM'), async (req, res) => {
+router.post('/campaigns/:id/send', ...access, requirePermission('canEditEmailCampaign'), async (req, res) => {
   try {
     const tenantId = req.user.tenantId || req.user.tenant_id;
 
@@ -816,7 +816,7 @@ router.post('/campaigns/:id/send', ...access, requirePermission('canEditCRM'), a
 // ===== Email Image Management =====
 
 // Upload image for email campaign
-router.post('/images', ...access, requirePermission('canCreateCRM'), upload.single('image'), async (req, res) => {
+router.post('/images', ...access, requirePermission('canCreateEmailCampaign'), upload.single('image'), async (req, res) => {
   try {
     const tenantId = req.user.tenantId || req.user.tenant_id;
     const { campaignId, templateId, altText } = req.body;
@@ -889,7 +889,7 @@ router.post('/images', ...access, requirePermission('canCreateCRM'), upload.sing
 });
 
 // List images for tenant
-router.get('/images', ...access, requirePermission('canViewCRM'), async (req, res) => {
+router.get('/images', ...access, requirePermission('canViewEmailMarketing'), async (req, res) => {
   try {
     const tenantId = req.user.tenantId || req.user.tenant_id;
     const { campaignId, templateId } = req.query;
@@ -911,7 +911,7 @@ router.get('/images', ...access, requirePermission('canViewCRM'), async (req, re
 });
 
 // Delete image
-router.delete('/images/:id', ...access, requirePermission('canDeleteCRM'), async (req, res) => {
+router.delete('/images/:id', ...access, requirePermission('canDeleteEmailCampaign'), async (req, res) => {
   try {
     const tenantId = req.user.tenantId || req.user.tenant_id;
 
@@ -944,7 +944,7 @@ router.delete('/images/:id', ...access, requirePermission('canDeleteCRM'), async
 });
 
 // Get email templates
-router.get('/templates', ...access, requirePermission('canViewCRM'), async (req, res) => {
+router.get('/templates', ...access, requirePermission('canViewEmailMarketing'), async (req, res) => {
   try {
     const tenantId = req.user.tenantId || req.user.tenant_id;
 
@@ -966,7 +966,7 @@ router.get('/templates', ...access, requirePermission('canViewCRM'), async (req,
 });
 
 // Get single email template
-router.get('/templates/:id', ...access, requirePermission('canViewCRM'), async (req, res) => {
+router.get('/templates/:id', ...access, requirePermission('canViewEmailMarketing'), async (req, res) => {
   try {
     const tenantId = req.user.tenantId || req.user.tenant_id;
 
@@ -992,7 +992,7 @@ router.get('/templates/:id', ...access, requirePermission('canViewCRM'), async (
 });
 
 // Create email template
-router.post('/templates', ...access, requirePermission('canCreateCRM'), async (req, res) => {
+router.post('/templates', ...access, requirePermission('canCreateEmailCampaign'), async (req, res) => {
   try {
     const tenantId = req.user.tenantId || req.user.tenant_id;
     const {
@@ -1044,7 +1044,7 @@ router.post('/templates', ...access, requirePermission('canCreateCRM'), async (r
 });
 
 // Update email template
-router.put('/templates/:id', ...access, requirePermission('canEditCRM'), async (req, res) => {
+router.put('/templates/:id', ...access, requirePermission('canEditEmailCampaign'), async (req, res) => {
   try {
     const tenantId = req.user.tenantId || req.user.tenant_id;
 
@@ -1108,7 +1108,7 @@ router.put('/templates/:id', ...access, requirePermission('canEditCRM'), async (
 });
 
 // Delete email template
-router.delete('/templates/:id', ...access, requirePermission('canDeleteCRM'), async (req, res) => {
+router.delete('/templates/:id', ...access, requirePermission('canDeleteEmailCampaign'), async (req, res) => {
   try {
     const tenantId = req.user.tenantId || req.user.tenant_id;
 

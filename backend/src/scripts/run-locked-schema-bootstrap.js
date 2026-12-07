@@ -59,6 +59,7 @@ const requiredScripts = [
   'ensure-promotions-schema.js',
   'ensure-tenant-readonly-period-schema.js',
   'ensure-property-maintenance-schema.js',
+  'ensure-email-marketing-permissions-schema.js',
 ];
 
 const optionalScripts = [

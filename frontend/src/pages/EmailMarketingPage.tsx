@@ -1,20 +1,18 @@
 import { useState, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import { Megaphone, Plus, Mail, Calendar, Users, Send, Eye, Trash2, Edit, Loader2 } from 'lucide-react'
 import { emailMarketingApi } from '@/lib/api'
 import { useToast } from '@/hooks/use-toast'
-import EmailCampaignForm from '@/components/EmailCampaignForm'
-import { RecordShareDialog } from '@/components/RecordShareDialog'
 import { appConfirm } from '@/lib/appFeedback'
 
 export default function EmailMarketingPage() {
   const { toast } = useToast()
+  const navigate = useNavigate()
   const [loading, setLoading] = useState(true)
   const [campaigns, setCampaigns] = useState<any[]>([])
   const [quota, setQuota] = useState<any>(null)
-  const [formOpen, setFormOpen] = useState(false)
-  const [editingCampaign, setEditingCampaign] = useState<any>(null)
   const [selectedTab, setSelectedTab] = useState<'campaigns' | 'templates'>('campaigns')
   const [sendingId, setSendingId] = useState<string | null>(null)
 
@@ -41,13 +39,11 @@ export default function EmailMarketingPage() {
   }
 
   const handleCreateCampaign = () => {
-    setEditingCampaign(null)
-    setFormOpen(true)
+    navigate('/tenant/email-marketing/campaigns/new')
   }
 
   const handleEditCampaign = (campaign: any) => {
-    setEditingCampaign(campaign)
-    setFormOpen(true)
+    navigate(`/tenant/email-marketing/campaigns/${campaign.id}`)
   }
 
   const handleDeleteCampaign = async (campaignId: string) => {
@@ -291,14 +287,6 @@ export default function EmailMarketingPage() {
           </CardContent>
         </Card>
       )}
-
-      {/* Campaign Form Dialog */}
-      <EmailCampaignForm
-        open={formOpen}
-        onClose={() => setFormOpen(false)}
-        onSuccess={loadData}
-        editingCampaign={editingCampaign}
-      />
     </div>
   )
 }

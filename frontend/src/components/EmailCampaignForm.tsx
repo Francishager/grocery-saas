@@ -19,9 +19,12 @@ interface EmailCampaignFormProps {
   onClose: () => void
   onSuccess: () => void
   editingCampaign?: any
+  canCreate?: boolean
+  /** Render as a full page section instead of a dialog */
+  inline?: boolean
 }
 
-export default function EmailCampaignForm({ open, onClose, onSuccess, editingCampaign }: EmailCampaignFormProps) {
+export default function EmailCampaignForm({ open, onClose, onSuccess, editingCampaign, canCreate = true, inline = false }: EmailCampaignFormProps) {
   const { toast } = useToast()
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -67,10 +70,10 @@ export default function EmailCampaignForm({ open, onClose, onSuccess, editingCam
 
   // Load customers for selection
   useEffect(() => {
-    if (open && recipientMode === 'specific') {
+    if ((open || inline) && recipientMode === 'specific') {
       loadCustomers()
     }
-  }, [open, recipientMode])
+  }, [open, inline, recipientMode])
 
   const loadCustomers = async () => {
     try {
@@ -124,7 +127,7 @@ export default function EmailCampaignForm({ open, onClose, onSuccess, editingCam
       setWebsite('')
       setAddress('')
     }
-  }, [editingCampaign, open])
+  }, [editingCampaign, open, inline])
 
   const handlePreview = async () => {
     if (!name || !subject || !body) {
@@ -236,20 +239,9 @@ export default function EmailCampaignForm({ open, onClose, onSuccess, editingCam
     c.email.toLowerCase().includes(customerSearch.toLowerCase())
   )
 
-  return (
-    <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Megaphone className="h-5 w-5 text-primary" />
-            {editingCampaign ? 'Edit Email Campaign' : 'Create Email Campaign'}
-          </DialogTitle>
-          <DialogDescription>
-            Design and send professional email campaigns to your customers
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="space-y-6 py-4">
+  const formBody = (
+    <>
+      <div className="space-y-6">
           {/* Campaign Basics */}
           <Card className="border-2 border-primary/20">
             <CardHeader className="pb-3">
@@ -604,30 +596,65 @@ export default function EmailCampaignForm({ open, onClose, onSuccess, editingCam
               </CardContent>
             </Card>
           )}
-        </div>
+      </div>
 
-        <div className="flex justify-end gap-3 border-t pt-4">
-          <Button type="button" variant="outline" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button 
-            type="button" 
-            variant="outline" 
-            onClick={handlePreview}
-            disabled={previewing || !name || !subject || !body}
-          >
-            <Eye className="h-4 w-4 mr-2" />
-            {previewing ? 'Loading...' : 'Preview Recipients'}
-          </Button>
-          <Button 
-            type="button" 
+      <div className="flex justify-end gap-3 border-t pt-4">
+        <Button type="button" variant="outline" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={handlePreview}
+          disabled={previewing || !name || !subject || !body}
+        >
+          <Eye className="h-4 w-4 mr-2" />
+          {previewing ? 'Loading...' : 'Preview Recipients'}
+        </Button>
+        {canCreate && (
+          <Button
+            type="button"
             onClick={handleSave}
             disabled={saving || !name || !subject || !body}
           >
             <Send className="h-4 w-4 mr-2" />
             {saving ? 'Saving...' : editingCampaign ? 'Update Campaign' : 'Create Campaign'}
           </Button>
+        )}
+      </div>
+    </>
+  )
+
+  if (inline) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h2 className="text-xl font-semibold flex items-center gap-2">
+            <Megaphone className="h-5 w-5 text-primary" />
+            {editingCampaign ? 'Edit Email Campaign' : 'Create Email Campaign'}
+          </h2>
+          <p className="text-sm text-muted-foreground mt-1">
+            Design and send professional email campaigns to your customers
+          </p>
         </div>
+        {formBody}
+      </div>
+    )
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onClose}>
+      <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Megaphone className="h-5 w-5 text-primary" />
+            {editingCampaign ? 'Edit Email Campaign' : 'Create Email Campaign'}
+          </DialogTitle>
+          <DialogDescription>
+            Design and send professional email campaigns to your customers
+          </DialogDescription>
+        </DialogHeader>
+        {formBody}
       </DialogContent>
     </Dialog>
   )

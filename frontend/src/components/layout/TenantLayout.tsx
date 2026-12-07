@@ -145,7 +145,7 @@ const navItems = [
   { to: '/tenant/rentals/bookings', label: 'Rentals', icon: Clock, permission: 'canViewRental', feature: 'rentals', isRentals: true },
   { to: '/tenant/rentals/planner', label: 'Planner', icon: CalendarClock, permission: ['canViewPlanner', 'canManagePlanner'], feature: 'planner', isStandalonePlanner: true },
   { to: '/tenant/rentals/crm', label: 'CRM', icon: Users, permission: 'canViewCRM', feature: 'crm', isStandaloneCRM: true },
-  { to: '/tenant/email-marketing', label: 'Email Marketing', icon: Megaphone, permission: 'canViewEmailMarketing', feature: 'email_marketing' },
+  { to: '/tenant/email-marketing', label: 'Email Marketing', icon: Megaphone, permission: 'canViewEmailMarketing', feature: ['crm', 'customers.email_marketing'] },
   { to: '/tenant/property-management/portfolio', label: 'Property Management', icon: Building2, isPropertyManagement: true },
   { to: '/tenant/restaurant', label: 'Restaurant & Bar', icon: UtensilsCrossed, feature: 'restaurant', permission: 'canViewRestaurant', isRestaurant: true },
   { to: '/tenant/bar/queue', label: 'Bar', icon: Wine, feature: 'bar', permission: ['canViewBarMenu', 'canViewBarOrders', 'canViewBarQueue'], isBar: true },

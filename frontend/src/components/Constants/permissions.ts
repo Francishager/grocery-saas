@@ -45,6 +45,7 @@ export const permissionCategories = [
   { id: 'rentals', name: 'Rentals' },
   { id: 'planner', name: 'Planner' },
   { id: 'crm', name: 'CRM' },
+  { id: 'email_marketing', name: 'Email Marketing' },
   { id: 'property_management', name: 'Property Management' },
   { id: 'restaurant', name: 'Restaurant & Bar' },
   { id: 'bar_menu', name: 'Bar Menu' },
