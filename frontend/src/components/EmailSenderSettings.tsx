@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Mail, CheckCircle, XCircle, Clock, Loader2, AlertCircle } from 'lucide-react'
 import { emailSenderApi } from '@/lib/api'
+import { appConfirm } from '@/lib/appFeedback'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -83,7 +84,7 @@ export default function EmailSenderSettings() {
   }
 
   const handleClearConfig = async () => {
-    if (!confirm('Are you sure you want to clear the custom sender email? Email campaigns will use the default sender.')) {
+    if (!(await appConfirm('Are you sure you want to clear the custom sender email? Email campaigns will use the default sender.'))) {
       return
     }
 

@@ -1676,13 +1676,8 @@ export function permissionAllowedForTenant(permissionKey, tenantFeatures) {
 export function resolveEffectivePermissions(user, permissionRecord = null, inheritedPermissions = [], tenantFeatures = null) {
   if (!user) return [];
   if (user.role === "saas_admin") {
-    // SaaS admins get CRM permissions only if they have the platform permission
-    const platformPerms = sanitizePlatformPermissions(permissionRecord?.platformPermissions);
-    const hasCRMPermission = platformPerms.includes('manage_crm_marketing');
-    if (hasCRMPermission) {
-      return ["canViewCRM", "canCreateCRM", "canEditCRM", "canDeleteCRM"];
-    }
-    return [];
+    // SaaS admins get full access
+    return ['*'];
   }
   if (user.role === "platform_staff") {
     // Platform staff get CRM permissions only if they have the platform permission
@@ -1750,14 +1745,14 @@ export function resolveEffectivePermissions(user, permissionRecord = null, inher
 
 // =====================================================
 // Resolve permissions for a user.
-// - saas_admin: CRM permissions only (for marketing purposes)
+// - saas_admin: ALL permissions (platform-level full access)
 // - owner: ALL permissions (business owner has full access)
 // - Other roles: permissions come ONLY from the UserPermission table
 // =====================================================
 export function permissionsForUser(user, tenantFeatures = null) {
   if (user.role === "saas_admin") {
-    // SaaS admins get CRM permissions for marketing purposes only
-    return ["canViewCRM", "canCreateCRM", "canEditCRM", "canDeleteCRM"];
+    // SaaS admins get full access
+    return ['*'];
   }
   if (user.role === "owner") return resolveEffectivePermissions(user, null, [], tenantFeatures);
   // No role gets hardcoded permissions — must be explicitly assigned
