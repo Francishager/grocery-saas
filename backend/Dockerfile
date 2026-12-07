@@ -40,6 +40,7 @@ RUN npm run test:platform-observability
 RUN npm run test:scaling-safety
 RUN npm run test:railway-status
 RUN npm run test:cloudflare-status
+RUN node --test tests/startup.test.js
 
 # Production stage
 FROM base AS runner

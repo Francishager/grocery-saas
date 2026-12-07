@@ -3,9 +3,9 @@ import { randomUUID } from 'node:crypto';
 import multer from 'multer';
 import { v2 as cloudinary } from 'cloudinary';
 import prisma from '../db.js';
-import { authenticateToken, requirePermission, requireTenant } from '../middleware/auth.js';
-import { requireFeature } from '../middleware/featureCheck.js';
-import { sendMail } from '../mailer.js';
+import { authenticateToken, requirePermission, requireTenant } from '../../middleware/auth.js';
+import { requireFeature } from '../../middleware/featureCheck.js';
+import { sendMail } from '../../mailer.js';
 
 const router = Router();
 const access = [authenticateToken, requireTenant, requireFeature('crm')];

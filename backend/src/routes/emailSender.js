@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import prisma from '../db.js';
-import { authenticateToken, requireTenant } from '../middleware/auth.js';
-import { sendMail } from '../mailer.js';
+import { authenticateToken, requireTenant } from '../../middleware/auth.js';
+import { sendMail } from '../../mailer.js';
 
 const router = Router();
 const access = [authenticateToken, requireTenant];
