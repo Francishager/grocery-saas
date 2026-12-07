@@ -6,6 +6,7 @@ import { emailMarketingApi } from '@/lib/api'
 import { useToast } from '@/hooks/use-toast'
 import EmailCampaignForm from '@/components/EmailCampaignForm'
 import { RecordShareDialog } from '@/components/RecordShareDialog'
+import { appConfirm } from '@/lib/appFeedback'
 
 export default function EmailMarketingPage() {
   const { toast } = useToast()
@@ -50,8 +51,9 @@ export default function EmailMarketingPage() {
   }
 
   const handleDeleteCampaign = async (campaignId: string) => {
-    if (!confirm('Are you sure you want to delete this campaign?')) return
-    
+    const confirmed = await appConfirm('Are you sure you want to delete this campaign?')
+    if (!confirmed) return
+
     try {
       await emailMarketingApi.deleteCampaign(campaignId)
       toast({ title: 'Campaign deleted' })

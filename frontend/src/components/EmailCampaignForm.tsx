@@ -317,7 +317,7 @@ export default function EmailCampaignForm({ open, onClose, onSuccess, editingCam
                       />
                     </div>
                     <p className="text-xs text-muted-foreground mt-1">
-                      Tip: Use {{'{'}name{'}'}} to personalize with customer name
+                      Tip: Use {'{{name}}'} to personalize with customer name
                     </p>
                   </>
                 )}
