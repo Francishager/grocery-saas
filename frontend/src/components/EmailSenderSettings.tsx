@@ -119,7 +119,7 @@ export default function EmailSenderSettings() {
   }
 
   return (
-    <Card>
+    <Card id="email-sender-settings">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Mail className="h-5 w-5" />

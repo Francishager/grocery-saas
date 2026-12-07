@@ -606,6 +606,9 @@ export const emailMarketingApi = {
   
   getCampaign: (id: string) =>
     api.get<any>(`/api/email-marketing/campaigns/${id}`),
+
+  getAnalytics: (id: string) =>
+    api.get<any>(`/api/email-marketing/campaigns/${id}/analytics`),
   
   createCampaign: (data: { 
     name: string; 

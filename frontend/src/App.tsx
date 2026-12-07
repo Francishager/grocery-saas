@@ -251,7 +251,7 @@ function App() {
           <Route path="referrals" element={<ReferralDashboard />} />
           <Route path="user-guide" element={<UserGuidePage />} />
           <Route path="manufacturing-guide" element={<ManufacturingGuidePage />} />
-          <Route path="crm" element={<RentalCRMPage />} />
+          <Route path="crm" element={<Navigate to="/saas/dashboard" replace />} />
           <Route path="procurement-guide" element={<ProcurementGuidePage />} />
           <Route path="fuel-station-guide" element={<FuelStationGuidePage />} />
           <Route path="payment" element={<PaymentPage />} />

@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
-import { ArrowLeft, Eye, Send, Loader2 } from 'lucide-react'
+import { ArrowLeft, Eye, Send, Loader2, MousePointerClick, Mail, AlertTriangle, Users } from 'lucide-react'
 import { emailMarketingApi } from '@/lib/api'
 import { useToast } from '@/hooks/use-toast'
 import EmailCampaignForm from '@/components/EmailCampaignForm'
@@ -19,6 +19,7 @@ export default function EmailCampaignPage() {
   const [sending, setSending] = useState(false)
   const [previewing, setPreviewing] = useState(false)
   const [campaign, setCampaign] = useState<any>(null)
+  const [analytics, setAnalytics] = useState<any>(null)
   const isNew = !id
 
   useEffect(() => {
@@ -30,8 +31,12 @@ export default function EmailCampaignPage() {
   const loadCampaign = async (campaignId: string) => {
     setLoading(true)
     try {
-      const data = await emailMarketingApi.getCampaign(campaignId)
+      const [data, report] = await Promise.all([
+        emailMarketingApi.getCampaign(campaignId),
+        emailMarketingApi.getAnalytics(campaignId).catch(() => null),
+      ])
       setCampaign(data.campaign)
+      setAnalytics(report)
     } catch (error: any) {
       toast({ title: 'Failed to load campaign', description: error?.message || 'Could not load campaign.', variant: 'destructive' })
       navigate('/tenant/rentals/crm?tab=marketing')
@@ -110,34 +115,24 @@ export default function EmailCampaignPage() {
 
       {/* Campaign Details */}
       {campaign && !isNew && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Campaign Details</CardTitle>
-            <CardDescription>View and manage your email campaign</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <div>
-                <div className="text-sm text-muted-foreground">Status</div>
-                <div className="font-medium capitalize">{campaign.status}</div>
-              </div>
-              <div>
-                <div className="text-sm text-muted-foreground">Recipients</div>
-                <div className="font-medium">{campaign.recipientCount || 0}</div>
-              </div>
-              <div>
-                <div className="text-sm text-muted-foreground">Created</div>
-                <div className="font-medium">{new Date(campaign.createdAt).toLocaleDateString()}</div>
-              </div>
-              {campaign.scheduledFor && (
-                <div>
-                  <div className="text-sm text-muted-foreground">Scheduled</div>
-                  <div className="font-medium">{new Date(campaign.scheduledFor).toLocaleDateString()}</div>
-                </div>
-              )}
-            </div>
-          </CardContent>
-        </Card>
+        <div className="space-y-4">
+          <Card>
+            <CardHeader><CardTitle>Campaign performance</CardTitle><CardDescription>Recipient engagement for this campaign. Opens are estimates; privacy features can affect them.</CardDescription></CardHeader>
+            <CardContent className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+              <ReportMetric icon={Mail} label="Sent" value={analytics?.stats?.sent ?? campaign.stats?.sent ?? 0} />
+              <ReportMetric icon={Mail} label="Bounced" value={analytics?.stats?.bounced ?? campaign.stats?.bounced ?? 0} />
+              <ReportMetric icon={Eye} label="Unique opens*" value={analytics?.stats?.opened ?? campaign.stats?.opened ?? 0} detail={`${analytics?.stats?.openRate ?? campaign.stats?.openRate ?? 0}% of sent`} />
+              <ReportMetric icon={MousePointerClick} label="Unique clickers" value={analytics?.stats?.clicked ?? campaign.stats?.clicked ?? 0} detail={`${analytics?.stats?.clickRate ?? campaign.stats?.clickRate ?? 0}% of sent`} />
+              <ReportMetric icon={Users} label="Recipients" value={analytics?.stats?.totalRecipients ?? campaign.recipients?.length ?? 0} />
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader><CardTitle>Recipient activity</CardTitle><CardDescription>Latest recipient statuses recorded for this campaign.</CardDescription></CardHeader>
+            <CardContent className="overflow-x-auto p-0"><table className="w-full min-w-[640px] text-sm"><thead><tr className="border-b text-left text-muted-foreground"><th className="p-3 font-medium">Recipient</th><th className="p-3 font-medium">Status</th><th className="p-3 font-medium">Opened</th><th className="p-3 font-medium">Clicked</th></tr></thead><tbody>{campaign.recipients?.length ? campaign.recipients.map((recipient: any) => <tr key={recipient.id} className="border-b last:border-0"><td className="p-3"><p className="font-medium">{recipient.name}</p><p className="text-xs text-muted-foreground">{recipient.email}</p></td><td className="p-3 capitalize">{recipient.status}</td><td className="p-3">{recipient.openedAt ? new Date(recipient.openedAt).toLocaleString() : '—'}</td><td className="p-3">{recipient.clickedAt ? new Date(recipient.clickedAt).toLocaleString() : '—'}</td></tr>) : <tr><td className="p-5 text-center text-muted-foreground" colSpan={4}>No recipient activity recorded yet.</td></tr>}</tbody></table></CardContent>
+          </Card>
+          <Card><CardContent className="grid gap-3 p-4 sm:grid-cols-3"><Info label="Status" value={campaign.status} /><Info label="Created" value={new Date(campaign.createdAt).toLocaleDateString()} /><Info label="Scheduled" value={campaign.scheduledFor ? new Date(campaign.scheduledFor).toLocaleDateString() : 'Not scheduled'} /></CardContent></Card>
+          {analytics?.openTrackingNote && <p className="flex items-start gap-2 text-xs text-muted-foreground"><AlertTriangle className="h-4 w-4 shrink-0" />{analytics.openTrackingNote}</p>}
+        </div>
       )}
 
       {/* Email Campaign Form — rendered inline as a full page */}
@@ -157,4 +152,12 @@ export default function EmailCampaignPage() {
       />
     </div>
   )
+}
+
+function ReportMetric({ icon: Icon, label, value, detail }: { icon: typeof Mail; label: string; value: string | number; detail?: string }) {
+  return <div className="rounded-md border p-4"><div className="flex items-center gap-2 text-sm text-muted-foreground"><Icon className="h-4 w-4" />{label}</div><p className="mt-2 text-2xl font-semibold tabular-nums">{value}</p>{detail && <p className="mt-1 text-xs text-muted-foreground">{detail}</p>}</div>
+}
+
+function Info({ label, value }: { label: string; value: string }) {
+  return <div><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 font-medium capitalize">{value}</p></div>
 }

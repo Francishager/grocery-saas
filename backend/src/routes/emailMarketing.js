@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import multer from 'multer';
 import { v2 as cloudinary } from 'cloudinary';
 import prisma from '../db.js';
@@ -39,6 +39,94 @@ const DEFAULT_EMAIL_PRICING = {
   currency: 'UGX',
   freeQuotaDefault: 100, // Free emails per month for new tenants
 };
+
+const trackingBaseUrl = () => (process.env.EMAIL_TRACKING_BASE_URL || process.env.PUBLIC_API_URL || process.env.APP_URL || 'https://core.jibusales.app').replace(/\/$/, '');
+const trackingSignature = (value) => createHmac('sha256', process.env.JWT_SECRET || 'email-tracking-disabled').update(value).digest('hex');
+const validTrackingSignature = (value, signature) => {
+  if (!/^[a-f0-9]{64}$/i.test(String(signature || ''))) return false;
+  const expected = Buffer.from(trackingSignature(value), 'hex');
+  const supplied = Buffer.from(String(signature), 'hex');
+  return expected.length === supplied.length && timingSafeEqual(expected, supplied);
+};
+
+async function refreshCampaignStats(campaignId) {
+  const [totalRecipients, sent, opened, clicked, bounced] = await Promise.all([
+    prisma.emailCampaignRecipient.count({ where: { campaignId } }),
+    prisma.emailCampaignRecipient.count({ where: { campaignId, sentAt: { not: null } } }),
+    prisma.emailCampaignRecipient.count({ where: { campaignId, openedAt: { not: null } } }),
+    prisma.emailCampaignRecipient.count({ where: { campaignId, clickedAt: { not: null } } }),
+    prisma.emailCampaignRecipient.count({ where: { campaignId, bouncedAt: { not: null } } }),
+  ]);
+  const stats = {
+    totalRecipients,
+    sent,
+    opened,
+    clicked,
+    bounced,
+    openRate: sent ? Number((opened / sent * 100).toFixed(1)) : 0,
+    clickRate: sent ? Number((clicked / sent * 100).toFixed(1)) : 0,
+  };
+  await prisma.emailCampaign.update({ where: { id: campaignId }, data: { stats } });
+  return stats;
+}
+
+function addEmailTracking(content, recipientId) {
+  const baseUrl = trackingBaseUrl();
+  const trackedLinks = String(content || '').replace(/href=(['"])(https?:\/\/[^'"]+)\1/gi, (_match, quote, destination) => {
+    try {
+      const target = new URL(destination);
+      if (!['http:', 'https:'].includes(target.protocol)) return `href=${quote}${destination}${quote}`;
+      const signature = trackingSignature(`${recipientId}\n${target.href}`);
+      const trackingUrl = `${baseUrl}/api/email-marketing/track/click/${encodeURIComponent(recipientId)}?sig=${signature}&url=${encodeURIComponent(target.href)}`;
+      return `href=${quote}${trackingUrl}${quote}`;
+    } catch {
+      return `href=${quote}${destination}${quote}`;
+    }
+  });
+  const signature = trackingSignature(recipientId);
+  const pixel = `<img src="${baseUrl}/api/email-marketing/track/open/${encodeURIComponent(recipientId)}?sig=${signature}" width="1" height="1" alt="" style="display:none!important;width:1px;height:1px;border:0" />`;
+  return /<\/body\s*>/i.test(trackedLinks) ? trackedLinks.replace(/<\/body\s*>/i, `${pixel}</body>`) : `${trackedLinks}${pixel}`;
+}
+
+const trackingPixel = Buffer.from('R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=', 'base64');
+
+router.get('/track/open/:recipientId', async (req, res) => {
+  const recipientId = String(req.params.recipientId || '');
+  if (validTrackingSignature(recipientId, req.query.sig)) {
+    try {
+      const recipient = await prisma.emailCampaignRecipient.findUnique({ where: { id: recipientId }, select: { campaignId: true, openedAt: true, clickedAt: true } });
+      if (recipient && !recipient.openedAt) {
+        await prisma.emailCampaignRecipient.updateMany({
+          where: { id: recipientId, openedAt: null },
+          data: { openedAt: new Date(), ...(recipient.clickedAt ? {} : { status: 'opened' }) },
+        });
+        await refreshCampaignStats(recipient.campaignId);
+      }
+    } catch (error) {
+      console.error('Campaign open tracking failed:', error.code || error.message);
+    }
+  }
+  res.set({ 'Content-Type': 'image/gif', 'Cache-Control': 'no-store, no-cache, must-revalidate', Pragma: 'no-cache' }).send(trackingPixel);
+});
+
+router.get('/track/click/:recipientId', async (req, res) => {
+  const recipientId = String(req.params.recipientId || '');
+  let destination = 'https://core.jibusales.app';
+  try {
+    const target = new URL(String(req.query.url || ''));
+    if (['http:', 'https:'].includes(target.protocol) && validTrackingSignature(`${recipientId}\n${target.href}`, req.query.sig)) {
+      destination = target.href;
+      const recipient = await prisma.emailCampaignRecipient.findUnique({ where: { id: recipientId }, select: { campaignId: true, clickedAt: true } });
+      if (recipient && !recipient.clickedAt) {
+        await prisma.emailCampaignRecipient.updateMany({ where: { id: recipientId, clickedAt: null }, data: { clickedAt: new Date(), status: 'clicked' } });
+        await refreshCampaignStats(recipient.campaignId);
+      }
+    }
+  } catch (error) {
+    if (error.code) console.error('Campaign click tracking failed:', error.code || error.message);
+  }
+  res.set('Cache-Control', 'no-store').redirect(302, destination);
+});
 
 // Get tenant's email quota
 router.get('/quota', ...access, requirePermission('canViewEmailMarketing'), async (req, res) => {
@@ -172,6 +260,7 @@ router.get('/campaigns/:id', ...access, requirePermission('canViewEmailMarketing
         recipients: {
           take: 50,
           orderBy: { createdAt: 'desc' },
+          include: { customer: { select: { name: true } } },
         },
       },
     });
@@ -193,12 +282,35 @@ router.get('/campaigns/:id', ...access, requirePermission('canViewEmailMarketing
         stats: campaign.stats,
         createdAt: campaign.createdAt,
         updatedAt: campaign.updatedAt,
-        recipients: campaign.recipients,
+        recipients: campaign.recipients.map(recipient => ({
+          id: recipient.id,
+          name: recipient.customer?.name || recipient.email,
+          email: recipient.email,
+          status: recipient.status,
+          sentAt: recipient.sentAt,
+          openedAt: recipient.openedAt,
+          clickedAt: recipient.clickedAt,
+          bouncedAt: recipient.bouncedAt,
+          bounceReason: recipient.bounceReason,
+        })),
       },
     });
   } catch (error) {
     console.error('Email campaign fetch error:', error);
     res.status(500).json({ error: 'Could not load email campaign.' });
+  }
+});
+
+router.get('/campaigns/:id/analytics', ...access, requirePermission('canViewEmailMarketing'), async (req, res) => {
+  try {
+    const tenantId = req.user.tenantId || req.user.tenant_id;
+    const campaign = await prisma.emailCampaign.findFirst({ where: { id: req.params.id, tenantId }, select: { id: true } });
+    if (!campaign) return res.status(404).json({ error: 'Campaign not found.' });
+    const stats = await refreshCampaignStats(campaign.id);
+    res.json({ stats, openTrackingNote: 'Opens are estimates; some email clients block or proxy tracking images.' });
+  } catch (error) {
+    console.error('Campaign analytics fetch error:', error.code || error.message);
+    res.status(500).json({ error: 'Could not load campaign analytics.' });
   }
 });
 
@@ -733,6 +845,7 @@ router.post('/campaigns/:id/send', ...access, requirePermission('canEditEmailCam
       email: customer.email,
       status: 'pending',
     }));
+    const recipientIdByCustomerId = new Map(recipientData.map(recipient => [recipient.customerId, recipient.id]));
 
     await prisma.emailCampaignRecipient.createMany({
       data: recipientData,
@@ -744,7 +857,8 @@ router.post('/campaigns/:id/send', ...access, requirePermission('canEditEmailCam
 
     for (const customer of customersWithEmail) {
       try {
-        const brandedBody = buildBrandedEmail(campaign.body, customer.name || 'Customer');
+        const recipientId = recipientIdByCustomerId.get(customer.id);
+        const brandedBody = addEmailTracking(buildBrandedEmail(campaign.body, customer.name || 'Customer'), recipientId);
 
         await sendMail(
           customer.email,

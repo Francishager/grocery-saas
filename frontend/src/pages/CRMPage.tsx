@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ComponentType, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Activity, CalendarDays, ChevronLeft, ChevronRight, CircleHelp, Megaphone, Plus, Search, Share2, Ticket, Users, X } from 'lucide-react'
+import { Activity, CalendarDays, ChevronLeft, ChevronRight, CircleHelp, Eye, Mail, Megaphone, MousePointerClick, Plus, Search, Settings2, Share2, Ticket, Users, X } from 'lucide-react'
 import { AIWritingAssist } from '@/components/AIWritingAssist'
 import { RichTextArea, RichTextDisplay } from '@/components/RichTextArea'
 import { rentalsApi } from '@/lib/api'
@@ -87,22 +87,25 @@ export default function CRMPage() {
   const [shareLoading, setShareLoading] = useState(false)
   const [shareSaving, setShareSaving] = useState(false)
   const [emailCampaigns, setEmailCampaigns] = useState<any[]>([])
+  const [emailQuota, setEmailQuota] = useState<any>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
     try {
       const from = new Date(month.getFullYear(), month.getMonth(), 1)
       const to = new Date(month.getFullYear(), month.getMonth() + 1, 0, 23, 59, 59, 999)
-      const [crm, saved, campaigns] = await Promise.all([
+      const [crm, saved, campaigns, quota] = await Promise.all([
         rentalsApi.crmOverview({ from: from.toISOString(), to: to.toISOString(), page, limit: 25, search: search.trim() || undefined }),
         rentalsApi.crmWorkspace(),
-        canViewEmailMarketing ? emailMarketingApi.listCampaigns().catch(() => ({ campaigns: [] })) : Promise.resolve({ campaigns: [] })
+        canViewEmailMarketing ? emailMarketingApi.listCampaigns().catch(() => ({ campaigns: [] })) : Promise.resolve({ campaigns: [] }),
+        canViewEmailMarketing ? emailMarketingApi.getQuota().catch(() => null) : Promise.resolve(null),
       ])
       setCustomers(crm?.customers || [])
       setPagination(crm?.customerPagination || { page: 1, limit: 25, total: 0, pages: 0 })
       setSegmentCounts(crm?.segmentCounts || {})
       setWorkspace({ ...emptyWorkspace, ...(saved?.workspace || {}) })
       setEmailCampaigns(campaigns.campaigns || [])
+      setEmailQuota(quota?.quota || null)
     } catch (error: any) {
       toast({ title: 'CRM could not load', description: error?.message || 'Check your connection and retry.', variant: 'destructive' })
     } finally { setLoading(false) }
@@ -279,7 +282,37 @@ export default function CRMPage() {
     }}>
       <div className="mb-4 flex gap-2 rounded-md border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-100"><CircleHelp className="mt-0.5 h-4 w-4 shrink-0" /><p>Email delivery requires customer consent and a configured delivery provider; CRM will not send messages without those safeguards.</p></div>
       <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-5">{audienceSegments.map(segment => <div key={segment} className="rounded-md border p-3"><p className="text-xs capitalize text-muted-foreground">{segment}</p><p className="mt-1 font-semibold tabular-nums">{segmentCounts[segment] ?? '—'}</p></div>)}</div>
-      {emailCampaigns.length ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{emailCampaigns.map(campaign => <Card key={campaign.id}><CardContent className="space-y-3 p-4"><div className="flex items-start gap-3"><span className="rounded-md bg-primary/10 p-2 text-primary"><Megaphone className="h-4 w-4" /></span><div className="min-w-0 flex-1"><p className="font-medium">{campaign.name}</p><p className="text-sm text-muted-foreground capitalize">{campaign.status}</p></div></div><p className="text-sm font-medium">{campaign.subject || 'No subject'}</p><p className="text-sm text-muted-foreground">{campaign.recipientCount || 0} recipients</p><div className="flex justify-end gap-2 border-t pt-2"><Button size="sm" variant="ghost" onClick={() => navigate(`/tenant/rentals/crm/marketing/campaigns/${campaign.id}`)}>Edit</Button><Button size="sm" variant="ghost" onClick={() => void removeEmailCampaign(campaign.id)} aria-label="Delete campaign"><X className="h-4 w-4" /></Button></div></CardContent></Card>)}</div> : <Empty text="No email campaigns created yet." />}
+      {emailCampaigns.length > 0 && <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Metric icon={Megaphone} label="Campaigns" value={emailCampaigns.length} />
+        <Metric icon={Mail} label="Emails sent" value={emailCampaigns.reduce((sum, campaign) => sum + Number(campaign.stats?.sent || 0), 0)} />
+        <Metric icon={Eye} label="Unique opens (estimated)" value={emailCampaigns.reduce((sum, campaign) => sum + Number(campaign.stats?.opened || 0), 0)} />
+        <Metric icon={MousePointerClick} label="Unique recipients clicking" value={emailCampaigns.reduce((sum, campaign) => sum + Number(campaign.stats?.clicked || 0), 0)} />
+      </div>}
+      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.8fr)]">
+        {emailQuota && <Card><CardContent className="space-y-2 p-4"><div className="flex items-center justify-between gap-3"><div><p className="font-medium">Email allowance</p><p className="text-xs text-muted-foreground">{emailQuota.isFree ? 'Included emails' : 'Monthly campaign usage'}</p></div><span className="text-sm font-semibold tabular-nums">{emailQuota.remaining} remaining</span></div><div className="h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary" style={{ width: `${emailQuota.emailsIncluded ? Math.min(100, emailQuota.emailsSent / emailQuota.emailsIncluded * 100) : 0}%` }} /></div><div className="flex justify-between text-xs text-muted-foreground"><span>{emailQuota.emailsSent} sent</span><span>{emailQuota.emailsIncluded} included</span></div></CardContent></Card>}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-muted/20 p-3">
+          <div><p className="font-medium">Campaign settings</p><p className="text-sm text-muted-foreground">Manage the verified sender address and business email details.</p></div>
+          {hasPermission('canViewSettings') && hasFeature('settings') && <Button variant="outline" onClick={() => navigate('/tenant/settings#email-sender-settings')}><Settings2 className="mr-2 h-4 w-4" />Email settings</Button>}
+        </div>
+      </div>
+      {emailCampaigns.length ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{emailCampaigns.map(campaign => {
+        const stats = campaign.stats || {}
+        const sent = Number(stats.sent || 0)
+        const opened = Number(stats.opened || 0)
+        const clicked = Number(stats.clicked || 0)
+        return <Card key={campaign.id}><CardContent className="space-y-3 p-4">
+          <div className="flex items-start gap-3"><span className="rounded-md bg-primary/10 p-2 text-primary"><Megaphone className="h-4 w-4" /></span><div className="min-w-0 flex-1"><p className="font-medium">{campaign.name}</p><p className="text-sm text-muted-foreground capitalize">{campaign.status}{campaign.sentAt ? ` · ${dateLabel(campaign.sentAt)}` : ''}</p></div></div>
+          <p className="truncate text-sm font-medium">{campaign.subject || 'No subject'}</p>
+          <div className="grid grid-cols-3 gap-2 rounded-md bg-muted/40 p-3 text-center">
+            <div><p className="text-lg font-semibold tabular-nums">{sent}</p><p className="text-xs text-muted-foreground">Sent</p></div>
+            <div><p className="text-lg font-semibold tabular-nums">{opened}</p><p className="text-xs text-muted-foreground">Opens*</p></div>
+            <div><p className="text-lg font-semibold tabular-nums">{clicked}</p><p className="text-xs text-muted-foreground">Clickers</p></div>
+          </div>
+          <div className="flex items-center justify-between text-xs text-muted-foreground"><span>{campaign.recipientCount || 0} recipients</span><span>{sent ? `${Number(stats.clickRate || 0)}% click rate` : 'Not sent'}</span></div>
+          <div className="flex justify-end gap-2 border-t pt-2"><Button size="sm" variant="ghost" onClick={() => navigate(`/tenant/rentals/crm/marketing/campaigns/${campaign.id}`)}>{campaign.status === 'sent' ? 'View report' : 'Edit campaign'}</Button>{hasPermission('canDeleteEmailCampaign') && <Button size="sm" variant="ghost" onClick={() => void removeEmailCampaign(campaign.id)} aria-label="Delete campaign"><X className="h-4 w-4" /></Button>}</div>
+        </CardContent></Card>
+      })}</div> : <Empty text="No email campaigns created yet." />}
+      {emailCampaigns.some(campaign => Number(campaign.stats?.sent || 0) > 0) && <p className="text-xs text-muted-foreground">*Open counts are estimates. Some email clients block images or load them through privacy proxies.</p>}
     </RecordSection>}
 
     {loading && <p className="text-xs text-muted-foreground">Refreshing CRM data…</p>}

@@ -27,7 +27,6 @@ const navItems: Array<{ to: string; label: string; icon: typeof LayoutDashboard;
   { to: '/saas/invitations', label: 'Invitations', icon: Mail, permission: 'invite_business_owners' },
   { to: '/saas/audit', label: 'Audit Logs', icon: Activity, permission: 'view_platform_analytics' },
   { to: '/saas/referrals', label: 'Referrals', icon: Gift, permission: 'view_platform_analytics' },
-  { to: '/saas/crm', label: 'CRM', icon: Users, permission: 'view_platform_analytics' },
   { to: '/saas/user-guide', label: 'User Guide', icon: BookOpen, permission: 'view_platform_content' },
   { to: '/saas/manufacturing-guide', label: 'Manufacturing Guide', icon: Factory, permission: 'view_platform_content' },
   { to: '/saas/procurement-guide', label: 'Procurement Guide', icon: Store, permission: 'view_platform_content' },
