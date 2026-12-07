@@ -17,6 +17,9 @@ export default function SecurityEnrollmentPage({ onCompleted }: { onCompleted?: 
   const [working, setWorking] = useState(false)
   const [error, setError] = useState('')
 
+  const nativeWindow = window as Window & { JibuNativePasskey?: { create?: (request: Record<string, unknown>) => Promise<Record<string, unknown>> } }
+  const passkeysSupported = Boolean(nativeWindow.JibuNativePasskey?.create) || (window.isSecureContext && 'PublicKeyCredential' in window)
+
   const authRequest = async (path: string, body?: Record<string, unknown>) => {
     if (!tokens?.accessToken) throw new Error('Sign in again to set up account security.')
     const response = await fetch(`${getApiAuthEndpoint()}${path}`, {
@@ -59,9 +62,8 @@ export default function SecurityEnrollmentPage({ onCompleted }: { onCompleted?: 
     setWorking(true)
     setError('')
     try {
-      const nativeWindow = window as Window & { JibuNativePasskey?: { create?: (request: Record<string, unknown>) => Promise<Record<string, unknown>> } }
       const nativeCreate = nativeWindow.JibuNativePasskey?.create
-      if (!nativeCreate && (!window.isSecureContext || !('PublicKeyCredential' in window))) throw new Error('Passkeys are unavailable in this browser. Use a supported HTTPS browser or choose password confirmation.')
+      if (!nativeCreate && (!window.isSecureContext || !('PublicKeyCredential' in window))) throw new Error('Passkeys are unavailable in this browser. Use a supported HTTPS browser or choose password confirmation below.')
       const options = await authRequest('/security/passkey/register/options', { password: passkeyPassword })
       const response = nativeCreate
         ? await nativeCreate(options as Record<string, unknown>)
@@ -105,6 +107,7 @@ export default function SecurityEnrollmentPage({ onCompleted }: { onCompleted?: 
           <div><p className="font-medium">Verification is active</p><p className="text-xs text-muted-foreground">{status.passkeyCount ? `${status.passkeyCount} passkey${status.passkeyCount === 1 ? '' : 's'} registered. Use a passkey or your account password when switching.` : 'Password works now. Add a passkey below to enable device verification too.'}</p></div>
         </div>}
         {error && <div role="alert" className="mb-4 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">{error}</div>}
+        {!passkeysSupported && <div className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">This device or browser does not support passkeys. Use the password confirmation option below, or open JibuSales in a supported browser to add device verification.</div>}
         <form onSubmit={enrollPasskey} className="space-y-3 rounded-md border p-4">
           <div className="flex items-start gap-3"><Fingerprint className="mt-0.5 size-5 shrink-0 text-primary" /><div><h2 className="text-sm font-semibold">Device verification</h2><p className="mt-1 text-xs leading-5 text-muted-foreground">Add a passkey for fingerprint, Face ID, device PIN, or a security key. Your device will show the available options.</p></div></div>
           <label className="block space-y-1.5 text-xs font-medium" htmlFor="passkey-security-password">Current JibuSales password
@@ -112,7 +115,7 @@ export default function SecurityEnrollmentPage({ onCompleted }: { onCompleted?: 
           </label>
           <label className="block text-xs font-medium" htmlFor="passkey-name">Device name</label>
           <input id="passkey-name" maxLength={80} value={passkeyName} onChange={event => setPasskeyName(event.target.value)} className="h-9 w-full rounded-md border bg-background px-3 text-sm" />
-          <Button type="submit" disabled={working || !passkeyPassword} className="w-full">{working ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Fingerprint className="mr-2 size-4" />}{status?.passkeyCount ? 'Add this device' : 'Set up device verification'}</Button>
+          <Button type="submit" disabled={working || !passkeyPassword || !passkeysSupported} className="w-full">{working ? <Loader2 className="mr-2 size-4 animate-spin" /> : <Fingerprint className="mr-2 size-4" />}{status?.passkeyCount ? 'Add this device' : 'Set up device verification'}</Button>
         </form>
         <form onSubmit={enablePasswordConfirmation} className="mt-4 rounded-md border p-4">
           <div className="flex items-start gap-3"><KeyRound className="mt-0.5 size-5 shrink-0 text-muted-foreground" /><div><h2 className="text-sm font-semibold">Password fallback</h2><p className="mt-1 text-xs leading-5 text-muted-foreground">Keep password confirmation available if a passkey cannot be used on a device.</p></div></div>

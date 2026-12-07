@@ -190,6 +190,13 @@ export const JWTAuthProvider: React.FC<JWTAuthProviderProps> = ({
       const response = await fetch(`${resolvedApiEndpoint.replace(/\/api\/auth$/, '')}/api/onboarding/status`, {
         headers: { Authorization: `Bearer ${accessToken}` },
       })
+      if (response.status === 428) {
+        const data = await response.clone().json().catch(() => ({}))
+        if (data?.code === 'SECURITY_SETUP_REQUIRED') {
+          const { markSecuritySetupRequired } = await import('@/lib/api')
+          markSecuritySetupRequired()
+        }
+      }
       if (response.ok) {
         const data = await response.json()
         setHasCompletedOnboarding(Boolean(data?.completed))

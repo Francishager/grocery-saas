@@ -57,6 +57,28 @@ function rememberTenantAccountBlockedMessage(data: any) {
   )
 }
 
+export const SECURITY_SETUP_REQUIRED_EVENT = 'jibu:security-setup-required'
+
+export function markSecuritySetupRequired() {
+  try {
+    for (const key of ['auth_user', 'user']) {
+      const stored = localStorage.getItem(key)
+      if (!stored) continue
+      const parsed = JSON.parse(stored)
+      if (parsed && typeof parsed === 'object') {
+        parsed.securitySetupRequired = true
+        parsed.securityScopeVersion = 2
+        localStorage.setItem(key, JSON.stringify(parsed))
+      }
+    }
+  } catch { /* Storage may be unavailable; the event still updates the session. */ }
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(SECURITY_SETUP_REQUIRED_EVENT))
+}
+
+function isSecuritySetupRequiredResponse(status: number, data: any) {
+  return status === 428 && data?.code === 'SECURITY_SETUP_REQUIRED'
+}
+
 function redirectToTenantLogin(role: string | null = null) {
   const platformRoles = new Set(['saas_admin', 'platform_admin', 'super_admin', 'platform_staff'])
   const loginPath = role && platformRoles.has(role) ? '/saas/login' : '/login'
@@ -121,6 +143,9 @@ async function request<T>(
   const data = isJson ? await response.json().catch(() => ({})) : await response.text()
 
   if (!response.ok) {
+    if (isSecuritySetupRequiredResponse(response.status, data)) {
+      markSecuritySetupRequired()
+    }
     if (isTenantAccountBlockedResponse(response.status, data)) {
       rememberTenantAccountBlockedMessage(data)
       redirectToTenantLogin(clearStoredAuth())
@@ -197,6 +222,10 @@ export function apiFetch(path: string, init?: RequestInit): Promise<Response> {
       if (newToken) {
         return fetch(url, { ...init, headers: { ...headers, Authorization: `Bearer ${newToken}` } })
       }
+    }
+    if (res.status === 428) {
+      const data = await res.clone().json().catch(() => ({}))
+      if (isSecuritySetupRequiredResponse(res.status, data)) markSecuritySetupRequired()
     }
     if (res.status === 403) {
       const data = await res.clone().json().catch(() => ({}))

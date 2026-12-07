@@ -8,6 +8,7 @@ import { FeatureGuard } from '@/components/FeatureGuard'
 import { servicePagePermissions } from '@/lib/servicePermissions'
 import { PwaRefreshControl } from '@/components/PwaRefreshControl'
 import { getApiAuthEndpoint } from '@/lib/apiConfig'
+import { SECURITY_SETUP_REQUIRED_EVENT } from '@/lib/api'
 import { BUSINESS_SWITCH_SECURITY_ENABLED } from '@/lib/businessSwitchSecurity'
  
 
@@ -157,6 +158,16 @@ function SecurityEnrollmentGate({ children }: { children: ReactNode }) {
       })
     return () => { cancelled = true }
   }, [isAuthenticated, isPlatformUser, tokens?.accessToken, user?.role, user?.securityScopeVersion, user?.securitySetupRequired, attempt])
+
+  useEffect(() => {
+    const handleRequired = () => {
+      if (user?.role !== 'owner') return
+      updateUser({ securitySetupRequired: true, securityScopeVersion: 2 })
+      setState('required')
+    }
+    window.addEventListener(SECURITY_SETUP_REQUIRED_EVENT, handleRequired)
+    return () => window.removeEventListener(SECURITY_SETUP_REQUIRED_EVENT, handleRequired)
+  }, [updateUser, user?.role])
 
   if (location.pathname.startsWith('/waiter/')) return <>{children}</>
 
