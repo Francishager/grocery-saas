@@ -1093,6 +1093,7 @@ export default function ReceivablesPage() {
           ? `${formatCurrency(Number(paymentResult?.receivableApplied || 0))} applied to outstanding ${nouns.invoicesLower}; ${formatCurrency(Number(paymentResult?.walletAmount || 0))} added to the ${nouns.partyLower} wallet.`
           : 'Payment recorded successfully'
       })
+      const wasWalletDeposit = walletDepositMode && !selectedSale
       setShowPaymentModal(false)
       setSelectedCustomer(null)
       setSelectedSale(null)
@@ -1108,6 +1109,7 @@ export default function ReceivablesPage() {
       loadSales()
       loadPayments()
       loadReceivablesSummary()
+      if (wasWalletDeposit && historyCustomer) setHistoryRefreshKey((current) => current + 1)
     } catch (error) {
       toast({
         title: 'Error',
@@ -2236,7 +2238,7 @@ export default function ReceivablesPage() {
           setWalletDepositMode(Boolean(profile.walletDeposit))
           setPaymentAmount('')
           setPaymentNotes('')
-          setHistoryCustomer(null)
+          if (!profile.walletDeposit) setHistoryCustomer(null)
           setShowPaymentModal(true)
         }}
         onWithdraw={(profile) => {

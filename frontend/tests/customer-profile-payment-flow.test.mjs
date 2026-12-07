@@ -75,6 +75,8 @@ test('wallet deposits explain and report credit-sale settlement before wallet re
   assert.match(receivablesPage, /Any outstanding \{nouns\.invoiceLower\} balance is settled first\. Only the remaining amount is added to the \{nouns\.partyLower\} wallet\./);
   assert.match(receivablesPage, /paymentResult\?\.receivableApplied/);
   assert.match(receivablesPage, /paymentResult\?\.walletAmount/);
+  assert.match(receivablesPage, /if \(wasWalletDeposit && historyCustomer\) setHistoryRefreshKey\(\(current\) => current \+ 1\)/);
+  assert.match(receivablesPage, /if \(!profile\.walletDeposit\) setHistoryCustomer\(null\)/);
   assert.match(backendReceivables, /allocateWalletDeposit\(baseAmount, openSales\)/);
   assert.match(backendReceivables, /targetType: 'customer_wallet',[\s\S]*?amount: walletAmount/);
 });
