@@ -87,6 +87,7 @@ export const SubscriptionsPage: React.FC = () => {
   const [paymentRequests, setPaymentRequests] = useState<any[]>([])
   const [requestAmount, setRequestAmount] = useState('')
   const [requestCurrency, setRequestCurrency] = useState('UGX')
+  const [requestPhone, setRequestPhone] = useState('')
   const [requestDescription, setRequestDescription] = useState('')
   const [requestSaving, setRequestSaving] = useState(false)
   const [requestCancellingId, setRequestCancellingId] = useState<string | null>(null)
@@ -237,6 +238,7 @@ export const SubscriptionsPage: React.FC = () => {
     setPaymentRequests([])
     setRequestAmount('')
     setRequestCurrency(sub.customCurrency || sub.plan?.currency || 'UGX')
+    setRequestPhone('')
     setRequestDescription('')
     void fetchPaymentRequests(sub.id)
   }
@@ -291,7 +293,7 @@ export const SubscriptionsPage: React.FC = () => {
     try {
       const res = await apiFetch('/api/admin/subscriptions/' + selected.id + '/payment-requests', {
         method: 'POST',
-        body: JSON.stringify({ amount: requestAmount, currency: requestCurrency, description: requestDescription }),
+        body: JSON.stringify({ amount: requestAmount, currency: requestCurrency, phone: requestPhone, description: requestDescription }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
@@ -299,6 +301,8 @@ export const SubscriptionsPage: React.FC = () => {
         return
       }
       setRequestAmount('')
+      setRequestCurrency('UGX')
+      setRequestPhone('')
       setRequestDescription('')
       await fetchPaymentRequests(selected.id)
       appNotify('Payment request sent to the business billing page')
@@ -784,7 +788,7 @@ export const SubscriptionsPage: React.FC = () => {
                   ))}
                 </div>
               )}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto_auto]">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto_auto_auto]">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-gray-500">Amount ({requestCurrency})</label>
                   <input type="number" min="0.01" step="0.01" inputMode="decimal" value={requestAmount} onChange={e => setRequestAmount(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" placeholder="e.g. 50000" />
@@ -796,6 +800,10 @@ export const SubscriptionsPage: React.FC = () => {
                     <option value="USD">USD</option>
                     <option value="KES">KES</option>
                   </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-gray-500">Phone (optional)</label>
+                  <input type="tel" value={requestPhone} onChange={e => setRequestPhone(e.target.value)} className="rounded-lg border px-3 py-2 text-sm" placeholder="+256..." />
                 </div>
                 <div className="flex items-end">
                   <button type="button" onClick={() => void handleCreatePaymentRequest()} disabled={requestSaving || !requestAmount || Number(requestAmount) <= 0} className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">

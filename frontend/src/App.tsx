@@ -44,6 +44,7 @@ const RentalsPage = lazy(() => import('@/pages/RentalsPage'))
 const RentalItemsPage = lazy(() => import('@/pages/RentalItemsPage'))
 const RentalPaymentsPage = lazy(() => import('@/pages/RentalPaymentsPage'))
 const RentalCRMPage = lazy(() => import('@/pages/CRMPage'))
+const EmailMarketingPage = lazy(() => import('@/pages/EmailMarketingPage'))
 const RentalPlannerPage = lazy(() => import('@/pages/RentalPlannerPage'))
 const PropertyManagementPage = lazy(() => import('@/pages/PropertyManagementPage'))
 const ReturnsPage = lazy(() => import('@/pages/ReturnsPage'))
@@ -250,6 +251,7 @@ function App() {
           <Route path="referrals" element={<ReferralDashboard />} />
           <Route path="user-guide" element={<UserGuidePage />} />
           <Route path="manufacturing-guide" element={<ManufacturingGuidePage />} />
+          <Route path="crm" element={<RentalCRMPage />} />
           <Route path="procurement-guide" element={<ProcurementGuidePage />} />
           <Route path="fuel-station-guide" element={<FuelStationGuidePage />} />
           <Route path="payment" element={<PaymentPage />} />
@@ -297,6 +299,7 @@ function App() {
           <Route path="rentals/bookings" element={<FeatureGuard feature="rentals" permission="canViewRental"><RentalsPage section="bookings" /></FeatureGuard>} />
           <Route path="rentals/planner" element={<FeatureGuard feature={['rentals', 'planner']} permission={['canViewRental', 'canViewPlanner', 'canManagePlanner']}><RentalPlannerPage /></FeatureGuard>} />
           <Route path="rentals/crm" element={<FeatureGuard feature={['rentals', 'crm']} permission={['canViewRental', 'canViewCRM']}><RentalCRMPage /></FeatureGuard>} />
+          <Route path="email-marketing" element={<FeatureGuard feature="email_marketing" permission="canViewEmailMarketing"><EmailMarketingPage /></FeatureGuard>} />
           <Route path="rentals/returns" element={<FeatureGuard feature="rentals" permission="canViewRental"><RentalsPage section="returns" /></FeatureGuard>} />
           <Route path="rentals/items" element={<Navigate to="/tenant/inventory/rentals" replace />} />
           <Route path="rentals/payments" element={<FeatureGuard feature="rentals" permission="canViewRental"><RentalPaymentsPage /></FeatureGuard>} />
