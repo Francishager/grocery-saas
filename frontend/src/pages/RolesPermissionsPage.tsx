@@ -35,14 +35,14 @@ type PermissionSchema = {
 }
 
 const HIDDEN_LEGACY_PERMISSION_KEYS = new Set([
-  'canManageCustomerCreditLimit', 'canEditStaff', 'canManageHRStructure', 'canManageHRContracts', 'canManageHRLeaveTypes',
-  'canManageHRDocuments', 'canManageHRAttendance', 'canManageHRShifts', 'canManageHRPayroll',
-  'canManagePropertyOwners', 'canManageProperties', 'canManagePropertyUnits', 'canManageTenancies',
-  'canManageTenantPersonalDetails', 'canManageRentPayment', 'canManageRentPaymentPlans',
-  'canManageSupplierNetwork', 'canManageMarketplacePromotions', 'canManageProcurementQuotes',
-  'canReviewProcurementInvoice', 'canUseAnyTransactionAccount', 'canUseOtherCashAccount',
+  'canManageCustomerCreditLimit', 'canEditStaff',
+  'canManageTenancies',
+  'canManageTenantPersonalDetails', 'canManageRentPayment',
+  'canUseAnyTransactionAccount', 'canUseOtherCashAccount',
   'canManageClinicPatients', 'canManageClinicAppointments', 'canManageClinicEncounters', 'canManageClinicPrescriptions',
   'canManagePharmacyCatalogue', 'canManagePharmacyBatches',
+  'canManageSupplierNetwork', 'canManageMarketplacePromotions', 'canManageProcurementQuotes', 'canReviewProcurementInvoice',
+  'canManagePropertyOwners', 'canManageProperties', 'canManagePropertyUnits',
 ])
 
 const PERM_LABELS: Record<string, string> = {
@@ -62,9 +62,15 @@ const PERM_LABELS: Record<string, string> = {
   canCreateSupplier:'Can create suppliers', canViewSupplier:'Can view suppliers', canEditSupplier:'Can edit suppliers', canDeleteSupplier:'Can delete suppliers',
   canEditMarketplaceSellerProfile:'Edit seller marketplace profile', canRequestSupplierRelationship:'Request supplier relationships', canManageSupplierRelationships:'Approve, reject, or suspend supplier relationships',
   canPauseMarketplaceCampaign:'Pause campaigns', canResumeMarketplaceCampaign:'Resume campaigns', canCancelMarketplaceCampaign:'Cancel campaigns',
-  canSelectProcurementQuote:'Select a supplier quote', canViewProcurementInvoice:'View supplier invoices', canApproveProcurementInvoice:'Approve supplier invoices', canRejectProcurementInvoice:'Reject supplier invoices',
-  canCreatePropertyOwners:'Create property owners', canEditPropertyOwners:'Edit property owners', canCreateProperties:'Create properties', canEditProperties:'Edit properties', canCreatePropertyUnits:'Create rental units', canEditPropertyUnits:'Edit rental units', canEditTenancies:'Edit tenancy details',
-  canCreateTenantPersonalDetails:'Record tenant household details', canEditTenantPersonalDetails:'Edit tenant household details', canCreateRentPaymentPlans:'Create rent payment plans', canCancelRentPaymentPlans:'Cancel rent payment plans',
+  canSelectProcurementQuote:'Select a supplier quote',
+  canViewProcurementInvoice:'View supplier invoices', canApproveProcurementInvoice:'Approve supplier invoices', canRejectProcurementInvoice:'Reject supplier invoices',
+  canCreatePropertyOwners:'Create property owners', canEditPropertyOwners:'Edit property owners',
+  canCreateProperties:'Create properties', canEditProperties:'Edit properties',
+  canCreatePropertyUnits:'Create rental units', canEditPropertyUnits:'Edit rental units',
+  canCreateTenancies:'Create tenancy agreements and assign tenants to vacant units', canEditTenancies:'Edit tenancy details', canEndTenancies:'End an active tenancy after reviewing any outstanding rent', canReactivateTenancies:'Reopen a tenancy and resume monthly rent charging when the tenant continues occupying the unit',
+  canViewTenantPersonalDetails:'View tenant household details', canCreateTenantPersonalDetails:'Record tenant household details', canEditTenantPersonalDetails:'Edit tenant household details',
+  canVoidRentPayment:'Reverse a rent receipt with a required reason and matched cash/ledger reversal', canRefundTenantDeposit:'Refund held security deposits with permission-checked cash movements and a reason',
+  canCreateRentPaymentPlans:'Create rent payment plans', canCancelRentPaymentPlans:'Cancel rent payment plans',
   canCreateStaff:'Can create staff', canViewStaff:'Can view staff', canEditStaffDetails:'Edit staff profiles and assignments', canManageStaffPermissions:'Assign staff permissions', canManageWorkingHours:'Manage business working hours', canDeleteStaff:'Can delete staff',
   canViewHR:'Can view HR management',
   canViewHREmployeesForAttendance:'Can view employees for attendance only',
@@ -114,10 +120,17 @@ const PERM_LABELS: Record<string, string> = {
   canViewFuelStation:'Can view fuel station', canCreateFuelStation:'Can create fuel station entries', canEditFuelStation:'Can edit fuel station entries', canDeleteFuelStation:'Can delete fuel station entries',
   canViewManufacturing:'Can view manufacturing', canCreateManufacturing:'Can create manufacturing entries', canEditManufacturing:'Can edit manufacturing entries', canDeleteManufacturing:'Can delete manufacturing entries',
   canViewAgriculture:'Can view agriculture', canCreateAgriculture:'Can create agriculture entries', canEditAgriculture:'Can edit agriculture entries', canDeleteAgriculture:'Can delete agriculture entries',
+  canViewClinic:'Can view clinic management', canViewClinicPatients:'View clinic patient demographics and medical record numbers', canCreateClinicPatients:'Register new clinic patients', canEditClinicPatients:'Edit clinic patient profiles',
+  canViewClinicAppointments:'View clinic appointments', canCreateClinicAppointments:'Schedule clinic appointments', canEditClinicAppointments:'Update appointment status and details',
+  canViewClinicEncounters:'View clinical encounters and notes', canCreateClinicEncounters:'Record clinical encounters and treatment notes',
+  canViewClinicPrescriptions:'View clinic prescriptions', canCreateClinicPrescriptions:'Create clinic prescriptions',
+  canViewPharmacy:'Can view pharmacy management', canViewPharmacyCatalogue:'View medicines in the shared inventory catalogue', canCreatePharmacyCatalogue:'Link an inventory product as a pharmacy medicine', canEditPharmacyCatalogue:'Edit pharmacy medicine details',
+  canViewPharmacyBatches:'View medicine batch and expiry details', canCreatePharmacyBatches:'Allocate received inventory to a medicine batch',
+  canViewPharmacyPrescriptions:'View prescriptions in the pharmacy queue', canViewPharmacyDispenses:'View completed pharmacy dispensing records', canDispensePharmacyPrescriptions:'Verify and dispense a prescription against a completed sale',
   canViewCommunication:'Can view communication records', canCreateCommunication:'Can create communication records', canEditCommunication:'Can edit communication', canDeleteCommunication:'Can delete communication',
   canViewTeamMessaging:'View Team Messaging', canSendTeamMessages:'Send Team Messages',
   canViewAccounting:'Can view accounting module', canCreateAccounting:'Can create accounting entries', canEditAccounting:'Can edit accounting entries', canViewFinancialYearClose:'View financial-year close', canManageFinancialYearClose:'Prepare financial-year close', canSignOffFinancialYearClose:'Sign off and close financial year', canReopenFinancialYearClose:'Reopen financial year', canDeleteAccounting:'Can delete accounting entries', canReverseAccountingEntry:'Can reverse accounting entries', canPostToProtectedAccounts:'Post to protected system accounts', canViewChartOfAccounts:'Can view chart of accounts', canCreateChartOfAccounts:'Can create chart of accounts', canEditChartOfAccounts:'Can edit chart of accounts',
-  canViewTransactionAccount:'Can view transaction accounts', canUseAnyTransactionAccount:'Can use any transaction account', canUseOtherCashAccount:'Can use other cash accounts', canUseOwnCashAccount:'Can use own cash till', canUseOtherStaffCashAccount:'Can use other staff cash tills', canUseSafeAccount:'Can use safe accounts', canUseBankAccount:'Can use bank accounts', canUseMobileMoneyAccount:'Can use mobile money accounts', canUseCardAccount:'Can use card accounts', canCreateTransactionAccount:'Can create transaction accounts', canEditTransactionAccount:'Can edit transaction accounts', canDeleteTransactionAccount:'Can deactivate transaction accounts',
+  canViewTransactionAccount:'Can view transaction accounts', canUseOwnCashAccount:'Can use own cash till', canUseOtherStaffCashAccount:'Can use other staff cash tills', canUseSafeAccount:'Can use safe accounts', canUseBankAccount:'Can use bank accounts', canUseMobileMoneyAccount:'Can use mobile money accounts', canUseCardAccount:'Can use card accounts', canCreateTransactionAccount:'Can create transaction accounts', canEditTransactionAccount:'Can edit transaction accounts', canDeleteTransactionAccount:'Can deactivate transaction accounts',
   canCreateWithdrawal:'Can record customer withdrawals',
   canAdjustStock:'Can adjust stock out', canRecordStockIn:'Can record stock received', canTransferStock:'Can transfer stock', canViewPriceHistory:'Can view price history',
   canUseCash:'Can use assigned cash', canUseMobileMoney:'Can use mobile money', canUseBank:'Can use bank transfer', canUseCard:'Can use card',
@@ -129,7 +142,7 @@ const ACCOUNTING_ACCESS_KEYS = [
 ]
 
 const TRANSACTION_PERMISSION_KEYS = [
-  'canViewTransactionAccount', 'canUseAnyTransactionAccount', 'canUseOtherCashAccount',
+  'canViewTransactionAccount',
   'canUseOwnCashAccount', 'canUseOtherStaffCashAccount',
   'canUseSafeAccount', 'canUseBankAccount', 'canUseMobileMoneyAccount', 'canUseCardAccount',
   'canCreateTransactionAccount', 'canEditTransactionAccount', 'canDeleteTransactionAccount', 'canCreateWithdrawal',

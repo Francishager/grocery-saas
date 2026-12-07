@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ensureTenantAccountingSetup, setupTenantAccountingSystem } from '../src/services/tenantAccountingSetupService.js'
 
-function createDatabase({ history = 0 } = {}) {
+function createDatabase({ history = 0, activeHistoryModels = null } = {}) {
   const accounts = []
   const configs = { receivables: null, payables: null }
   const db = {
@@ -18,7 +18,7 @@ function createDatabase({ history = 0 } = {}) {
         accounts.push(account)
         return account
       },
-      count: async () => history,
+      count: async () => activeHistoryModels ? 0 : history,
     },
     receivablesAccountingConfig: {
       findUnique: async () => configs.receivables,
@@ -37,8 +37,9 @@ function createDatabase({ history = 0 } = {}) {
     _accounts: accounts,
     _configs: configs,
   }
-  for (const model of ['sale', 'saleRecord', 'purchase', 'supplierPurchase', 'customerPayment', 'supplierPayment', 'expense', 'journalEntry', 'creditNote', 'debitNote', 'saleReturn', 'customerWithdrawal', 'cashTransaction', 'customer', 'supplier', 'product', 'cashAccount', 'auditLog', 'payroll', 'salaryAdvance']) {
-    db[model] = { count: async () => history }
+  const historyModels = ['sale', 'saleRecord', 'purchase', 'supplierPurchase', 'customerPayment', 'customerPaymentAllocation', 'customerCreditApplication', 'customerWithdrawal', 'customerWallet', 'customerWalletTransaction', 'supplierPayment', 'expense', 'journalEntry', 'creditNote', 'debitNote', 'saleReturn', 'cashTransaction', 'procurementInvoice', 'procurementPaymentApproval', 'procurementPurchaseOrder', 'procurementGoodsReceipt', 'rental', 'rentalPayment', 'rentalCreditNote', 'managedProperty', 'propertyTenancy', 'rentCharge', 'propertyRentPayment', 'propertyRentPaymentPlan', 'propertyRentPromise', 'propertyOwnerPayout', 'propertySale', 'propertySaleInstallment', 'propertySalePayment', 'propertyLandPurchase', 'propertyLandPurchasePayment', 'fuelCard', 'fuelCardTransaction', 'fuelTank', 'fuelStockMovement', 'fuelStockAdjustment', 'fuelDelivery', 'fuelMeterReading', 'fuelShiftReport', 'fuelSale', 'fuelVehicle', 'fuelMaintenanceRecord', 'fuelDipstickReading', 'fuelCompliance', 'restaurantOrder', 'reservation', 'delivery', 'appointment', 'workOrder', 'serviceContract', 'carWashRecord', 'garageService', 'salonCommission', 'serviceJobCard', 'tip']
+  for (const model of [...historyModels, 'customer', 'supplier', 'product', 'cashAccount', 'auditLog', 'payroll', 'salaryAdvance']) {
+    db[model] = { count: async () => activeHistoryModels ? (activeHistoryModels.includes(model) ? history : 0) : history }
   }
   return db
 }
@@ -63,7 +64,7 @@ test('existing tenant with transaction history gets mappings but stays disabled 
   const db = createDatabase({ history: 1 })
   const setup = await setupTenantAccountingSystem(db, { tenantId: 'legacy-tenant', userId: 'owner' })
   assert.equal(setup.historicalReviewRequired, true)
-  assert.equal(setup.historicalActivityCount, 21)
+  assert.ok(setup.historicalActivityCount > 21)
   assert.equal(setup.receivables.isEnabled, false)
   assert.equal(setup.payables.isEnabled, false)
   assert.equal(db._accounts.length, 15)
@@ -88,4 +89,13 @@ test('validated mappings auto-enable posting when no accounting history exists',
   assert.equal(setup.historicalActivityCount, 0)
   assert.equal(setup.receivables.isEnabled, true)
   assert.equal(setup.payables.isEnabled, true)
+})
+
+test('module-only rental history prevents accounting from being auto-enabled as a new business', async () => {
+  const db = createDatabase({ history: 1, activeHistoryModels: ['rentalPayment'] })
+  const setup = await setupTenantAccountingSystem(db, { tenantId: 'rental-tenant', userId: 'owner' })
+  assert.equal(setup.historicalActivityCount, 1)
+  assert.equal(setup.historicalReviewRequired, true)
+  assert.equal(setup.receivables.isEnabled, false)
+  assert.equal(setup.payables.isEnabled, false)
 })

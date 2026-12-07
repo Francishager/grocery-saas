@@ -17,6 +17,7 @@ interface Plan {
   id: string; name: string; slug: string; price: number; currency: string; billingCycle: string
   features: string[]; maxUsers: number; maxProducts: number; maxBranches: number; maxCustomers: number; maxSuppliers: number
   isDefault: boolean; _count?: { tenants: number }
+  installmentOptions?: { enabled?: boolean; minInstallmentAmount?: number } | null
   planFeatures?: PlanFeatureRow[]
 }
 
@@ -312,7 +313,7 @@ const MODULES = [
   },
 ]
 
-const emptyForm = { name: '', slug: '', price: 0, currency: 'UGX', billingCycle: 'monthly', features: '', maxUsers: 5, maxProducts: 100, maxBranches: 3, maxCustomers: 100, maxSuppliers: 50, isDefault: false }
+const emptyForm = { name: '', slug: '', price: 0, currency: 'UGX', billingCycle: 'monthly', features: '', maxUsers: 5, maxProducts: 100, maxBranches: 3, maxCustomers: 100, maxSuppliers: 50, isDefault: false, installmentsEnabled: true, minInstallmentAmount: 0 }
 
 export const PlansPage: React.FC = () => {
   const [plans, setPlans] = useState<Plan[]>([])
@@ -355,7 +356,7 @@ export const PlansPage: React.FC = () => {
       .filter(pf => pf.enabled)
       .map(pf => pf.feature?.name)
       .filter(Boolean)
-    setForm({ name: p.name, slug: p.slug, price: p.price, currency: p.currency, billingCycle: p.billingCycle, features: enabledFeatureNames.join(', '), maxUsers: p.maxUsers, maxProducts: p.maxProducts, maxBranches: p.maxBranches || 3, maxCustomers: p.maxCustomers || 100, maxSuppliers: p.maxSuppliers || 50, isDefault: p.isDefault })
+    setForm({ name: p.name, slug: p.slug, price: p.price, currency: p.currency, billingCycle: p.billingCycle, features: enabledFeatureNames.join(', '), maxUsers: p.maxUsers, maxProducts: p.maxProducts, maxBranches: p.maxBranches || 3, maxCustomers: p.maxCustomers || 100, maxSuppliers: p.maxSuppliers || 50, isDefault: p.isDefault, installmentsEnabled: p.installmentOptions?.enabled !== false, minInstallmentAmount: Number(p.installmentOptions?.minInstallmentAmount ?? 0) })
     setShowForm(true)
   }
 
@@ -371,7 +372,9 @@ export const PlansPage: React.FC = () => {
     if (form.maxBranches < 1) { appNotify('Max branches must be at least 1'); return }
     setSaving(true)
     try {
-      const payload = { ...form, features: form.features.split(',').map((f: string) => f.trim()).filter(Boolean) }
+      const payload = { ...form, features: form.features.split(',').map((f: string) => f.trim()).filter(Boolean), installmentOptions: { enabled: form.installmentsEnabled, minInstallmentAmount: Math.max(0, Number(form.minInstallmentAmount) || 0) } }
+      delete (payload as any).installmentsEnabled
+      delete (payload as any).minInstallmentAmount
       const url = editingId ? `/api/platform/plans/${editingId}` : '/api/platform/plans'
       const method = editingId ? 'PUT' : 'POST'
       const res = await apiFetch(url, { method, body: JSON.stringify(payload) })
@@ -467,9 +470,9 @@ export const PlansPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div><h1 className="text-2xl font-bold">Plans & Pricing</h1><p className="text-gray-500">Manage subscription plans and limits</p></div>
-        <div className="flex gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div><h1 className="text-xl sm:text-2xl font-bold">Plans & Pricing</h1><p className="text-gray-500">Manage subscription plans and limits</p></div>
+        <div className="flex flex-wrap gap-2">
           <button onClick={fetchPlans} className="px-3 py-2 border rounded-lg hover:bg-gray-50"><RefreshCw size={18} /></button>
           <button onClick={openCreate} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center gap-2"><Plus size={18} /> New Plan</button>
         </div>
@@ -565,8 +568,10 @@ export const PlansPage: React.FC = () => {
                   </div>
                 </div>
               </div>
-              <div className="flex items-center gap-4">
+              <div className="flex flex-wrap items-center gap-4">
                 <label className="flex items-center gap-2"><input type="checkbox" checked={form.isDefault} onChange={e => setForm(p => ({ ...p, isDefault: e.target.checked }))} /> Default plan</label>
+                <label className="flex items-center gap-2"><input type="checkbox" checked={form.installmentsEnabled} onChange={e => setForm(p => ({ ...p, installmentsEnabled: e.target.checked }))} /> Allow installment payments</label>
+                {form.installmentsEnabled && <label className="flex items-center gap-2 text-sm">Min installment <input type="number" min="0" step="0.01" value={form.minInstallmentAmount} onChange={e => setForm(p => ({ ...p, minInstallmentAmount: Number(e.target.value) }))} className="w-28 px-2 py-1 border rounded" /> {form.currency}</label>}
               </div>
               <div className="flex gap-3">
                 <button type="button" onClick={() => setShowForm(false)} className="flex-1 px-4 py-2 border rounded-lg hover:bg-gray-50">Cancel</button>

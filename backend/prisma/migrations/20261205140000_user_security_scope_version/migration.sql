@@ -1,0 +1,2 @@
+-- AlterTable
+ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "securityScopeVersion" INTEGER NOT NULL DEFAULT 0;

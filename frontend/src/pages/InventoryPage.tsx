@@ -11,6 +11,7 @@ import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { cn, formatCurrency } from '@/lib/utils'
 import { sellingUnitConversionLabel, sellingUnitDisplayName } from '@/lib/unitDisplay'
+import { getBusinessNouns } from '@/lib/businessNouns'
 import { useToast } from '@/hooks/use-toast'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { defaultBranchId } from '@/lib/branchSelection'
@@ -282,6 +283,7 @@ export default function InventoryPage() {
   const formRef = useRef<HTMLDivElement | null>(null)
   const { toast } = useToast()
   const { user, hasPermission } = useJWTAuth()
+  const nouns = getBusinessNouns(user?.businessType)
   const online = useOnlineStatus()
   const canCreateProduct = hasPermission('canCreateProduct')
   const canViewPriceHistory = hasPermission('canViewPriceHistory')
@@ -669,11 +671,11 @@ export default function InventoryPage() {
       minStock: formData.low_stock_alert,
       sku: formData.product_id || formData.sku,
       barcode: barcode || null,
-      size: formData.size || null,
-      brand: formData.brand || null,
-      design: formData.design || null,
-      batchNumber: formData.batchNumber || null,
-      expiryDate: formData.expiryDate || null,
+      size: hasFeature('inventory.size_field') ? (formData.size || null) : undefined,
+      brand: hasFeature('inventory.brand_field') ? (formData.brand || null) : undefined,
+      design: hasFeature('inventory.design_field') ? (formData.design || null) : undefined,
+      batchNumber: hasFeature('inventory.batch_number_field') ? (formData.batchNumber || null) : undefined,
+      expiryDate: hasFeature('inventory.expiry_date_field') ? (formData.expiryDate || null) : undefined,
       categoryId: formData.categoryId || null,
       branchId: formData.branchId || null,
       baseUnit: formData.baseUnit || 'Piece',
@@ -706,11 +708,11 @@ export default function InventoryPage() {
             name: formData.product_name,
             sku: formData.sku,
             barcode: offlineBarcode,
-            size: formData.size || undefined,
-            brand: formData.brand || undefined,
-            design: formData.design || undefined,
-            batchNumber: formData.batchNumber || undefined,
-            expiryDate: formData.expiryDate || undefined,
+            size: hasFeature('inventory.size_field') ? (formData.size || undefined) : undefined,
+            brand: hasFeature('inventory.brand_field') ? (formData.brand || undefined) : undefined,
+            design: hasFeature('inventory.design_field') ? (formData.design || undefined) : undefined,
+            batchNumber: hasFeature('inventory.batch_number_field') ? (formData.batchNumber || undefined) : undefined,
+            expiryDate: hasFeature('inventory.expiry_date_field') ? (formData.expiryDate || undefined) : undefined,
             price: formData.unit_price,
             cost: formData.cost_price,
             quantity: editingItem.quantity,
@@ -744,9 +746,9 @@ export default function InventoryPage() {
           printableProduct = {
             product_name: savedProduct?.name || formData.product_name,
             barcode: savedProduct?.barcode || formData.barcode || undefined,
-            size: savedProduct?.size || formData.size,
-            brand: savedProduct?.brand || formData.brand,
-            design: savedProduct?.design || formData.design,
+            size: hasFeature('inventory.size_field') ? (savedProduct?.size || formData.size) : undefined,
+            brand: hasFeature('inventory.brand_field') ? (savedProduct?.brand || formData.brand) : undefined,
+            design: hasFeature('inventory.design_field') ? (savedProduct?.design || formData.design) : undefined,
           }
           if (formData.itemType === 'product') {
             const newId = result?.id || (result as any)?.product?.id
@@ -760,11 +762,11 @@ export default function InventoryPage() {
             name: formData.product_name,
             sku: formData.sku,
             barcode: offlineBarcode,
-            size: formData.size || undefined,
-            brand: formData.brand || undefined,
-            design: formData.design || undefined,
-            batchNumber: formData.batchNumber || undefined,
-            expiryDate: formData.expiryDate || undefined,
+            size: hasFeature('inventory.size_field') ? (formData.size || undefined) : undefined,
+            brand: hasFeature('inventory.brand_field') ? (formData.brand || undefined) : undefined,
+            design: hasFeature('inventory.design_field') ? (formData.design || undefined) : undefined,
+            batchNumber: hasFeature('inventory.batch_number_field') ? (formData.batchNumber || undefined) : undefined,
+            expiryDate: hasFeature('inventory.expiry_date_field') ? (formData.expiryDate || undefined) : undefined,
             price: formData.unit_price,
             cost: formData.cost_price,
             quantity: openingStockBaseQuantity,
@@ -782,9 +784,9 @@ export default function InventoryPage() {
           printableProduct = {
             product_name: formData.product_name,
             barcode: offlineBarcode || undefined,
-            size: formData.size,
-            brand: formData.brand,
-            design: formData.design,
+            size: hasFeature('inventory.size_field') ? formData.size : undefined,
+            brand: hasFeature('inventory.brand_field') ? formData.brand : undefined,
+            design: hasFeature('inventory.design_field') ? formData.design : undefined,
           }
         }
         toast({
@@ -1312,7 +1314,7 @@ export default function InventoryPage() {
              urlTab === 'rentals' ? 'Rental Items' :
              urlTab === 'lubricants' ? 'Lubricants & Dry Stock' :
              urlTab === 'convenience' ? 'Convenience Shop' :
-             'Items'}
+             nouns.items}
           </h1>
           <p className="text-muted-foreground">
             {showHospitalityInventory ? hospitalityBusinessType === 'hotel_restaurant' ? 'Manage restaurant, bar and hotel stock in one inventory, with your existing categories, branch controls and movement history.' : 'Manage ingredients, menu stock and supplies using your existing inventory records, categories and movement history.' : urlTab === 'products' ? 'Manage your product inventory' :
@@ -1320,13 +1322,13 @@ export default function InventoryPage() {
              urlTab === 'rentals' ? 'Manage rental items' :
              urlTab === 'lubricants' ? 'Manage lubricants and dry stock inventory' :
              urlTab === 'convenience' ? 'Manage convenience shop inventory' :
-             'Manage your products'}
+             `Manage your ${nouns.itemsLower}`}
           </p>
         </div>
         {canCreateCurrent && !productLimitReached && (
           <Button onClick={openNewForm}>
             <Plus className="mr-2 h-4 w-4" />
-            {isServicesPage ? 'Add Service' : showHospitalityInventory ? 'Add Stock Item' : lockedType === 'product' ? 'Add Product' : 'Add Item'}
+            {isServicesPage ? 'Add Service' : showHospitalityInventory ? 'Add Stock Item' : lockedType === 'product' ? 'Add Product' : `Add ${nouns.item}`}
           </Button>
         )}
       </div>
@@ -1604,32 +1606,42 @@ export default function InventoryPage() {
                 )}
                 <p className="text-xs text-muted-foreground">Leave blank to generate a unique printable EAN-13 barcode when you save this product.</p>
               </div>
-              <CreatableProductAttribute id="product-size" label="Size" value={formData.size} options={productAttributeOptions.sizes} placeholder="Choose or type a size" onChange={size => setFormData(prev => ({ ...prev, size }))} />
-              <CreatableProductAttribute id="product-brand" label="Brand" value={formData.brand} options={productAttributeOptions.brands} placeholder="Choose or type a brand" onChange={brand => setFormData(prev => ({ ...prev, brand }))} />
-              <CreatableProductAttribute id="product-design" label="Design" value={formData.design} options={productAttributeOptions.designs} placeholder="Choose or type a design" onChange={design => setFormData(prev => ({ ...prev, design }))} />
+              {hasFeature('inventory.size_field') && (
+                <CreatableProductAttribute id="product-size" label="Size" value={formData.size} options={productAttributeOptions.sizes} placeholder="Choose or type a size" onChange={size => setFormData(prev => ({ ...prev, size }))} />
+              )}
+              {hasFeature('inventory.brand_field') && (
+                <CreatableProductAttribute id="product-brand" label="Brand" value={formData.brand} options={productAttributeOptions.brands} placeholder="Choose or type a brand" onChange={brand => setFormData(prev => ({ ...prev, brand }))} />
+              )}
+              {hasFeature('inventory.design_field') && (
+                <CreatableProductAttribute id="product-design" label="Design" value={formData.design} options={productAttributeOptions.designs} placeholder="Choose or type a design" onChange={design => setFormData(prev => ({ ...prev, design }))} />
+              )}
                 </>
               )}
 
               {formData.itemType === 'product' && (
                 <>
-                  <div className="space-y-2">
-                    <Label htmlFor="batchNumber">Batch Number</Label>
-                    <Input
-                      id="batchNumber"
-                      value={formData.batchNumber}
-                      onChange={(e) => setFormData((prev) => ({ ...prev, batchNumber: e.target.value }))}
-                      placeholder="e.g. BATCH-001"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="expiryDate">Expiry Date</Label>
-                    <Input
-                      id="expiryDate"
-                      type="date"
-                      value={formData.expiryDate}
-                      onChange={(e) => setFormData((prev) => ({ ...prev, expiryDate: e.target.value }))}
-                    />
-                  </div>
+                  {hasFeature('inventory.batch_number_field') && (
+                    <div className="space-y-2">
+                      <Label htmlFor="batchNumber">Batch Number</Label>
+                      <Input
+                        id="batchNumber"
+                        value={formData.batchNumber}
+                        onChange={(e) => setFormData((prev) => ({ ...prev, batchNumber: e.target.value }))}
+                        placeholder="e.g. BATCH-001"
+                      />
+                    </div>
+                  )}
+                  {hasFeature('inventory.expiry_date_field') && (
+                    <div className="space-y-2">
+                      <Label htmlFor="expiryDate">Expiry Date</Label>
+                      <Input
+                        id="expiryDate"
+                        type="date"
+                        value={formData.expiryDate}
+                        onChange={(e) => setFormData((prev) => ({ ...prev, expiryDate: e.target.value }))}
+                      />
+                    </div>
+                  )}
                 </>
               )}
 
@@ -2004,8 +2016,8 @@ export default function InventoryPage() {
                     <th className="pb-3 pr-4 font-medium text-right whitespace-nowrap">Other Stock Out</th>
                     <th className="pb-3 pr-4 font-medium text-right whitespace-nowrap">Returns</th>
                     <th className="pb-3 pr-4 font-medium text-right whitespace-nowrap">{movementPreset === 'today' ? 'Current Stock' : 'Closing Stock'}</th>
-                    <th className="pb-3 pr-4 font-medium whitespace-nowrap">Batch</th>
-                    <th className="pb-3 pr-4 font-medium whitespace-nowrap">Expiry</th>
+                    {hasFeature('inventory.batch_number_field') && <th className="pb-3 pr-4 font-medium whitespace-nowrap">Batch</th>}
+                    {hasFeature('inventory.expiry_date_field') && <th className="pb-3 pr-4 font-medium whitespace-nowrap">Expiry</th>}
                     <th className="pb-3 pr-4 font-medium text-right whitespace-nowrap">Cost</th>
                     <th className="pb-3 pr-4 font-medium text-right whitespace-nowrap">Price</th>
                     <th className="pb-3 pr-4 font-medium whitespace-nowrap">Status</th>
@@ -2037,7 +2049,7 @@ export default function InventoryPage() {
                       <td className="py-3 pr-4 whitespace-nowrap">{item.product_id || '-'}</td>
                       <td className="min-w-40 max-w-xs break-words py-3 pr-4 font-medium [overflow-wrap:anywhere]">
                         {item.product_name}
-                        {(item.brand || item.size || item.design) && <p className="mt-1 text-xs font-normal text-muted-foreground">{[item.brand, item.size, item.design].filter(Boolean).join(' · ')}</p>}
+                        {(hasFeature('inventory.brand_field') || hasFeature('inventory.size_field') || hasFeature('inventory.design_field')) && (item.brand || item.size || item.design) && <p className="mt-1 text-xs font-normal text-muted-foreground">{[item.brand, item.size, item.design].filter(Boolean).join(' · ')}</p>}
                         {item.barcode && <p className="mt-1 text-xs font-normal text-muted-foreground">Barcode: {item.barcode}</p>}
                       </td>
                       <td className="py-3 pr-4 text-sm text-muted-foreground whitespace-nowrap">
@@ -2105,8 +2117,8 @@ export default function InventoryPage() {
                           </p>
                         )}
                       </td>
-                      <td className="py-3 pr-4 whitespace-nowrap">{(item as any).batchNumber || '-'}</td>
-                      <td className="py-3 pr-4 whitespace-nowrap">{(item as any).expiryDate ? new Date((item as any).expiryDate).toLocaleDateString() : '-'}</td>
+                      {hasFeature('inventory.batch_number_field') && <td className="py-3 pr-4 whitespace-nowrap">{(item as any).batchNumber || '-'}</td>}
+                      {hasFeature('inventory.expiry_date_field') && <td className="py-3 pr-4 whitespace-nowrap">{(item as any).expiryDate ? new Date((item as any).expiryDate).toLocaleDateString() : '-'}</td>}
                       <td className="py-3 pr-4 text-right whitespace-nowrap">
                         {formatCurrency(item.cost_price)}
                       </td>
@@ -2227,7 +2239,7 @@ export default function InventoryPage() {
                       <div className="flex-1 min-w-0">
                         <p className="break-words font-medium [overflow-wrap:anywhere]">{item.product_name}</p>
                         <p className="text-xs text-muted-foreground">{item.product_id || '-'}</p>
-                        {(item.brand || item.size || item.design) && <p className="mt-1 break-words text-xs text-muted-foreground">{[item.brand, item.size, item.design].filter(Boolean).join(' · ')}</p>}
+                        {(hasFeature('inventory.brand_field') || hasFeature('inventory.size_field') || hasFeature('inventory.design_field')) && (item.brand || item.size || item.design) && <p className="mt-1 break-words text-xs text-muted-foreground">{[item.brand, item.size, item.design].filter(Boolean).join(' · ')}</p>}
                         {item.barcode && <p className="mt-1 break-all text-xs text-muted-foreground">Barcode: {item.barcode}</p>}
                       </div>
                       <div className="relative shrink-0">

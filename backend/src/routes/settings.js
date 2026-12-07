@@ -7,6 +7,8 @@ import multer from "multer";
 import cloudinary from "cloudinary";
 import { validateWorkingHours, validateTimezone, workingHoursAdmin } from "../utils/workingHours.js";
 import { validCoordinates } from "../utils/attendanceLocation.js";
+import { getCountryPreset } from "../utils/countryPresets.js";
+import { resolveTaxConfig } from "../utils/taxEngine.js";
 
 const router = Router();
 const SYSTEM_DATE_FORMAT = "DD/MM/YY";
@@ -137,7 +139,8 @@ router.put("/", authenticateToken, requirePermission("canEditSettings"), async (
   }
 });
 
-// Get tax config only (no canViewSettings permission required — needed by sales/POS for all staff)
+// Get tax config only (no canViewSettings permission required — needed by sales/POS for all staff).
+// Returns the effective rate plus the configured tax components for display.
 router.get("/tax-config", authenticateToken, async (req, res) => {
   try {
     const tenantId = tenantIdFromUser(req.user);
@@ -148,10 +151,130 @@ router.get("/tax-config", authenticateToken, async (req, res) => {
       select: { taxEnabled: true, taxRate: true, taxId: true, currency: true, dateFormat: true },
     });
     if (!tenant) return res.status(404).json({ error: "Tenant not found" });
-    res.json(withSystemDateFormat(tenant));
+
+    const config = await resolveTaxConfig(prisma, tenantId);
+    const components = await prisma.tenantTaxComponent.findMany({
+      where: { tenantId },
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+      select: { id: true, name: true, rate: true, active: true, sortOrder: true },
+    });
+
+    res.json({
+      ...withSystemDateFormat(tenant),
+      taxEnabled: config.mode !== 'none',
+      taxRate: config.totalRate,
+      taxMode: config.mode,
+      components,
+    });
   } catch (err) {
     console.error("Get tax config error:", err);
     res.status(500).json({ error: "Failed to load tax config" });
+  }
+});
+
+// Multi-layer tax components — the business owner configures their own tax
+// structure (e.g. Ghana VAT + NHIL + GETFund + levies) to match local law.
+router.get("/tax-components", authenticateToken, requirePermission("canViewTax"), async (req, res) => {
+  try {
+    const tenantId = tenantIdFromUser(req.user);
+    if (!tenantId) return res.status(403).json({ error: "Tenant access required" });
+    const components = await prisma.tenantTaxComponent.findMany({
+      where: { tenantId },
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+    });
+    res.json({ components });
+  } catch (err) {
+    console.error("List tax components error:", err);
+    res.status(500).json({ error: "Failed to load tax components" });
+  }
+});
+
+router.post("/tax-components", authenticateToken, requirePermission("canManageTax"), async (req, res) => {
+  try {
+    const tenantId = tenantIdFromUser(req.user);
+    if (!tenantId) return res.status(403).json({ error: "Tenant access required" });
+    const name = String(req.body?.name || '').trim().slice(0, 80);
+    const rate = Number(req.body?.rate);
+    if (!name) return res.status(400).json({ error: "Tax component name is required" });
+    if (!Number.isFinite(rate) || rate <= 0 || rate > 100) {
+      return res.status(400).json({ error: "Tax rate must be a number between 0 and 100" });
+    }
+    const component = await prisma.tenantTaxComponent.create({
+      data: {
+        tenantId,
+        name,
+        rate,
+        active: req.body?.active !== false,
+        sortOrder: Number.isInteger(Number(req.body?.sortOrder)) ? Number(req.body.sortOrder) : 0,
+      },
+    });
+    res.status(201).json({ component });
+  } catch (err) {
+    console.error("Create tax component error:", err);
+    res.status(500).json({ error: "Failed to create tax component" });
+  }
+});
+
+router.put("/tax-components/:id", authenticateToken, requirePermission("canManageTax"), async (req, res) => {
+  try {
+    const tenantId = tenantIdFromUser(req.user);
+    if (!tenantId) return res.status(403).json({ error: "Tenant access required" });
+    const existing = await prisma.tenantTaxComponent.findFirst({ where: { id: req.params.id, tenantId } });
+    if (!existing) return res.status(404).json({ error: "Tax component not found" });
+
+    const data = {};
+    if (req.body?.name !== undefined) {
+      const name = String(req.body.name || '').trim().slice(0, 80);
+      if (!name) return res.status(400).json({ error: "Tax component name is required" });
+      data.name = name;
+    }
+    if (req.body?.rate !== undefined) {
+      const rate = Number(req.body.rate);
+      if (!Number.isFinite(rate) || rate <= 0 || rate > 100) {
+        return res.status(400).json({ error: "Tax rate must be a number between 0 and 100" });
+      }
+      data.rate = rate;
+    }
+    if (req.body?.active !== undefined) data.active = Boolean(req.body.active);
+    if (req.body?.sortOrder !== undefined && Number.isInteger(Number(req.body.sortOrder))) data.sortOrder = Number(req.body.sortOrder);
+
+    const component = await prisma.tenantTaxComponent.update({ where: { id: existing.id }, data });
+    res.json({ component });
+  } catch (err) {
+    console.error("Update tax component error:", err);
+    res.status(500).json({ error: "Failed to update tax component" });
+  }
+});
+
+router.delete("/tax-components/:id", authenticateToken, requirePermission("canManageTax"), async (req, res) => {
+  try {
+    const tenantId = tenantIdFromUser(req.user);
+    if (!tenantId) return res.status(403).json({ error: "Tenant access required" });
+    const existing = await prisma.tenantTaxComponent.findFirst({ where: { id: req.params.id, tenantId } });
+    if (!existing) return res.status(404).json({ error: "Tax component not found" });
+    await prisma.tenantTaxComponent.delete({ where: { id: existing.id } });
+    res.json({ message: "Tax component deleted" });
+  } catch (err) {
+    console.error("Delete tax component error:", err);
+    res.status(500).json({ error: "Failed to delete tax component" });
+  }
+});
+
+// Suggested tax layers for the tenant's country (set at provisioning). These are
+// starting templates only — the business owner confirms rates against local law.
+router.get("/tax-templates", authenticateToken, requirePermission("canViewTax"), async (req, res) => {
+  try {
+    const tenantId = tenantIdFromUser(req.user);
+    if (!tenantId) return res.status(403).json({ error: "Tenant access required" });
+    const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { country: true } });
+    const preset = getCountryPreset(tenant?.country);
+    if (!preset) return res.json({ country: tenant?.country || null, template: [] });
+    const template = preset.taxComponents
+      || (preset.taxEnabled && preset.taxRate > 0 ? [{ name: 'VAT', rate: preset.taxRate }] : []);
+    res.json({ country: tenant.country, template });
+  } catch (err) {
+    console.error("Get tax templates error:", err);
+    res.status(500).json({ error: "Failed to load tax templates" });
   }
 });
 

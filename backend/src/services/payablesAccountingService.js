@@ -107,8 +107,9 @@ export function supplierOpeningBalanceLines(config, amount) {
 
 export function supplierPurchaseLines(config, purchase, items, cashAccountLedgerId) {
   const lines = []
-  const stockTotal = money(items.reduce((sum, item) => sum + (String(item.product?.itemType || '').toLowerCase() === 'service' ? 0 : money(item.total)), 0))
-  const serviceTotal = money(items.reduce((sum, item) => sum + (String(item.product?.itemType || '').toLowerCase() === 'service' ? money(item.total) : 0), 0))
+  const isServiceLine = (item) => !item.product || String(item.product.itemType || '').toLowerCase() === 'service'
+  const stockTotal = money(items.reduce((sum, item) => sum + (isServiceLine(item) ? 0 : money(item.total)), 0))
+  const serviceTotal = money(items.reduce((sum, item) => sum + (isServiceLine(item) ? money(item.total) : 0), 0))
   if (stockTotal) lines.push({ accountId: config.inventoryAccountId, debit: stockTotal, credit: 0, description: 'Inventory received from supplier' })
   if (serviceTotal) lines.push({ accountId: config.purchaseExpenseAccountId, debit: serviceTotal, credit: 0, description: 'Supplier service purchase expense' })
   if (purchase.amountPaid > 0) lines.push({ accountId: cashAccountLedgerId, debit: 0, credit: money(purchase.amountPaid), description: 'Supplier purchase paid at receipt' })

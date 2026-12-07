@@ -18,6 +18,7 @@ const SaaSAdminLoginPage = lazy(() => import('@/pages/auth/SaaSAdminLoginPage'))
 const RegisterPage = lazy(() => import('@/pages/auth/RegisterPage'))
 const ForgotPasswordPage = lazy(() => import('@/pages/auth/ForgotPasswordPage'))
 const AcceptInvitation = lazy(() => import('@/pages/auth/AcceptInvitation'))
+const EmailVerifyPage = lazy(() => import('@/pages/EmailVerifyPage'))
 const UnauthorizedPage = lazy(() => import('@/pages/auth/UnauthorizedPage'))
 const DashboardPage = lazy(() => import('@/pages/DashboardPage'))
 const ClinicManagementPage = lazy(() => import('@/pages/ClinicManagementPage'))
@@ -33,6 +34,7 @@ const StaffPage = lazy(() => import('@/pages/StaffPage'))
 const BusinessSettingsPage = lazy(() => import('@/pages/BusinessSettingsPage'))
 const RolesPermissionsPage = lazy(() => import('@/pages/RolesPermissionsPage'))
 const TaxManagementPage = lazy(() => import('@/pages/TaxManagementPage'))
+const PromotionsPage = lazy(() => import('@/pages/PromotionsPage'))
 const ReceiptSettingsPage = lazy(() => import('@/pages/ReceiptSettingsPage'))
 const ReceivablesPage = lazy(() => import('@/pages/receivables/ReceivablesPage'))
 const CustomerProfilePage = lazy(() => import('@/pages/receivables/CustomerProfilePage'))
@@ -93,6 +95,7 @@ const FeaturesPage = lazy(() => import('@/pages/SaaSAdmin/FeaturesPage'))
 const HRModuleSettingsPage = lazy(() => import('@/pages/SaaSAdmin/HRModuleSettingsPage'))
 const OwnersPage = lazy(() => import('@/pages/SaaSAdmin/OwnersPage'))
 const SubscriptionsPage = lazy(() => import('@/pages/SaaSAdmin/SubscriptionsPage'))
+const PayoutsPage = lazy(() => import('@/pages/SaaSAdmin/PayoutsPage'))
 const InvitationsList = lazy(() => import('@/pages/SaaSAdmin/InvitationsList'))
 const TenantDetailPage = lazy(() => import('@/pages/SaaSAdmin/TenantDetailPage'))
 const PlatformAuditPage = lazy(() => import('@/pages/SaaSAdmin/PlatformAuditPage'))
@@ -131,7 +134,7 @@ function SecurityEnrollmentGate({ children }: { children: ReactNode }) {
   useEffect(() => {
     const shouldCheckSecurity = BUSINESS_SWITCH_SECURITY_ENABLED && (user?.role === 'owner' || Boolean(user?.securitySetupRequired))
     if (!isAuthenticated || !tokens?.accessToken || !shouldCheckSecurity || isPlatformUser()) { setState('ready'); return }
-    if (user.securityScopeVersion === 1) {
+    if (user.securityScopeVersion === 2) {
       setState(user.securitySetupRequired ? 'required' : 'ready')
       return
     }
@@ -143,7 +146,7 @@ function SecurityEnrollmentGate({ children }: { children: ReactNode }) {
         const data = await response.json().catch(() => ({}))
         if (!response.ok) throw new Error(data.error || data.message || 'Could not verify account security.')
         if (cancelled) return
-        updateUser({ securitySetupRequired: Boolean(data.setupRequired), businessSwitchSecurityMethod: data.method || null, securityScopeVersion: 1 })
+        updateUser({ securitySetupRequired: Boolean(data.setupRequired), businessSwitchSecurityMethod: data.method || null, securityScopeVersion: 2 })
         setState(data.setupRequired ? 'required' : 'ready')
       })
       .catch(cause => {
@@ -158,7 +161,7 @@ function SecurityEnrollmentGate({ children }: { children: ReactNode }) {
 
   const shouldCheckSecurity = BUSINESS_SWITCH_SECURITY_ENABLED && (user?.role === 'owner' || Boolean(user?.securitySetupRequired))
   if (!isAuthenticated || !shouldCheckSecurity || isPlatformUser()) return <>{children}</>
-  if (user.securityScopeVersion === 1) {
+  if (user.securityScopeVersion === 2) {
     if (!user.securitySetupRequired) return <>{children}</>
     return <SecurityEnrollmentPage onCompleted={() => setState('ready')} />
   }
@@ -214,6 +217,7 @@ function App() {
         } />
         <Route path="/unauthorized" element={<UnauthorizedPage />} />
         <Route path="/accept-invitation/:token" element={<AcceptInvitation />} />
+        <Route path="/settings/email-verify" element={<EmailVerifyPage />} />
         <Route path="/service-feedback/:token" element={<PublicServiceFeedbackPage />} />
  
         {/* ========== SaaS Admin Routes — /saas/* ========== */}
@@ -240,6 +244,7 @@ function App() {
           <Route path="owners" element={<OwnersPage />} />
           <Route path="staff" element={<PlatformStaffPage />} />
           <Route path="subscriptions" element={<SubscriptionsPage />} />
+          <Route path="payouts" element={<PayoutsPage />} />
           <Route path="businesses/:tenantId" element={<TenantDetailPage />} />
           <Route path="audit" element={<PlatformAuditPage />} />
           <Route path="referrals" element={<ReferralDashboard />} />
@@ -296,7 +301,7 @@ function App() {
           <Route path="rentals/items" element={<Navigate to="/tenant/inventory/rentals" replace />} />
           <Route path="rentals/payments" element={<FeatureGuard feature="rentals" permission="canViewRental"><RentalPaymentsPage /></FeatureGuard>} />
           <Route path="property-management" element={<Navigate replace to="/tenant/property-management/portfolio" />} />
-          <Route path="property-management/:tab" element={<FeatureGuard feature={['property_management.landlord', 'property_management.agent']} permission={['canViewPropertyPortfolio', 'canViewPropertyManagement', 'canViewPropertyCollections', 'canViewPropertyReports', 'canViewPropertyStatements', 'canCreatePropertyOwners', 'canEditPropertyOwners', 'canCreateProperties', 'canEditProperties', 'canCreatePropertyUnits', 'canEditPropertyUnits', 'canCreateTenancies', 'canEditTenancies', 'canEndTenancies', 'canReactivateTenancies', 'canEditRentPeriods', 'canManageTenancies', 'canViewPropertySales', 'canViewPropertyLandPurchases', 'canCreatePropertyLandPurchase', 'canRecordPropertyLandPurchasePayment']}><PropertyManagementPage /></FeatureGuard>} />
+          <Route path="property-management/:tab" element={<FeatureGuard feature={['property_management.landlord', 'property_management.agent']} permission={['canViewPropertyPortfolio', 'canViewPropertyManagement', 'canViewPropertyCollections', 'canViewPropertyReports', 'canViewPropertyStatements', 'canCreatePropertyOwners', 'canEditPropertyOwners', 'canCreateProperties', 'canEditProperties', 'canCreatePropertyUnits', 'canEditPropertyUnits', 'canCreateTenancies', 'canEditTenancies', 'canEndTenancies', 'canReactivateTenancies', 'canEditRentPeriods', 'canManageTenancies', 'canViewPropertySales', 'canViewPropertyLandPurchases', 'canCreatePropertyLandPurchase', 'canRecordPropertyLandPurchasePayment', 'canViewMaintenanceRequests', 'canManageMaintenanceRequests', 'canViewTenancyDocuments', 'canManageTenancyDocuments', 'canManageRentLateFees']}><PropertyManagementPage /></FeatureGuard>} />
           <Route path="returns" element={<FeatureGuard feature="sales.returns"><ReturnsPage /></FeatureGuard>} />
           <Route path="accounting" element={<FeatureGuard feature="accounting" permission={['canViewAccounting', 'canCreateAccounting', 'canEditAccounting', 'canDeleteAccounting', 'canReverseAccountingEntry', 'canViewChartOfAccounts', 'canCreateChartOfAccounts', 'canEditChartOfAccounts']}><AccountingPage /></FeatureGuard>} />
           <Route path="accounting/financial-year-close" element={<FeatureGuard feature="accounting" permission={['canViewFinancialYearClose', 'canManageFinancialYearClose', 'canSignOffFinancialYearClose', 'canReopenFinancialYearClose']}><FinancialYearClosePage /></FeatureGuard>} />
@@ -363,6 +368,7 @@ function App() {
           <Route path="referrals" element={<FeatureGuard feature="referrals"><ReferralPage /></FeatureGuard>} />
           <Route path="settings" element={<FeatureGuard feature="settings" permission="canViewSettings"><BusinessSettingsPage /></FeatureGuard>} />
           <Route path="tax" element={<FeatureGuard feature="settings.taxes"><TaxManagementPage /></FeatureGuard>} />
+          <Route path="promotions" element={<FeatureGuard feature="settings" permission="canViewSettings"><PromotionsPage /></FeatureGuard>} />
           <Route path="receipt-settings" element={<FeatureGuard feature="settings"><ReceiptSettingsPage /></FeatureGuard>} />
           <Route path="roles" element={<FeatureGuard feature="settings.roles"><RolesPermissionsPage /></FeatureGuard>} />
           <Route path="admin" element={<Navigate to="/tenant/roles" replace />} />

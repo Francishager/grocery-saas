@@ -25,8 +25,8 @@ interface ServiceJobCard {
   sale?: { receiptNo: string; status: string; user?: { fname: string; lname: string } } | null
 }
 
-interface Appointment { id: string; customerName: string; customerPhone: string | null; customerEmail?: string | null; title: string; description?: string | null; scheduledDate: string; scheduledTime: string; endTime?: string | null; duration: string | null; status: string; bookingType?: string; price: number; actualPrice: number; notes?: string | null; salonStylistId?: string | null; salonAssistantId?: string | null; salonChairId?: string | null; salonStylist?: { id: string; name: string } | null; salonAssistant?: { id: string; name: string } | null; salonChair?: { id: string; name: string; code?: string | null } | null; product?: { id: string; name: string } | null; customer?: { id: string; name: string } | null; technician?: { id: string; fname: string; lname: string } | null }
-interface WorkOrder { id: string; orderNo: string; customerName: string; customerPhone: string | null; customerEmail?: string | null; title: string; description?: string | null; status: string; priority: string; serviceCategory?: string | null; estimatedCost: number; actualCost: number; laborCost: number; partsCost: number; startDate: string | null; endDate: string | null; diagnostics?: string | null; warrantyInfo?: string | null; notes?: string | null; product?: { id: string; name: string } | null; technician?: { id: string; fname: string; lname: string } | null }
+interface Appointment { id: string; customerId?: string | null; customerName: string; customerPhone: string | null; customerEmail?: string | null; title: string; description?: string | null; scheduledDate: string; scheduledTime: string; endTime?: string | null; duration: string | null; status: string; bookingType?: string; price: number; actualPrice: number; notes?: string | null; branchId?: string | null; productId?: string | null; salonStylistId?: string | null; salonAssistantId?: string | null; salonChairId?: string | null; salonStylist?: { id: string; name: string } | null; salonAssistant?: { id: string; name: string } | null; salonChair?: { id: string; name: string; code?: string | null } | null; product?: { id: string; name: string; itemType?: string } | null; customer?: { id: string; name: string } | null; technician?: { id: string; fname: string; lname: string } | null }
+interface WorkOrder { id: string; customerId?: string | null; branchId?: string | null; productId?: string | null; orderNo: string; customerName: string; customerPhone: string | null; customerEmail?: string | null; title: string; description?: string | null; status: string; priority: string; serviceCategory?: string | null; estimatedCost: number; actualCost: number; laborCost: number; partsCost: number; startDate: string | null; endDate: string | null; diagnostics?: string | null; warrantyInfo?: string | null; notes?: string | null; product?: { id: string; name: string; itemType?: string } | null; technician?: { id: string; fname: string; lname: string } | null }
 interface ServiceContract { id: string; contractNo: string; title: string; description?: string | null; serviceCategory?: string | null; customer: { id: string; name: string }; startDate: string; endDate: string | null; renewalDate?: string | null; autoRenew: boolean; nextBillingDate?: string | null; value: number; billingCycle: string; discountPercent: number; status: string; terms?: string | null }
 interface CarWashRecord { id: string; createdAt: string; customerName: string; title: string; estimatedCost: number; technicianId?: string | null; notes?: string | null }
 interface GarageRecord { id: string; createdAt: string; customerName: string; title: string; estimatedCost: number; status?: string | null; technicianId?: string | null; notes?: string | null }
@@ -34,6 +34,8 @@ interface ServiceTechnician { id: string; name: string; email?: string | null; p
 interface ServiceJobCard { id: string; cardNo: string; appointmentId?: string | null; workOrderId?: string | null; productId?: string | null; technicianId?: string | null; customerName: string; customerPhone?: string | null; serviceTitle: string; serviceDescription?: string | null; status: string; priority: string; scheduledStart?: string | null; scheduledEnd?: string | null; actualStart?: string | null; actualEnd?: string | null; laborHours: number; laborCost: number; partsCost: number; totalCost: number; partsUsed?: any; qualityCheckPassed: boolean; qualityNotes?: string | null; completionNotes?: string | null; technician?: ServiceTechnician | null; appointment?: { id: string; title: string } | null; workOrder?: { id: string; orderNo: string; title: string } | null; product?: { id: string; name: string; serviceCategory?: string | null; duration?: string | null } | null }
 interface ServiceFeedback { id: string; customerName: string; customerPhone?: string | null; rating: number; serviceQuality: number; timeliness: number; professionalism: number; valueForMoney: number; comment?: string | null; wouldRecommend: boolean; status: string; response?: string | null; respondedAt?: string | null; createdAt: string; appointment?: { id: string; title: string } | null; workOrder?: { id: string; orderNo: string } | null; contract?: { id: string; contractNo: string } | null; product?: { id: string; name: string; serviceCategory?: string | null } | null; customer?: { id: string; name: string } | null }
 interface ServiceShareRequest { id: string; recordType: 'work-order' | 'job-card'; recordId: string; recordLabel: string; requesterName: string; targetName: string; status: string; canApprove: boolean }
+
+const contractPeriodKey = (contract: ServiceContract) => (contract.nextBillingDate || contract.startDate || '').slice(0, 10)
 
 const statusColors: Record<string, string> = {
   scheduled: 'bg-blue-100 text-blue-700',
@@ -64,6 +66,7 @@ export default function ServiceBusinessPage({ initialTab }: { initialTab?: strin
   const [completionDraft, setCompletionDraft] = useState('')
   const { hasPermission } = useJWTAuth()
   const { canAccessFeature } = useFeatureAccess()
+  const canCreateServiceInvoice = canAccessFeature('receivables') && hasPermission('canCreateReceivable')
   const tab = urlTab || initialTab || SERVICE_PERMISSION_DEFINITIONS.find(p => p.action !== 'Report' && hasPermission(p.id))?.tab || 'appointments'
   const can = useCallback((action: string, section = tab) => hasPermission(servicePermission(section, action)), [hasPermission, tab])
   const canOpen = servicePagePermissions(tab).some(hasPermission)
@@ -76,6 +79,18 @@ export default function ServiceBusinessPage({ initialTab }: { initialTab?: strin
   const [replyTo, setReplyTo] = useState<ServiceFeedback | null>(null)
   const [replyText, setReplyText] = useState('')
   const [appointments, setAppointments] = useState<Appointment[]>([])
+  const [billingCustomers, setBillingCustomers] = useState<{ id: string; name: string }[]>([])
+  const [appointmentInvoices, setAppointmentInvoices] = useState<Record<string, any>>({})
+  const [workOrderInvoices, setWorkOrderInvoices] = useState<Record<string, any>>({})
+  const [contractInvoices, setContractInvoices] = useState<Record<string, any>>({})
+  const [invoiceAppointment, setInvoiceAppointment] = useState<Appointment | null>(null)
+  const [invoiceCustomerId, setInvoiceCustomerId] = useState('')
+  const [invoiceWorkOrder, setInvoiceWorkOrder] = useState<WorkOrder | null>(null)
+  const [invoiceWorkOrderCustomerId, setInvoiceWorkOrderCustomerId] = useState('')
+  const [invoiceWorkOrderAmount, setInvoiceWorkOrderAmount] = useState('')
+  const [creatingAppointmentInvoice, setCreatingAppointmentInvoice] = useState(false)
+  const [invoiceContract, setInvoiceContract] = useState<ServiceContract | null>(null)
+  const [invoiceContractProductId, setInvoiceContractProductId] = useState('')
   const [workOrders, setWorkOrders] = useState<WorkOrder[]>([])
   const [contracts, setContracts] = useState<ServiceContract[]>([])
   const [carWashRecords, setCarWashRecords] = useState<CarWashRecord[]>([])
@@ -132,13 +147,43 @@ export default function ServiceBusinessPage({ initialTab }: { initialTab?: strin
         readSection('technicians'),
         readSection('job-cards'),
         readSection('feedback'),
-        canOpen && ['Create', 'Edit', 'GenerateQR'].some(action => can(action)) ? apiFetch('/api/service/catalog').then(r => r.json()) : Promise.resolve([]),
+        canOpen && (['Create', 'Edit', 'GenerateQR'].some(action => can(action)) || (tab === 'contracts' && canCreateServiceInvoice)) ? apiFetch('/api/service/catalog').then(r => r.json()) : Promise.resolve([]),
         (can('Assign') || can('Create')) ? apiFetch('/api/service/technician-options').then(r => r.json()) : Promise.resolve([]),
         tab === 'technicians' && can('Create', 'technicians') ? apiFetch('/api/service/employee-options').then(r => r.json()) : Promise.resolve([]),
         canOpen ? rawApiFetch('/api/inventory/categories?type=service').then(r => r.ok ? r.json() : []).catch(() => []) : Promise.resolve([]),
         (tab === 'work-orders' || tab === 'job-cards') && canOpen ? apiFetch('/api/service/' + tab + '/share-requests').then(r => r.json()).catch(() => []) : Promise.resolve([]),
       ])
       setAppointments(Array.isArray(a) ? a : [])
+      if (['appointments', 'work-orders', 'contracts'].includes(tab) && canCreateServiceInvoice) {
+        const appointmentRows: Appointment[] = Array.isArray(a) ? a : []
+        const workOrderRows: WorkOrder[] = Array.isArray(w) ? w : []
+        const contractRows: ServiceContract[] = Array.isArray(c) ? c : []
+        const contractPeriodIds = contractRows.filter(row => row.status === 'active' && contractPeriodKey(row)).map(row => `${row.id}|${contractPeriodKey(row)}`)
+        const [invoiceResult, customerResult] = await Promise.allSettled([
+          tab === 'appointments' && appointmentRows.length
+            ? apiFetch(`/api/receivables/source-invoices?sourceType=service_appointment&sourceIds=${appointmentRows.map(row => row.id).join(',')}`).then(response => response.json())
+            : tab === 'work-orders' && workOrderRows.length
+              ? apiFetch(`/api/receivables/source-invoices?sourceType=service_work_order&sourceIds=${workOrderRows.map(row => row.id).join(',')}`).then(response => response.json())
+            : tab === 'contracts' && contractPeriodIds.length
+              ? apiFetch(`/api/receivables/source-invoices?sourceType=service_contract_period&sourceIds=${encodeURIComponent(contractPeriodIds.join(','))}`).then(response => response.json())
+              : Promise.resolve({ invoices: [] }),
+          hasPermission('canViewCustomer')
+            ? apiFetch('/api/receivables/customers?limit=1000').then(response => response.json())
+            : Promise.resolve({ customers: [] }),
+        ])
+        if (invoiceResult.status === 'fulfilled') {
+          const invoiceMap = Object.fromEntries((invoiceResult.value.invoices || []).map((row: any) => [row.sourceId, row]))
+          if (tab === 'appointments') setAppointmentInvoices(invoiceMap)
+          else if (tab === 'work-orders') setWorkOrderInvoices(invoiceMap)
+          else setContractInvoices(invoiceMap)
+        }
+        if (customerResult.status === 'fulfilled') setBillingCustomers((customerResult.value.customers || []).map((row: any) => ({ id: row.id, name: row.name })))
+      } else {
+        setAppointmentInvoices({})
+        setWorkOrderInvoices({})
+        setContractInvoices({})
+        setBillingCustomers([])
+      }
       setWorkOrders(Array.isArray(w) ? w : [])
       setContracts(Array.isArray(c) ? c : [])
       setCarWashRecords(Array.isArray(car) ? car : [])
@@ -152,7 +197,103 @@ export default function ServiceBusinessPage({ initialTab }: { initialTab?: strin
       setServiceCategories(Array.isArray(categories) ? categories : [])
       setShareRequests(Array.isArray(shares) ? shares : [])
     } catch (e) { console.error(e); toast({ variant: 'destructive', title: 'Unable to load service data. Please try again.' }) }
-  }, [can, canOpen, tab, toast])
+  }, [can, canCreateServiceInvoice, canOpen, tab, toast])
+
+  const createAppointmentInvoice = async () => {
+    if (!invoiceAppointment) return
+    const customerId = invoiceAppointment.customerId || invoiceCustomerId
+    if (!customerId) { toast({ variant: 'destructive', title: 'Select the customer for this invoice' }); return }
+    if (!invoiceAppointment.productId || invoiceAppointment.product?.itemType !== 'service') {
+      toast({ variant: 'destructive', title: 'This appointment needs a saved service item before it can be invoiced' })
+      return
+    }
+    setCreatingAppointmentInvoice(true)
+    try {
+      const response = await apiFetch('/api/receivables/sales', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerId,
+          branchId: invoiceAppointment.branchId || localStorage.getItem('selectedBranchId') || undefined,
+          items: [{ productId: invoiceAppointment.productId, quantity: 1, price: Number(invoiceAppointment.actualPrice || invoiceAppointment.price || 0) }],
+          paymentMethod: 'credit',
+          amountPaid: 0,
+          notes: `Service appointment ${invoiceAppointment.id}`,
+          sourceType: 'service_appointment',
+          sourceId: invoiceAppointment.id,
+        }),
+      })
+      if (!response.ok) { const data = await response.json().catch(() => ({})); throw new Error(data.error || 'Could not create invoice') }
+      const invoice = await response.json()
+      setAppointmentInvoices(current => ({ ...current, [invoiceAppointment.id]: invoice }))
+      setInvoiceAppointment(null)
+      setInvoiceCustomerId('')
+      toast({ title: 'Customer invoice created', description: `${invoice.receiptNo} is now in Receivables.` })
+    } catch (error) { toast({ variant: 'destructive', title: error instanceof Error ? error.message : 'Could not create invoice' }) }
+    finally { setCreatingAppointmentInvoice(false) }
+  }
+
+  const createWorkOrderInvoice = async () => {
+    if (!invoiceWorkOrder) return
+    const customerId = invoiceWorkOrder.customerId || invoiceWorkOrderCustomerId
+    const amount = Number(invoiceWorkOrderAmount)
+    if (!customerId) { toast({ variant: 'destructive', title: 'Select the customer for this invoice' }); return }
+    if (!invoiceWorkOrder.productId || invoiceWorkOrder.product?.itemType !== 'service' || !Number.isFinite(amount) || amount <= 0) {
+      toast({ variant: 'destructive', title: 'Select a valid service charge amount for this work order' })
+      return
+    }
+    setCreatingAppointmentInvoice(true)
+    try {
+      const response = await apiFetch('/api/receivables/sales', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerId,
+          branchId: invoiceWorkOrder.branchId || localStorage.getItem('selectedBranchId') || undefined,
+          items: [{ productId: invoiceWorkOrder.productId, quantity: 1, price: amount }],
+          paymentMethod: 'credit',
+          amountPaid: 0,
+          notes: `Service work order ${invoiceWorkOrder.orderNo}`,
+          sourceType: 'service_work_order',
+          sourceId: invoiceWorkOrder.id,
+        }),
+      })
+      if (!response.ok) { const data = await response.json().catch(() => ({})); throw new Error(data.error || 'Could not create invoice') }
+      const invoice = await response.json()
+      setWorkOrderInvoices(current => ({ ...current, [invoiceWorkOrder.id]: invoice }))
+      setInvoiceWorkOrder(null)
+      setInvoiceWorkOrderCustomerId('')
+      toast({ title: 'Customer invoice created', description: `${invoice.receiptNo} is now in Receivables.` })
+    } catch (error) { toast({ variant: 'destructive', title: error instanceof Error ? error.message : 'Could not create invoice' }) }
+    finally { setCreatingAppointmentInvoice(false) }
+  }
+
+  const createContractInvoice = async () => {
+    if (!invoiceContract) return
+    if (!invoiceContractProductId) { toast({ variant: 'destructive', title: 'Choose the service item for this contract invoice' }); return }
+    setCreatingAppointmentInvoice(true)
+    const period = contractPeriodKey(invoiceContract)
+    try {
+      const response = await apiFetch('/api/receivables/sales', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerId: invoiceContract.customer.id,
+          branchId: localStorage.getItem('selectedBranchId') || undefined,
+          items: [{ productId: invoiceContractProductId, quantity: 1, price: Number(invoiceContract.value) }],
+          paymentMethod: 'credit', amountPaid: 0,
+          notes: `Service contract ${invoiceContract.contractNo} · billing period ${period}`,
+          sourceType: 'service_contract_period', sourceId: `${invoiceContract.id}|${period}`,
+        }),
+      })
+      if (!response.ok) { const data = await response.json().catch(() => ({})); throw new Error(data.error || 'Could not create invoice') }
+      const invoice = await response.json()
+      setContractInvoices(current => ({ ...current, [`${invoiceContract.id}|${period}`]: invoice }))
+      setInvoiceContract(null); setInvoiceContractProductId('')
+      toast({ title: 'Contract invoice created', description: `${invoice.receiptNo} is now in Receivables.` })
+      loadData()
+    } catch (error) { toast({ variant: 'destructive', title: error instanceof Error ? error.message : 'Could not create invoice' }) }
+    finally { setCreatingAppointmentInvoice(false) }
+  }
 
   useEffect(() => { loadData() }, [loadData])
 
@@ -509,13 +650,24 @@ export default function ServiceBusinessPage({ initialTab }: { initialTab?: strin
                     {canAccessFeature('salon_spa') && (hasPermission('canViewSalonStylist') || hasPermission('canAssignSalonStylist')) && <td className="p-2">{a.salonAssistant?.name || '—'}</td>}
                     {canAccessFeature('salon.chair_scheduling') && (hasPermission('canViewSalonChair') || hasPermission('canAssignSalonChair')) && <td className="p-2">{a.salonChair?.name || salonChairs.find(chair => chair.id === a.salonChairId)?.name || '—'}</td>}
                     <td className="p-2 text-right">{a.status === 'completed' ? (a.actualPrice || a.price).toFixed(0) : a.price.toFixed(0)}</td>
-                    <td className="p-2"><Badge className={statusColors[a.status]}>{a.status}</Badge></td>
-                    <td className="p-2 text-right">{((a.status !== 'completed' && a.status !== 'cancelled' && ((canAccessFeature('salon_spa') && hasPermission('canAssignSalonStylist')) || (canAccessFeature('salon.chair_scheduling') && hasPermission('canAssignSalonChair')))) || (can('UpdateStatus', 'appointments') && a.status !== 'completed' && a.status !== 'cancelled') || (can('Delete', 'appointments') && a.status !== 'completed')) && <DropdownMenu><DropdownMenuTrigger aria-label={`Actions for ${a.customerName}'s appointment`} title="Appointment actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{a.status !== 'completed' && a.status !== 'cancelled' && ((canAccessFeature('salon_spa') && hasPermission('canAssignSalonStylist')) || (canAccessFeature('salon.chair_scheduling') && hasPermission('canAssignSalonChair')))&& <DropdownMenuItem onClick={() => openSalonAssignment(a)}>Assign team / chair</DropdownMenuItem>}{a.status === 'scheduled' && can('UpdateStatus', 'appointments') && <DropdownMenuItem onClick={() => updateApptStatus(a.id, 'confirmed')}>Confirm</DropdownMenuItem>}{a.status === 'confirmed' && can('UpdateStatus', 'appointments') && <DropdownMenuItem onClick={() => updateApptStatus(a.id, 'in_progress')}>Start service</DropdownMenuItem>}{a.status === 'in_progress' && can('UpdateStatus', 'appointments') && <DropdownMenuItem onClick={() => updateApptStatus(a.id, 'completed')}>Complete</DropdownMenuItem>}{a.status !== 'completed' && a.status !== 'cancelled' && can('UpdateStatus', 'appointments') && <DropdownMenuItem onClick={() => updateApptStatus(a.id, 'cancelled')}>Cancel appointment</DropdownMenuItem>}{a.status !== 'completed' && can('Delete', 'appointments') && <DropdownMenuItem onClick={() => deleteAppt(a.id)}>Delete appointment</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu>}</td>
+                    <td className="p-2"><Badge className={statusColors[a.status]}>{a.status}</Badge>{appointmentInvoices[a.id] && <div className="mt-1 text-xs text-muted-foreground">{appointmentInvoices[a.id].receiptNo} · Due {formatCurrency(Number(appointmentInvoices[a.id].balance || 0))}</div>}</td>
+                    <td className="p-2 text-right">{((canCreateServiceInvoice && a.status === 'completed' && a.product?.itemType === 'service' && !appointmentInvoices[a.id]) || (a.status !== 'completed' && a.status !== 'cancelled' && ((canAccessFeature('salon_spa') && hasPermission('canAssignSalonStylist')) || (canAccessFeature('salon.chair_scheduling') && hasPermission('canAssignSalonChair')))) || (can('UpdateStatus', 'appointments') && a.status !== 'completed' && a.status !== 'cancelled') || (can('Delete', 'appointments') && a.status !== 'completed')) && <DropdownMenu><DropdownMenuTrigger aria-label={`Actions for ${a.customerName}'s appointment`} title="Appointment actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canCreateServiceInvoice && a.status === 'completed' && a.product?.itemType === 'service' && !appointmentInvoices[a.id] && <DropdownMenuItem onClick={() => { setInvoiceAppointment(a); setInvoiceCustomerId(a.customerId || '') }}>Create customer invoice</DropdownMenuItem>}{a.status !== 'completed' && a.status !== 'cancelled' && ((canAccessFeature('salon_spa') && hasPermission('canAssignSalonStylist')) || (canAccessFeature('salon.chair_scheduling') && hasPermission('canAssignSalonChair')))&& <DropdownMenuItem onClick={() => openSalonAssignment(a)}>Assign team / chair</DropdownMenuItem>}{a.status === 'scheduled' && can('UpdateStatus', 'appointments') && <DropdownMenuItem onClick={() => updateApptStatus(a.id, 'confirmed')}>Confirm</DropdownMenuItem>}{a.status === 'confirmed' && can('UpdateStatus', 'appointments') && <DropdownMenuItem onClick={() => updateApptStatus(a.id, 'in_progress')}>Start service</DropdownMenuItem>}{a.status === 'in_progress' && can('UpdateStatus', 'appointments') && <DropdownMenuItem onClick={() => updateApptStatus(a.id, 'completed')}>Complete</DropdownMenuItem>}{a.status !== 'completed' && a.status !== 'cancelled' && can('UpdateStatus', 'appointments') && <DropdownMenuItem onClick={() => updateApptStatus(a.id, 'cancelled')}>Cancel appointment</DropdownMenuItem>}{a.status !== 'completed' && can('Delete', 'appointments') && <DropdownMenuItem onClick={() => deleteAppt(a.id)}>Delete appointment</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu>}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          <Dialog open={Boolean(invoiceAppointment)} onOpenChange={open => { if (!open && !creatingAppointmentInvoice) setInvoiceAppointment(null) }}>
+            <DialogContent>
+              <DialogHeader><DialogTitle>Create service invoice</DialogTitle><DialogDescription>This creates a standard customer receivable. The customer can pay later from their Receivables profile.</DialogDescription></DialogHeader>
+              {invoiceAppointment && <div className="space-y-3">
+                <div className="rounded-md border border-border p-3 text-sm"><strong>{invoiceAppointment.customerName}</strong><div className="text-muted-foreground">{invoiceAppointment.title} · {formatCurrency(Number(invoiceAppointment.actualPrice || invoiceAppointment.price || 0))}</div></div>
+                {!invoiceAppointment.customerId && <label className="grid gap-1 text-sm font-medium">Customer<select className="h-10 rounded-md border border-input bg-background px-3" value={invoiceCustomerId} onChange={event => setInvoiceCustomerId(event.target.value)}><option value="">Select customer</option>{billingCustomers.map(customer => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label>}
+                {!billingCustomers.length && !invoiceAppointment.customerId && <p className="text-sm text-muted-foreground">No customer list is available. Ask an administrator for customer-view access or link this appointment to a customer first.</p>}
+              </div>}
+              <DialogFooter><Button variant="outline" onClick={() => setInvoiceAppointment(null)} disabled={creatingAppointmentInvoice}>Cancel</Button><Button onClick={() => void createAppointmentInvoice()} disabled={creatingAppointmentInvoice || (!invoiceAppointment?.customerId && !invoiceCustomerId)}>{creatingAppointmentInvoice ? 'Creating…' : 'Create invoice'}</Button></DialogFooter>
+            </DialogContent>
+          </Dialog>
         </div>
       )}
 
@@ -551,18 +703,33 @@ export default function ServiceBusinessPage({ initialTab }: { initialTab?: strin
                     <td className="p-2">{w.technician ? `${w.technician.fname} ${w.technician.lname}` : '-'}</td>
                     <td className="p-2"><Badge variant={w.priority === 'urgent' ? 'destructive' : 'secondary'}>{w.priority}</Badge></td>
                     <td className="p-2 text-right">{w.estimatedCost.toFixed(0)}</td>
-                    <td className="p-2"><Badge className={statusColors[w.status]}>{w.status}</Badge></td>
-                    <td className="p-2 space-x-1">
-                      {w.status === 'open' && can('UpdateStatus', 'work-orders') && <Button size="sm" variant="outline" onClick={() => updateWOStatus(w.id, 'in_progress')}>Start</Button>}
-                      {w.status === 'in_progress' && can('UpdateStatus', 'work-orders') && <Button size="sm" variant="outline" onClick={() => updateWOStatus(w.id, 'completed')}>Complete</Button>}
-                      {canShareWork('work-orders') && <Button size="sm" variant="ghost" title="Share work order" onClick={() => { setShareRecord({ type: 'work-orders', id: w.id, label: w.orderNo }); setShareTechnicianId('') }}><Share2 className="h-3 w-3" /></Button>}
-                      {can('Delete', 'work-orders') && <Button variant="ghost" size="sm" className="text-red-500" onClick={() => deleteWO(w.id)}><Trash2 className="h-3 w-3" /></Button>}
+                    <td className="p-2"><Badge className={statusColors[w.status]}>{w.status}</Badge>{workOrderInvoices[w.id] && <div className="mt-1 text-xs text-muted-foreground">{workOrderInvoices[w.id].receiptNo} · Due {formatCurrency(Number(workOrderInvoices[w.id].balance || 0))}</div>}</td>
+                    <td className="p-2 text-right">
+                      {(w.status === 'open' && can('UpdateStatus', 'work-orders')) || (w.status === 'in_progress' && can('UpdateStatus', 'work-orders')) || (canCreateServiceInvoice && w.status === 'completed' && w.product?.itemType === 'service' && !workOrderInvoices[w.id]) || canShareWork('work-orders') || can('Delete', 'work-orders') ? <DropdownMenu><DropdownMenuTrigger aria-label={`Actions for work order ${w.orderNo}`} title="Work order actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>
+                        {canCreateServiceInvoice && w.status === 'completed' && w.product?.itemType === 'service' && !workOrderInvoices[w.id] && <DropdownMenuItem onClick={() => { setInvoiceWorkOrder(w); setInvoiceWorkOrderCustomerId(w.customerId || ''); setInvoiceWorkOrderAmount(String(Number(w.actualCost || w.estimatedCost || 0))) }}>Create customer invoice</DropdownMenuItem>}
+                        {w.status === 'open' && can('UpdateStatus', 'work-orders') && <DropdownMenuItem onClick={() => updateWOStatus(w.id, 'in_progress')}>Start work</DropdownMenuItem>}
+                        {w.status === 'in_progress' && can('UpdateStatus', 'work-orders') && <DropdownMenuItem onClick={() => updateWOStatus(w.id, 'completed')}>Complete work</DropdownMenuItem>}
+                        {canShareWork('work-orders') && <DropdownMenuItem onClick={() => { setShareRecord({ type: 'work-orders', id: w.id, label: w.orderNo }); setShareTechnicianId('') }}>Share work order</DropdownMenuItem>}
+                        {can('Delete', 'work-orders') && <DropdownMenuItem className="text-destructive" onClick={() => deleteWO(w.id)}>Delete work order</DropdownMenuItem>}
+                      </DropdownMenuContent></DropdownMenu> : null}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          <Dialog open={Boolean(invoiceWorkOrder)} onOpenChange={open => { if (!open && !creatingAppointmentInvoice) setInvoiceWorkOrder(null) }}>
+            <DialogContent>
+              <DialogHeader><DialogTitle>Create work-order invoice</DialogTitle><DialogDescription>This posts the completed service to the shared customer receivables ledger. Payments and receipts are handled from the customer profile.</DialogDescription></DialogHeader>
+              {invoiceWorkOrder && <div className="space-y-3">
+                <div className="rounded-md border border-border p-3 text-sm"><strong>{invoiceWorkOrder.customerName}</strong><div className="text-muted-foreground">{invoiceWorkOrder.orderNo} · {invoiceWorkOrder.product?.name || invoiceWorkOrder.title}</div></div>
+                {!invoiceWorkOrder.customerId && <label className="grid gap-1 text-sm font-medium">Customer<select className="h-10 rounded-md border border-input bg-background px-3" value={invoiceWorkOrderCustomerId} onChange={event => setInvoiceWorkOrderCustomerId(event.target.value)}><option value="">Select customer</option>{billingCustomers.map(customer => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label>}
+                <label className="grid gap-1 text-sm font-medium">Invoice amount<Input type="number" min="0.01" step="0.01" value={invoiceWorkOrderAmount} onChange={event => setInvoiceWorkOrderAmount(event.target.value)} /></label>
+                {!billingCustomers.length && !invoiceWorkOrder.customerId && <p className="text-sm text-muted-foreground">No customer list is available. Ask an administrator for customer-view access or link this work order to a customer first.</p>}
+              </div>}
+              <DialogFooter><Button variant="outline" onClick={() => setInvoiceWorkOrder(null)} disabled={creatingAppointmentInvoice}>Cancel</Button><Button onClick={() => void createWorkOrderInvoice()} disabled={creatingAppointmentInvoice || (!invoiceWorkOrder?.customerId && !invoiceWorkOrderCustomerId) || !(Number(invoiceWorkOrderAmount) > 0)}>{creatingAppointmentInvoice ? 'Creating…' : 'Create invoice'}</Button></DialogFooter>
+            </DialogContent>
+          </Dialog>
         </div>
       )}
 
@@ -575,23 +742,40 @@ export default function ServiceBusinessPage({ initialTab }: { initialTab?: strin
               <tbody>
                 {contracts.length === 0 && <tr className="border-t"><td colSpan={9} className="p-8 text-center text-muted-foreground">No contracts yet</td></tr>}
                 {contracts.map(c => (
-                  <tr key={c.id} className="border-t">
+                  (() => {
+                    const period = contractPeriodKey(c)
+                    const invoice = contractInvoices[`${c.id}|${period}`]
+                    const due = c.status === 'active' && period && new Date(`${period}T00:00:00`).getTime() <= new Date(new Date().toDateString()).getTime()
+                    return <tr key={c.id} className="border-t">
                     <td className="p-2 font-medium">{c.contractNo}</td>
                     <td className="p-2">{c.customer.name}</td>
                     <td className="p-2">{c.title}</td>
                     <td className="p-2">{c.serviceCategory || '-'}</td>
                     <td className="p-2 text-right">{c.value.toFixed(0)}{c.discountPercent > 0 ? <span className="text-xs text-green-600"> (-{c.discountPercent}%)</span> : ''}</td>
-                    <td className="p-2">{c.billingCycle}</td>
+                    <td className="p-2">{c.billingCycle}{period && <div className="text-xs text-muted-foreground">Next: {period}</div>}</td>
                     <td className="p-2">{c.autoRenew ? <Badge className="bg-green-100 text-green-700">Yes</Badge> : '-'}</td>
-                    <td className="p-2"><Badge className={statusColors[c.status]}>{c.status}</Badge></td>
-                    <td className="p-2">{can('Delete', 'contracts') && <Button variant="ghost" size="sm" className="text-red-500" onClick={() => deleteContract(c.id)}><Trash2 className="h-3 w-3" /></Button>}</td>
+                    <td className="p-2"><Badge className={statusColors[c.status]}>{c.status}</Badge>{invoice && <div className="mt-1 text-xs text-muted-foreground">{invoice.receiptNo} · Due {formatCurrency(Number(invoice.balance || 0))}</div>}</td>
+                    <td className="p-2">{canCreateServiceInvoice && due && !invoice && <Button size="sm" variant="outline" onClick={() => { setInvoiceContract(c); setInvoiceContractProductId('') }}>Invoice due period</Button>}{can('Delete', 'contracts') && <Button variant="ghost" size="sm" className="text-red-500" onClick={() => deleteContract(c.id)}><Trash2 className="h-3 w-3" /></Button>}</td>
                   </tr>
+                  })()
                 ))}
               </tbody>
             </table>
           </div>
         </div>
       )}
+
+      <Dialog open={Boolean(invoiceContract)} onOpenChange={open => { if (!open && !creatingAppointmentInvoice) { setInvoiceContract(null); setInvoiceContractProductId('') } }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Create contract invoice</DialogTitle><DialogDescription>This bills the due period using the contract value and posts a normal customer receivable. The billing period advances only after the invoice is saved.</DialogDescription></DialogHeader>
+          {invoiceContract && <div className="space-y-3">
+            <div className="rounded-md border p-3 text-sm"><strong>{invoiceContract.customer.name}</strong><div>{invoiceContract.contractNo} · {invoiceContract.title}</div><div className="text-muted-foreground">Period {contractPeriodKey(invoiceContract)} · {formatCurrency(Number(invoiceContract.value) * (1 - Number(invoiceContract.discountPercent || 0) / 100))}</div></div>
+            <label className="grid gap-1 text-sm font-medium">Service item<select className="h-10 rounded-md border border-input bg-background px-3" value={invoiceContractProductId} onChange={event => setInvoiceContractProductId(event.target.value)}><option value="">Select a service item</option>{services.map(service => <option key={service.id} value={service.id}>{service.product_name}</option>)}</select></label>
+            {!services.length && <p className="text-sm text-muted-foreground">No service items are available. Add an active service item in the Service catalog first.</p>}
+          </div>}
+          <DialogFooter><Button variant="outline" onClick={() => setInvoiceContract(null)} disabled={creatingAppointmentInvoice}>Cancel</Button><Button onClick={() => void createContractInvoice()} disabled={creatingAppointmentInvoice || !invoiceContractProductId}>{creatingAppointmentInvoice ? 'Creating…' : 'Create invoice'}</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {tab === 'technicians' && (
         <div className="space-y-4">

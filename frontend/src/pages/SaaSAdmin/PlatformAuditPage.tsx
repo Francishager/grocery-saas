@@ -30,6 +30,9 @@ interface AuditInsights {
   byHour: Array<{ hour: number; count: number; pageViews: number; activeMs: number; interactionCount: number; topPages: Array<{ page: string; views: number }> }>
   byPage: Array<{ page: string; views: number }>
   byBusiness: Array<{ tenantId: string; tenantName: string; activeMs: number; interactionCount: number; features: Array<{ feature: string; count: number; activeMs: number; interactionCount: number; maxScrollDepth: number }> }>
+  byUser: Array<{ userId: string; userEmail: string; actionCount: number; activeMs: number; lastAction: string; lastActionAt: string }>
+  byAction: Array<{ action: string; count: number; severity: string }>
+  bySeverity: Array<{ severity: string; count: number }>
   featureRankingRule: string
   truncated?: boolean
   refreshedAt: string
@@ -85,8 +88,8 @@ export const PlatformAuditPage: React.FC = () => {
   const [page, setPage] = useState(1)
   const [insightDays, setInsightDays] = useState(30)
   const [selectedHour, setSelectedHour] = useState<number | null>(null)
-  const [filters, setFilters] = useState({ search: '', tenantId: '', branchId: '', action: '', model: '' })
-  const [appliedFilters, setAppliedFilters] = useState({ search: '', tenantId: '', branchId: '', action: '', model: '' })
+  const [filters, setFilters] = useState({ search: '', tenantId: '', branchId: '', action: '', model: '', severity: '', userId: '', from: '', to: '' })
+  const [appliedFilters, setAppliedFilters] = useState({ search: '', tenantId: '', branchId: '', action: '', model: '', severity: '', userId: '', from: '', to: '' })
   const [runtimeHealth, setRuntimeHealth] = useState<RuntimeHealth | null>(null)
   const [runtimeError, setRuntimeError] = useState('')
   const [railwayStatus, setRailwayStatus] = useState<RailwayStatus | null>(null)
@@ -141,6 +144,10 @@ export const PlatformAuditPage: React.FC = () => {
       if (appliedFilters.branchId) params.set('branchId', appliedFilters.branchId)
       if (appliedFilters.action) params.set('action', appliedFilters.action)
       if (appliedFilters.model) params.set('model', appliedFilters.model)
+      if (appliedFilters.severity) params.set('severity', appliedFilters.severity)
+      if (appliedFilters.userId) params.set('userId', appliedFilters.userId)
+      if (appliedFilters.from) params.set('from', appliedFilters.from)
+      if (appliedFilters.to) params.set('to', appliedFilters.to)
 
       const [response, insightsResponse] = await Promise.all([
         apiFetch(`/api/platform/audit?${params}`),
@@ -195,7 +202,7 @@ export const PlatformAuditPage: React.FC = () => {
   }
 
   const handleClear = () => {
-    const cleared = { search: '', tenantId: '', branchId: '', action: '', model: '' }
+    const cleared = { search: '', tenantId: '', branchId: '', action: '', model: '', severity: '', userId: '', from: '', to: '' }
     setFilters(cleared)
     setAppliedFilters(cleared)
     setPage(1)
@@ -358,6 +365,57 @@ export const PlatformAuditPage: React.FC = () => {
         </button>
       </section>
 
+      <section className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3" aria-label="User and action analytics">
+        <div className="rounded-md border bg-white p-4">
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="text-sm font-semibold">Top users by activity</h2>
+            <span className="text-xs text-gray-500">{insightDays} days</span>
+          </div>
+          <div className="space-y-2">
+            {(insights?.byUser || []).slice(0, 5).map((user, index) => (
+              <div key={user.userId} className="flex items-center justify-between text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="font-medium text-gray-700">{index + 1}.</span>
+                  <span className="text-gray-600 truncate max-w-[150px]">{user.userEmail}</span>
+                </div>
+                <span className="font-medium tabular-nums">{user.actionCount.toLocaleString()} actions</span>
+              </div>
+            ))}
+            {!insights?.byUser?.length && <p className="text-xs text-gray-500">No user activity recorded</p>}
+          </div>
+        </div>
+        <div className="rounded-md border bg-white p-4">
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="text-sm font-semibold">Actions by type</h2>
+            <span className="text-xs text-gray-500">{insightDays} days</span>
+          </div>
+          <div className="space-y-2">
+            {(insights?.byAction || []).slice(0, 5).map((action) => (
+              <div key={action.action} className="flex items-center justify-between text-xs">
+                <span className="text-gray-600">{actionLabel(action.action)}</span>
+                <span className={`font-medium tabular-nums ${action.severity === 'critical' ? 'text-red-700' : action.severity === 'warning' ? 'text-amber-700' : 'text-gray-700'}`}>{action.count.toLocaleString()}</span>
+              </div>
+            ))}
+            {!insights?.byAction?.length && <p className="text-xs text-gray-500">No actions recorded</p>}
+          </div>
+        </div>
+        <div className="rounded-md border bg-white p-4">
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="text-sm font-semibold">Events by severity</h2>
+            <span className="text-xs text-gray-500">{insightDays} days</span>
+          </div>
+          <div className="space-y-2">
+            {(insights?.bySeverity || []).map((severity) => (
+              <div key={severity.severity} className="flex items-center justify-between text-xs">
+                <span className={`font-medium ${severity.severity === 'critical' ? 'text-red-700' : severity.severity === 'warning' ? 'text-amber-700' : 'text-gray-700'}`}>{severity.severity}</span>
+                <span className="font-medium tabular-nums">{severity.count.toLocaleString()}</span>
+              </div>
+            ))}
+            {!insights?.bySeverity?.length && <p className="text-xs text-gray-500">No severity data</p>}
+          </div>
+        </div>
+      </section>
+
       <section className="rounded-md border bg-white p-4" aria-label="Branch activity summary">
         <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
           <div><h2 className="text-sm font-semibold">Activity by business branch</h2><p className="mt-1 text-xs text-gray-500">Missing branch IDs are matched to the actor’s primary or sole assigned branch when possible.</p></div>
@@ -413,7 +471,7 @@ export const PlatformAuditPage: React.FC = () => {
       </section>
 
       <section className="rounded-md border bg-white p-4" aria-label="Activity filters">
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
           <label className="text-xs font-medium text-gray-500">Search
             <input value={filters.search} onChange={e => setFilters(p => ({ ...p, search: e.target.value }))} onKeyDown={e => e.key === 'Enter' && handleSearch()} placeholder="Business, email, IP, feature, action" className="mt-1 w-full rounded-md border px-3 py-2 text-sm text-gray-900" />
           </label>
@@ -423,13 +481,27 @@ export const PlatformAuditPage: React.FC = () => {
           <label className="text-xs font-medium text-gray-500">Branch ID
             <input value={filters.branchId} onChange={e => setFilters(p => ({ ...p, branchId: e.target.value }))} onKeyDown={e => e.key === 'Enter' && handleSearch()} placeholder="Filter by branch ID" className="mt-1 w-full rounded-md border px-3 py-2 text-sm text-gray-900" />
           </label>
+          <label className="text-xs font-medium text-gray-500">User ID
+            <input value={filters.userId} onChange={e => setFilters(p => ({ ...p, userId: e.target.value }))} onKeyDown={e => e.key === 'Enter' && handleSearch()} placeholder="Filter by user ID" className="mt-1 w-full rounded-md border px-3 py-2 text-sm text-gray-900" />
+          </label>
           <label className="text-xs font-medium text-gray-500">Action
             <select value={filters.action} onChange={e => setFilters(p => ({ ...p, action: e.target.value }))} className="mt-1 w-full rounded-md border px-3 py-2 text-sm text-gray-900">
-              <option value="">All actions</option><option value="create">Create</option><option value="update">Update</option><option value="delete">Delete</option><option value="view">Feature view</option><option value="engagement">Active use</option><option value="login">Sign-in events</option>
+              <option value="">All actions</option><option value="create">Create</option><option value="update">Update</option><option value="delete">Delete</option><option value="view">Feature view</option><option value="engagement">Active use</option><option value="login">Sign-in events</option><option value="logout">Sign-out events</option>
             </select>
           </label>
           <label className="text-xs font-medium text-gray-500">Model / feature
             <input value={filters.model} onChange={e => setFilters(p => ({ ...p, model: e.target.value }))} onKeyDown={e => e.key === 'Enter' && handleSearch()} placeholder="Sales, Inventory, HR..." className="mt-1 w-full rounded-md border px-3 py-2 text-sm text-gray-900" />
+          </label>
+          <label className="text-xs font-medium text-gray-500">Severity
+            <select value={filters.severity} onChange={e => setFilters(p => ({ ...p, severity: e.target.value }))} className="mt-1 w-full rounded-md border px-3 py-2 text-sm text-gray-900">
+              <option value="">All severities</option><option value="info">Info</option><option value="warning">Warning</option><option value="critical">Critical</option>
+            </select>
+          </label>
+          <label className="text-xs font-medium text-gray-500">From date
+            <input type="date" value={filters.from} onChange={e => setFilters(p => ({ ...p, from: e.target.value }))} className="mt-1 w-full rounded-md border px-3 py-2 text-sm text-gray-900" />
+          </label>
+          <label className="text-xs font-medium text-gray-500">To date
+            <input type="date" value={filters.to} onChange={e => setFilters(p => ({ ...p, to: e.target.value }))} className="mt-1 w-full rounded-md border px-3 py-2 text-sm text-gray-900" />
           </label>
         </div>
         <div className="mt-3 flex items-center gap-2">

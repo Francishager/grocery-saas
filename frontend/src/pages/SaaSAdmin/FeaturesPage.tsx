@@ -40,6 +40,11 @@ const MODULES = [
       { name: 'inventory.batch_numbers', displayName: 'Batch Numbers' },
       { name: 'inventory.expiry_tracking', displayName: 'Expiry Tracking' },
       { name: 'inventory.barcode_printing', displayName: 'Barcode Printing' },
+      { name: 'inventory.size_field', displayName: 'Size Field' },
+      { name: 'inventory.brand_field', displayName: 'Brand Field' },
+      { name: 'inventory.design_field', displayName: 'Design Field' },
+      { name: 'inventory.batch_number_field', displayName: 'Batch Number Field' },
+      { name: 'inventory.expiry_date_field', displayName: 'Expiry Date Field' },
     ]
   },
   {
@@ -50,6 +55,7 @@ const MODULES = [
       { name: 'customers.loyalty', displayName: 'Loyalty Program' },
       { name: 'customers.wallet', displayName: 'Customer Wallet' },
       { name: 'customers.statements', displayName: 'Customer Statements' },
+      { name: 'customers.email_marketing', displayName: 'Email Marketing' },
     ]
   },
   {
@@ -485,9 +491,9 @@ export const FeaturesPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div><h1 className="text-2xl font-bold text-white">Features</h1><p className="text-slate-400">Manage feature catalog & tenant overrides — plan features are assigned in Plans & Pricing</p></div>
-        <div className="flex gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div><h1 className="text-xl sm:text-2xl font-bold text-white">Features</h1><p className="text-slate-400">Manage feature catalog & tenant overrides — plan features are assigned in Plans & Pricing</p></div>
+        <div className="flex flex-wrap gap-2">
           <button onClick={fetchData} className="px-3 py-2 border border-slate-700 text-slate-300 rounded-lg hover:bg-slate-800"><RefreshCw size={18} /></button>
           <button onClick={() => setShowFeatureForm(true)} disabled={saving} className="px-4 py-2 bg-slate-700 text-white rounded-lg hover:bg-slate-600 flex items-center gap-2 disabled:opacity-50">
             <Plus size={18} /> New Feature
@@ -507,9 +513,9 @@ export const FeaturesPage: React.FC = () => {
 
       {/* === TENANT OVERRIDES === */}
       <div className="bg-slate-900 rounded-lg border border-slate-800 p-4">
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-4">
           <label className="text-sm font-medium text-slate-300">Customize features for tenant:</label>
-          <select value={selectedTenant} onChange={e => setSelectedTenant(e.target.value)} className="px-3 py-2 bg-slate-800 border border-slate-700 text-white rounded-lg text-sm min-w-[200px]">
+          <select value={selectedTenant} onChange={e => setSelectedTenant(e.target.value)} className="px-3 py-2 bg-slate-800 border border-slate-700 text-white rounded-lg text-sm min-w-0 w-full sm:w-auto sm:min-w-[200px]">
             {tenants.map(t => <option key={t.id} value={t.id}>{t.name} ({t.plan?.name || 'No Plan'})</option>)}
           </select>
           {selectedTenant && (

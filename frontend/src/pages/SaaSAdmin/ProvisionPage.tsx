@@ -10,6 +10,16 @@ interface Plan {
   billingCycle: string
 }
 
+interface CountryPreset {
+  code: string
+  name: string
+  currency: string
+  timezone: string
+  taxRate: number
+  taxEnabled: boolean
+  phoneCode: string
+}
+
 interface ProvisionResult {
   message?: string
   tenantId?: string
@@ -43,6 +53,9 @@ const createEmptyForm = () => ({
   businessEmail: '',
   businessPhone: '',
   businessType: '',
+  country: 'UG',
+  currency: 'UGX',
+  timezone: 'Africa/Kampala',
   marketplaceSellerType: '',
   marketplaceCategory: '',
   planId: '',
@@ -59,6 +72,7 @@ type ProvisionForm = ReturnType<typeof createEmptyForm>
 
 export const ProvisionPage: React.FC = () => {
   const [plans, setPlans] = useState<Plan[]>([])
+  const [countries, setCountries] = useState<CountryPreset[]>([])
   const [loading, setLoading] = useState(false)
   const [success, setSuccess] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -72,6 +86,10 @@ export const ProvisionPage: React.FC = () => {
       .then((r) => r.ok ? r.json() : [])
       .then((data) => setPlans(Array.isArray(data) ? data : data.plans || []))
       .catch(() => {})
+    apiFetch('/api/admin/country-presets', {})
+      .then((r) => r.ok ? r.json() : { countries: [] })
+      .then((data) => setCountries(Array.isArray(data.countries) ? data.countries : []))
+      .catch(() => {})
   }, [])
 
   const handleChange = (field: keyof ProvisionForm, value: string | boolean) => {
@@ -82,6 +100,19 @@ export const ProvisionPage: React.FC = () => {
       }
       return next
     })
+    setError(null)
+  }
+
+  const handleCountryChange = (code: string) => {
+    const preset = countries.find((c) => c.code === code)
+    setForm((prev) => ({
+      ...prev,
+      country: code,
+      ...(preset ? {
+        currency: preset.currency,
+        timezone: preset.timezone,
+      } : {}),
+    }))
     setError(null)
   }
 
@@ -150,6 +181,9 @@ export const ProvisionPage: React.FC = () => {
             email: form.businessEmail || undefined,
             phone: form.businessPhone,
             businessType: form.businessType || undefined,
+            country: form.country || undefined,
+            currency: form.currency || undefined,
+            timezone: form.timezone || undefined,
             planId: form.planId || undefined,
             startTrial: form.startTrial,
             ...(form.startTrial ? { trialDays: Number(form.trialDays) } : {}),
@@ -244,7 +278,7 @@ export const ProvisionPage: React.FC = () => {
   return (
     <div className="max-w-2xl mx-auto space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Provision Business</h1>
+        <h1 className="text-xl sm:text-2xl font-bold">Provision Business</h1>
         <p className="text-gray-500">Create a new business tenant and owner in one step</p>
       </div>
 
@@ -283,6 +317,25 @@ export const ProvisionPage: React.FC = () => {
               <option value="property_management">Property Management</option>
               <option value="other">Other</option>
             </select>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 rounded-md border p-4">
+            <div>
+              <label className="block text-sm font-medium mb-1">Country</label>
+              <select value={form.country} onChange={(e) => handleCountryChange(e.target.value)} className="w-full px-3 py-2 border rounded-lg">
+                <option value="">Select country...</option>
+                {countries.map((c) => <option key={c.code} value={c.code}>{c.name} ({c.code})</option>)}
+              </select>
+              {countries.find((c) => c.code === form.country) && (
+                <p className="mt-1 text-xs text-gray-500">
+                  Auto-fills currency and timezone. Phone code {countries.find((c) => c.code === form.country)?.phoneCode}.
+                </p>
+              )}
+            </div>
+            <div><label className="block text-sm font-medium mb-1">Currency</label><input value={form.currency} onChange={(e) => handleChange('currency', e.target.value.toUpperCase())} className="w-full px-3 py-2 border rounded-lg" placeholder="UGX" maxLength={8} /></div>
+            <div className="md:col-span-2"><label className="block text-sm font-medium mb-1">Timezone</label><input value={form.timezone} onChange={(e) => handleChange('timezone', e.target.value)} className="w-full px-3 py-2 border rounded-lg" placeholder="Africa/Kampala" /></div>
+            <div className="md:col-span-2">
+              <p className="text-xs text-gray-500">Taxes are configured by the business owner after setup (Settings → Taxes), including multi-layer taxes like VAT + levies.</p>
+            </div>
           </div>
           <div className="rounded-md border p-4 space-y-3">
             <div>

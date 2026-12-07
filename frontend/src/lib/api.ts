@@ -593,6 +593,115 @@ export const rentalsApi = {
     api.put<any>(`/api/rentals/${id}/contract-draft`, { body: { contractDraft } }),
 }
 
+// Email Marketing endpoints
+export const emailMarketingApi = {
+  getQuota: () =>
+    api.get<any>('/api/email-marketing/quota'),
+  
+  listCampaigns: (params?: { status?: string; page?: number; limit?: number }) =>
+    api.get<any>('/api/email-marketing/campaigns', { params }),
+  
+  getCampaign: (id: string) =>
+    api.get<any>(`/api/email-marketing/campaigns/${id}`),
+  
+  createCampaign: (data: { 
+    name: string; 
+    subject: string; 
+    body: string; 
+    segmentCriteria?: { segment: string }; 
+    recipientIds?: string[];
+    scheduledFor?: string;
+    branding?: {
+      logoUrl?: string;
+      businessName?: string;
+      contactEmail?: string;
+      contactPhone?: string;
+      website?: string;
+      address?: string;
+      useCustomBranding?: boolean;
+    };
+  }) =>
+    api.post<any>('/api/email-marketing/campaigns', { body: data }),
+  
+  updateCampaign: (id: string, data: { 
+    name?: string; 
+    subject?: string; 
+    body?: string; 
+    segmentCriteria?: { segment: string }; 
+    recipientIds?: string[];
+    scheduledFor?: string;
+    branding?: {
+      logoUrl?: string;
+      businessName?: string;
+      contactEmail?: string;
+      contactPhone?: string;
+      website?: string;
+      address?: string;
+      useCustomBranding?: boolean;
+    };
+  }) =>
+    api.put<any>(`/api/email-marketing/campaigns/${id}`, { body: data }),
+  
+  deleteCampaign: (id: string) =>
+    api.delete<any>(`/api/email-marketing/campaigns/${id}`),
+  
+  previewRecipients: (id: string) =>
+    api.get<any>(`/api/email-marketing/campaigns/${id}/preview-recipients`),
+  
+  sendCampaign: (id: string) =>
+    api.post<any>(`/api/email-marketing/campaigns/${id}/send`),
+  
+  listTemplates: () =>
+    api.get<any>('/api/email-marketing/templates'),
+  
+  createTemplate: (data: { name: string; subject: string; body: string; category?: string; tags?: string[] }) =>
+    api.post<any>('/api/email-marketing/templates', { body: data }),
+
+  // Image management
+  uploadImage: (file: File, campaignId?: string, templateId?: string, altText?: string) => {
+    const formData = new FormData()
+    formData.append('image', file)
+    if (campaignId) formData.append('campaignId', campaignId)
+    if (templateId) formData.append('templateId', templateId)
+    if (altText) formData.append('altText', altText)
+
+    return fetch('/api/email-marketing/images', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${localStorage.getItem('token')}`
+      },
+      body: formData
+    }).then(res => res.json())
+  },
+
+  listImages: (params?: { campaignId?: string; templateId?: string }) =>
+    api.get<any>('/api/email-marketing/images', { params }),
+
+  deleteImage: (id: string) =>
+    api.delete<any>(`/api/email-marketing/images/${id}`),
+}
+
+// Email Sender Configuration endpoints
+export const emailSenderApi = {
+  getConfig: () =>
+    api.get<any>('/api/email-sender/config'),
+
+  requestVerification: (email: string) =>
+    api.post<any>('/api/email-sender/verify', { body: { email } }),
+
+  completeVerification: (token: string) =>
+    api.post<any>('/api/email-sender/verify/complete', { body: { token } }),
+
+  updateConfig: (email: string) =>
+    api.put<any>('/api/email-sender/config', { body: { email } }),
+
+  clearConfig: () =>
+    api.delete<any>('/api/email-sender/config'),
+
+  getVerifications: () =>
+    api.get<any>('/api/email-sender/verifications'),
+}
+
 export const plannerApi = {
   list: () => api.get<any>('/api/widgets/planner'),
   save: (items: any[]) => api.put<any>('/api/widgets/planner', { body: { items } }),
@@ -620,7 +729,13 @@ export const salesApi = {
   checkout: (cart: CartItem[], payment_mode: string, cashDiscount?: number, paymentDetails?: { mobileProvider?: string; phoneNumber?: string; transactionId?: string; customerName?: string; customerId?: string; amountPaid?: number; changeGiven?: number; currency?: string; unitsPerBase?: number }) =>
     api.post<{ message: string; count: number; total: number; foreignTotal?: number; baseCurrency?: string; exchangeRateToBase?: number; sale: any }>('/api/sales/checkout', {
       body: {
-        cart: cart.map(c => ({
+        cart: cart.map(c => c.isCustom ? {
+          customName: c.name,
+          qty: c.qty,
+          price: c.selling_price * (paymentDetails?.unitsPerBase || 1),
+          discount: (c.discount || 0) * (paymentDetails?.unitsPerBase || 1),
+          cashDiscount: (c.cashDiscount || 0) * (paymentDetails?.unitsPerBase || 1),
+        } : {
           serviceJobs: c.serviceJobs,
           productId: c.productId || c.id,
           qty: c.qty,
@@ -629,7 +744,7 @@ export const salesApi = {
           cashDiscount: (c.cashDiscount || 0) * (paymentDetails?.unitsPerBase || 1),
           unitName: c.unitName || null,
           conversionFactor: c.conversionFactor ?? null,
-        })),
+        }),
         paymentMethod: payment_mode,
         cashDiscount: (cashDiscount || 0) * (paymentDetails?.unitsPerBase || 1),
         mobileProvider: paymentDetails?.mobileProvider,
@@ -1068,6 +1183,21 @@ export const settingsApi = {
   getTaxConfig: () =>
     api.get<any>('/api/settings/tax-config'),
 
+  getTaxComponents: () =>
+    api.get<{ components: any[] }>('/api/settings/tax-components'),
+
+  createTaxComponent: (data: { name: string; rate: number; active?: boolean; sortOrder?: number }) =>
+    api.post<{ component: any }>('/api/settings/tax-components', { body: data }),
+
+  updateTaxComponent: (id: string, data: { name?: string; rate?: number; active?: boolean; sortOrder?: number }) =>
+    api.put<{ component: any }>(`/api/settings/tax-components/${id}`, { body: data }),
+
+  deleteTaxComponent: (id: string) =>
+    api.delete<{ message: string }>(`/api/settings/tax-components/${id}`),
+
+  getTaxTemplates: () =>
+    api.get<{ country: string | null; template: { name: string; rate: number }[] }>('/api/settings/tax-templates'),
+
   getEfrisConfig: () =>
     api.get<{ enabled: boolean; connectionStatus: string }>('/api/settings/efris-config'),
 
@@ -1107,8 +1237,8 @@ export const currencyApi = {
 
 export const subscriptionBillingApi = {
   get: () => api.get<any>('/api/tenants/me/billing-reminder'),
-  startPayment: (data: { periodCount: number; paymentMethod: 'mobile_money' | 'card'; phoneNumber?: string; email?: string }) =>
-    api.post<any>('/api/tenants/me/billing-reminder', { body: { ...data, gateway: 'pesapal' } }),
+  startPayment: (data: { periodCount: number; paymentMethod: 'mobile_money' | 'card'; phoneNumber?: string; email?: string; gateway?: 'relworx' | 'pesapal'; networkProvider?: string; amount?: string | number; paymentRequestId?: string }) =>
+    api.post<any>('/api/tenants/me/billing-reminder', { body: { ...data, gateway: data.gateway || 'relworx' } }),
   getPaymentStatus: (reference: string) => api.get<any>('/api/tenants/me/billing-reminder/status', { params: { reference } }),
 }
 
@@ -1465,6 +1595,7 @@ export interface CartItem {
   itemType?: string
   includedServices?: IncludedService[]
   serviceJobs?: SaleServiceJob[]
+  isCustom?: boolean
   id: string | number
   productId?: string | number
   product_id: string

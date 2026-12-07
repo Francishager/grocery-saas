@@ -5,13 +5,15 @@ import { getTenantFeatures, hasFeatureAccess } from '../../middleware/featureChe
 import { normalizeJobRequests, prepareSaleServiceJobs, createSaleServiceJobs, applySaleServiceRevenueSplit, hasSaleServicePermission } from '../services/saleServiceJobs.js';
 import prisma from "../db.js";
 import { createReceivableSalesView } from '../utils/receivableSalesView.js';
-import { authenticateToken, requirePermission, requireCashAccount, canUsePaymentMethodOrAssignedCash } from "../../middleware/auth.js";
+import { authenticateToken, requirePermission, requireCashAccount, canUsePaymentMethodOrAssignedCash, blockPlatformStaffFromTenantData } from "../../middleware/auth.js";
 import { handleBranchError, resolveBranchScope, salesUserWhere, scopedWhere } from "../utils/branchAccess.js";
 import { notifyOwnerOfLowStock, notifyOwnerOfSale } from "../utils/notifications.js";
 import { syncLinkedTransactionAccountBalance } from "../utils/accountingSync.js";
 import { getRepaymentTrustScore } from "../utils/customerCreditScore.js";
 import { attachCustomerReceivableBalances, calculateCustomerReceivableBalance } from "../utils/customerBalance.js";
 import { allocateSaleTaxToItems } from "../utils/saleTaxAllocation.js";
+import { computeSaleTax } from "../utils/taxEngine.js";
+import { loadActivePromotions, applyPromotionsToItems } from "../utils/promotionEngine.js";
 import { cashSaleRecognitionLines, getReceivablesAccountingConfig, postReceivablesJournal } from '../services/receivablesAccountingService.js';
 import { customerProfileAccess, customerProfilePayload } from '../utils/customerProfileAccess.js';
 import { customerPaymentDisplayReference } from '../utils/customerPaymentReference.js';
@@ -31,6 +33,7 @@ const toMoney = (value, fallback = 0) => {
 function normalizeItems(items, idKey = "productId") {
   return items.map((item) => ({
     productId: item[idKey] || item.productId || item.id,
+    customName: item.customName || item.name || null,
     jobRequests: normalizeJobRequests(item.serviceJobs),
     quantity: Math.max(1, Number(item.qty || item.quantity || 1)),
     price: Number(item.price || 0),
@@ -158,6 +161,33 @@ async function checkedSaleItems(items, scope) {
   }
 
   return normalized.map((item) => {
+    if (!item.productId) {
+      const customName = String(item.customName || '').trim()
+      if (!customName) {
+        const error = new Error('Each item needs a catalog product or a name.');
+        error.statusCode = 400;
+        throw error;
+      }
+      const lineTotal = Number(item.price || 0) * item.quantity;
+      const totalDiscount = item.discount + item.cashDiscount;
+      return {
+        id: randomUUID(),
+        jobRequests: [],
+        productId: null,
+        customName,
+        quantity: item.quantity,
+        baseQty: item.quantity,
+        price: Number(item.price || 0),
+        cost: 0,
+        discount: item.discount,
+        cashDiscount: item.cashDiscount,
+        unitName: null,
+        conversionFactor: 1,
+        itemType: 'service',
+        productName: customName,
+        total: Math.max(0, lineTotal - totalDiscount),
+      };
+    }
     const product = byId.get(item.productId);
 
     // Multi-UOM: if unitName specified, use conversion factor and unit price
@@ -271,7 +301,7 @@ async function getCustomerCreditInfo(scope, customerId, access) {
     sale.items.map((item) => ({
       id: item.id,
       productId: item.productId,
-      productName: item.product?.name || "Item",
+      productName: item.product?.name || item.customName || "Item",
       itemType: item.product?.itemType || "product",
       quantity: item.quantity,
       unitName: item.unitName || item.product?.baseUnit || "",
@@ -337,7 +367,7 @@ async function getCustomerCreditInfo(scope, customerId, access) {
   };
 }
 
-router.get("/customers/credit-options", authenticateToken, requirePermission("canCreateSale"), async (req, res) => {
+router.get("/customers/credit-options", authenticateToken, blockPlatformStaffFromTenantData, requirePermission("canCreateSale"), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const limit = Math.min(Math.max(Number(req.query.limit) || 1000, 1), 10000);
@@ -381,7 +411,7 @@ router.get("/customers/credit-options", authenticateToken, requirePermission("ca
   }
 });
 
-router.get("/customers/:id/credit-info", authenticateToken, requirePermission("canCreateSale"), async (req, res) => {
+router.get("/customers/:id/credit-info", authenticateToken, blockPlatformStaffFromTenantData, requirePermission("canCreateSale"), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const payload = await getCustomerCreditInfo(scope, req.params.id, customerProfileAccess(req.user?.permissions));
@@ -394,7 +424,7 @@ router.get("/customers/:id/credit-info", authenticateToken, requirePermission("c
 });
 
 // Create single sale
-router.get('/service-options', authenticateToken, requirePermission('canCreateSale'), requirePermission('canCreateServiceJobCard'), requireFeature('service.job_cards'), async (req, res) => {
+router.get('/service-options', authenticateToken, blockPlatformStaffFromTenantData, requirePermission('canCreateSale'), requirePermission('canCreateServiceJobCard'), requireFeature('service.job_cards'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: 'query', allowOwnerAll: false });
     const technicians = await prisma.serviceTechnician.findMany({ where: {
@@ -411,7 +441,7 @@ async function validateServiceCheckout(req, scope, saleItems, customerName) {
   await prepareSaleServiceJobs(prisma, req, scope, saleItems, customerName);
 }
 
-router.post("/", authenticateToken, requirePermission("canCreateSale"), requireCashAccount, async (req, res) => {
+router.post("/", authenticateToken, blockPlatformStaffFromTenantData, requirePermission("canCreateSale"), requireCashAccount, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, {
       source: "body",
@@ -436,15 +466,23 @@ router.post("/", authenticateToken, requirePermission("canCreateSale"), requireC
     const saleItems = await checkedSaleItems(items.map(item => toBaseSaleItem(item, fx.rateToBase)), scope);
     await validateServiceCheckout(req, scope, saleItems, customerName);
     applySaleServiceRevenueSplit(saleItems);
+    // Automatic promotions (basket/night deals) — applied as line discounts so
+    // tax, receipts and reports stay consistent. Not subject to discount permission.
+    const promoTenant = await prisma.tenant.findUnique({ where: { id: scope.tenantId }, select: { timezone: true } });
+    const activePromos = await loadActivePromotions(prisma, scope.tenantId, scope.branchId, promoTenant?.timezone);
+    const promoProductIds = [...new Set(saleItems.map((i) => i.productId).filter(Boolean))];
+    const promoProducts = promoProductIds.length ? await prisma.product.findMany({
+      where: { id: { in: promoProductIds } },
+      select: { id: true, baseUnit: true, contentsUnit: true, contentsPerBaseUnit: true, units: { select: { unitName: true, conversionFactor: true } } },
+    }) : [];
+    applyPromotionsToItems(saleItems, activePromos, new Map(promoProducts.map((p) => [p.id, p])));
     const subtotal = saleItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
     const lineDiscount = saleItems.reduce((sum, i) => sum + i.discount + i.cashDiscount, 0);
     const totalDiscount = lineDiscount + invoiceCashDiscount;
 
-    // Fetch tenant tax settings
-    const tenant = await prisma.tenant.findUnique({ where: { id: scope.tenantId }, select: { taxEnabled: true, taxRate: true } });
-    const taxRate = (tenant?.taxEnabled && tenant?.taxRate) ? tenant.taxRate / 100 : 0;
+    // Multi-layer tax: named components (VAT + levies) or legacy single rate
     const taxableAmount = Math.max(0, subtotal - totalDiscount);
-    const tax = Math.round(taxableAmount * taxRate * 100) / 100;
+    const { tax, breakdown: taxBreakdown, mode: taxMode } = await computeSaleTax(prisma, scope.tenantId, taxableAmount);
     const total = Math.max(0, subtotal - totalDiscount + tax);
     const itemTaxAmounts = allocateSaleTaxToItems(saleItems, tax);
     saleItems.forEach((item, index) => { item.taxAmount = itemTaxAmounts[index]; });
@@ -460,6 +498,7 @@ router.post("/", authenticateToken, requirePermission("canCreateSale"), requireC
           total,
           subtotal,
           tax,
+          taxBreakdown: taxMode === 'components' && taxBreakdown.length ? taxBreakdown : undefined,
           discount: lineDiscount,
           cashDiscount: invoiceCashDiscount,
           currency: fx.currency,
@@ -554,7 +593,7 @@ router.post("/", authenticateToken, requirePermission("canCreateSale"), requireC
 });
 
 // Checkout multiple items
-router.post("/checkout", authenticateToken, requirePermission("canCreateSale"), requireCashAccount, async (req, res) => {
+router.post("/checkout", authenticateToken, blockPlatformStaffFromTenantData, requirePermission("canCreateSale"), requireCashAccount, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, {
       source: "body",
@@ -582,15 +621,23 @@ router.post("/checkout", authenticateToken, requirePermission("canCreateSale"), 
     const saleItems = await checkedSaleItems(cart.map(item => toBaseSaleItem(item, fx.rateToBase)), scope);
     await validateServiceCheckout(req, scope, saleItems, customerName);
     applySaleServiceRevenueSplit(saleItems);
+    // Automatic promotions (basket/night deals) — applied as line discounts so
+    // tax, receipts and reports stay consistent. Not subject to discount permission.
+    const promoTenant = await prisma.tenant.findUnique({ where: { id: scope.tenantId }, select: { timezone: true } });
+    const activePromos = await loadActivePromotions(prisma, scope.tenantId, scope.branchId, promoTenant?.timezone);
+    const promoProductIds = [...new Set(saleItems.map((i) => i.productId).filter(Boolean))];
+    const promoProducts = promoProductIds.length ? await prisma.product.findMany({
+      where: { id: { in: promoProductIds } },
+      select: { id: true, baseUnit: true, contentsUnit: true, contentsPerBaseUnit: true, units: { select: { unitName: true, conversionFactor: true } } },
+    }) : [];
+    applyPromotionsToItems(saleItems, activePromos, new Map(promoProducts.map((p) => [p.id, p])));
     const subtotal = saleItems.reduce((sum, c) => sum + c.price * c.quantity, 0);
     const lineDiscount = saleItems.reduce((sum, c) => sum + c.discount + c.cashDiscount, 0);
     const totalDiscount = lineDiscount + baseInvoiceCashDiscount;
 
-    // Fetch tenant tax settings
-    const tenant = await prisma.tenant.findUnique({ where: { id: scope.tenantId }, select: { taxEnabled: true, taxRate: true } });
-    const taxRate = (tenant?.taxEnabled && tenant?.taxRate) ? tenant.taxRate / 100 : 0;
+    // Multi-layer tax: named components (VAT + levies) or legacy single rate
     const taxableAmount = Math.max(0, subtotal - totalDiscount);
-    const tax = Math.round(taxableAmount * taxRate * 100) / 100;
+    const { tax, breakdown: taxBreakdown, mode: taxMode } = await computeSaleTax(prisma, scope.tenantId, taxableAmount);
     const total = Math.max(0, subtotal - totalDiscount + tax);
     const itemTaxAmounts = allocateSaleTaxToItems(saleItems, tax);
     saleItems.forEach((item, index) => { item.taxAmount = itemTaxAmounts[index]; });
@@ -606,6 +653,7 @@ router.post("/checkout", authenticateToken, requirePermission("canCreateSale"), 
           total,
           subtotal,
           tax,
+          taxBreakdown: taxMode === 'components' && taxBreakdown.length ? taxBreakdown : undefined,
           discount: lineDiscount,
           cashDiscount: baseInvoiceCashDiscount,
           paymentMethod,
@@ -701,7 +749,7 @@ router.post("/checkout", authenticateToken, requirePermission("canCreateSale"), 
 });
 
 // List sales
-router.get("/", authenticateToken, requirePermission("canViewSale"), async (req, res) => {
+router.get("/", authenticateToken, blockPlatformStaffFromTenantData, requirePermission("canViewSale"), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const { from, to, page = 1, limit = 50, userId, staffId } = req.query;

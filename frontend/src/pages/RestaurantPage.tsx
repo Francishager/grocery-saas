@@ -25,10 +25,11 @@ import { hasNativePrinterBridge, listNativePrinters, printWithNativePrinter } fr
 import { FormSelectSearch } from '@/components/forms/FormSelectSearch'
 
 interface Table { id: string; name: string; capacity: number; status: string; area: string | null; isActive: boolean; _count?: { orders: number } }
-interface Waiter { id: string; name: string; phone: string | null; code: string | null; businessSlug?: string; isActive: boolean; employeeId?: string | null; hasPin?: boolean; _count?: { orders: number; tips: number } }
+interface Waiter { id: string; name: string; phone: string | null; code: string | null; businessSlug?: string; isActive: boolean; employeeId?: string | null; cashAccountId?: string | null; cashAccount?: { id: string; name: string; type: string } | null; hasPin?: boolean; _count?: { orders: number; tips: number } }
+interface WaiterPaymentAccount { id: string; name: string; type: string; currency?: string | null; branchId?: string | null }
 interface HrWaiterEmployee { id: string; firstName: string; middleName?: string | null; lastName: string; phone?: string | null; employeeNumber?: string | null; branchId?: string | null }
 interface OrderItem { id: string; productId: string; product: { id: string; name: string; price: number }; quantity: number; price: number; discount: number; total: number; station: string | null; status: string; specialInstructions: string | null }
-interface Order { id: string; orderNo: string; status: string; orderType: string; subtotal: number; total: number; tipAmount: number; discount: number; paymentStatus: string; table?: Table | null; waiter?: Waiter | null; user?: { fname?: string | null; lname?: string | null } | null; items: OrderItem[]; specialInstructions: string | null; createdAt: string }
+interface Order { id: string; orderNo: string; status: string; orderType: string; subtotal: number; total: number; tipAmount: number; discount: number; paymentStatus: string; customerId?: string | null; customer?: { id: string; name: string } | null; table?: Table | null; waiter?: Waiter | null; user?: { fname?: string | null; lname?: string | null } | null; items: OrderItem[]; specialInstructions: string | null; createdAt: string }
 interface Reservation { id: string; customerName: string; customerPhone: string | null; date: string; time: string; guests: number; status: string; specialRequests: string | null; table?: Table | null }
 interface Recipe { id: string; name: string; yield: string | null; isActive: boolean; product: { id: string; name: string }; ingredients: { id: string; productId: string; product: { id: string; name: string }; quantity: number; unit: string }[] }
 interface Delivery { id: string; customerName: string; customerPhone: string; address: string; riderName: string | null; riderPhone: string | null; deliveryFee: number; status: string; order?: { id: string; orderNo: string } | null }
@@ -67,6 +68,8 @@ export default function RestaurantPage() {
   const canCreateRestaurant = hasPermission('canCreateRestaurant') || (standaloneBar && hasPermission('canCreateBarOrders'))
   const canCreateMenuItem = hasPermission('canCreateRestaurant') || (standaloneBar && hasPermission('canCreateBarMenu'))
   const canEditRestaurant = hasPermission('canEditRestaurant') || (standaloneBar && hasPermission('canEditBarOrders'))
+  const canInvoiceOrders = hasFeature('receivables') && hasPermission('canCreateReceivable')
+  const canInvoiceOrder = (order: Order) => canInvoiceOrders && (Boolean(order.customerId || order.customer?.id) || hasPermission('canViewCustomer'))
   const canEditMenuItem = hasPermission('canEditRestaurant') || (standaloneBar && hasPermission('canEditBarMenu'))
   const canDeleteRestaurant = hasPermission('canDeleteRestaurant') || (standaloneBar && hasPermission('canCancelBarOrders'))
   const canUpdateBarQueue = canEditRestaurant || hasPermission('canUpdateBarQueue')
@@ -84,8 +87,11 @@ export default function RestaurantPage() {
   }
   const [tables, setTables] = useState<Table[]>([])
   const [waiters, setWaiters] = useState<Waiter[]>([])
+  const [waiterPaymentAccounts, setWaiterPaymentAccounts] = useState<WaiterPaymentAccount[]>([])
   const [hrWaiterEmployees, setHrWaiterEmployees] = useState<HrWaiterEmployee[]>([])
   const [orders, setOrders] = useState<Order[]>([])
+  const [orderInvoices, setOrderInvoices] = useState<Record<string, any>>({})
+  const [receivableCustomers, setReceivableCustomers] = useState<{ id: string; name: string }[]>([])
   const [kitchenOrders, setKitchenOrders] = useState<Order[]>([])
   const [barOrders, setBarOrders] = useState<Order[]>([])
   const [reservations, setReservations] = useState<Reservation[]>([])
@@ -155,13 +161,16 @@ export default function RestaurantPage() {
   const [splitOrder, setSplitOrder] = useState<Order | null>(null)
   const [moveOrder, setMoveOrder] = useState<Order | null>(null)
   const [completeOrderData, setCompleteOrderData] = useState<Order | null>(null)
+  const [invoiceOrder, setInvoiceOrder] = useState<Order | null>(null)
+  const [invoiceOrderCustomerId, setInvoiceOrderCustomerId] = useState('')
+  const [creatingOrderInvoice, setCreatingOrderInvoice] = useState(false)
   const [mergeTableIds, setMergeTableIds] = useState<string[]>([])
   const [mergePrimaryId, setMergePrimaryId] = useState('')
   const [tableForm, setTableForm] = useState({ name: '', capacity: 4, area: '' })
   const [menuForm, setMenuForm] = useState({ productId: '', category: 'General', description: '', station: 'kitchen', price: '' })
-  const [waiterForm, setWaiterForm] = useState({ name: '', phone: '', code: '', pin: '', employeeId: '' })
+  const [waiterForm, setWaiterForm] = useState({ name: '', phone: '', code: '', pin: '', employeeId: '', cashAccountId: '' })
   const [editTableForm, setEditTableForm] = useState({ name: '', capacity: 4, area: '', status: 'available', isActive: true })
-  const [editWaiterForm, setEditWaiterForm] = useState({ name: '', phone: '', code: '', pin: '', isActive: true, employeeId: '' })
+  const [editWaiterForm, setEditWaiterForm] = useState({ name: '', phone: '', code: '', pin: '', isActive: true, employeeId: '', cashAccountId: '' })
   const [reservationForm, setReservationForm] = useState({ customerName: '', customerPhone: '', date: '', time: '', guests: 1, tableId: '', specialRequests: '' })
   const [deliveryForm, setDeliveryForm] = useState({ orderId: '', customerName: '', customerPhone: '', address: '', riderName: '', riderPhone: '', deliveryFee: 0, notes: '' })
   const [orderForm, setOrderForm] = useState({ tableId: '', waiterId: '', orderType: 'dine_in', specialInstructions: '' })
@@ -200,18 +209,21 @@ export default function RestaurantPage() {
   const fetchData = useCallback(async () => {
     setLoading(true)
     try {
-      const [tablesRes, waitersRes, productsRes, statsRes, hrEmployeesRes, menuRes] = await Promise.all([
+      const [tablesRes, waitersRes, productsRes, statsRes, hrEmployeesRes, menuRes, waiterAccountsRes] = await Promise.all([
         hasFeature('restaurant.tables') && canViewRestaurantOps ? apiFetch('/api/restaurant/tables') : Promise.resolve(null),
         hasFeature('restaurant.waiters') && canViewRestaurantOps ? apiFetch('/api/restaurant/waiters') : Promise.resolve(null),
         (hasFeature('restaurant') || hasFeature('bar')) && hasPermission('canViewProduct') ? apiFetch('/api/inventory?limit=500') : Promise.resolve(null),
         hasFeature('restaurant') && canViewRestaurantOps ? apiFetch('/api/restaurant/dashboard') : Promise.resolve(null),
         canLinkWaiterToHr ? apiFetch('/api/restaurant/waiters/hr-employees') : Promise.resolve(null),
         (hasFeature('restaurant') || hasFeature('bar')) && canViewRestaurant ? apiFetch('/api/restaurant/menu') : Promise.resolve(null),
+        hasFeature('restaurant.waiters') && (canEditRestaurant || hasPermission('canEditBarOrders')) ? apiFetch('/api/restaurant/waiters/payment-accounts') : Promise.resolve(null),
       ])
       if (tablesRes?.ok) setTables(await tablesRes.json())
       else if (!hasFeature('restaurant.tables')) setTables([])
       if (waitersRes?.ok) setWaiters(await waitersRes.json())
       else if (!hasFeature('restaurant.waiters')) setWaiters([])
+      if (waiterAccountsRes?.ok) setWaiterPaymentAccounts(await waiterAccountsRes.json())
+      else if (!hasFeature('restaurant.waiters')) setWaiterPaymentAccounts([])
       if (hrEmployeesRes?.ok) setHrWaiterEmployees(await hrEmployeesRes.json())
       else if (!canLinkWaiterToHr) setHrWaiterEmployees([])
       if (productsRes?.ok) { const p = await productsRes.json(); setProducts(p?.products || p?.records || []) }
@@ -220,7 +232,7 @@ export default function RestaurantPage() {
       if (menuRes?.ok) setMenuEntries(await menuRes.json())
     } catch (e) { console.error(e) }
     setLoading(false)
-  }, [canLinkWaiterToHr, canViewRestaurant, canViewRestaurantOps, hasFeature, hasPermission, online])
+  }, [canEditRestaurant, canLinkWaiterToHr, canViewRestaurant, canViewRestaurantOps, hasFeature, hasPermission, online])
 
   useEffect(() => { fetchData() }, [fetchData])
 
@@ -304,8 +316,24 @@ export default function RestaurantPage() {
   }
 
   const fetchOrders = useCallback(async () => {
-    try { const res = await apiFetch('/api/restaurant/orders'); if (res.ok) setOrders(await res.json()) } catch (e) { console.error(e) }
-  }, [])
+    try {
+      const res = await apiFetch('/api/restaurant/orders')
+      if (!res.ok) return
+      const rows: Order[] = await res.json()
+      setOrders(rows)
+      if (canInvoiceOrders && rows.length) {
+        const [invoiceResult, customerResult] = await Promise.allSettled([
+          apiFetch(`/api/receivables/source-invoices?sourceType=restaurant_order&sourceIds=${rows.map(row => row.id).join(',')}`).then(response => response.json()),
+          hasPermission('canViewCustomer') ? apiFetch('/api/receivables/customers?limit=1000').then(response => response.json()) : Promise.resolve({ customers: [] }),
+        ])
+        if (invoiceResult.status === 'fulfilled') setOrderInvoices(Object.fromEntries((invoiceResult.value.invoices || []).map((invoice: any) => [invoice.sourceId, invoice])))
+        if (customerResult.status === 'fulfilled') setReceivableCustomers((customerResult.value.customers || []).map((customer: any) => ({ id: customer.id, name: customer.name })))
+      } else {
+        setOrderInvoices({})
+        setReceivableCustomers([])
+      }
+    } catch (e) { console.error(e) }
+  }, [canInvoiceOrders, hasPermission])
 
   const fetchKitchen = useCallback(async () => {
     try {
@@ -381,7 +409,7 @@ export default function RestaurantPage() {
       const res = await apiFetch('/api/restaurant/waiters', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'Could not add waiter')
-      toast({ title: 'Waiter added' }); setShowWaiterModal(false); setWaiterForm({ name: '', phone: '', code: '', pin: '', employeeId: '' }); fetchData()
+      toast({ title: 'Waiter added' }); setShowWaiterModal(false); setWaiterForm({ name: '', phone: '', code: '', pin: '', employeeId: '', cashAccountId: '' }); fetchData()
     } catch (error) { toast({ variant: 'destructive', title: error instanceof Error ? error.message : 'Could not add waiter' }) }
   }
   const applyHrEmployeeToWaiterForm = (employeeId: string, editing = false) => {
@@ -409,7 +437,7 @@ export default function RestaurantPage() {
       toast({ title: 'Waiter updated' }); setShowEditWaiterModal(false); setEditingWaiter(null); fetchData()
     } catch (error) { toast({ variant: 'destructive', title: error instanceof Error ? error.message : 'Could not update waiter' }) }
   }
-  const openEditWaiter = (w: Waiter) => { setEditingWaiter(w); setEditWaiterForm({ name: w.name, phone: w.phone || '', code: w.code || '', pin: '', isActive: w.isActive, employeeId: w.employeeId || '' }); setShowEditWaiterModal(true) }
+  const openEditWaiter = (w: Waiter) => { setEditingWaiter(w); setEditWaiterForm({ name: w.name, phone: w.phone || '', code: w.code || '', pin: '', isActive: w.isActive, employeeId: w.employeeId || '', cashAccountId: w.cashAccountId || '' }); setShowEditWaiterModal(true) }
 
   // === Order handlers ===
   const createOrder = async () => {
@@ -451,7 +479,36 @@ export default function RestaurantPage() {
   }
   const completeOrder = async () => {
     if (!completeOrderData) return
-    try { const res = await apiFetch(`/api/restaurant/orders/${completeOrderData.id}/complete`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(completeForm) }); if (res.ok) { toast({ title: 'Order completed & sale created' }); setShowCompleteModal(false); setCompleteOrderData(null); setCompleteForm({ paymentMethod: 'cash', discount: 0, tipAmount: 0, tipWaiterId: '' }); fetchOrders() } } catch (e) { console.error(e) }
+    try {
+      const res = await apiFetch(`/api/restaurant/orders/${completeOrderData.id}/complete`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(completeForm) })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Could not complete order')
+      toast({ title: 'Order completed & sale created' }); setShowCompleteModal(false); setCompleteOrderData(null); setCompleteForm({ paymentMethod: 'cash', discount: 0, tipAmount: 0, tipWaiterId: '' }); fetchOrders()
+    } catch (e) { toast({ variant: 'destructive', title: e instanceof Error ? e.message : 'Could not complete order' }) }
+  }
+  const createOrderInvoice = async () => {
+    if (!invoiceOrder) return
+    const customerId = invoiceOrder.customerId || invoiceOrder.customer?.id || invoiceOrderCustomerId
+    if (!customerId) { toast({ variant: 'destructive', title: 'Select a customer for this invoice' }); return }
+    setCreatingOrderInvoice(true)
+    try {
+      const res = await apiFetch('/api/receivables/sales', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerId,
+          branchId: localStorage.getItem('selectedBranchId') || undefined,
+          items: invoiceOrder.items.map(item => ({ productId: item.productId, quantity: item.quantity, price: item.price, discount: item.discount })),
+          paymentMethod: 'credit', amountPaid: 0,
+          notes: `Restaurant/bar order ${invoiceOrder.orderNo}`,
+          sourceType: 'restaurant_order', sourceId: invoiceOrder.id,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Could not create the customer invoice')
+      toast({ title: 'Customer invoice created', description: `${data.receiptNo} is now in Receivables.` })
+      setInvoiceOrder(null); setInvoiceOrderCustomerId(''); fetchOrders()
+    } catch (error) { toast({ variant: 'destructive', title: error instanceof Error ? error.message : 'Could not create the customer invoice' }) }
+    finally { setCreatingOrderInvoice(false) }
   }
   const moveOrderTable = async () => {
     if (!moveOrder) return
@@ -460,7 +517,12 @@ export default function RestaurantPage() {
   }
   const splitBill = async () => {
     if (!splitOrder) return
-    try { const res = await apiFetch(`/api/restaurant/orders/${splitOrder.id}/split`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ splits: splitForm }) }); if (res.ok) { toast({ title: 'Bill split successfully' }); setShowSplitModal(false); setSplitOrder(null); fetchOrders() } } catch (e) { console.error(e) }
+    try {
+      const res = await apiFetch(`/api/restaurant/orders/${splitOrder.id}/split`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ splits: splitForm }) })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Could not split bill')
+      toast({ title: 'Bill split successfully' }); setShowSplitModal(false); setSplitOrder(null); fetchOrders()
+    } catch (e) { toast({ variant: 'destructive', title: e instanceof Error ? e.message : 'Could not split bill' }) }
   }
   const openCompleteModal = (o: Order) => { setCompleteOrderData(o); setCompleteForm({ paymentMethod: 'cash', discount: 0, tipAmount: 0, tipWaiterId: o.waiter?.id || '' }); setShowCompleteModal(true) }
   const openMoveModal = (o: Order) => { setMoveOrder(o); setOrderForm({ ...orderForm, tableId: '' }); setShowMoveModal(true) }
@@ -1027,7 +1089,8 @@ export default function RestaurantPage() {
                   {o.discount > 0 && <div className="flex justify-between text-sm text-red-600"><span>Discount</span><span>-{o.discount.toLocaleString()}</span></div>}
                   {o.tipAmount > 0 && <div className="flex justify-between text-sm"><span>Tip</span><span>{o.tipAmount.toLocaleString()}</span></div>}
                   <div className="flex justify-between font-medium border-t pt-2 mt-1"><span>Total</span><span>{o.total.toLocaleString()}</span></div>
-                  {o.status !== 'completed' && o.status !== 'cancelled' && (canUpdateOrder(o) || canEditRestaurant || canDeleteRestaurant) && <div className="mt-3 flex justify-end"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for order ${o.orderNo}`} title="Order actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canUpdateOrder(o) && o.status === 'pending' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'preparing')}>Start preparing</DropdownMenuItem>}{canUpdateOrder(o) && o.status === 'preparing' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'ready')}>Mark ready</DropdownMenuItem>}{canUpdateOrder(o) && o.status === 'ready' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'served')}>Mark served</DropdownMenuItem>}{canEditRestaurant && o.status === 'served' && <DropdownMenuItem onClick={() => openCompleteModal(o)}>Complete and pay</DropdownMenuItem>}{canEditRestaurant && hasFeature('restaurant.split_bills') && o.status === 'served' && <DropdownMenuItem onClick={() => openSplitModal(o)}>Split bill</DropdownMenuItem>}{canEditRestaurant && o.table && <DropdownMenuItem onClick={() => openMoveModal(o)}>Move table</DropdownMenuItem>}{canDeleteRestaurant && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'cancelled')}>Cancel order</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></div>}
+                  {orderInvoices[o.id] && <div className="mt-2 rounded-md bg-muted px-3 py-2 text-sm"><div className="flex justify-between gap-3"><span>Receivable · {orderInvoices[o.id].receiptNo}</span><span className="font-medium">Balance {Number(orderInvoices[o.id].balance || 0).toLocaleString()}</span></div></div>}
+                  {o.status !== 'completed' && o.status !== 'cancelled' && (canUpdateOrder(o) || canEditRestaurant || canDeleteRestaurant || (canInvoiceOrder(o) && o.status === 'served' && !orderInvoices[o.id])) && <div className="mt-3 flex justify-end"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for order ${o.orderNo}`} title="Order actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canUpdateOrder(o) && o.status === 'pending' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'preparing')}>Start preparing</DropdownMenuItem>}{canUpdateOrder(o) && o.status === 'preparing' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'ready')}>Mark ready</DropdownMenuItem>}{canUpdateOrder(o) && o.status === 'ready' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'served')}>Mark served</DropdownMenuItem>}{canInvoiceOrder(o) && o.status === 'served' && !orderInvoices[o.id] && <DropdownMenuItem onClick={() => { setInvoiceOrder(o); setInvoiceOrderCustomerId(o.customerId || o.customer?.id || '') }}>Invoice to customer</DropdownMenuItem>}{canEditRestaurant && o.status === 'served' && <DropdownMenuItem onClick={() => openCompleteModal(o)}>Complete and pay</DropdownMenuItem>}{canEditRestaurant && hasFeature('restaurant.split_bills') && o.status === 'served' && <DropdownMenuItem onClick={() => openSplitModal(o)}>Split bill</DropdownMenuItem>}{canEditRestaurant && o.table && <DropdownMenuItem onClick={() => openMoveModal(o)}>Move table</DropdownMenuItem>}{canDeleteRestaurant && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'cancelled')}>Cancel order</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></div>}
                 </CardContent>
               </Card>
             ))}
@@ -1144,7 +1207,7 @@ export default function RestaurantPage() {
             {waiters.map(w => (
               <Card key={w.id} className={w.isActive ? '' : 'opacity-50'}>
                 <CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-sm"><span className="flex items-center gap-2"><Users className="h-4 w-4" /> {w.name}<Badge variant={w.hasPin ? 'secondary' : 'outline'}>{w.hasPin ? 'PIN set' : 'PIN needed'}</Badge></span>{(canEditRestaurant || canDeleteRestaurant) && <DropdownMenu><DropdownMenuTrigger aria-label={`Actions for waiter ${w.name}`} title="Waiter actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canEditRestaurant && <DropdownMenuItem onClick={() => openEditWaiter(w)}>Edit waiter</DropdownMenuItem>}{canDeleteRestaurant && <DropdownMenuItem onClick={() => deleteWaiter(w.id)}>Delete waiter</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu>}</CardTitle></CardHeader>
-                <CardContent><div className="text-sm text-muted-foreground">{w.phone || 'No phone'} {w.code && `· Code: ${w.code}`}</div><div className="text-sm mt-1">Orders: {w._count?.orders ?? 0} · Tips: {w._count?.tips ?? 0}</div><a className="mt-2 inline-block text-sm font-medium text-primary underline underline-offset-4" href="/waiter/login">Open waiter sign-in</a></CardContent>
+                <CardContent><div className="text-sm text-muted-foreground">{w.phone || 'No phone'} {w.code && `· Code: ${w.code}`}</div><div className="text-sm mt-1">Collection account: {w.cashAccount?.name || 'Not assigned'}</div><div className="text-sm mt-1">Orders: {w._count?.orders ?? 0} · Tips: {w._count?.tips ?? 0}</div><a className="mt-2 inline-block text-sm font-medium text-primary underline underline-offset-4" href="/waiter/login">Open waiter sign-in</a></CardContent>
               </Card>
             ))}
           </div>
@@ -1238,6 +1301,7 @@ export default function RestaurantPage() {
             <div><Label>Phone</Label><Input value={waiterForm.phone} disabled={Boolean(waiterForm.employeeId)} onChange={e => setWaiterForm({ ...waiterForm, phone: e.target.value })} /></div>
             <div><Label>Waiter sign-in code</Label><Input value={waiterForm.code} onChange={e => setWaiterForm({ ...waiterForm, code: e.target.value })} placeholder="Leave blank to generate one" /><p className="mt-1 text-xs text-muted-foreground">They sign in at /waiter/login with this code and their PIN.</p></div>
             <div><Label>Waiter PIN</Label><Input type="password" inputMode="numeric" autoComplete="new-password" maxLength={8} value={waiterForm.pin} onChange={e => setWaiterForm({ ...waiterForm, pin: e.target.value.replace(/\D/g, '').slice(0, 8) })} placeholder="4 to 8 digits" /></div>
+            <div><Label>Collection account</Label><Select value={waiterForm.cashAccountId || 'unassigned'} onValueChange={value => setWaiterForm({ ...waiterForm, cashAccountId: value === 'unassigned' ? '' : value })}><SelectTrigger><SelectValue placeholder="Assign an account" /></SelectTrigger><SelectContent><SelectItem value="unassigned">Not assigned yet</SelectItem>{waiterPaymentAccounts.map(account => <SelectItem key={account.id} value={account.id}>{account.name} · {account.type.replaceAll('_', ' ')}</SelectItem>)}</SelectContent></Select><p className="mt-1 text-xs text-muted-foreground">Waiters may take orders without an account, but cannot collect or close bills until one is assigned.</p></div>
           </div>
           <DialogFooter><Button variant="outline" onClick={() => setShowWaiterModal(false)}>Cancel</Button><Button onClick={createWaiter}>Add Waiter</Button></DialogFooter>
         </DialogContent>
@@ -1388,6 +1452,7 @@ export default function RestaurantPage() {
             <div><Label>Phone</Label><Input value={editWaiterForm.phone} disabled={Boolean(editWaiterForm.employeeId)} onChange={e => setEditWaiterForm({ ...editWaiterForm, phone: e.target.value })} /></div>
             <div><Label>Waiter sign-in code</Label><Input value={editWaiterForm.code} onChange={e => setEditWaiterForm({ ...editWaiterForm, code: e.target.value })} placeholder="Leave blank to generate one" /><p className="mt-1 text-xs text-muted-foreground">Sign in at /waiter/login. Changing code or PIN requires the waiter to sign in again.</p></div>
             <div><Label>New waiter PIN</Label><Input type="password" inputMode="numeric" autoComplete="new-password" maxLength={8} value={editWaiterForm.pin} onChange={e => setEditWaiterForm({ ...editWaiterForm, pin: e.target.value.replace(/\D/g, '').slice(0, 8) })} placeholder="Leave blank to keep the current PIN" /></div>
+            <div><Label>Collection account</Label><Select value={editWaiterForm.cashAccountId || 'unassigned'} onValueChange={value => setEditWaiterForm({ ...editWaiterForm, cashAccountId: value === 'unassigned' ? '' : value })}><SelectTrigger><SelectValue placeholder="Assign an account" /></SelectTrigger><SelectContent><SelectItem value="unassigned">Not assigned yet</SelectItem>{waiterPaymentAccounts.map(account => <SelectItem key={account.id} value={account.id}>{account.name} · {account.type.replaceAll('_', ' ')}</SelectItem>)}</SelectContent></Select><p className="mt-1 text-xs text-muted-foreground">Bills for this waiter post to the assigned account. Select one before collecting.</p></div>
             <div className="flex items-center gap-2"><Label>Active</Label><Switch checked={editWaiterForm.isActive} onCheckedChange={v => setEditWaiterForm({ ...editWaiterForm, isActive: v })} /></div>
           </div>
           <DialogFooter><Button variant="outline" onClick={() => setShowEditWaiterModal(false)}>Cancel</Button><Button onClick={updateWaiter}>Save Changes</Button></DialogFooter>
@@ -1443,7 +1508,7 @@ export default function RestaurantPage() {
       <Dialog open={showCompleteModal} onOpenChange={setShowCompleteModal}>
         <DialogContent><DialogHeader><DialogTitle>Complete Order {completeOrderData?.orderNo}</DialogTitle></DialogHeader>
           <div className="space-y-3">
-            <div><Label>Payment Method</Label><Select value={completeForm.paymentMethod} onValueChange={v => setCompleteForm({ ...completeForm, paymentMethod: v })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cash">Cash</SelectItem><SelectItem value="card">Card</SelectItem><SelectItem value="mobile_money">Mobile Money</SelectItem><SelectItem value="wallet">Wallet</SelectItem></SelectContent></Select></div>
+            <div><Label>Payment Method</Label><Select value={completeForm.paymentMethod} onValueChange={v => setCompleteForm({ ...completeForm, paymentMethod: v })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cash">Cash</SelectItem><SelectItem value="card">Card</SelectItem><SelectItem value="mobile_money">Mobile Money</SelectItem></SelectContent></Select><p className="mt-1 text-xs text-muted-foreground">Collected funds are posted to the waiter’s assigned account.</p></div>
             <div><Label>Discount</Label><Input type="number" value={completeForm.discount} onChange={e => setCompleteForm({ ...completeForm, discount: Number(e.target.value) })} /></div>
             <div><Label>Tip Amount</Label><Input type="number" value={completeForm.tipAmount} onChange={e => setCompleteForm({ ...completeForm, tipAmount: Number(e.target.value) })} /></div>
             {completeForm.tipAmount > 0 && (
@@ -1452,6 +1517,17 @@ export default function RestaurantPage() {
             <div className="rounded-lg bg-muted p-3 text-sm"><div className="flex justify-between"><span>Order Total</span><span className="font-bold">{completeOrderData?.total.toLocaleString()}</span></div></div>
           </div>
           <DialogFooter><Button variant="outline" onClick={() => setShowCompleteModal(false)}>Cancel</Button><Button onClick={completeOrder}><CheckCircle className="h-4 w-4 mr-1" /> Complete & Create Sale</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(invoiceOrder)} onOpenChange={open => { if (!open && !creatingOrderInvoice) { setInvoiceOrder(null); setInvoiceOrderCustomerId('') } }}>
+        <DialogContent><DialogHeader><DialogTitle>Invoice order {invoiceOrder?.orderNo}</DialogTitle></DialogHeader>
+          <div className="space-y-3">
+            <p className="text-sm text-muted-foreground">This creates an on-account customer invoice from the saved order. No cash is collected here; payment and receipt are handled in Receivables.</p>
+            <div className="flex justify-between rounded-md border p-3 text-sm"><span>Order total</span><strong>{Number(invoiceOrder?.total || 0).toLocaleString()}</strong></div>
+            {!invoiceOrder?.customerId && !invoiceOrder?.customer?.id && <div><Label>Customer</Label><Select value={invoiceOrderCustomerId} onValueChange={setInvoiceOrderCustomerId}><SelectTrigger><SelectValue placeholder="Select customer" /></SelectTrigger><SelectContent>{receivableCustomers.map(customer => <SelectItem key={customer.id} value={customer.id}>{customer.name}</SelectItem>)}</SelectContent></Select></div>}
+          </div>
+          <DialogFooter><Button variant="outline" onClick={() => setInvoiceOrder(null)} disabled={creatingOrderInvoice}>Cancel</Button><Button onClick={() => void createOrderInvoice()} disabled={creatingOrderInvoice || (!invoiceOrder?.customerId && !invoiceOrder?.customer?.id && !invoiceOrderCustomerId)}>{creatingOrderInvoice ? 'Creating…' : 'Create receivable invoice'}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 

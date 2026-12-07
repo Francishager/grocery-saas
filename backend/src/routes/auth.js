@@ -10,11 +10,11 @@ import { sendMail } from "../../mailer.js";
 import { resolveEffectivePermissions } from "../utils/permissions.js";
 import { getTenantFeatures } from "../../middleware/featureCheck.js";
 import { workingHoursAccessPayload, staffWorkingHoursAccess } from "../utils/workingHours.js";
-import { auditLog } from "../utils/audit.js";
+import { auditLog, logLogin, logLogout } from "../utils/audit.js";
 import { getJwtSecret } from "../utils/jwtSecret.js";
 import { createRateLimiter } from "../middleware/rateLimit.js";
 import { createSessionTokens } from "../utils/sessionTokens.js";
-import { authenticationOptions, hasBusinessSwitchSecuritySetup, isBusinessSwitchSecurityEnabled, registrationOptions, requiresBusinessSwitchSecurity, selectAuthenticationCredentials, verifyBusinessSwitch, verifyRegistration, webAuthnContext } from '../services/userSecurity.js';
+import { authenticationOptions, BUSINESS_SWITCH_SECURITY_SCOPE_VERSION, hasBusinessSwitchSecuritySetup, isBusinessSwitchSecurityEnabled, registrationOptions, requiresBusinessSwitchSecurity, selectAuthenticationCredentials, verifyBusinessSwitch, verifyRegistration, webAuthnContext } from '../services/userSecurity.js';
 import { loginPortalMatchesUser } from '../utils/loginPortal.js';
 import { hasTenantOwnerAccess } from '../utils/businessMembership.js';
 
@@ -74,13 +74,14 @@ async function userPayload(user, userPerm, tenantFeatures = null) {
     avatar: user.avatar || null,
     role: user.role,
     tenantId: user.tenantId,
+    businessType: user.tenant?.businessType || null,
     tenantStatus: user.tenant?.status || null,
     branchId: primaryBranchId(user),
     cashAccountId: user.cashAccountId || null,
     cashAccount: user.cashAccount || null,
     isPlatformUser,
     securitySetupRequired,
-    securityScopeVersion: 1,
+    securityScopeVersion: BUSINESS_SWITCH_SECURITY_SCOPE_VERSION,
     businessSwitchSecurityMethod: user.businessSwitchSecurityMethod || null,
     permissions,
     workingHoursAccess: staffWorkingHoursAccess(user, user.tenant),
@@ -124,7 +125,7 @@ router.post("/login", loginIpLimiter, loginIdentityLimiter, async (req, res) => 
       return res.status(400).json({ message: 'Choose a valid sign-in portal.' });
     }
     if (!email || !password) {
-      await logAuthenticationEvent(req, "login_failed", null, 400);
+      await logLogin(req, null, false, "Missing credentials");
       return res.status(400).json({ message: "Email and password required" });
     }
 
@@ -137,18 +138,18 @@ router.post("/login", loginIpLimiter, loginIdentityLimiter, async (req, res) => 
       },
     });
     if (!user || !user.isActive) {
-      await logAuthenticationEvent(req, "login_failed", user, 401);
+      await logLogin(req, user, false, "Invalid credentials or inactive account");
       return res.status(401).json({ message: "Invalid credentials" });
     }
 
     const match = await bcrypt.compare(password, user.password);
     if (!match) {
-      await logAuthenticationEvent(req, "login_failed", user, 401);
+      await logLogin(req, user, false, "Invalid password");
       return res.status(401).json({ message: "Invalid credentials" });
     }
 
     if (!loginPortalMatchesUser(user, portal)) {
-      await logAuthenticationEvent(req, 'login_failed_portal', user, 401);
+      await logLogin(req, user, false, "Wrong portal");
       return res.status(401).json({ message: 'These credentials cannot sign in to this portal.' });
     }
 
@@ -169,7 +170,7 @@ router.post("/login", loginIpLimiter, loginIdentityLimiter, async (req, res) => 
 
     // Force password reset if otpCode is present (first login after admin invite)
     if (user.otpCode && user.otpExpires && new Date(user.otpExpires) > new Date()) {
-      await logAuthenticationEvent(req, "login_requires_reset", user, 200);
+      await logLogin(req, user, true, "Password reset required");
       return res.json({
         forceReset: true,
         email: user.email,
@@ -186,7 +187,7 @@ router.post("/login", loginIpLimiter, loginIdentityLimiter, async (req, res) => 
     );
 
     await prisma.user.update({ where: { id: user.id }, data: { lastLogin: new Date() } });
-    await logAuthenticationEvent(req, "login", user);
+    await logLogin(req, user, true);
 
     res.json({
       user: await userPayload(context.sessionUser, userPerm, tenantFeatures),
@@ -201,7 +202,7 @@ router.post("/login", loginIpLimiter, loginIdentityLimiter, async (req, res) => 
 router.get('/security/status', authenticateToken, async (req, res) => {
   try {
     const [user, passkeys] = await Promise.all([
-      prisma.user.findUnique({ where: { id: req.user.id }, select: { securitySetupCompletedAt: true, businessSwitchSecurityMethod: true } }),
+      prisma.user.findUnique({ where: { id: req.user.id }, select: { securitySetupCompletedAt: true, businessSwitchSecurityMethod: true, securityScopeVersion: true } }),
       prisma.securityPasskey.findMany({ where: { userId: req.user.id }, select: { credentialId: true, transports: true, rpId: true } }),
     ])
     const setupRequired = Boolean(await requiresBusinessSwitchSecurity(req.user) && !hasBusinessSwitchSecuritySetup(user))
@@ -226,6 +227,9 @@ router.get('/security/status', authenticateToken, async (req, res) => {
 
 router.post('/security/password-method', authenticateToken, securityActionLimiter, async (req, res) => {
   try {
+    if (!(await requiresBusinessSwitchSecurity(req.user))) {
+      return res.status(403).json({ error: 'Business-switch security applies only to owner accounts with multiple businesses.' })
+    }
     const password = String(req.body?.password || '')
     if (!password) return res.status(400).json({ error: 'Enter your account password to enable password confirmation.' })
     const user = await prisma.user.findUnique({ where: { id: req.user.id }, select: { id: true, password: true } })
@@ -233,7 +237,7 @@ router.post('/security/password-method', authenticateToken, securityActionLimite
       await logAuthenticationEvent(req, 'security_setup_failed', { id: req.user.id, email: req.user.email, tenantId: req.user.tenantId }, 401)
       return res.status(401).json({ error: 'Password confirmation failed.' })
     }
-    await prisma.user.update({ where: { id: user.id }, data: { securitySetupCompletedAt: new Date(), businessSwitchSecurityMethod: 'password' } })
+    await prisma.user.update({ where: { id: user.id }, data: { securitySetupCompletedAt: new Date(), businessSwitchSecurityMethod: 'password', securityScopeVersion: BUSINESS_SWITCH_SECURITY_SCOPE_VERSION } })
     await logAuthenticationEvent(req, 'security_setup_completed', { id: req.user.id, email: req.user.email, tenantId: req.user.tenantId })
     res.json({ setupRequired: false, method: 'password', passkeyCount: await prisma.securityPasskey.count({ where: { userId: user.id } }) })
   } catch (error) {
@@ -244,6 +248,9 @@ router.post('/security/password-method', authenticateToken, securityActionLimite
 
 router.post('/security/passkey/register/options', authenticateToken, securityActionLimiter, async (req, res) => {
   try {
+    if (!(await requiresBusinessSwitchSecurity(req.user))) {
+      return res.status(403).json({ error: 'Business-switch security applies only to owner accounts with multiple businesses.' })
+    }
     const user = await prisma.user.findUnique({ where: { id: req.user.id }, select: { id: true, email: true, fname: true, lname: true, password: true } })
     if (!user) return res.status(404).json({ error: 'User account not found.' })
     if (!req.body?.password || !(await bcrypt.compare(String(req.body.password), user.password))) return res.status(401).json({ error: 'Confirm your account password before enrolling a passkey.' })
@@ -272,6 +279,16 @@ router.post('/security/passkey/switch/options', authenticateToken, securityActio
   try {
     const targetTenantId = String(req.body?.tenantId || '').trim()
     if (!targetTenantId) return res.status(400).json({ error: 'Choose a business first.' })
+    const baseUser = await prisma.user.findUnique({
+      where: { id: req.user.id },
+      select: { id: true, tenantId: true, role: true, isActive: true },
+    })
+    if (!baseUser?.isActive) return res.status(401).json({ error: 'User account is inactive.' })
+    const context = await getTenantSessionContext(baseUser, targetTenantId)
+    if (!context) return res.status(403).json({ error: 'You do not have access to that business.', code: 'TENANT_ACCESS_DENIED' })
+    if (!(await requiresBusinessSwitchSecurity(baseUser))) {
+      return res.status(403).json({ error: 'Business-switch security is not required for this account.', code: 'SWITCH_SECURITY_NOT_REQUIRED' })
+    }
     res.json(await authenticationOptions(req, { id: req.user.id }, targetTenantId))
   } catch (error) {
     console.error('Passkey switch challenge failed:', error.code || error.message)
@@ -607,7 +624,8 @@ router.post("/avatar", authenticateToken, upload.single("avatar"), async (req, r
 });
 
 // Logout
-router.post("/logout", (req, res) => {
+router.post("/logout", authenticateToken, async (req, res) => {
+  await logLogout(req, req.user);
   res.json({ message: "Logged out" });
 });
 

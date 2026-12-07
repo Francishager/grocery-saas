@@ -4,7 +4,7 @@ import { Outlet, NavLink, useNavigate, useSearchParams, useLocation } from 'reac
 import { Fingerprint, MessageSquare, Trash2 } from 'lucide-react'
 import { trashPermissions } from '@/lib/trashPermissions'
 import { LayoutDashboard, ShoppingCart, Package, TrendingUp, LogOut, Menu, Users, ClipboardList, CreditCard, Building2, Wallet, GitBranch, ChevronDown, ChevronRight, DollarSign, FileText, BarChart3, Settings, Shield, Upload, Clock, Wrench, RotateCcw, Calculator, ArrowRightLeft, Bell, Plug, UtensilsCrossed, Sun, Moon, Gift, Fuel, Factory, Sprout, FileSpreadsheet, Gauge, Truck, TrendingUp as TrendingUpIcon, ClipboardList as ClipboardIcon, BadgeDollarSign, CreditCard as CardIcon, Droplet, ClipboardCheck, UserCog, Tags, Award, Leaf, ShoppingBag, Wrench as WrenchIcon, Receipt, CalendarClock, Star, Badge, Calendar, Store, Handshake, Table2, Beaker, ChefHat, Wine, Home, Activity, Globe2 } from 'lucide-react'
-import { useState, useEffect, type ComponentType } from 'react'
+import { useState, useEffect, useRef, type ComponentType } from 'react'
 import { cacheTenantFormattingSettings, cn } from '@/lib/utils'
 import { getApiBaseUrl } from '@/lib/apiConfig'
 import { BUSINESS_SWITCH_SECURITY_ENABLED } from '@/lib/businessSwitchSecurity'
@@ -25,6 +25,7 @@ import UserGuideMenu from '@/components/UserGuideMenu'
 import { SubscriptionBillingReminder } from '@/components/layout/SubscriptionBillingReminder'
 import { BusinessChatWidget } from '@/components/BusinessChatWidget'
 import { AppErrorBoundary } from '@/components/AppErrorBoundary'
+import { getBusinessNouns } from '@/lib/businessNouns'
 
 const inventorySubItems = [
   { to: '/tenant/inventory/products', label: 'Products', icon: Package, permission: 'canViewProduct', feature: 'inventory.products' },
@@ -398,6 +399,7 @@ const settingsSubItems = [
   { to: '/tenant/settings', label: 'Business Profile', icon: Building2, feature: 'settings', permission: 'canViewSettings' },
   { to: '/tenant/branches', label: 'Branches', icon: GitBranch, feature: 'multi_branch', permission: 'canViewBranch' },
   { to: '/tenant/tax', label: 'Tax Management', icon: DollarSign, feature: 'settings.taxes', permission: 'canViewTax' },
+  { to: '/tenant/promotions', label: 'Promotions', icon: Tags, feature: 'settings', permission: 'canViewSettings' },
   { to: '/tenant/receipt-settings', label: 'Receipt Settings', icon: FileText, feature: 'settings', permission: 'canViewReceipt' },
   { to: '/tenant/roles', label: 'Roles & Permissions', icon: Shield, feature: 'settings.roles', permission: 'canViewStaff' },
 ]
@@ -405,6 +407,8 @@ const settingsSubItems = [
 export function TenantLayout() {
   const { t } = useLanguage()
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [profileOpen, setProfileOpen] = useState(false)
+  const profileRef = useRef<HTMLDivElement>(null)
   const [reportsExpanded, setReportsExpanded] = useState(false)
   const [settingsExpanded, setSettingsExpanded] = useState(false)
   const [inventoryExpanded, setInventoryExpanded] = useState(false)
@@ -444,6 +448,17 @@ export function TenantLayout() {
   const navigate = useNavigate()
   const location = useLocation()
   useEffect(() => {
+    if (!profileOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (profileRef.current && !profileRef.current.contains(event.target as Node)) setProfileOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setProfileOpen(false) }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => { document.removeEventListener('pointerdown', onPointerDown); document.removeEventListener('keydown', onKeyDown) }
+  }, [profileOpen])
+  useEffect(() => setProfileOpen(false), [location.pathname])
+  useEffect(() => {
     if (!pendingBusinessTarget || !tokens?.accessToken || user?.role !== 'owner') {
       setSwitchPasskeyAvailable(false)
       return
@@ -468,13 +483,21 @@ export function TenantLayout() {
   }, [tokens?.accessToken, tenantId, user?.isPlatformUser])
   const handleBusinessSwitch = async (nextTenantId: string, confirmationPassword?: string, usePasskey = false) => {
     if (!nextTenantId || nextTenantId === tenantId) return
-    if (!BUSINESS_SWITCH_SECURITY_ENABLED || user?.role !== 'owner' || businesses.length < 2) {
+    const credentialSupplied = Boolean(confirmationPassword) || usePasskey
+    const securityBypass = !BUSINESS_SWITCH_SECURITY_ENABLED || user?.role !== 'owner' || (businesses.length < 2 && !credentialSupplied)
+    if (securityBypass) {
       setSwitchingBusiness(true)
       try {
         await switchBusiness(nextTenantId)
         navigate('/tenant/dashboard', { replace: true })
       } catch (error) {
-        appNotify(error instanceof Error ? error.message : 'Could not switch business.')
+        const message = error instanceof Error ? error.message : 'Could not switch business.'
+        if (/passkey|password|verif|security/i.test(message)) {
+          setPendingBusinessTarget(nextTenantId)
+          setSwitchPassword('')
+          setSwitchError('')
+          setSwitchPasskeyUnavailable(false)
+        } else appNotify(message)
       } finally {
         setSwitchingBusiness(false)
       }
@@ -489,7 +512,7 @@ export function TenantLayout() {
     }
     setSwitchingBusiness(true)
     try {
-      await switchBusiness(nextTenantId, confirmationPassword, user?.role === 'owner' && businesses.length > 1, usePasskey)
+      await switchBusiness(nextTenantId, confirmationPassword, user?.role === 'owner' && (businesses.length > 1 || credentialSupplied), usePasskey)
       navigate('/tenant/dashboard', { replace: true })
       setPendingBusinessTarget('')
       setSwitchPassword('')
@@ -570,7 +593,7 @@ export function TenantLayout() {
       ['/tenant/returns', 'Returns'], ['/tenant/accounting', 'Accounting'], ['/tenant/hr', 'HR Management'],
       ['/tenant/communication', 'Communication'], ['/tenant/integrations', 'Integrations'], ['/tenant/reports', 'Reports'],
       ['/tenant/audit', 'Audit Log'], ['/tenant/settings', 'Business Settings'], ['/tenant/branches', 'Branches'],
-      ['/tenant/tax', 'Tax Management'], ['/tenant/receipt-settings', 'Receipt Settings'], ['/tenant/roles', 'Roles & Permissions'],
+      ['/tenant/tax', 'Tax Management'], ['/tenant/promotions', 'Promotions'], ['/tenant/receipt-settings', 'Receipt Settings'], ['/tenant/roles', 'Roles & Permissions'],
       ['/tenant/data-importer', 'Data Importer'], ['/tenant/referrals', 'Refer & Earn'],
     ]
     let feature = featureByPrefix.find(([prefix]) => path === prefix || path.startsWith(`${prefix}/`))?.[1] || 'Other'
@@ -746,7 +769,14 @@ export function TenantLayout() {
   const visibleRentalSubItems = canAccessFeature('rentals') ? rentalSubItems.filter(subItemVisible) : []
   const visibleAccountingSubItems = accountingSubItems.filter(subItemVisible)
   const visibleFuelStationSubItems = fuelStationSubItems.filter(subItemVisible)
-  const visibleReceivablesSubItems = receivablesSubItems.filter(subItemVisible)
+  const nouns = getBusinessNouns(user?.businessType, canAccessFeature)
+  const visibleReceivablesSubItems = receivablesSubItems
+    .filter(subItemVisible)
+    .map((item) => item.to === '/tenant/receivables/customers'
+      ? { ...item, label: nouns.parties }
+      : item.to === '/tenant/receivables/sales'
+        ? { ...item, label: nouns.invoices }
+        : item)
   const visibleServiceSubItems = serviceSubItems.filter(subItemVisible)
   const visibleSalonSubItems = salonSubItems.filter(subItemVisible)
   const visibleClinicSubItems = clinicSubItems.filter(subItemVisible)
@@ -771,6 +801,7 @@ export function TenantLayout() {
       { to: '/tenant/property-management/sales', label: 'Plot Sales & Installments', icon: Receipt, permission: 'canViewPropertySales' },
       { to: '/tenant/property-management/purchases', label: 'Plot Purchases & Supplier Payments', icon: Receipt, permission: ['canViewPropertyLandPurchases', 'canCreatePropertyLandPurchase', 'canRecordPropertyLandPurchasePayment'] },
     ] : []),
+    { to: '/tenant/property-management/maintenance', label: 'Maintenance', icon: Wrench, permission: ['canViewMaintenanceRequests', 'canManageMaintenanceRequests'] },
   ].filter(subItemVisible)
   const visiblePropertyManagementSubItems = propertyManagementSubItems
   const visibleProcurementBuyerItems = procurementBuyerItems.filter(subItemVisible)
@@ -1307,11 +1338,14 @@ export function TenantLayout() {
           </button>
           <NotificationBell />
           <WidgetLauncher /></>}
-          {waiterMode ? <Button variant="outline" size="sm" onClick={handleWaiterSignOut} title="Sign out this waiter and let the next waiter confirm their PIN"><LogOut className="mr-2 h-4 w-4" />Sign out waiter</Button> : <div className="group relative">
+          {waiterMode ? <Button variant="outline" size="sm" onClick={handleWaiterSignOut} title="Sign out this waiter and let the next waiter confirm their PIN"><LogOut className="mr-2 h-4 w-4" />Sign out waiter</Button> : <div className="group relative" ref={profileRef}>
             <button
               type="button"
+              onClick={() => setProfileOpen(v => !v)}
               className="flex h-10 w-10 items-center justify-center rounded-full bg-primary text-sm font-semibold text-primary-foreground shadow-sm ring-offset-background transition hover:ring-2 hover:ring-ring hover:ring-offset-2 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 overflow-hidden"
               aria-label="User profile"
+              aria-expanded={profileOpen}
+              aria-haspopup="menu"
             >
               {user?.avatar ? (
                 <img src={user.avatar} alt="Avatar" className="h-10 w-10 rounded-full object-cover" />
@@ -1319,7 +1353,14 @@ export function TenantLayout() {
                 user?.name?.[0]?.toUpperCase() || user?.email?.[0]?.toUpperCase() || 'U'
               )}
             </button>
-            {!waiterMode && <div className="invisible absolute right-0 top-full z-50 mt-2 w-64 rounded-lg border bg-popover p-3 text-popover-foreground opacity-0 shadow-lg transition group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
+            {/* Invisible bridge so the hover gap between button and menu doesn't close it */}
+            <div className="absolute right-0 top-full z-40 h-2 w-full" aria-hidden="true" />
+            {!waiterMode && <div className={cn(
+              'absolute right-0 top-full z-50 mt-2 w-64 rounded-lg border bg-popover p-3 text-popover-foreground shadow-lg transition',
+              profileOpen
+                ? 'visible opacity-100'
+                : 'invisible opacity-0 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100'
+            )}>
               <div className="mb-3 border-b pb-3 flex items-center gap-3">
                 {user?.avatar ? (
                   <img src={user.avatar} alt="Avatar" className="h-10 w-10 rounded-full object-cover" />
@@ -1377,6 +1418,7 @@ export function TenantLayout() {
           </section>
         </div>}
         <main className="overflow-x-clip p-4 lg:p-6">
+          {!waiterMode && <SubscriptionBillingReminder />}
           {waiterMode && !['/tenant/restaurant/orders', '/tenant/restaurant/menu'].includes(location.pathname)
             ? <p role="status" className="py-12 text-center text-sm text-muted-foreground">Opening the waiter order screen…</p>
             : <AppErrorBoundary resetKey={location.pathname}><Outlet /></AppErrorBoundary>}
@@ -1387,7 +1429,6 @@ export function TenantLayout() {
         onClose={dismissOnboarding}
         onComplete={completeOnboarding}
       />}
-      {!waiterMode && <SubscriptionBillingReminder />}
       {!waiterMode && !loading && canAccessFeature('rentals') && hasPermission('canViewRental') && <PlannerReminderWatcher />}
     </div>
   )

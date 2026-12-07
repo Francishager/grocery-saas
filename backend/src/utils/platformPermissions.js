@@ -1,3 +1,18 @@
+/**
+ * Platform Permissions for SaaS Staff
+ *
+ * IMPORTANT: ALL platform users (including saas_admin, platform_staff, platform_admin, super_admin)
+ * should NEVER have access to tenant business data such as sales, inventory, products, customers,
+ * receipts, etc. These permissions are for platform-level operations only (tenant management, billing,
+ * platform analytics, etc.).
+ *
+ * The blockPlatformStaffFromTenantData middleware enforces this by blocking ALL platform users from
+ * accessing any tenant business data routes. No platform user can bypass this check.
+ *
+ * If a platform user needs to access tenant data for support purposes, they must:
+ * 1. Be granted a temporary tenant staff role within that specific tenant (e.g., as a manager or owner)
+ * 2. Or use a separate support mechanism with full audit logging and explicit approval
+ */
 export const PLATFORM_PERMISSION_DEFINITIONS = [
   { id: 'view_all_tenants', name: 'View businesses', description: 'View business tenant profiles and account status.', category: 'Tenant operations' },
   { id: 'manage_tenants', name: 'Manage businesses', description: 'Create and update business tenant profiles.', category: 'Tenant operations' },
@@ -12,16 +27,19 @@ export const PLATFORM_PERMISSION_DEFINITIONS = [
   { id: 'manage_platform_staff', name: 'Manage SaaS staff', description: 'Create and manage platform staff assignments and permissions.', category: 'Platform operations' },
   { id: 'view_platform_content', name: 'View platform guides', description: 'View JibuSales Admin help and operating guides.', category: 'Platform operations' },
   { id: 'manage_platform_content', name: 'Manage platform guides', description: 'Create and manage platform help content.', category: 'Platform operations' },
+  { id: 'manage_crm_marketing', name: 'CRM & Email Marketing', description: 'Access CRM features for marketing campaigns, email templates, and customer engagement.', category: 'Marketing' },
 ];
 
 export const PLATFORM_PERMISSION_KEYS = PLATFORM_PERMISSION_DEFINITIONS.map(({ id }) => id);
 const permissionSet = new Set(PLATFORM_PERMISSION_KEYS);
 
 export const PLATFORM_JOB_PRESETS = [
-  { id: 'tenant_support', name: 'Tenant Support', permissions: ['view_all_tenants', 'view_platform_users', 'invite_business_owners'] },
+  { id: 'tenant_support', name: 'Tenant Support', permissions: ['view_all_tenants', 'view_platform_users', 'invite_business_owners', 'reset_business_owner_password'] },
   { id: 'billing_officer', name: 'Subscriptions & Billing', permissions: ['view_all_tenants', 'view_tenant_billing', 'manage_tenant_billing'] },
   { id: 'platform_operations', name: 'Platform Operations', permissions: ['view_all_tenants', 'manage_tenants', 'suspend_tenants', 'view_platform_analytics'] },
-  { id: 'staff_manager', name: 'SaaS Staff Manager', permissions: ['manage_platform_staff'] },
+  { id: 'marketing_manager', name: 'Marketing Manager', permissions: ['manage_crm_marketing', 'view_all_tenants'] },
+  { id: 'staff_manager', name: 'SaaS Staff Manager', permissions: ['manage_platform_staff', 'view_platform_users'] },
+  { id: 'full_admin', name: 'Full Platform Admin', permissions: ['view_all_tenants', 'manage_tenants', 'suspend_tenants', 'invite_business_owners', 'view_platform_users', 'reset_business_owner_password', 'view_tenant_billing', 'manage_tenant_billing', 'manage_plans', 'view_platform_analytics', 'manage_platform_staff', 'view_platform_content', 'manage_platform_content', 'manage_crm_marketing'] },
   { id: 'custom', name: 'Custom assignment', permissions: [] },
 ];
 

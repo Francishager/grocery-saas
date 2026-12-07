@@ -27,6 +27,7 @@ import receiptRoutes from "./routes/receipts.js";
 import branchRoutes from "./routes/branches.js";
 import staffRoutes from "./routes/staff.js";
 import settingsRoutes from "./routes/settings.js";
+import promotionsRoutes from "./routes/promotions.js";
 
 import receivablesRouter from "../routes/receivables.js";
 import payablesRouter from "../routes/payables.js";
@@ -62,6 +63,8 @@ import widgetsRouter from "../routes/widgets.js";
 import creditDebitNotesRouter from "../routes/credit-debit-notes.js";
 import procurementRouter from "./routes/procurement.js";
 import currenciesRouter from "./routes/currencies.js";
+import emailMarketingRouter from "./routes/emailMarketing.js";
+import emailSenderRouter from "./routes/emailSender.js";
 
 // Phase 1 HR Core Routes
 import positionRoutes from "./routes/positionRoutes.js";
@@ -276,6 +279,7 @@ app.use("/api/receipts", receiptRoutes);
 app.use("/api/branches", branchRoutes);
 app.use("/api/staff", staffRoutes);
 app.use("/api/settings", settingsRoutes);
+app.use("/api/promotions", promotionsRoutes);
 
 // Platform routes (single router — handles plans, features, tenants, analytics)
 app.use("/api/platform", platformNewRouter);
@@ -331,6 +335,8 @@ app.use("/api/widgets", widgetsRouter);
 app.use("/api/credit-debit-notes", creditDebitNotesRouter);
 app.use("/api/procurement", procurementRouter);
 app.use("/api/currencies", currenciesRouter);
+app.use("/api/email-marketing", emailMarketingRouter);
+app.use("/api/email-sender", emailSenderRouter);
 
 // 404
 app.use("/{*path}", (req, res) => {

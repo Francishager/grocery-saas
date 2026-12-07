@@ -93,12 +93,14 @@ export async function verifyMailTransport() {
   throw new Error("Email is not configured. Configure GMass/Gmail SMTP or RESEND_API_KEY.");
 }
 
-export async function sendMail(to, subject, html) {
+export async function sendMail(to, subject, html, from = null) {
   const config = readMailConfig();
+  const sender = from || config.sender;
   try {
     if (config.emailProvider === "smtp2go") {
       if (!config.smtp2goApiKey) throw new Error("EMAIL_PROVIDER=smtp2go requires SMTP2GO_API_KEY.");
-      if (!config.smtp2goFrom) throw new Error("EMAIL_PROVIDER=smtp2go requires SMTP2GO_FROM to be a verified SMTP2GO sender address.");
+      const smtp2goSender = from || config.smtp2goFrom;
+      if (!smtp2goSender) throw new Error("EMAIL_PROVIDER=smtp2go requires SMTP2GO_FROM to be a verified SMTP2GO sender address.");
       const response = await fetch(config.smtp2goApiUrl, {
         method: "POST",
         headers: {
@@ -107,7 +109,7 @@ export async function sendMail(to, subject, html) {
           Accept: "application/json",
         },
         body: JSON.stringify({
-          sender: config.smtp2goFrom,
+          sender: smtp2goSender,
           to: [to],
           subject,
           html_body: html,
@@ -117,45 +119,50 @@ export async function sendMail(to, subject, html) {
       });
       const result = await response.json().catch(() => ({}));
       const data = result?.data || {};
-      if (!response.ok || Number(data.failed || 0) > 0 || Number(data.succeeded || 0) < 1) {
+      // SMTP2GO API returns success with email_id in data
+      // If there's an error, it will be in the error field or failed > 0
+      if (!response.ok || (data.error && data.error !== "OK") || (data.failed !== undefined && Number(data.failed) > 0)) {
         const reason = data.error || data.failures?.map((item) => item?.error || item?.message).filter(Boolean).join("; ") || result?.error || `HTTP ${response.status}`;
         throw new Error(`SMTP2GO API rejected the email: ${reason}`);
       }
-      console.log("Email accepted via SMTP2GO API", { to, messageId: data.email_id || result?.request_id });
+      console.log("Email accepted via SMTP2GO API", { to, from: smtp2goSender, messageId: data.email_id || result?.request_id });
       return { messageId: data.email_id || result?.request_id };
     }
     if (config.emailProvider === "resend") {
-      if (!process.env.RESEND_FROM) throw new Error("Set RESEND_FROM to a sender address verified by Resend.");
+      const resendSender = from || process.env.RESEND_FROM;
+      if (!resendSender) throw new Error("Set RESEND_FROM to a sender address verified by Resend.");
       const resend = getResendClient();
       if (!resend) throw new Error("EMAIL_PROVIDER=resend requires RESEND_API_KEY.");
-      const { data, error } = await resend.emails.send({ from: process.env.RESEND_FROM, to, subject, html });
+      const { data, error } = await resend.emails.send({ from: resendSender, to, subject, html });
       if (error) throw error;
-      console.log("Email sent via Resend", { to, messageId: data?.id });
+      console.log("Email sent via Resend", { to, from: resendSender, messageId: data?.id });
       return { messageId: data?.id };
     }
     if (config.emailProvider !== "auto" && config.emailProvider !== "smtp") {
       throw new Error("EMAIL_PROVIDER must be auto, smtp, resend, or smtp2go.");
     }
     if (config.smtpConfigured) {
-      if (config.smtpUser.toLowerCase() === "gmass" && !(process.env.EMAIL_FROM || process.env.GMASS_SMTP_FROM || process.env.SMTP_FROM)) {
+      if (config.smtpUser.toLowerCase() === "gmass" && !sender) {
         throw new Error("Set EMAIL_FROM or GMASS_SMTP_FROM to the connected Gmail address for GMass SMTP.");
       }
-      const info = await getSmtpTransport(config).sendMail({ from: config.sender, to, subject, html });
-      console.log("Email sent via SMTP", { to, messageId: info?.messageId });
+      const info = await getSmtpTransport(config).sendMail({ from: sender, to, subject, html });
+      console.log("Email sent via SMTP", { to, from: sender, messageId: info?.messageId });
       return { messageId: info?.messageId };
     }
     if (config.smtpRequested) throw new Error("SMTP is configured incompletely. Set the SMTP host, username, and password.");
 
     const resend = getResendClient();
     if (!resend) throw new Error("Email is not configured. Configure GMass/Gmail SMTP or RESEND_API_KEY.");
-    const { data, error } = await resend.emails.send({ from: config.sender, to, subject, html });
+    const resendSender = from || config.sender;
+    const { data, error } = await resend.emails.send({ from: resendSender, to, subject, html });
     if (error) throw error;
-    console.log("Email sent via Resend", { to, messageId: data?.id });
+    console.log("Email sent via Resend", { to, from: resendSender, messageId: data?.id });
     return { messageId: data?.id };
   } catch (error) {
     console.error("Email delivery failed", {
       provider: config.emailProvider === "smtp2go" ? "smtp2go-api" : config.emailProvider === "resend" || process.env.RESEND_API_KEY ? "resend" : config.smtpRequested ? "smtp" : "unconfigured",
       host: config.smtpHost,
+      from: sender,
       code: error?.code,
       responseCode: error?.responseCode,
       message: describeMailError(error),

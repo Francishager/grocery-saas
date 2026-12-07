@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cancelManualSubscriptionPayment, extendSettledSubscriptionTerm, getRefundableSubscriptionPaymentAmount, getSubscriptionPaymentProgress, normalizeSubscriptionPaymentAmount, recordSubscriptionPaymentRefund, syncPesapalSubscriptionPayment } from '../src/utils/subscriptionPayments.js';
+import { cancelManualSubscriptionPayment, extendSettledSubscriptionTerm, getRefundableSubscriptionPaymentAmount, getSubscriptionPaymentProgress, normalizeSubscriptionPaymentAmount, recordSubscriptionPaymentRefund, syncPesapalSubscriptionPayment, syncRelworxSubscriptionPayment } from '../src/utils/subscriptionPayments.js';
 import { normalizePesapalStatus } from '../src/services/pesapal.js';
 
 test('subscription receipt amounts normalize to cents without floating point arithmetic', () => {
@@ -411,5 +411,29 @@ test('Pesapal settlement rejects a mismatched provider tracking ID', async () =>
       currency: 'UGX',
     }),
     /tracking ID did not match/,
+  );
+});
+
+test('Relworx settlement rejects mismatched customer and internal references before changing records', async () => {
+  const payment = { id: 'payment-1', merchantReference: 'customer-ref', gatewayTrackingId: 'internal-ref', amount: { toFixed: () => '50000.00' }, currency: 'UGX' };
+  await assert.rejects(
+    syncRelworxSubscriptionPayment({}, payment, { customer_reference: 'other-ref', internal_reference: 'internal-ref', status: 'success', amount: 50000, currency: 'UGX' }),
+    /customer reference did not match/,
+  );
+  await assert.rejects(
+    syncRelworxSubscriptionPayment({}, payment, { customer_reference: 'customer-ref', internal_reference: 'wrong-ref', status: 'success', amount: 50000, currency: 'UGX' }),
+    /internal reference did not match/,
+  );
+});
+
+test('Relworx settlement rejects a successful callback whose amount or currency differs from the invoice', async () => {
+  const payment = { id: 'payment-1', merchantReference: 'customer-ref', gatewayTrackingId: 'internal-ref', amount: { toFixed: () => '50000.00' }, currency: 'UGX' };
+  await assert.rejects(
+    syncRelworxSubscriptionPayment({}, payment, { customer_reference: 'customer-ref', internal_reference: 'internal-ref', status: 'success', amount: 49999, currency: 'UGX' }),
+    /amount or currency does not match/,
+  );
+  await assert.rejects(
+    syncRelworxSubscriptionPayment({}, payment, { customer_reference: 'customer-ref', internal_reference: 'internal-ref', status: 'success', amount: 50000, currency: 'KES' }),
+    /amount or currency does not match/,
   );
 });

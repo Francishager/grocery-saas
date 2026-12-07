@@ -88,7 +88,7 @@ export default function OnboardingGuideCard({
 
   return (
     <>
-      <div className="border-t border-gray-200 bg-gradient-to-br from-blue-50 to-indigo-50 rounded-lg p-4 mx-3 mb-3">
+      <div className="border-t border-gray-200 bg-gradient-to-br from-blue-50 to-indigo-50 dark:from-slate-900 dark:to-slate-800 rounded-lg p-4 mx-3 mb-3">
         {/* Header - Always visible */}
         <button
           onClick={() => setIsExpanded(!isExpanded)}

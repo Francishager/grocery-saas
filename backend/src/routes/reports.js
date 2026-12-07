@@ -565,7 +565,7 @@ function withRunningBalance(rows, openingBalance = 0) {
 
 function compactSaleItems(items = []) {
   return (items || []).map((item) => ({
-    product: item?.product?.name || "Unknown item",
+    product: item?.product?.name || item?.customName || "Unknown item",
     sku: item?.product?.sku || "",
     quantity: Number(item?.quantity || 0),
     price: Number(item?.price || 0),
@@ -1489,7 +1489,7 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
         credit: 0,
         paymentMethod: method,
         status: sale.status,
-        items: sale.items.map((item) => ({ productId: item.product?.id, product: item.product?.name, quantity: item.quantity, unitPrice: item.price, total: item.total, taxAmount: item.taxAmount == null ? allocatedAmount(sale.tax, item.total, sale.items.reduce((sum, line) => sum + Number(line.total || 0), 0)) : Number(item.taxAmount), cost: saleLineCogs(item), profit: saleItemProfit(item) })),
+        items: sale.items.map((item) => ({ productId: item.product?.id, product: item.product?.name || item.customName, quantity: item.quantity, unitPrice: item.price, total: item.total, taxAmount: item.taxAmount == null ? allocatedAmount(sale.tax, item.total, sale.items.reduce((sum, line) => sum + Number(line.total || 0), 0)) : Number(item.taxAmount), cost: saleLineCogs(item), profit: saleItemProfit(item) })),
       };
       customer.transactions.push({ ...row, type: "SALE" });
       transactionRows.push(row);
@@ -1555,7 +1555,7 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
         credit: 0,
         paymentMethod: requestedMethod || method,
         status: sale.paymentStatus,
-        items: sale.items.map((item) => ({ productId: item.product?.id, product: item.product?.name, quantity: item.quantity, unitPrice: item.price, total: allocatedAmount(item.total, selectedPortion, grossAmount), taxAmount: allocatedAmount(item.taxAmount ?? allocatedAmount(sale.tax, item.total, sale.items.reduce((sum, line) => sum + Number(line.total || 0), 0)), selectedPortion, grossAmount), cost: allocatedAmount(saleLineCogs(item), selectedPortion, grossAmount), profit: allocatedAmount(saleItemProfit(item), selectedPortion, grossAmount) })),
+        items: sale.items.map((item) => ({ productId: item.product?.id, product: item.product?.name || item.customName, quantity: item.quantity, unitPrice: item.price, total: allocatedAmount(item.total, selectedPortion, grossAmount), taxAmount: allocatedAmount(item.taxAmount ?? allocatedAmount(sale.tax, item.total, sale.items.reduce((sum, line) => sum + Number(line.total || 0), 0)), selectedPortion, grossAmount), cost: allocatedAmount(saleLineCogs(item), selectedPortion, grossAmount), profit: allocatedAmount(saleItemProfit(item), selectedPortion, grossAmount) })),
       };
       customer.transactions.push({ ...row, type: "SALE" });
       transactionRows.push(row);
@@ -2084,7 +2084,7 @@ router.get("/sales/weekly", authenticateToken, async (req, res) => {
         staff: userLabel(sale.user || sale.User),
         branch: sale.branch?.name || 'Unassigned',
         paymentMethod: normalizedPaymentMethod(sale.paymentMethod),
-        item: (sale.items || []).map((item) => item.product?.name || 'Unknown item').join('\n') || '—',
+        item: (sale.items || []).map((item) => item.product?.name || item.customName || 'Unknown item').join('\n') || '—',
         quantity: (sale.items || []).map((item) => Number(item.quantity || 0)).join('\n') || '—',
         items: (sale.items || []).map((item) => {
           const lineTotal = Number(item.total || 0);
@@ -2093,7 +2093,7 @@ router.get("/sales/weekly", authenticateToken, async (req, res) => {
             : Number(item.taxAmount || 0);
           return {
             productId: item.product?.id || item.productId,
-            product: item.product?.name || 'Unknown item',
+            product: item.product?.name || item.customName || 'Unknown item',
             itemType: item.product?.itemType || 'product',
             quantity: Number(item.quantity || 0),
             unitName: item.unitName || '',
@@ -2180,7 +2180,7 @@ router.get("/sales/by-product", authenticateToken, async (req, res) => {
     const map = {};
     [...sales, ...saleRecords].forEach((sale) => {
       sale.items.forEach((item) => {
-        const name = item.product?.name || "Unknown";
+        const name = item.product?.name || item.customName || "Unknown";
         if (!map[name]) map[name] = { product: name, quantity: 0, revenue: 0, cost: 0, profit: 0 };
         map[name].quantity += item.quantity;
         map[name].revenue += item.total;
@@ -2306,7 +2306,7 @@ router.get("/sales/discounts", authenticateToken, async (req, res) => {
       const invoiceDiscount = Number(sale.discount || 0) + Number(sale.cashDiscount || 0);
       const lineDiscount = (sale.items || []).reduce((sum, item) => sum + Number(item.discount || 0) + Number(item.cashDiscount || 0), 0);
       const totalDiscount = invoiceDiscount + lineDiscount;
-      const productNames = (sale.items || []).filter((item) => (Number(item.discount || 0) + Number(item.cashDiscount || 0)) > 0).map((item) => item.product?.name || "Unknown");
+      const productNames = (sale.items || []).filter((item) => (Number(item.discount || 0) + Number(item.cashDiscount || 0)) > 0).map((item) => item.product?.name || item.customName || "Unknown");
 
       byUser[userName] = (byUser[userName] || 0) + totalDiscount;
       byBranch[branchName] = (byBranch[branchName] || 0) + totalDiscount;
@@ -2592,7 +2592,7 @@ router.get("/inventory/stock-movement", authenticateToken, async (req, res) => {
         include: { product: { select: { id: true, name: true, baseUnit: true } }, sale: { select: { id: true, receiptNo: true, createdAt: true, branch: { select: { name: true } } } } },
       }),
       prisma.saleRecordItem.findMany({
-        where: { sale: scopedSaleWhere(req, s) },
+        where: { productId: { not: null }, sale: scopedSaleWhere(req, s) },
         include: { product: { select: { id: true, name: true, baseUnit: true } }, sale: { select: { id: true, receiptNo: true, createdAt: true, branch: { select: { name: true } } } } },
       }),
       prisma.purchaseItem.findMany({
@@ -2600,7 +2600,7 @@ router.get("/inventory/stock-movement", authenticateToken, async (req, res) => {
         include: { product: { select: { id: true, name: true, baseUnit: true } }, purchase: { select: { id: true, refNo: true, createdAt: true, branch: { select: { name: true } } } } },
       }),
       prisma.supplierPurchaseItem.findMany({
-        where: { purchase: scopedWhere(s, df(req)) },
+        where: { productId: { not: null }, purchase: scopedWhere(s, df(req)) },
         include: { product: { select: { id: true, name: true, baseUnit: true } }, purchase: { select: { id: true, refNo: true, createdAt: true, branch: { select: { name: true } } } } },
       }),
       prisma.saleReturnItem.findMany({
@@ -5042,7 +5042,7 @@ router.get("/performance/product", authenticateToken, async (req, res) => {
     const map = {};
     [...sales, ...saleRecords].forEach((sale) => {
       sale.items.forEach((item) => {
-        const name = item.product?.name || "Unknown";
+        const name = item.product?.name || item.customName || "Unknown";
         if (!map[name]) map[name] = { product: name, quantity: 0, revenue: 0, profit: 0, transactions: 0 };
         map[name].quantity += item.quantity;
         map[name].revenue += item.total;
@@ -5103,7 +5103,7 @@ router.get("/performance/top-products", authenticateToken, async (req, res) => {
     const map = {};
     [...sales, ...saleRecords].forEach((sale) => {
       sale.items.forEach((item) => {
-        const name = item.product?.name || "Unknown";
+        const name = item.product?.name || item.customName || "Unknown";
         if (!map[name]) map[name] = { product: name, quantity: 0, revenue: 0, profit: 0 };
         map[name].quantity += item.quantity;
         map[name].revenue += item.total;
@@ -5125,7 +5125,7 @@ router.get("/performance/least-products", authenticateToken, async (req, res) =>
     const map = {};
     [...sales, ...saleRecords].forEach((sale) => {
       sale.items.forEach((item) => {
-        const name = item.product?.name || "Unknown";
+        const name = item.product?.name || item.customName || "Unknown";
         if (!map[name]) map[name] = { product: name, quantity: 0, revenue: 0, profit: 0 };
         map[name].quantity += item.quantity;
         map[name].revenue += item.total;

@@ -62,8 +62,8 @@ export const OwnersPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div><h1 className="text-2xl font-bold">Business Owners</h1><p className="text-gray-500">View and manage all business owners</p></div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div><h1 className="text-xl sm:text-2xl font-bold">Business Owners</h1><p className="text-gray-500">View and manage all business owners</p></div>
         <button onClick={fetchOwners} className="px-3 py-2 border rounded-lg hover:bg-gray-50"><RefreshCw size={18} /></button>
       </div>
 

@@ -36,7 +36,7 @@ test('POS and saved receipts show the product name together with the selected se
 })
 
 test('offline POS receipts retain the selected unit alongside the product reference', () => {
-  assert.match(salesPage, /productId: c\.productId,\s+quantity: c\.qty,\s+unitName: c\.unitName \|\| null,/)
+  assert.match(salesPage, /productId: c\.productId,\s+qty: c\.qty,[\s\S]*?unitName: c\.unitName \|\| null,/)
 })
 
 test('package contents use clear containment wording and unit labels include the product name', () => {
@@ -54,9 +54,9 @@ test('reaching the tenant product limit hides creation actions but preserves edi
 })
 
 test('credit sale add-item action follows the item rows instead of the section heading', () => {
-  const sectionStart = source.indexOf('<Label>Items</Label>')
+  const sectionStart = source.indexOf('<Label>{nouns.items}</Label>')
   const firstItemRow = source.indexOf('{saleItems.map((item, index) => {', sectionStart)
-  const addAnotherItem = source.indexOf('Add another item', sectionStart)
+  const addAnotherItem = source.indexOf('Add another {nouns.itemLower}', sectionStart)
   assert.ok(sectionStart >= 0)
   assert.ok(firstItemRow > sectionStart)
   assert.ok(addAnotherItem > firstItemRow)

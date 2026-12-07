@@ -1,13 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { TrendingUp, TrendingDown, DollarSign, Package, ShoppingCart, Users, Receipt, CreditCard, ArrowUpRight, ArrowDownRight, Banknote, PiggyBank, WalletCards, LayoutDashboard, WifiOff, CalendarDays, Award, TrendingDown as TrendDown, ChevronDown, ChevronRight, ChevronUp } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
-import { RefreshCw } from 'lucide-react'
+import { RefreshCw, Smartphone } from 'lucide-react'
 import { useDashboardData } from '@/hooks/useDashboardData'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { formatCurrency, formatDisplayDate } from '@/lib/utils'
 import { useToast } from '@/hooks/use-toast'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { useFeatureAccess } from '@/services/featureAccessService'
+import { getBusinessNouns } from '@/lib/businessNouns'
 import { AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend, LineChart, Line } from 'recharts'
 import { chartAxisLine, chartAxisTick, chartGrid, chartTooltip } from '@/lib/chartTheme'
 import { useOnlineStatus } from '@/db/hooks'
@@ -78,7 +79,7 @@ export default function DashboardPage() {
   const hasAgentWorkspace = hasFeature('property_management.agent')
   const [billingReminder, setBillingReminder] = useState<any>(null)
   const [showBillingPrompt, setShowBillingPrompt] = useState(false)
-  const [billingForm, setBillingForm] = useState({ networkProvider: 'MTN', phoneNumber: user?.phone || '', email: user?.email || '', paymentMethod: 'mobile_money', gateway: 'pesapal' })
+  const [billingForm, setBillingForm] = useState({ networkProvider: 'MTN', phoneNumber: user?.phone || '', email: user?.email || '', paymentMethod: 'mobile_money', gateway: 'relworx' })
   const [billingPaymentState, setBillingPaymentState] = useState<'idle' | 'pending' | 'success' | 'failed'>('idle')
   const [billingPollRef, setBillingPollRef] = useState<string | null>(null)
   const [showMoreInsights, setShowMoreInsights] = useState(false)
@@ -95,6 +96,7 @@ export default function DashboardPage() {
   const { toast } = useToast()
   const online = useOnlineStatus()
   const dashboardEnabled = Boolean(user?.tenantId) && hasFeature('dashboard')
+  const nouns = getBusinessNouns(user?.businessType, hasFeature)
   const canViewCustomerWallet = hasFeature('customers.wallet') && hasPermission('canViewCustomerWallet')
   const canViewSalesDashboard = hasAnyFeature(['sales', 'sales.pos', 'sales.orders'])
     && (hasPermission('canViewSale') || hasPermission('canViewReportSalesSummary') || hasPermission('canViewReportSalesDaily'))
@@ -551,16 +553,16 @@ export default function DashboardPage() {
           caption="Running costs, excluding cost of sales" icon={<CreditCard className="size-4 text-muted-foreground" />} accent="border-l-slate-400" details={<div className="flex justify-between gap-3"><span className="text-muted-foreground">Operating expenses this month</span><span className="font-medium tabular-nums">{formatCurrency(k.expenses)}</span></div>} />}
 
         {hasFeature('receivables') && hasPermission('canViewReceivable') && <DashboardMetricCard title="Receivables" value={k.receivablesOutstanding == null ? 'Unavailable offline' : formatCurrency(k.receivablesOutstanding)}
-          caption={k.receivablesCount == null ? 'Connect to refresh' : `${Number(k.receivablesCount).toLocaleString()} customers with balances due`}
+          caption={k.receivablesCount == null ? 'Connect to refresh' : `${Number(k.receivablesCount).toLocaleString()} ${nouns.partiesLower} with balances due`}
           icon={<DollarSign className="size-4 text-muted-foreground" />} accent="border-l-indigo-500" details={<>
             <div className="flex justify-between gap-3"><span className="text-muted-foreground">Amount due</span><span className="font-medium tabular-nums">{formatCurrency(k.receivablesOutstanding)}</span></div>
-            <div className="flex justify-between gap-3"><span className="text-muted-foreground">Customers owing</span><span className="font-medium tabular-nums">{Number(k.receivablesCount || 0).toLocaleString()}</span></div>
+            <div className="flex justify-between gap-3"><span className="text-muted-foreground">{nouns.parties} owing</span><span className="font-medium tabular-nums">{Number(k.receivablesCount || 0).toLocaleString()}</span></div>
           </>} />}
 
-        {canViewCustomerWallet && <DashboardMetricCard title="Customer Wallet Funds" value={k.customerWalletFunds == null ? '—' : formatCurrency(k.customerWalletFunds)}
-          caption="Funds currently held on behalf of customers" icon={<WalletCards className="size-4 text-fuchsia-700 dark:text-fuchsia-300" />} accent="border-l-fuchsia-600" details={<>
-            <div className="flex justify-between gap-3"><span className="text-muted-foreground">Customer balances</span>{hasPermission('canViewCustomer')
-              ? <button type="button" onClick={() => void openWalletCustomerList()} aria-label={`View wallet balances for ${Number(k.customerWalletCustomerCount || 0).toLocaleString()} customers`} className="rounded-sm font-semibold tabular-nums text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">{Number(k.customerWalletCustomerCount || 0).toLocaleString()}</button>
+        {canViewCustomerWallet && <DashboardMetricCard title={`${nouns.party} Wallet Funds`} value={k.customerWalletFunds == null ? '—' : formatCurrency(k.customerWalletFunds)}
+          caption={`Funds currently held on behalf of ${nouns.partiesLower}`} icon={<WalletCards className="size-4 text-fuchsia-700 dark:text-fuchsia-300" />} accent="border-l-fuchsia-600" details={<>
+            <div className="flex justify-between gap-3"><span className="text-muted-foreground">{nouns.party} balances</span>{hasPermission('canViewCustomer')
+              ? <button type="button" onClick={() => void openWalletCustomerList()} aria-label={`View wallet balances for ${Number(k.customerWalletCustomerCount || 0).toLocaleString()} ${nouns.partiesLower}`} className="rounded-sm font-semibold tabular-nums text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">{Number(k.customerWalletCustomerCount || 0).toLocaleString()}</button>
               : <span className="font-medium tabular-nums">{Number(k.customerWalletCustomerCount || 0).toLocaleString()}</span>}</div>
           </>} />}
 
@@ -571,15 +573,15 @@ export default function DashboardPage() {
             <div className="flex justify-between gap-3"><span className="text-muted-foreground">Expiring soon</span><span className="font-medium tabular-nums">{Number(k.expiringCount || 0).toLocaleString()}</span></div>
           </>} />}
 
-        {hasFeature('customers') && hasPermission('canViewCustomer') && <DashboardMetricCard title="Customers" value={k.customerCount == null ? '—' : Number(k.customerCount).toLocaleString()}
-          caption="Active customer records" icon={<Users className="size-4 text-muted-foreground" />} accent="border-l-slate-400" details={
+        {hasFeature('customers') && hasPermission('canViewCustomer') && <DashboardMetricCard title={nouns.parties} value={k.customerCount == null ? '—' : Number(k.customerCount).toLocaleString()}
+          caption={`Active ${nouns.partiesLower} records`} icon={<Users className="size-4 text-muted-foreground" />} accent="border-l-slate-400" details={
             k.customerWithBalanceCount != null ? <div className="space-y-1">
-              <button type="button" onClick={() => void openOwingCustomerList()} aria-label={`View ${Number(k.customerWithBalanceCount).toLocaleString()} customers with an amount due`}
+              <button type="button" onClick={() => void openOwingCustomerList()} aria-label={`View ${Number(k.customerWithBalanceCount).toLocaleString()} ${nouns.partiesLower} with an amount due`}
                 className="flex min-h-9 w-full items-center justify-between gap-3 rounded-md px-2 text-left text-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-                <span>Customers with amount due</span><span className="font-semibold tabular-nums">{Number(k.customerWithBalanceCount).toLocaleString()}</span>
+                <span>{nouns.parties} with amount due</span><span className="font-semibold tabular-nums">{Number(k.customerWithBalanceCount).toLocaleString()}</span>
               </button>
-              <div className="flex justify-between gap-3 px-2 text-muted-foreground"><span>Customers without amount due</span><span className="font-medium tabular-nums">{Number(k.customerWithoutBalanceCount || 0).toLocaleString()}</span></div>
-            </div> : <p className="text-xs text-muted-foreground">Customer balance details are restricted for this account.</p>
+              <div className="flex justify-between gap-3 px-2 text-muted-foreground"><span>{nouns.parties} without amount due</span><span className="font-medium tabular-nums">{Number(k.customerWithoutBalanceCount || 0).toLocaleString()}</span></div>
+            </div> : <p className="text-xs text-muted-foreground">{nouns.party} balance details are restricted for this account.</p>
           } />}
       </div>
       </section>
@@ -648,7 +650,7 @@ export default function DashboardPage() {
 
       {showMoreInsights && <div className="space-y-4">
       {/* Charts Row — only show for enabled features */}
-      {(canViewSalesDashboard || canViewFinancialDashboard) && <section className="space-y-3" aria-label="Financial trends"><div className="border-l-2 border-primary pl-3"><h2 className="text-lg font-semibold">Trends &amp; mix</h2><p className="text-sm text-muted-foreground">Recent performance and how customers are paying.</p></div><div className="grid gap-4 xl:grid-cols-2">
+      {(canViewSalesDashboard || canViewFinancialDashboard) && <section className="space-y-3" aria-label="Financial trends"><div className="border-l-2 border-primary pl-3"><h2 className="text-lg font-semibold">Trends &amp; mix</h2><p className="text-sm text-muted-foreground">{`Recent performance and how ${nouns.partiesLower} are paying.`}</p></div><div className="grid gap-4 xl:grid-cols-2">
         {/* Revenue vs Operating Expenses Chart */}
         {hasFeature('sales') && (canViewSalesDashboard || hasPermission('canViewExpense')) && (
         <Card className="min-w-0">
@@ -700,7 +702,7 @@ export default function DashboardPage() {
         {canViewTopProductsDashboard && (
         <Card className="min-w-0">
           <CardHeader>
-            <CardTitle>Top Selling Products</CardTitle>
+            <CardTitle>Top Selling {nouns.items}</CardTitle>
             <CardDescription>By revenue this month</CardDescription>
           </CardHeader>
           <CardContent>
@@ -796,8 +798,7 @@ export default function DashboardPage() {
                         onChange={(e) => setBillingForm({ ...billingForm, gateway: e.target.value, paymentMethod: 'mobile_money' })}
                         className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                       >
-                        <option value="pesapal">Pesapal (Mobile Money or Card)</option>
-                        <option value="relworx">Relworx Mobile Money</option>
+                        <option value="relworx">Mobile Money</option>
                       </select>
                     </div>
                     <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
@@ -830,16 +831,12 @@ export default function DashboardPage() {
                   </div>
                 ) : (
                   <div className="space-y-4">
-                    <div>
-                      <label className="mb-1 block text-sm font-medium">Payment provider</label>
-                      <select
-                        value={billingForm.gateway}
-                        onChange={(e) => setBillingForm({ ...billingForm, gateway: e.target.value, paymentMethod: 'mobile_money' })}
-                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                      >
-                        <option value="pesapal">Pesapal (Mobile Money or Card)</option>
-                        <option value="relworx">Relworx Mobile Money</option>
-                      </select>
+                    <div className="flex items-center gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-900 dark:bg-blue-950/30">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white"><Smartphone className="h-4 w-4" /></div>
+                      <div>
+                        <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Mobile money payment</p>
+                        <p className="text-xs text-slate-600 dark:text-slate-400">A payment prompt will be sent to the phone number below.</p>
+                      </div>
                     </div>
 
                     <div>
@@ -851,7 +848,6 @@ export default function DashboardPage() {
                       >
                         <option value="MTN">MTN</option>
                         <option value="Airtel">Airtel</option>
-                        <option value="MPS">MPS</option>
                       </select>
                     </div>
 
@@ -866,20 +862,10 @@ export default function DashboardPage() {
                       />
                     </div>
 
-                    <div>
-                      <label className="mb-1 block text-sm font-medium">Payment method</label>
-                      <select
-                        value={billingForm.paymentMethod}
-                        onChange={(e) => setBillingForm({ ...billingForm, paymentMethod: e.target.value })}
-                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                      >
-                        <option value="mobile_money">Mobile Money</option>
-                      </select>
-                    </div>
-
-                    <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+                    <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
                       <p className="font-medium">Amount due</p>
                       <p>{billingReminder.amountDue ? formatCurrency(billingReminder.amountDue) : 'Your subscription amount'}</p>
+                      <p className="mt-1 text-xs">Your subscription updates only after the payment is verified.</p>
                     </div>
 
                     <button onClick={confirmBillingPrompt} className="w-full rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">Send payment prompt</button>
@@ -893,19 +879,19 @@ export default function DashboardPage() {
       <Dialog open={owingDialogOpen} onOpenChange={setOwingDialogOpen}>
         <DialogContent className="max-w-xl gap-0 overflow-hidden p-0">
           <DialogHeader className="border-b px-5 py-4 pr-12">
-            <DialogTitle>Customers with amount due</DialogTitle>
-            <DialogDescription>{Number(k.customerWithBalanceCount || 0).toLocaleString()} customers have a positive receivable balance.</DialogDescription>
+            <DialogTitle>{nouns.parties} with amount due</DialogTitle>
+            <DialogDescription>{Number(k.customerWithBalanceCount || 0).toLocaleString()} {nouns.partiesLower} have a positive receivable balance.</DialogDescription>
           </DialogHeader>
           <div className="max-h-[min(60vh,34rem)] overflow-y-auto">
             {owingLoading ? <p role="status" className="px-5 py-10 text-center text-sm text-muted-foreground">Loading customer balances…</p>
               : owingError ? <div className="space-y-3 px-5 py-10 text-center"><p role="alert" className="text-sm text-destructive">{owingError}</p><button type="button" onClick={() => void openOwingCustomerList()} className="rounded-md border px-3 py-2 text-sm font-medium hover:bg-muted">Retry</button></div>
-              : owingCustomers.length === 0 ? <p className="px-5 py-10 text-center text-sm text-muted-foreground">No customers currently have an amount due.</p>
+              : owingCustomers.length === 0 ? <p className="px-5 py-10 text-center text-sm text-muted-foreground">No {nouns.partiesLower} currently have an amount due.</p>
               : <div className="divide-y">
                 {owingCustomers.map(customer => <div key={customer.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
                   <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{customer.name}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{customer.phone || customer.maskedPhone || 'Phone not provided'}</p></div>
                   <div className="shrink-0 text-right"><p className="text-[11px] text-muted-foreground">Amount due</p><p className="text-sm font-semibold tabular-nums text-red-700 dark:text-red-300">{formatCurrency(Number(customer.balance || 0))}</p></div>
                 </div>)}
-                {owingListIncomplete && <p role="status" className="px-5 py-3 text-xs text-amber-800 dark:text-amber-200">Showing customers from the first 10,000 records. Additional customer balances may not appear in this list.</p>}
+                {owingListIncomplete && <p role="status" className="px-5 py-3 text-xs text-amber-800 dark:text-amber-200">Showing {nouns.partiesLower} from the first 10,000 records. Additional {nouns.partiesLower} balances may not appear in this list.</p>}
               </div>}
           </div>
         </DialogContent>
@@ -913,13 +899,13 @@ export default function DashboardPage() {
       <Dialog open={walletDialogOpen} onOpenChange={setWalletDialogOpen}>
         <DialogContent className="max-w-xl gap-0 overflow-hidden p-0">
           <DialogHeader className="border-b px-5 py-4 pr-12">
-            <DialogTitle>Customer wallet balances</DialogTitle>
-            <DialogDescription>{Number(k.customerWalletCustomerCount || 0).toLocaleString()} customers have funds held in active wallets.</DialogDescription>
+            <DialogTitle>{nouns.party} wallet balances</DialogTitle>
+            <DialogDescription>{Number(k.customerWalletCustomerCount || 0).toLocaleString()} {nouns.partiesLower} have funds held in active wallets.</DialogDescription>
           </DialogHeader>
           <div className="max-h-[min(60vh,34rem)] overflow-y-auto">
             {walletLoading ? <p role="status" className="px-5 py-10 text-center text-sm text-muted-foreground">Loading wallet balances…</p>
               : walletError ? <div className="space-y-3 px-5 py-10 text-center"><p role="alert" className="text-sm text-destructive">{walletError}</p><button type="button" onClick={() => void openWalletCustomerList()} className="rounded-md border px-3 py-2 text-sm font-medium hover:bg-muted">Retry</button></div>
-              : walletCustomers.length === 0 ? <p className="px-5 py-10 text-center text-sm text-muted-foreground">No active customer wallets currently have funds.</p>
+              : walletCustomers.length === 0 ? <p className="px-5 py-10 text-center text-sm text-muted-foreground">No active {nouns.partiesLower} wallets currently have funds.</p>
               : <div className="divide-y">
                 {walletCustomers.map(customer => <div key={customer.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
                   <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{customer.name}</p>{customer.branch && <p className="mt-0.5 truncate text-xs text-muted-foreground">{customer.branch}</p>}</div>

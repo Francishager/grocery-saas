@@ -1,0 +1,46 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+test('restaurant order completion posts assigned collections through shared cash and receivables accounting', async () => {
+  const source = await readFile(new URL('../routes/restaurant.js', import.meta.url), 'utf8');
+  const completion = source.match(/router\.post\('\/orders\/:id\/complete'[\s\S]*?\n\}\)/)?.[0] || '';
+  const collection = source.match(/async function recordRestaurantSaleCollection[\s\S]*?\n\}/)?.[0] || '';
+
+  assert.ok(completion.includes('loadUserPermissions'));
+  assert.ok(completion.includes('recordRestaurantSaleCollection(tx, req'));
+  assert.ok(collection.includes('tx.cashAccount.update'));
+  assert.ok(collection.includes('tx.cashTransaction.create'));
+  assert.ok(collection.includes('ensureTransactionAccounts'));
+  assert.ok(collection.includes('cashSaleRecognitionLines'));
+  assert.ok(collection.includes('postReceivablesJournal'));
+  assert.ok(collection.includes('canUseTransactionAccountForPayment'));
+});
+
+test('waiter-only portal still cannot finalize an order or collect a payment', async () => {
+  const source = await readFile(new URL('../routes/restaurant.js', import.meta.url), 'utf8');
+  assert.ok(!source.includes("router.post('/waiter-session/orders/:id/complete'"));
+});
+
+test('waiter collection is blocked without the assigned waiter account and never falls back to cashier account', async () => {
+  const source = await readFile(new URL('../routes/restaurant.js', import.meta.url), 'utf8');
+  const completion = source.match(/router\.post\('\/orders\/:id\/complete'[\s\S]*?\n\}\)/)?.[0] || '';
+  const split = source.match(/router\.post\('\/orders\/:id\/split'[\s\S]*?\n\}\)/)?.[0] || '';
+  const collection = source.match(/async function recordRestaurantSaleCollection[\s\S]*?\n\}/)?.[0] || '';
+
+  assert.ok(collection.includes('COLLECTION_ACCOUNT_REQUIRED'));
+  assert.ok(completion.includes('order.waiter ? order.waiter.cashAccountId'));
+  assert.ok(split.includes('order.waiter ? order.waiter.cashAccountId'));
+  assert.ok(completion.includes('waiterId: order.waiter?.id'));
+  assert.ok(split.includes('waiterId: order.waiter?.id'));
+  assert.ok(split.includes('recordRestaurantSaleCollection(tx, req'));
+});
+
+test('waiter collection accounts can only be assigned from active permitted branch accounts', async () => {
+  const source = await readFile(new URL('../routes/restaurant.js', import.meta.url), 'utf8');
+  const validator = source.match(/async function validateWaiterCashAccount[\s\S]*?\n\}/)?.[0] || '';
+  assert.ok(validator.includes('tenantId: scope.tenantId'));
+  assert.ok(validator.includes('isActive: true'));
+  assert.ok(validator.includes('scope.branchId'));
+  assert.ok(validator.includes('canUseTransactionAccountForPayment'));
+});

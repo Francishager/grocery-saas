@@ -27,6 +27,8 @@ type BillingReminder = {
   isGracePeriodActive?: boolean
   isOverdue?: boolean
   paymentStatus?: string
+  accessMode?: 'full' | 'read_only' | 'suspended' | string
+  readOnlyUntil?: string | null
 }
 
 function formatAmount(value: unknown, currency: string) {
@@ -108,13 +110,17 @@ export function SubscriptionBillingReminder() {
 
   if (!reminder) return null
 
+  const isReadOnly = reminder.accessMode === 'read_only'
+  const readOnlyDate = formatDate(reminder.readOnlyUntil)
   const title = reminder.isTrialActive
     ? 'Your business trial is ending soon'
-    : reminder.isPartiallyPaid
-      ? 'Subscription payment is incomplete'
-      : reminder.isOverdue
-        ? 'Subscription payment is overdue'
-        : 'Subscription renewal is approaching'
+    : isReadOnly
+      ? 'Subscription overdue — account is read-only'
+      : reminder.isPartiallyPaid
+        ? 'Subscription payment is incomplete'
+        : reminder.isOverdue
+          ? 'Subscription payment is overdue'
+          : 'Subscription renewal is approaching'
   const date = formatDate(reminder.isTrialActive ? reminder.trialEndsAt : reminder.dueDate)
   const amountDue = formatAmount(reminder.amountDue, reminder.currency || 'UGX')
   const paidAmount = formatAmount(reminder.paidToDate, reminder.currency || 'UGX')
@@ -123,12 +129,35 @@ export function SubscriptionBillingReminder() {
     ? `Your ${reminder.planName || 'business'} trial ends in ${reminder.daysRemaining} day${reminder.daysRemaining === 1 ? '' : 's'}${date ? `, on ${date}` : ''}. Contact the JibuSales Support Team to discuss upgrading; no payment is required during the trial.`
     : reminder.isPartiallyPaid
       ? `${paidAmount || 'A partial amount'} has been received${totalAmount ? ` against ${totalAmount}` : ''}. ${amountDue || 'The remaining balance'} is still due${date ? ` by ${date}` : ''}.`
-      : reminder.isOverdue
-        ? `${amountDue || 'Your subscription invoice'} is overdue. Review the invoice and payment status.`
+      : isReadOnly
+        ? `${amountDue || 'Your subscription invoice'} is overdue. Your account is read-only: you can still view data and reports, but new sales, invoices, and stock changes are paused until the balance is settled${readOnlyDate ? ` — full access ends on ${readOnlyDate}` : ''}.`
+        : reminder.isOverdue
+          ? `${amountDue || 'Your subscription invoice'} is overdue. Review the invoice and payment status.`
         : `Your ${reminder.planName || 'subscription'} is due${date ? ` on ${date}` : ''}${amountDue ? ` for ${amountDue}` : ''}.`
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <>
+      {isReadOnly && (
+        <div className="mb-4 flex flex-col gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900 sm:flex-row sm:items-center sm:justify-between dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
+          <div className="flex items-start gap-3">
+            <CreditCard className="mt-0.5 h-5 w-5 shrink-0" />
+            <div>
+              <p className="text-sm font-semibold">Your subscription is overdue — this account is read-only</p>
+              <p className="mt-0.5 text-xs">
+                You can view data and reports, but new sales, invoices, and stock changes are paused.
+                {amountDue ? ` Amount due: ${amountDue}.` : ''}
+                {readOnlyDate ? ` Settle before ${readOnlyDate} to avoid service disruption.` : ''}
+              </p>
+            </div>
+          </div>
+          {canPay && (
+            <Button size="sm" className="shrink-0" onClick={() => navigate('/tenant/settings')}>
+              Settle payment
+            </Button>
+          )}
+        </div>
+      )}
+      <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <div className="mb-1 flex h-11 w-11 items-center justify-center rounded-lg bg-amber-100 text-amber-800">
@@ -151,6 +180,7 @@ export function SubscriptionBillingReminder() {
           </Button>}
         </DialogFooter>
       </DialogContent>
-    </Dialog>
+      </Dialog>
+    </>
   )
 }

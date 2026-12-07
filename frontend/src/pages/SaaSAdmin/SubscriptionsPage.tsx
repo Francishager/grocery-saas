@@ -1,4 +1,4 @@
-import { appNotify } from '@/lib/appFeedback'
+import { appNotify, appPrompt } from '@/lib/appFeedback'
 ﻿import { apiFetch } from '../../lib/api'
 import React, { useState, useEffect, useMemo } from 'react'
 import { usePagination } from '@/hooks/usePagination'
@@ -16,6 +16,7 @@ interface Subscription {
   staticIpFee?: number | null
   billingChargeMode?: 'plan' | 'service' | 'both'
   gracePeriodDays?: number | null
+  readOnlyPeriodDays?: number | null
   reminderDaysBeforeDue?: number | null
   plan: { id: string; name: string; price: number; currency: string; billingCycle: string; maxUsers?: number; maxProducts?: number }
 }
@@ -33,6 +34,7 @@ interface SubscriptionPayment {
   cancelledAt?: string | null
   cancelledByEmail?: string | null
   cancellationReason?: string | null
+  failureReason?: string | null
   refunds?: Array<{ id: string; amount: string; reason: string; refundedAt: string; recordedByEmail?: string | null }>
   refundableAmount?: number
   createdAt?: string
@@ -64,6 +66,7 @@ export const SubscriptionsPage: React.FC = () => {
   const [staticIpFee, setStaticIpFee] = useState('0')
   const [billingChargeMode, setBillingChargeMode] = useState<'plan' | 'service' | 'both'>('both')
   const [gracePeriodDays, setGracePeriodDays] = useState('0')
+  const [readOnlyPeriodDays, setReadOnlyPeriodDays] = useState('7')
   const [reminderDaysBeforeDue, setReminderDaysBeforeDue] = useState('10')
   const [planMaxUsers, setPlanMaxUsers] = useState('')
   const [planMaxProducts, setPlanMaxProducts] = useState('')
@@ -81,6 +84,12 @@ export const SubscriptionsPage: React.FC = () => {
   const [paymentCancelReason, setPaymentCancelReason] = useState('')
   const [paymentCancelling, setPaymentCancelling] = useState(false)
   const [paymentToRefund, setPaymentToRefund] = useState<SubscriptionPayment | null>(null)
+  const [paymentRequests, setPaymentRequests] = useState<any[]>([])
+  const [requestAmount, setRequestAmount] = useState('')
+  const [requestCurrency, setRequestCurrency] = useState('UGX')
+  const [requestDescription, setRequestDescription] = useState('')
+  const [requestSaving, setRequestSaving] = useState(false)
+  const [requestCancellingId, setRequestCancellingId] = useState<string | null>(null)
   const [refundAmount, setRefundAmount] = useState('')
   const [refundReason, setRefundReason] = useState('')
   const [refundableAmount, setRefundableAmount] = useState(0)
@@ -164,6 +173,16 @@ export const SubscriptionsPage: React.FC = () => {
     })()
   }, [])
 
+  const fetchPaymentRequests = async (subscriptionId: string) => {
+    try {
+      const res = await apiFetch('/api/admin/subscriptions/' + subscriptionId + '/payment-requests', {})
+      if (res.ok) {
+        const data = await res.json()
+        setPaymentRequests(Array.isArray(data?.paymentRequests) ? data.paymentRequests : [])
+      }
+    } catch { /* payment requests stay empty on failure */ }
+  }
+
   const fetchPayments = async (subscriptionId: string) => {
     setPaymentsLoading(true)
     try {
@@ -211,9 +230,15 @@ export const SubscriptionsPage: React.FC = () => {
     setStaticIpFee(String(sub.staticIpFee ?? 0))
     setBillingChargeMode(sub.billingChargeMode || 'both')
     setGracePeriodDays(String(sub.gracePeriodDays ?? 0))
+    setReadOnlyPeriodDays(String(sub.readOnlyPeriodDays ?? 7))
     setReminderDaysBeforeDue(String(sub.reminderDaysBeforeDue ?? 10))
     setPlanMaxUsers(String(sub.plan?.maxUsers || ''))
     setPlanMaxProducts(String(sub.plan?.maxProducts || ''))
+    setPaymentRequests([])
+    setRequestAmount('')
+    setRequestCurrency(sub.customCurrency || sub.plan?.currency || 'UGX')
+    setRequestDescription('')
+    void fetchPaymentRequests(sub.id)
   }
 
   const handleRecordPayment = async () => {
@@ -252,6 +277,59 @@ export const SubscriptionsPage: React.FC = () => {
       appNotify('Unable to record subscription payment')
     } finally {
       setPaymentSaving(false)
+    }
+  }
+
+  const handleCreatePaymentRequest = async () => {
+    if (!selected) return
+    const amount = Number(requestAmount)
+    if (!Number.isFinite(amount) || amount <= 0) {
+      appNotify('Enter an amount greater than zero')
+      return
+    }
+    setRequestSaving(true)
+    try {
+      const res = await apiFetch('/api/admin/subscriptions/' + selected.id + '/payment-requests', {
+        method: 'POST',
+        body: JSON.stringify({ amount: requestAmount, currency: requestCurrency, description: requestDescription }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        appNotify(data.error || 'Failed to create payment request')
+        return
+      }
+      setRequestAmount('')
+      setRequestDescription('')
+      await fetchPaymentRequests(selected.id)
+      appNotify('Payment request sent to the business billing page')
+    } catch {
+      appNotify('Unable to create payment request')
+    } finally {
+      setRequestSaving(false)
+    }
+  }
+
+  const handleCancelPaymentRequest = async (request: any) => {
+    if (!selected) return
+    const reason = await appPrompt('Reason for cancelling this payment request', 'text')
+    if (!reason?.trim()) return
+    setRequestCancellingId(request.id)
+    try {
+      const res = await apiFetch(`/api/admin/subscriptions/${selected.id}/payment-requests/${request.id}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: reason.trim() }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        appNotify(data.error || 'Could not cancel payment request')
+        return
+      }
+      await fetchPaymentRequests(selected.id)
+      appNotify('Payment request cancelled')
+    } catch {
+      appNotify('Unable to cancel payment request')
+    } finally {
+      setRequestCancellingId(null)
     }
   }
 
@@ -357,6 +435,7 @@ export const SubscriptionsPage: React.FC = () => {
       if (staticIpFee !== '') body.staticIpFee = staticIpFee
       body.billingChargeMode = billingChargeMode
       if (gracePeriodDays !== '') body.gracePeriodDays = gracePeriodDays
+      if (readOnlyPeriodDays !== '') body.readOnlyPeriodDays = readOnlyPeriodDays
       if (reminderDaysBeforeDue !== '') body.reminderDaysBeforeDue = reminderDaysBeforeDue
       if (planMaxUsers) body.maxUsers = planMaxUsers
       if (planMaxProducts) body.maxProducts = planMaxProducts
@@ -391,7 +470,7 @@ export const SubscriptionsPage: React.FC = () => {
   }
 
   const statusBadge = (s: string) => {
-    const cls: Record<string, string> = { active: 'bg-green-100 text-green-800', completed: 'bg-green-100 text-green-800', trial: 'bg-blue-100 text-blue-800', trial_expired: 'bg-red-100 text-red-800', pending: 'bg-amber-100 text-amber-800', past_due: 'bg-yellow-100 text-yellow-800', failed: 'bg-red-100 text-red-800', reversed: 'bg-red-100 text-red-800', cancelled: 'bg-red-100 text-red-800', expired: 'bg-gray-100 text-gray-800', suspended: 'bg-red-100 text-red-800' }
+    const cls: Record<string, string> = { active: 'bg-green-100 text-green-800', completed: 'bg-green-100 text-green-800', paid: 'bg-green-100 text-green-800', trial: 'bg-blue-100 text-blue-800', trial_expired: 'bg-red-100 text-red-800', pending: 'bg-amber-100 text-amber-800', past_due: 'bg-yellow-100 text-yellow-800', failed: 'bg-red-100 text-red-800', reversed: 'bg-red-100 text-red-800', cancelled: 'bg-red-100 text-red-800', expired: 'bg-gray-100 text-gray-800', suspended: 'bg-red-100 text-red-800' }
     const label = (s || 'unknown').replace('_', ' ').replace(/\b\w/g, c => c.toUpperCase())
     return <span className={`px-2 py-1 rounded text-xs font-medium ${cls[s] || 'bg-gray-100 text-gray-800'}`}>{label}</span>
   }
@@ -401,8 +480,8 @@ export const SubscriptionsPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div><h1 className="text-2xl font-bold">Subscriptions</h1><p className="text-gray-500">View and manage tenant subscriptions</p></div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div><h1 className="text-xl sm:text-2xl font-bold">Subscriptions</h1><p className="text-gray-500">View and manage tenant subscriptions</p></div>
         <button onClick={() => { void fetchData(); void fetchPaymentLedger() }} className="p-2 border rounded-md hover:bg-gray-50" title="Refresh subscriptions and payments" aria-label="Refresh subscriptions and payments"><RefreshCw size={18} /></button>
       </div>
 
@@ -448,7 +527,7 @@ export const SubscriptionsPage: React.FC = () => {
                   <tr key={payment.id} className="align-top hover:bg-gray-50">
                     <td className="px-4 py-3"><div className="font-medium">{payment.tenant?.name || 'Business unavailable'}</div><div className="text-xs text-gray-500">{payment.tenant?.slug || payment.tenant?.id || ''}</div></td>
                     <td className="px-4 py-3 text-xs text-gray-600"><div>{payment.payerName || (payment.provider === 'manual' ? 'Recorded payment' : 'Business account')}</div>{(payment.payerPhone || payment.payerEmail) && <div className="mt-0.5 text-gray-500">{payment.payerPhone || payment.payerEmail}</div>}</td>
-                    <td className="px-4 py-3"><div className="capitalize">{(payment.gatewayPaymentMethod || payment.paymentMethod || '').replaceAll('_', ' ')}</div><div className="mt-1">{statusBadge(payment.status || 'completed')}</div></td>
+                    <td className="px-4 py-3"><div className="capitalize">{(payment.gatewayPaymentMethod || payment.paymentMethod || '').replace(/_/g, ' ')}</div><div className="mt-1">{statusBadge(payment.status || 'completed')}</div>{(payment.status === 'failed' || payment.status === 'reversed') && payment.failureReason && <div className="mt-1 max-w-56 text-xs text-red-700" title={payment.failureReason}>{payment.failureReason}</div>}</td>
                     <td className="max-w-48 break-all px-4 py-3 text-xs text-gray-600">{payment.reference || payment.merchantReference || '-'}</td>
                     <td className="px-4 py-3 text-xs text-gray-600"><div>{payment.recordedByEmail || 'System / gateway'}</div>{payment.cancelledByEmail && <div className="mt-1 text-red-700">Cancelled by {payment.cancelledByEmail}</div>}{payment.cancellationReason && <div className="mt-0.5 max-w-56 text-red-700">{payment.cancellationReason}</div>}</td>
                     <td className="px-4 py-3 text-xs text-gray-600">{fmtDate(payment.paidAt || payment.createdAt || null)}</td>
@@ -603,11 +682,7 @@ export const SubscriptionsPage: React.FC = () => {
                 {ipnRegistering ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
                 Register Pesapal notifications
               </button>
-              <div className="mb-3 grid grid-cols-2 gap-1 rounded-md border bg-gray-50 p-1">
-                <button type="button" onClick={() => setPaymentEntryMode('record')} className={`rounded px-2 py-2 text-xs font-medium ${paymentEntryMode === 'record' ? 'bg-white text-emerald-800 shadow-sm' : 'text-gray-600 hover:bg-white/70'}`}>Record payment received</button>
-                <button type="button" onClick={() => { setPaymentEntryMode('checkout'); if (!['mobile_money', 'card'].includes(paymentMethod)) setPaymentMethod('mobile_money') }} className={`rounded px-2 py-2 text-xs font-medium ${paymentEntryMode === 'checkout' ? 'bg-white text-emerald-800 shadow-sm' : 'text-gray-600 hover:bg-white/70'}`}>Request PesaPal payment</button>
-              </div>
-              <p className="mb-3 text-xs text-gray-500">Record a payment already received through any method, or send a fresh mobile-money/card request through PesaPal. This tenant-specific amount never changes the shared plan price.</p>
+              <p className="mb-3 text-xs text-gray-500">Record a payment already received through any method, for example cash, mobile money, or bank transfer. This tenant-specific amount never changes the shared plan price.</p>
               <div className="mb-3">
                 <label className="mb-1 block text-xs font-medium text-gray-500">{paymentEntryMode === 'record' ? 'Amount received' : 'Amount to request'} ({selected.customCurrency || selected.plan?.currency || 'UGX'})</label>
                 <input type="number" min="0.01" step="0.01" inputMode="decimal" required value={paymentAmount} onChange={e => setPaymentAmount(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" />
@@ -670,6 +745,7 @@ export const SubscriptionsPage: React.FC = () => {
                       <div key={payment.id} className="grid grid-cols-[1fr_auto] gap-3 px-3 py-2 text-xs">
                         <div className="min-w-0">
                           <div className="font-medium">{payment.paymentMethod.replace('_', ' ')} · {payment.status || 'completed'}{payment.reference ? ' · ' + payment.reference : payment.merchantReference ? ' · ' + payment.merchantReference : ''}</div>
+                          {(payment.status === 'failed' || payment.status === 'reversed') && payment.failureReason && <div className="mt-0.5 break-words text-red-700">{payment.failureReason}</div>}
                           <div className="mt-0.5 text-gray-500">{payment.paidAt ? fmtDate(payment.paidAt) : 'Payment date pending'}{payment.recordedByEmail ? ' · recorded by ' + payment.recordedByEmail : ''}</div>
                           {payment.notes && <div className="mt-1 break-words text-gray-500">{payment.notes}</div>}
                           {payment.refunds?.map(refund => <div key={refund.id} className="mt-1 text-red-700">Refund {fmt(Number(refund.amount), payment.currency)} · {fmtDate(refund.refundedAt)} · {refund.reason}</div>)}
@@ -680,6 +756,55 @@ export const SubscriptionsPage: React.FC = () => {
                   </div>
                 )}
               </div>
+            </section>
+
+            <section className="mb-4 border-t pt-4" aria-labelledby="payment-requests-heading">
+              <div className="mb-3 flex items-center gap-2">
+                <Receipt className="h-4 w-4 text-blue-700" />
+                <h3 id="payment-requests-heading" className="text-sm font-semibold">Request a payment from this business</h3>
+              </div>
+              <p className="mb-3 text-xs text-gray-500">Creates a pending invoice on the business billing page. The business pays it through mobile money; it does not change the subscription plan charge.</p>
+              {paymentRequests.length > 0 && (
+                <div className="mb-3 max-h-40 divide-y overflow-y-auto rounded-lg border">
+                  {paymentRequests.map(request => (
+                    <div key={request.id} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
+                      <div className="min-w-0">
+                        <div className="font-medium">{request.description || 'Payment request'} · {statusBadge(request.status)}</div>
+                        <div className="mt-0.5 text-gray-500">{fmtDate(request.createdAt)}{request.requestedByEmail ? ' · by ' + request.requestedByEmail : ''}{request.paidAt ? ' · paid ' + fmtDate(request.paidAt) : ''}</div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <strong>{fmt(Number(request.amount), request.currency)}</strong>
+                        {request.status === 'pending' && (
+                          <button type="button" onClick={() => void handleCancelPaymentRequest(request)} disabled={requestCancellingId === request.id} className="rounded-md border px-2 py-1 text-red-700 hover:bg-red-50 disabled:opacity-50">
+                            {requestCancellingId === request.id ? <Loader2 size={12} className="animate-spin" /> : 'Cancel'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto_auto]">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-gray-500">Amount ({requestCurrency})</label>
+                  <input type="number" min="0.01" step="0.01" inputMode="decimal" value={requestAmount} onChange={e => setRequestAmount(e.target.value)} className="w-full rounded-lg border px-3 py-2 text-sm" placeholder="e.g. 50000" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-gray-500">Currency</label>
+                  <select value={requestCurrency} onChange={e => setRequestCurrency(e.target.value)} className="rounded-lg border px-3 py-2 text-sm">
+                    <option value="UGX">UGX</option>
+                    <option value="USD">USD</option>
+                    <option value="KES">KES</option>
+                  </select>
+                </div>
+                <div className="flex items-end">
+                  <button type="button" onClick={() => void handleCreatePaymentRequest()} disabled={requestSaving || !requestAmount || Number(requestAmount) <= 0} className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
+                    {requestSaving ? <Loader2 size={16} className="animate-spin" /> : <CreditCard size={16} />}
+                    Request payment
+                  </button>
+                </div>
+              </div>
+              <input value={requestDescription} onChange={e => setRequestDescription(e.target.value)} maxLength={500} className="mt-3 w-full rounded-lg border px-3 py-2 text-sm" placeholder="What is this payment for? (shown to the business, optional)" />
             </section>
 
             <div className="border-t pt-4 mb-4">
@@ -791,6 +916,11 @@ export const SubscriptionsPage: React.FC = () => {
                   <div>
                     <label className="block text-xs font-medium text-gray-500 mb-1">Grace Period (days)</label>
                     <input type="number" min="0" value={gracePeriodDays} onChange={(e) => setGracePeriodDays(e.target.value)} className="w-full px-3 py-2 border rounded-lg text-sm" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-500 mb-1">Read-Only Period (days)</label>
+                    <input type="number" min="0" value={readOnlyPeriodDays} onChange={(e) => setReadOnlyPeriodDays(e.target.value)} className="w-full px-3 py-2 border rounded-lg text-sm" />
+                    <p className="mt-1 text-xs text-gray-500">Days of view-only access after grace ends before service disruption. Set 0 to suspend immediately.</p>
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-gray-500 mb-1">Reminder Window (days)</label>

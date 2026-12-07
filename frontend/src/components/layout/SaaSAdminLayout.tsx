@@ -1,6 +1,6 @@
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom'
-import { LayoutDashboard, Building2, CreditCard, Settings, Mail, Users, Wallet, LogOut, Menu, Shield, Activity, Sun, Moon, Gift, BookOpen, Factory, Store, Fuel, KeyRound, LoaderCircle, CalendarClock, MessageCircle, Quote, BarChart3 } from 'lucide-react'
-import { useState } from 'react'
+import { LayoutDashboard, Building2, CreditCard, Settings, Mail, Users, Wallet, LogOut, Menu, Shield, Activity, Sun, Moon, Gift, BookOpen, Factory, Store, Fuel, KeyRound, LoaderCircle, CalendarClock, MessageCircle, Quote, BarChart3, ArrowDownToLine } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { useTheme } from '@/contexts/ThemeContext'
@@ -21,6 +21,7 @@ const navItems: Array<{ to: string; label: string; icon: typeof LayoutDashboard;
   { to: '/saas/features', label: 'Features', icon: Settings, permission: 'view_tenant_billing', permissions: ['view_tenant_billing', 'view_all_tenants'] },
   { to: '/saas/hr-settings', label: 'HR Module', icon: Users, permission: 'view_all_tenants' },
   { to: '/saas/subscriptions', label: 'Subscriptions', icon: Wallet, permission: 'view_tenant_billing' },
+  { to: '/saas/payouts', label: 'Payouts', icon: ArrowDownToLine, permission: 'view_tenant_billing' },
   { to: '/saas/owners', label: 'Owners', icon: Users, permission: 'view_platform_users', permissions: ['view_platform_users', 'invite_business_owners'] },
   { to: '/saas/staff', label: 'Platform Staff', icon: Users, permission: 'manage_platform_staff' },
   { to: '/saas/invitations', label: 'Invitations', icon: Mail, permission: 'invite_business_owners' },
@@ -39,6 +40,19 @@ export function SaaSAdminLayout() {
   const navigate = useNavigate()
   const location = useLocation()
   const [testingEmail, setTestingEmail] = useState(false)
+  const [profileOpen, setProfileOpen] = useState(false)
+  const profileRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!profileOpen) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (profileRef.current && !profileRef.current.contains(event.target as Node)) setProfileOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setProfileOpen(false) }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => { document.removeEventListener('pointerdown', onPointerDown); document.removeEventListener('keydown', onKeyDown) }
+  }, [profileOpen])
+  useEffect(() => setProfileOpen(false), [location.pathname])
   const handleLogout = () => { logout(); navigate('/saas/login') }
   const handleTestEmail = async () => {
     setTestingEmail(true)
@@ -107,15 +121,25 @@ export function SaaSAdminLayout() {
           >
             {theme === 'light' ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
           </button>
-          <div className="group relative">
+          <div className="group relative" ref={profileRef}>
             <button
               type="button"
+              onClick={() => setProfileOpen(v => !v)}
               className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-600 text-sm font-semibold text-white shadow-sm ring-offset-background transition hover:ring-2 hover:ring-blue-400 hover:ring-offset-2 focus:outline-none focus:ring-2 focus:ring-blue-400 focus:ring-offset-2 overflow-hidden"
               aria-label="Admin profile"
+              aria-expanded={profileOpen}
+              aria-haspopup="menu"
             >
               {user?.name?.[0]?.toUpperCase() || 'A'}
             </button>
-            <div className="invisible absolute right-0 top-full z-50 mt-2 w-64 rounded-lg border border-slate-700 bg-slate-900 p-3 text-white opacity-0 shadow-lg transition group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
+            {/* Invisible bridge so the hover gap between button and menu doesn't close it */}
+            <div className="absolute right-0 top-full z-40 h-2 w-full" aria-hidden="true" />
+            <div className={cn(
+              'absolute right-0 top-full z-50 mt-2 w-64 rounded-lg border border-slate-700 bg-slate-900 p-3 text-white shadow-lg transition',
+              profileOpen
+                ? 'visible opacity-100'
+                : 'invisible opacity-0 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100'
+            )}>
               <div className="mb-3 border-b border-slate-700 pb-3 flex items-center gap-3">
                 <div className="h-10 w-10 rounded-full bg-blue-600/20 flex items-center justify-center text-blue-400 font-bold">
                   {user?.name?.[0]?.toUpperCase() || 'A'}

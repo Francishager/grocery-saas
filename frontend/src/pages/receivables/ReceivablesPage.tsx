@@ -26,6 +26,7 @@ import { useOnlineStatus } from '@/db/hooks'
 import { getLocalReceivableCustomers, getLocalReceivableSales, getLocalReceivablePayments, getLocalProducts } from '@/db/hybrid'
 import { UsageLimitBanner } from '@/components/UsageLimitBanner'
 import { appConfirm } from '@/lib/appFeedback'
+import { getBusinessNouns } from '@/lib/businessNouns'
 import { 
   Users, 
   Building2, 
@@ -65,6 +66,7 @@ interface Customer {
   rentalBalance?: number
   availableForWithdrawal?: number
   walletBalance?: number
+  walletWithdrawal?: boolean
   openingBalance?: number
   openingBalanceType?: 'debit' | 'credit'
   openingBalanceDate?: string | null
@@ -126,6 +128,8 @@ interface SaleDraftItem {
   price: string
   discount: string
   unitName: string
+  isCustom?: boolean
+  customName?: string
 }
 
 const createEmptySaleItem = (): SaleDraftItem => ({
@@ -134,6 +138,16 @@ const createEmptySaleItem = (): SaleDraftItem => ({
   price: '',
   discount: '0',
   unitName: '',
+})
+
+const createCustomSaleItem = (): SaleDraftItem => ({
+  productId: '',
+  quantity: '1',
+  price: '',
+  discount: '0',
+  unitName: '',
+  isCustom: true,
+  customName: '',
 })
 
 const BASE_SELLING_UNIT = '__base_unit__'
@@ -206,6 +220,7 @@ export default function ReceivablesPage() {
   const { hasFeature } = useFeatureAccess()
   const multiUnitEnabled = hasFeature('inventory.multi_unit')
   const propertyManagementBusiness = hasFeature('property_management.landlord') || hasFeature('property_management.agent')
+  const nouns = getBusinessNouns(user?.businessType, hasFeature)
   const baseCurrency = getTenantCurrency()
   const { toast } = useToast()
   const online = useOnlineStatus()
@@ -421,7 +436,7 @@ export default function ReceivablesPage() {
           ...((overrides?.status ?? statusFilter) !== 'all' && { status: overrides?.status ?? statusFilter })
         })
         const response = await apiFetch(`/api/receivables/customers?${params}`)
-        if (!response.ok) throw new Error(await readResponseError(response, 'Failed to load customers'))
+        if (!response.ok) throw new Error(await readResponseError(response, `Failed to load ${nouns.partiesLower}`))
         const data = await response.json()
         if (Array.isArray(data.warnings) && data.warnings.length) {
           toast({ title: 'Customer data loaded with a warning', description: data.warnings.join(' '), variant: 'destructive' })
@@ -446,7 +461,7 @@ export default function ReceivablesPage() {
       if (requestId !== customerRequestId.current) return
       setCustomers([])
       setCustomerTotal(0)
-      toast({ title: 'Error', description: error instanceof Error ? error.message : 'Failed to load customers', variant: 'destructive' })
+      toast({ title: 'Error', description: error instanceof Error ? error.message : `Failed to load ${nouns.partiesLower}`, variant: 'destructive' })
     } finally {
       if (showPageLoading && requestId === customerRequestId.current) setLoading(false)
     }
@@ -458,11 +473,11 @@ export default function ReceivablesPage() {
 
     try {
       const response = await apiFetch(`/api/receivables/customers/${customer.id}`, { method: 'DELETE' })
-      if (!response.ok) throw new Error(await readResponseError(response, 'Failed to delete customer'))
-      toast({ title: 'Customer deleted', description: `${customer.name} was removed.` })
+      if (!response.ok) throw new Error(await readResponseError(response, `Failed to delete ${nouns.partyLower}`))
+      toast({ title: `${nouns.party} deleted`, description: `${customer.name} was removed.` })
       await Promise.all([loadCustomers(false), loadReceivablesSummary()])
     } catch (error) {
-      toast({ title: 'Unable to delete customer', description: error instanceof Error ? error.message : 'Please refresh and try again.', variant: 'destructive' })
+      toast({ title: `Unable to delete ${nouns.partyLower}`, description: error instanceof Error ? error.message : 'Please refresh and try again.', variant: 'destructive' })
       await loadCustomers(false)
     }
   }
@@ -649,7 +664,7 @@ export default function ReceivablesPage() {
   const saveCreditAccount = async () => {
     if (!editingCreditAccount) return
     if (Number(creditAccountForm.creditLimit || 0) < 0 || !Number.isFinite(Number(creditAccountForm.creditLimit || 0))) {
-      toast({ variant: 'destructive', title: 'Invalid credit limit', description: 'A customer credit limit cannot be negative.' })
+      toast({ variant: 'destructive', title: 'Invalid credit limit', description: `A ${nouns.partyLower} credit limit cannot be negative.` })
       return
     }
     try {
@@ -715,7 +730,7 @@ export default function ReceivablesPage() {
         })
         const response = await apiFetch('/api/receivables/customers?' + params)
         if (!response.ok) {
-          throw new Error(await readResponseError(response, 'Failed to load customer options'))
+          throw new Error(await readResponseError(response, `Failed to load ${nouns.partyLower} options`))
         }
         const data = await response.json()
         const rows = data.customers || []
@@ -739,7 +754,7 @@ export default function ReceivablesPage() {
       } catch {
         toast({
           title: 'Error',
-          description: error instanceof Error ? error.message : 'Failed to load customer options',
+          description: error instanceof Error ? error.message : `Failed to load ${nouns.partyLower} options`,
           variant: 'destructive'
         })
       }
@@ -876,19 +891,26 @@ export default function ReceivablesPage() {
     event.preventDefault()
 
     const items = saleItems
-      .filter((item) => item.productId)
-      .map((item) => ({
-        productId: item.productId,
-        quantity: Math.max(1, parseInt(item.quantity, 10) || 1),
-        price: parseAmount(item.price),
-        discount: parseAmount(item.discount),
-        unitName: item.unitName || null,
-      }))
+      .filter((item) => item.productId || (item.isCustom && item.customName?.trim()))
+      .map((item) => item.productId
+        ? {
+            productId: item.productId,
+            quantity: Math.max(1, parseInt(item.quantity, 10) || 1),
+            price: parseAmount(item.price),
+            discount: parseAmount(item.discount),
+            unitName: item.unitName || null,
+          }
+        : {
+            name: item.customName!.trim(),
+            quantity: Math.max(1, parseInt(item.quantity, 10) || 1),
+            price: parseAmount(item.price),
+            discount: parseAmount(item.discount),
+          })
 
     if (!saleForm.customerId || items.length === 0) {
       toast({
-        title: 'Missing sale details',
-        description: 'Select a customer and at least one item.',
+        title: `Missing ${nouns.invoiceLower} details`,
+        description: `Select a ${nouns.partyLower} and at least one ${nouns.itemLower}.`,
         variant: 'destructive'
       })
       return
@@ -907,7 +929,7 @@ export default function ReceivablesPage() {
       if (projectedCustomerBalance > 0.01 && customerCreditLimit <= 0) {
         toast({
           title: 'Credit limit required',
-          description: `Set a credit limit for ${selectedSaleCustomer?.name || 'this customer'} before making a credit sale.`,
+          description: `Set a credit limit for ${selectedSaleCustomer?.name || `this ${nouns.partyLower}`} before recording a ${nouns.invoiceLower}.`,
           variant: 'destructive'
         })
         return
@@ -942,7 +964,7 @@ export default function ReceivablesPage() {
       })
 
       if (!response.ok) {
-        throw new Error(await readResponseError(response, 'Failed to create sale'))
+        throw new Error(await readResponseError(response, `Failed to create ${nouns.invoiceLower}`))
       }
 
       const createdSale = await response.json()
@@ -952,10 +974,10 @@ export default function ReceivablesPage() {
       toast({
         title: 'Success',
         description: walletCreditApplied > 0
-          ? `${formatCurrency(walletCreditApplied)} from the customer wallet was applied to this sale. The wallet balance and amount due were updated; no cash moved for the wallet portion. Print or download the invoice from the details window.`
+          ? `${formatCurrency(walletCreditApplied)} from the ${nouns.partyLower} wallet was applied to this ${nouns.invoiceLower}. The wallet balance and amount due were updated; no cash moved for the wallet portion. Print or download the invoice from the details window.`
           : createdSale.creditApplied > 0
-            ? `${formatCurrency(createdSale.creditApplied)} of existing customer credit was applied without moving cash. Print or download the invoice from the details window.`
-          : 'Sale recorded successfully. Print or download the invoice from the details window.'
+            ? `${formatCurrency(createdSale.creditApplied)} of existing ${nouns.partyLower} credit was applied without moving cash. Print or download the invoice from the details window.`
+          : `${nouns.invoice} recorded successfully. Print or download the invoice from the details window.`
       })
       setShowSaleModal(false)
       setSelectedSaleDetail(createdSale)
@@ -984,7 +1006,7 @@ export default function ReceivablesPage() {
     } catch (error) {
       toast({
         title: 'Error',
-        description: error instanceof Error ? error.message : 'Failed to create sale',
+        description: error instanceof Error ? error.message : `Failed to create ${nouns.invoiceLower}`,
         variant: 'destructive'
       })
     } finally {
@@ -1006,7 +1028,7 @@ export default function ReceivablesPage() {
 
     const targetCustomer = selectedSale?.customer || selectedCustomer
     if (!targetCustomer) {
-      toast({ variant: 'destructive', title: 'Select a customer first' })
+      toast({ variant: 'destructive', title: `Select a ${nouns.partyLower} first` })
       return
     }
     if (!paymentAmount || parseFloat(paymentAmount) <= 0) {
@@ -1068,7 +1090,7 @@ export default function ReceivablesPage() {
       toast({
         title: 'Success',
         description: walletDepositMode && !selectedSale
-          ? `${formatCurrency(Number(paymentResult?.receivableApplied || 0))} applied to outstanding credit sales; ${formatCurrency(Number(paymentResult?.walletAmount || 0))} added to the customer wallet.`
+          ? `${formatCurrency(Number(paymentResult?.receivableApplied || 0))} applied to outstanding ${nouns.invoicesLower}; ${formatCurrency(Number(paymentResult?.walletAmount || 0))} added to the ${nouns.partyLower} wallet.`
           : 'Payment recorded successfully'
       })
       setShowPaymentModal(false)
@@ -1105,14 +1127,14 @@ export default function ReceivablesPage() {
     if (!walletWithdrawalMode && !canCreateWithdrawal) {
       toast({
         variant: 'destructive',
-        title: 'You do not have permission to record customer withdrawals',
+        title: `You do not have permission to record ${nouns.partyLower} withdrawals`,
         description: 'Required permission: canCreateWithdrawal',
       })
       return
     }
     const targetCustomer = selectedCustomer
     if (!targetCustomer) {
-      toast({ variant: 'destructive', title: 'Select a customer first' })
+      toast({ variant: 'destructive', title: `Select a ${nouns.partyLower} first` })
       return
     }
     const amount = Number(withdrawalAmount)
@@ -1121,12 +1143,12 @@ export default function ReceivablesPage() {
       return
     }
     if (!online || targetCustomer.status !== 'active') {
-      toast({ variant: 'destructive', title: 'Withdrawals require an active customer and an online connection' })
+      toast({ variant: 'destructive', title: `Withdrawals require an active ${nouns.partyLower} and an online connection` })
       return
     }
     const availableFunds = availableCustomerFunds(targetCustomer)
     if (!walletWithdrawalMode && amount > availableFunds) {
-      toast({ variant: 'destructive', title: 'Insufficient customer funds', description: `${targetCustomer.name} has ${formatCurrency(availableFunds)} available to withdraw.` })
+      toast({ variant: 'destructive', title: `Insufficient ${nouns.partyLower} funds`, description: `${targetCustomer.name} has ${formatCurrency(availableFunds)} available to withdraw.` })
       return
     }
     if (!selectedCashAccountId) {
@@ -1256,9 +1278,9 @@ export default function ReceivablesPage() {
   const buildInvoiceData = (sale: any, customerOverride?: any) => {
     const business = businessProfile || {}
     const saleItems = Array.isArray(sale?.items) ? sale.items : []
-    const customer = customerOverride || sale?.customer || { name: 'Walk-in customer' }
+    const customer = customerOverride || sale?.customer || { name: `Walk-in ${nouns.partyLower}` }
     const items = saleItems.map((item: any) => ({
-      name: `${item?.product?.name || item?.name || 'Item'}${item?.unitName ? ` (${item.unitName})` : ''}`,
+      name: `${item?.product?.name || item?.customName || item?.name || 'Item'}${item?.unitName ? ` (${item.unitName})` : ''}`,
       quantity: Number(item?.quantity || 0),
       unitName: item?.unitName || '',
       price: Number(item?.price || item?.unitPrice || 0),
@@ -1310,9 +1332,9 @@ export default function ReceivablesPage() {
     doc.text(`Date: ${new Date(invoice.createdAt).toLocaleString()}`, margin, 176)
 
     doc.setFont('helvetica', 'bold')
-    doc.text('Customer', pageWidth - 180, 140)
+    doc.text(nouns.party, pageWidth - 180, 140)
     doc.setFont('helvetica', 'normal')
-    const customerName = invoice.customer?.name || 'Walk-in customer'
+    const customerName = invoice.customer?.name || `Walk-in ${nouns.partyLower}`
     doc.text(customerName, pageWidth - 180, 160)
     if (invoice.customer?.phone) doc.text(`Phone: ${invoice.customer.phone}`, pageWidth - 180, 176)
     if (invoice.customer?.email) doc.text(`Email: ${invoice.customer.email}`, pageWidth - 180, 192)
@@ -1326,7 +1348,7 @@ export default function ReceivablesPage() {
 
     autoTable(doc, {
       startY: 220,
-      head: [['Item', 'Qty', 'Price', 'Total']],
+      head: [[nouns.item, 'Qty', 'Price', 'Total']],
       body: rows.length ? rows : [['No items recorded', '', '', '']],
       theme: 'striped',
       styles: { fontSize: 9, cellPadding: 6 },
@@ -1369,7 +1391,7 @@ export default function ReceivablesPage() {
   const printSaleInvoice = (sale: any, customerOverride?: any) => {
     const business = businessProfile || {}
     const customer = customerOverride || sale?.customer || {}
-    const customerName = customer?.name || 'Walk-in customer'
+    const customerName = customer?.name || `Walk-in ${nouns.partyLower}`
     const customerPhone = customer?.phone || ''
     const customerEmail = customer?.email || ''
     const items = Array.isArray(sale?.items) ? sale.items : []
@@ -1389,7 +1411,7 @@ export default function ReceivablesPage() {
 
     const invoiceItemsHtml = items.length
       ? items.map((item: any) => {
-          const productName = `${item?.product?.name || item?.name || 'Item'}${item?.unitName ? ` (${item.unitName})` : ''}`
+          const productName = `${item?.product?.name || item?.customName || item?.name || nouns.item}${item?.unitName ? ` (${item.unitName})` : ''}`
           const qty = Number(item?.quantity || 0)
           const price = Number(item?.price || 0)
           const total = Number(item?.total || qty * price)
@@ -1446,7 +1468,7 @@ export default function ReceivablesPage() {
           </div>
 
           <div class="card" style="margin-bottom: 12px;">
-            <div class="label">Customer</div>
+            <div class="label">${escapeHtml(nouns.party)}</div>
             <div class="value">${escapeHtml(customerName)}</div>
             ${customerPhone ? `<div class="meta">Phone: ${escapeHtml(customerPhone)}</div>` : ''}
             ${customerEmail ? `<div class="meta">Email: ${escapeHtml(customerEmail)}</div>` : ''}
@@ -1455,7 +1477,7 @@ export default function ReceivablesPage() {
           <table>
             <thead>
               <tr>
-                <th>Item</th>
+                <th>${escapeHtml(nouns.item)}</th>
                 <th>Qty</th>
                 <th>Price</th>
                 <th>Total</th>
@@ -1471,7 +1493,7 @@ export default function ReceivablesPage() {
             <div class="amount-row"><span>Tax</span><strong>${formatCurrency(Number(sale?.tax || 0))}</strong></div>
             <div class="amount-row"><span>Discount</span><strong>${formatCurrency(Number(sale?.discount || 0))}</strong></div>
             <div class="amount-row" style="font-size: 18px; margin-top: 12px;"><span>Total</span><strong>${formatCurrency(Number(sale?.total || 0))}</strong></div>
-            ${Number(sale?.creditApplications?.length || 0) > 0 ? `<div class="amount-row"><span>Customer Credit Applied</span><strong>${formatCurrency(sale.creditApplications.reduce((sum, row) => sum + Number(row.amount || 0), 0))}</strong></div>` : ''}
+            ${Number(sale?.creditApplications?.length || 0) > 0 ? `<div class="amount-row"><span>${escapeHtml(nouns.party)} Credit Applied</span><strong>${formatCurrency(sale.creditApplications.reduce((sum, row) => sum + Number(row.amount || 0), 0))}</strong></div>` : ''}
             <div class="amount-row"><span>Amount Settled</span><strong>${formatCurrency(Number(sale?.amountPaid || 0))}</strong></div>
             <div class="amount-row"><span>Balance</span><strong>${formatCurrency(Number(sale?.balance || 0))}</strong></div>
           </div>
@@ -1513,7 +1535,7 @@ export default function ReceivablesPage() {
   const printPaymentInvoice = (payment: any) => {
     const business = businessProfile || {}
     const linkedSale = sales.find((sale) => sale.id === payment.saleId || sale.id === payment.sale?.id) || payment.sale || null
-    const customerName = payment.customer?.name || linkedSale?.customer?.name || 'Walk-in customer'
+    const customerName = payment.customer?.name || linkedSale?.customer?.name || `Walk-in ${nouns.partyLower}`
     const customerPhone = payment.customer?.phone || linkedSale?.customer?.phone || ''
     const customerEmail = payment.customer?.email || linkedSale?.customer?.email || ''
     const items = Array.isArray(linkedSale?.items) ? linkedSale.items : []
@@ -1536,7 +1558,7 @@ export default function ReceivablesPage() {
 
     const invoiceItemsHtml = items.length
       ? items.map((item: any) => {
-          const productName = item?.product?.name || item?.name || 'Item'
+          const productName = item?.product?.name || item?.customName || item?.name || nouns.item
           const qty = Number(item?.quantity || 0)
           const price = Number(item?.price || 0)
           const total = Number(item?.total || qty * price)
@@ -1593,7 +1615,7 @@ export default function ReceivablesPage() {
           </div>
 
           <div class="card" style="margin-bottom: 12px;">
-            <div class="label">Customer</div>
+            <div class="label">${escapeHtml(nouns.party)}</div>
             <div class="value">${escapeHtml(customerName)}</div>
             ${customerPhone ? `<div class="meta">Phone: ${escapeHtml(customerPhone)}</div>` : ''}
             ${customerEmail ? `<div class="meta">Email: ${escapeHtml(customerEmail)}</div>` : ''}
@@ -1602,7 +1624,7 @@ export default function ReceivablesPage() {
           <table>
             <thead>
               <tr>
-                <th>Item</th>
+                <th>${escapeHtml(nouns.item)}</th>
                 <th>Qty</th>
                 <th>Price</th>
                 <th>Total</th>
@@ -1660,20 +1682,20 @@ export default function ReceivablesPage() {
   const tab = activeTab
 
   const pageTitle =
-    tab === 'customers' ? 'Customers' :
-    tab === 'sales' ? 'Credit Sales' :
+    tab === 'customers' ? nouns.parties :
+    tab === 'sales' ? nouns.invoices :
     tab === 'payments' ? 'Payments' :
     tab === 'fuel-cards' ? 'Fuel Cards' :
     tab === 'credit-accounts' ? 'Credit Accounts' :
     'Receivables'
 
   const pageSubtitle =
-    tab === 'customers' ? 'Manage customer credit accounts and balances' :
-    tab === 'sales' ? 'Track credit sales and outstanding balances' :
-    tab === 'payments' ? 'Record and review customer payments' :
+    tab === 'customers' ? `Manage ${nouns.partiesLower} credit accounts and balances` :
+    tab === 'sales' ? `Track ${nouns.invoicesLower} and outstanding balances` :
+    tab === 'payments' ? `Record and review ${nouns.partyLower} payments` :
     tab === 'fuel-cards' ? 'Manage fuel card accounts and transactions' :
-    tab === 'credit-accounts' ? 'Manage customer credit account terms' :
-    'Manage customer credit and outstanding payments'
+    tab === 'credit-accounts' ? `Manage ${nouns.partyLower} credit account terms` :
+    `Manage ${nouns.partyLower} credit and outstanding payments`
   const selectedSaleCustomerFallback = [...(selectedSaleCustomerOption ? [selectedSaleCustomerOption] : []), ...customerOptions, ...customers].find((customer) => customer.id === saleForm.customerId)
   const saleCustomerList = selectedSaleCustomerFallback && !customerOptions.some((customer) => customer.id === selectedSaleCustomerFallback.id)
     ? [selectedSaleCustomerFallback, ...customerOptions]
@@ -1735,13 +1757,13 @@ export default function ReceivablesPage() {
               setShowCustomerModal(true)
             }}>
               <Plus className="h-4 w-4 mr-2" />
-              Add Customer
+              Add {nouns.party}
             </Button>
           )}
           {tab === 'sales' && (
             <Button onClick={openSaleModal}>
               <FileText className="h-4 w-4 mr-2" />
-              New Sale
+              New {nouns.invoice}
             </Button>
           )}
           {tab === 'fuel-cards' && (
@@ -1757,7 +1779,7 @@ export default function ReceivablesPage() {
         </div>
       </div>
 
-      <UsageLimitBanner resource="customers" label="Customers" currentCount={summary?.totalCustomers ?? customerTotal} />
+      <UsageLimitBanner resource="customers" label={nouns.parties} currentCount={summary?.totalCustomers ?? customerTotal} />
 
       {/* Filters — only for customers, sales, payments */}
       <div className={cn('flex flex-wrap items-center gap-4 py-4', tab !== 'customers' && tab !== 'sales' && tab !== 'payments' && 'hidden')}>
@@ -1787,9 +1809,9 @@ export default function ReceivablesPage() {
       {activeTab === 'customers' && (
         <div className="grid min-w-0 gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm text-muted-foreground">{customerTotal} customers{!online ? ' saved on this device' : ''}</p>
+            <p className="text-sm text-muted-foreground">{customerTotal} {nouns.partiesLower}{!online ? ' saved on this device' : ''}</p>
             <label className="flex items-center gap-2 text-sm">Per page
-              <select aria-label="Customers per page" className="h-9 rounded-md border bg-background px-2" value={customerPageSize} onChange={(event) => { setCustomerPageSize(Number(event.target.value)); setCustomerPage(1) }}>
+              <select aria-label={`${nouns.parties} per page`} className="h-9 rounded-md border bg-background px-2" value={customerPageSize} onChange={(event) => { setCustomerPageSize(Number(event.target.value)); setCustomerPage(1) }}>
                 {[10, 25, 50, 100].map((size) => <option key={size} value={size}>{size}</option>)}
               </select>
             </label>
@@ -1818,7 +1840,7 @@ export default function ReceivablesPage() {
                 </colgroup>
                 <thead className="bg-muted/50 text-left text-xs uppercase text-muted-foreground">
                   <tr>
-                    <th scope="col" className="whitespace-nowrap px-3 py-3">Customer</th>
+                    <th scope="col" className="whitespace-nowrap px-3 py-3">{nouns.party}</th>
                     {canViewCustomerPhone && <th scope="col" className="whitespace-nowrap px-3 py-3">Phone</th>}
                     {canViewCustomerEmail && <th scope="col" className="whitespace-nowrap px-3 py-3">Email</th>}
                     {canViewCustomerCreditLimit && <th scope="col" className="whitespace-nowrap px-3 py-3 text-right">Credit limit</th>}
@@ -1879,11 +1901,11 @@ export default function ReceivablesPage() {
       {activeTab === 'sales' && (
         <div className="grid gap-4">
           <div className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-            Credit notes and debit notes are adjustments, not credit sales. They stay on the Credit & Debit Notes page and do not appear in this list.
+            Credit notes and debit notes are adjustments, not {nouns.invoicesLower}. They stay on the Credit & Debit Notes page and do not appear in this list.
           </div>
           {sales.length === 0 ? (
             <Card>
-              <CardContent className="p-6 text-sm text-muted-foreground">No credit sales found.</CardContent>
+              <CardContent className="p-6 text-sm text-muted-foreground">No {nouns.invoicesLower} found.</CardContent>
             </Card>
           ) : (
             sales.map((sale) => (
@@ -1897,7 +1919,7 @@ export default function ReceivablesPage() {
                       <div>
                         <h3 className="font-semibold">{sale.receiptNo}</h3>
                         <p className="text-sm text-muted-foreground">
-                          {renderCustomerNameButton(sale.customer, 'Walk-in customer')}
+                          {renderCustomerNameButton(sale.customer, `Walk-in ${nouns.partyLower}`)}
                         </p>
                         <p className="text-xs text-muted-foreground">
                           {formatDisplayDate(sale.createdAt)}
@@ -1966,7 +1988,7 @@ export default function ReceivablesPage() {
         <div className="grid gap-4">
           {payments.length === 0 ? (
             <Card>
-              <CardContent className="p-6 text-sm text-muted-foreground">No customer payments found.</CardContent>
+              <CardContent className="p-6 text-sm text-muted-foreground">No {nouns.partyLower} payments found.</CardContent>
             </Card>
           ) : (
             payments.map((payment) => (
@@ -1981,7 +2003,7 @@ export default function ReceivablesPage() {
                         <h3 className="font-semibold">{Number(payment.amount || 0).toFixed(2)}</h3>
                         {payment.currency && payment.currency !== baseCurrency && payment.foreignAmount != null && <p className="text-xs text-muted-foreground">{Number(payment.foreignAmount).toLocaleString()} {payment.currency} → {Number(payment.amount).toLocaleString()} {baseCurrency}</p>}
                         <p className="text-sm text-muted-foreground">
-                          From {renderCustomerNameButton(payment.customer, 'Customer')}
+                          From {renderCustomerNameButton(payment.customer, nouns.party)}
                         </p>
                         <p className="text-xs text-muted-foreground">
                           {formatDisplayDate(payment.createdAt)}
@@ -1998,7 +2020,7 @@ export default function ReceivablesPage() {
                     <div className="flex flex-wrap gap-2">
                       <TransactionReceiptButton data={{
                         title: 'Customer payment receipt', reference: displayReference(payment.reference || payment.transactionId, payment.id, 'PAY'),
-                        date: payment.createdAt, amount: Number(payment.amount || 0), partyLabel: 'Received from', partyName: payment.customer?.name || 'Customer',
+                        date: payment.createdAt, amount: Number(payment.amount || 0), partyLabel: 'Received from', partyName: payment.customer?.name || nouns.party,
                         fields: [{ label: 'Cashier', value: payment.createdBy ? formatUserName(payment.createdBy) : '' }, { label: 'Payment method', value: payment.paymentMethod }, { label: 'Mobile money provider', value: payment.mobileProvider }, { label: 'Mobile money number', value: payment.phoneNumber }, { label: 'Transaction ID', value: payment.transactionId }, { label: 'Applied to sale', value: payment.sale?.receiptNo }, { label: 'Notes', value: payment.notes }],
                       }} />
                       <Button size="sm" variant="outline" onClick={() => printPaymentInvoice(payment)}>
@@ -2031,7 +2053,7 @@ export default function ReceivablesPage() {
                   <tr>
                     <th className="p-2 text-left">Card Number</th>
                     <th className="p-2 text-left">Holder</th>
-                    <th className="p-2 text-left">Customer</th>
+                    <th className="p-2 text-left">{nouns.party}</th>
                     <th className="p-2 text-left">Type</th>
                     <th className="p-2 text-right">Balance</th>
                     {canViewCustomerCreditLimit && <th className="p-2 text-right">Credit Limit</th>}
@@ -2083,13 +2105,13 @@ export default function ReceivablesPage() {
           {loading ? (
             <div className="text-center py-8"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary mx-auto"></div></div>
           ) : creditAccounts.length === 0 ? (
-            <Card><CardContent className="p-6 text-sm text-muted-foreground">No credit accounts found. Set a credit limit on a customer to create a credit account.</CardContent></Card>
+            <Card><CardContent className="p-6 text-sm text-muted-foreground">No credit accounts found. Set a credit limit on a {nouns.partyLower} to create a credit account.</CardContent></Card>
           ) : (
             <div className="rounded-md border overflow-x-auto">
               <table className="w-full text-sm min-w-[760px]">
                 <thead className="bg-muted">
                   <tr>
-                    <th className="p-2 text-left">Customer</th>
+                    <th className="p-2 text-left">{nouns.party}</th>
                     <th className="p-2 text-left">Phone</th>
                     <th className="p-2 text-right">Credit Limit</th>
                     <th className="p-2 text-right">Opening Balance</th>
@@ -2135,10 +2157,10 @@ export default function ReceivablesPage() {
         open={!!historyCustomer}
         refreshKey={historyRefreshKey}
         actionPanel={showWithdrawalModal && walletWithdrawalMode && selectedCustomer ? (
-          <section aria-label="Customer wallet withdrawal" className="mb-4 rounded-lg border border-primary/30 bg-background p-4 shadow-sm sm:p-5">
+          <section aria-label={`${nouns.party} wallet withdrawal`} className="mb-4 rounded-lg border border-primary/30 bg-background p-4 shadow-sm sm:p-5">
             <div className="mb-4 flex items-start justify-between gap-4">
               <div>
-                <h2 className="text-base font-semibold">Withdraw from Customer Wallet</h2>
+                <h2 className="text-base font-semibold">Withdraw from {nouns.party} Wallet</h2>
                 <p className="mt-1 text-sm text-muted-foreground">{selectedCustomer.name} · {canViewWithdrawalFunds && Number.isFinite(withdrawalAvailableFunds) ? `Wallet balance ${formatCurrency(withdrawalAvailableFunds)}` : 'Wallet balance is checked securely when submitted.'}</p>
               </div>
               <Button type="button" variant="outline" size="sm" onClick={() => {
@@ -2262,12 +2284,12 @@ export default function ReceivablesPage() {
       {showSaleModal && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-lg max-w-4xl w-full max-h-[90vh] overflow-y-auto p-6">
-            <h3 className="text-lg font-semibold mb-4">New Customer Sale</h3>
+            <h3 className="text-lg font-semibold mb-4">New {nouns.invoice}</h3>
             <form onSubmit={createSale} className="space-y-5">
               <div className="grid gap-4 md:grid-cols-2">
                 <div>
                   <FormSelectSearch
-                    label="Customer"
+                    label={nouns.party}
                     required
                     value={saleForm.customerId}
                     options={saleCustomerOptions}
@@ -2276,14 +2298,14 @@ export default function ReceivablesPage() {
                       setSelectedSaleCustomerOption(saleCustomerList.find((customer) => customer.id === customerId) || null)
                       setSaleForm((prev) => ({ ...prev, customerId }))
                     }}
-                    placeholder="Select customer"
-                    searchPlaceholder="Search customer by name, phone, email, or address..."
+                    placeholder={`Select ${nouns.partyLower}`}
+                    searchPlaceholder={`Search ${nouns.partyLower} by name, phone, email, or address...`}
                     searchValue={saleCustomerSearch}
                     onSearchChange={setSaleCustomerSearch}
                     filterOptions={false}
                     isLoading={customerOptionsLoading}
-                    emptyText={saleCustomerSearch ? 'No matching active customers' : 'No active customers found'}
-                    helperText={saleCustomerTotal > 0 ? loadedSaleCustomerCount + ' of ' + saleCustomerTotal + ' active customers loaded' : undefined}
+                    emptyText={saleCustomerSearch ? `No matching active ${nouns.partiesLower}` : `No active ${nouns.partiesLower} found`}
+                    helperText={saleCustomerTotal > 0 ? loadedSaleCustomerCount + ' of ' + saleCustomerTotal + ' active ' + nouns.partiesLower + ' loaded' : undefined}
                     listFooter={saleCustomerHasMore ? (
                       <Button
                         type="button"
@@ -2293,7 +2315,7 @@ export default function ReceivablesPage() {
                         disabled={customerOptionsLoading}
                         onClick={() => loadCustomerOptions({ search: saleCustomerSearch, page: saleCustomerPage + 1, append: true })}
                       >
-                        {customerOptionsLoading ? 'Loading customers...' : 'Load more customers (' + loadedSaleCustomerCount + '/' + saleCustomerTotal + ')'}
+                        {customerOptionsLoading ? `Loading ${nouns.partiesLower}...` : `Load more ${nouns.partiesLower} (${loadedSaleCustomerCount}/${saleCustomerTotal})`}
                       </Button>
                     ) : undefined}
                     clearable={false}
@@ -2314,12 +2336,12 @@ export default function ReceivablesPage() {
                       <p className="mt-1 text-xs text-muted-foreground">Opening balance: {formatCurrency(selectedSaleCustomer.openingBalance || 0)}</p>
                       {saleCustomerCreditAvailable > 0 && saleBalanceAfterPayment > 0 && (
                         <p className="mt-2 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-800">
-                          {formatCurrency(saleCreditAppliedPreview)} customer credit will be applied automatically. Remaining on this invoice: {formatCurrency(saleBalanceAfterCredit)}. No cash withdrawal or receipt will be recorded.
+                          {formatCurrency(saleCreditAppliedPreview)} {nouns.partyLower} credit will be applied automatically. Remaining on this invoice: {formatCurrency(saleBalanceAfterCredit)}. No cash withdrawal or receipt will be recorded.
                         </p>
                       )}
                       {canViewCustomerCreditLimit && Math.max(0, Number(selectedSaleCustomer.balance || 0)) + saleBalanceAfterPayment > 0.01 && saleBalanceAfterPayment > 0 && Number(selectedSaleCustomer.creditLimit || 0) <= 0 && (
                         <p className="mt-2 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-xs font-medium text-red-700">
-                          Set a credit limit for this customer before recording a credit sale.
+                          Set a credit limit for this {nouns.partyLower} before recording a {nouns.invoiceLower}.
                         </p>
                       )}
                     </div>
@@ -2349,7 +2371,7 @@ export default function ReceivablesPage() {
               <TransactionCurrencyControl baseCurrency={baseCurrency} currency={saleCurrency} enabled={hasFeature('settings.currencies')} amount={saleRateToBase ? saleTotal / saleRateToBase : 0} onCurrencyChange={setSaleCurrency} onRateChange={(rate, units) => { setSaleRateToBase(rate); setSaleUnitsPerBase(units) }} />
 
               <div className="space-y-3">
-                <Label>Items</Label>
+                <Label>{nouns.items}</Label>
 
                 {saleItems.map((item, index) => {
                   const selectedItem = products.find((p) => String(p.id) === item.productId)
@@ -2359,22 +2381,31 @@ export default function ReceivablesPage() {
                   const sellingUnits = multiUnitEnabled ? (selectedItem?.units || []) : []
                   return (
                   <div key={index} className={`grid gap-3 ${sellingUnits.length ? 'md:grid-cols-[minmax(0,1.3fr)_minmax(145px,0.9fr)_80px_110px_110px_40px]' : 'md:grid-cols-[minmax(0,1fr)_90px_120px_120px_40px]'}`}>
+                    {item.isCustom ? (
+                      <Input
+                        value={item.customName || ''}
+                        onChange={(event) => updateSaleItem(index, { customName: event.target.value })}
+                        placeholder={`Custom ${nouns.itemLower} name`}
+                        className="h-10"
+                      />
+                    ) : (
                     <FormSelectSearch
                       containerClassName="min-w-0"
                       value={item.productId}
                       options={saleProductOptions}
                       onChange={(value) => handleSaleProductChange(index, value ? String(value) : '')}
-                      placeholder="Select item"
-                      searchPlaceholder="Search item, SKU, barcode, category..."
-                      helperText={saleProductOptions.length === 0 ? 'No products or services found' : undefined}
+                      placeholder={`Select ${nouns.itemLower}`}
+                      searchPlaceholder={`Search ${nouns.itemLower}, SKU, barcode, category...`}
+                      helperText={saleProductOptions.length === 0 ? `No products or ${nouns.itemsLower} found` : undefined}
                       clearable={false}
                     />
+                    )}
                     {sellingUnits.length > 0 && (
                       <Select
                         value={item.unitName || BASE_SELLING_UNIT}
                         onValueChange={(value) => handleSaleUnitChange(index, value)}
                       >
-                        <SelectTrigger aria-label={`Selling unit for ${selectedItem?.product_name || 'item'}`}>
+                        <SelectTrigger aria-label={`Selling unit for ${selectedItem?.product_name || nouns.itemLower}`}>
                           <SelectValue placeholder="Selling unit" />
                         </SelectTrigger>
                         <SelectContent>
@@ -2425,15 +2456,26 @@ export default function ReceivablesPage() {
                   </div>
                   )
                 })}
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="w-full sm:w-auto"
-                  onClick={() => setSaleItems((prev) => [...prev, createEmptySaleItem()])}
-                >
-                  <Plus className="h-4 w-4 mr-1" />
-                  Add another item
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full sm:w-auto"
+                    onClick={() => setSaleItems((prev) => [...prev, createEmptySaleItem()])}
+                  >
+                    <Plus className="h-4 w-4 mr-1" />
+                    Add another {nouns.itemLower}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full sm:w-auto"
+                    onClick={() => setSaleItems((prev) => [...prev, createCustomSaleItem()])}
+                  >
+                    <Plus className="h-4 w-4 mr-1" />
+                    Add custom {nouns.itemLower}
+                  </Button>
+                </div>
               </div>
 
               <div className="grid gap-4 md:grid-cols-3">
@@ -2501,7 +2543,7 @@ export default function ReceivablesPage() {
                 {saleCreditAppliedPreview > 0 && (
                   <>
                     <div className="flex justify-between text-emerald-700">
-                      <span>Customer credit applied</span>
+                      <span>{nouns.party} credit applied</span>
                       <span>-{formatCurrency(saleCreditAppliedPreview)}</span>
                     </div>
                     <div className="flex justify-between font-medium">
@@ -2517,7 +2559,7 @@ export default function ReceivablesPage() {
                   Cancel
                 </Button>
                 <Button type="submit" disabled={savingSale}>
-                  {savingSale ? 'Saving...' : 'Record Sale'}
+                  {savingSale ? 'Saving...' : `Record ${nouns.invoice}`}
                 </Button>
               </div>
             </form>
@@ -2530,20 +2572,20 @@ export default function ReceivablesPage() {
         <div className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-black/50 [touch-action:pan-y]">
           <div className="flex min-h-full items-start justify-center p-2 sm:items-center sm:p-4">
           <div className="max-h-[calc(100dvh-1rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-lg bg-background p-4 shadow-xl [-webkit-overflow-scrolling:touch] sm:max-h-[calc(100dvh-2rem)] sm:p-6">
-            <h3 className="mb-4 text-lg font-semibold">{walletDepositMode && !selectedSale ? 'Deposit to Customer Wallet' : 'Record Payment'}</h3>
+            <h3 className="mb-4 text-lg font-semibold">{walletDepositMode && !selectedSale ? `Deposit to ${nouns.party} Wallet` : 'Record Payment'}</h3>
             <div className="space-y-4">
               <div>
-                <Label>Customer</Label>
+                <Label>{nouns.party}</Label>
                 <p className="font-medium">{selectedCustomer.name}</p>
                 {selectedSale?.receiptNo && (
                   <p className="text-sm text-muted-foreground">Sale: {selectedSale.receiptNo}</p>
                 )}
                 <p className="text-sm text-muted-foreground">
                   {walletDepositMode && !selectedSale
-                    ? (hasPermission('canViewCustomerWallet') ? `Wallet balance: ${formatCurrency(Number(selectedCustomer.walletBalance || 0))}` : 'Wallet is active; deposits are recorded as customer-held funds.')
+                    ? (hasPermission('canViewCustomerWallet') ? `Wallet balance: ${formatCurrency(Number(selectedCustomer.walletBalance || 0))}` : `Wallet is active; deposits are recorded as ${nouns.partyLower}-held funds.`)
                     : `Balance: ${Number(selectedSale?.balance ?? selectedCustomer.balance ?? 0).toFixed(2)}`}
                 </p>
-                {walletDepositMode && !selectedSale && <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">Any outstanding credit-sale balance is settled first. Only the remaining amount is added to the customer wallet.</p>}
+                {walletDepositMode && !selectedSale && <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">Any outstanding {nouns.invoiceLower} balance is settled first. Only the remaining amount is added to the {nouns.partyLower} wallet.</p>}
               </div>
               
               <div>
@@ -2720,14 +2762,14 @@ export default function ReceivablesPage() {
             >
               <fieldset disabled={savingWithdrawal} className="space-y-4">
               <div>
-                <Label>Customer</Label>
+                <Label>{nouns.party}</Label>
                 <p className="font-medium">{selectedCustomer.name}</p>
                 <p className="text-sm text-muted-foreground">
                   {walletWithdrawalMode
                     ? (canViewWithdrawalFunds && Number.isFinite(withdrawalAvailableFunds)
-                      ? `Customer wallet balance: ${formatCurrency(withdrawalAvailableFunds)}`
+                      ? `${nouns.party} wallet balance: ${formatCurrency(withdrawalAvailableFunds)}`
                       : 'Wallet is active. Available funds are checked securely when you submit.')
-                    : `Available customer funds: ${formatCurrency(withdrawalAvailableFunds)}`}
+                    : `Available ${nouns.partyLower} funds: ${formatCurrency(withdrawalAvailableFunds)}`}
                 </p>
               </div>
 
@@ -2749,7 +2791,7 @@ export default function ReceivablesPage() {
                 <p id="withdrawalFundsLimit" className={Number.isFinite(withdrawalAvailableFunds) && withdrawalValue > withdrawalAvailableFunds ? 'mt-1 text-sm text-red-600' : 'mt-1 text-sm text-muted-foreground'}>
                   {Number.isFinite(withdrawalAvailableFunds)
                     ? (withdrawalValue > withdrawalAvailableFunds
-                      ? `Withdrawal exceeds ${walletWithdrawalMode ? 'wallet' : 'customer'} funds. `
+                      ? `Withdrawal exceeds ${walletWithdrawalMode ? 'wallet funds' : nouns.partyLower + ' funds'}. `
                       : `${selectedWithdrawalAccount ? 'Maximum payable from selected account' : 'Maximum withdrawal'}: `)
                     : 'Available funds are validated securely when the withdrawal is submitted.'}
                   {Number.isFinite(withdrawalLimit) && formatCurrency(withdrawalLimit)}
@@ -2946,7 +2988,7 @@ export default function ReceivablesPage() {
                   </Button>
                 </div>
                 <div>
-                  <DetailRow label="Customer" value={renderCustomerNameButton(selectedSaleDetail.customer, 'Walk-in customer')} />
+                  <DetailRow label={nouns.party} value={renderCustomerNameButton(selectedSaleDetail.customer, `Walk-in ${nouns.partyLower}`)} />
                   <DetailRow label="Status" value={getPaymentStatusBadge(selectedSaleDetail.paymentStatus)} />
                   <DetailRow label="Payment Method" value={selectedSaleDetail.paymentMethod} />
                   <DetailRow label="Subtotal" value={formatCurrency(Number(selectedSaleDetail.subtotal || 0))} />
@@ -2955,7 +2997,7 @@ export default function ReceivablesPage() {
                   <DetailRow label="Total" value={formatCurrency(Number(selectedSaleDetail.total || 0))} />
                   <DetailRow label="Amount Settled" value={formatCurrency(Number(selectedSaleDetail.amountPaid || 0))} />
                   {Array.isArray(selectedSaleDetail.creditApplications) && selectedSaleDetail.creditApplications.length > 0 && (
-                    <DetailRow label="Customer Credit Applied" value={formatCurrency(selectedSaleDetail.creditApplications.reduce((sum: number, row: any) => sum + Number(row.amount || 0), 0))} />
+                    <DetailRow label={`${nouns.party} Credit Applied`} value={formatCurrency(selectedSaleDetail.creditApplications.reduce((sum: number, row: any) => sum + Number(row.amount || 0), 0))} />
                   )}
                   <DetailRow label="Balance" value={formatCurrency(Number(selectedSaleDetail.balance || 0))} />
                   <DetailRow
@@ -2968,15 +3010,15 @@ export default function ReceivablesPage() {
                 </div>
 
                 <div>
-                  <h4 className="mb-2 text-sm font-semibold">Items</h4>
+                  <h4 className="mb-2 text-sm font-semibold">{nouns.items}</h4>
                   <div className="space-y-2">
                     {selectedSaleDetail.items?.length ? (
                       selectedSaleDetail.items.map((item: any, index: number) => (
-                        <div key={`${item.product?.id || index}-${index}`} className="rounded-md border p-3 text-sm">
+                        <div key={`${item.product?.id || item.customName || index}-${index}`} className="rounded-md border p-3 text-sm">
                           <div className="flex items-start justify-between gap-4">
                             <div>
-                              <p className="font-medium">{item.product?.name || 'Product'}</p>
-                              <p className="text-xs text-muted-foreground">{item.product?.sku || 'No SKU'}</p>
+                              <p className="font-medium">{item.product?.name || item.customName || 'Item'}</p>
+                              <p className="text-xs text-muted-foreground">{item.product?.sku || (item.customName ? 'Custom item' : 'No SKU')}</p>
                             </div>
                             <p className="font-semibold">{formatCurrency(Number(item.total || 0))}</p>
                           </div>
@@ -2987,7 +3029,7 @@ export default function ReceivablesPage() {
                         </div>
                       ))
                     ) : (
-                      <p className="text-sm text-muted-foreground">No items found for this sale.</p>
+                      <p className="text-sm text-muted-foreground">No {nouns.itemsLower} found for this {nouns.invoiceLower}.</p>
                     )}
                   </div>
                 </div>
@@ -3006,9 +3048,9 @@ export default function ReceivablesPage() {
               <div><Label>Card Number</Label><Input value={fuelCardForm.cardNumber} onChange={e => setFuelCardForm({ ...fuelCardForm, cardNumber: e.target.value })} placeholder="FC-00001" /></div>
               <div><Label>Holder Name</Label><Input value={fuelCardForm.holderName} onChange={e => setFuelCardForm({ ...fuelCardForm, holderName: e.target.value })} placeholder="John Doe" /></div>
               <div>
-                <Label>Link to Customer (optional)</Label>
+                <Label>Link to {nouns.party} (optional)</Label>
                 <Select value={fuelCardForm.customerId} onValueChange={v => setFuelCardForm({ ...fuelCardForm, customerId: v })}>
-                  <SelectTrigger><SelectValue placeholder="Select customer" /></SelectTrigger>
+                  <SelectTrigger><SelectValue placeholder={`Select ${nouns.partyLower}`} /></SelectTrigger>
                   <SelectContent>
                     {(customerOptions.length ? customerOptions : customers).map(c => (
                       <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
@@ -3049,7 +3091,7 @@ export default function ReceivablesPage() {
             <h3 className="text-lg font-semibold mb-1">Edit Credit Terms</h3>
             <p className="text-sm text-muted-foreground mb-4">{editingCreditAccount.name}</p>
             <div className="space-y-3">
-              <div><Label>Credit Limit</Label><Input type="number" min="0" step="0.01" value={creditAccountForm.creditLimit} onChange={e => setCreditAccountForm({ ...creditAccountForm, creditLimit: e.target.value })} /><p className="mt-1 text-xs text-muted-foreground">Set to zero to prevent further credit sales without changing the existing balance.</p></div>
+              <div><Label>Credit Limit</Label><Input type="number" min="0" step="0.01" value={creditAccountForm.creditLimit} onChange={e => setCreditAccountForm({ ...creditAccountForm, creditLimit: e.target.value })} /><p className="mt-1 text-xs text-muted-foreground">Set to zero to prevent further {nouns.invoicesLower} without changing the existing balance.</p></div>
               <div>
                 <Label>Status</Label>
                 <Select value={creditAccountForm.status} onValueChange={v => setCreditAccountForm({ ...creditAccountForm, status: v as any })}>

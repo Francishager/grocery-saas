@@ -483,7 +483,7 @@ router.get("/top-products", authenticateToken, requireAnyPermission(["canViewSal
       }),
       salesView.itemGroupBy({
         by: ["productId"],
-        where: { sale: scopedWhere(scope, { createdAt: { gte: startOfMonth }, ...visibleSales }) },
+        where: { productId: { not: null }, sale: scopedWhere(scope, { createdAt: { gte: startOfMonth }, ...visibleSales }) },
         _sum: { quantity: true, total: true },
         _count: true,
       }),

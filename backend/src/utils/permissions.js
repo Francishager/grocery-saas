@@ -266,6 +266,14 @@ const PERMISSION_TO_FEATURES = {
   canEditTenantNotes: ['property_management.landlord', 'property_management.agent'],
   canCompleteTenantNotes: ['property_management.landlord', 'property_management.agent'],
   canAddTenantNoteFollowUps: ['property_management.landlord', 'property_management.agent'],
+  canViewMaintenanceRequests: ['property_management.landlord', 'property_management.agent'],
+  canCreateMaintenanceRequests: ['property_management.landlord', 'property_management.agent'],
+  canEditMaintenanceRequests: ['property_management.landlord', 'property_management.agent'],
+  canDeleteMaintenanceRequests: ['property_management.landlord', 'property_management.agent'],
+  canViewTenancyDocuments: ['property_management.landlord', 'property_management.agent'],
+  canUploadTenancyDocuments: ['property_management.landlord', 'property_management.agent'],
+  canDeleteTenancyDocuments: ['property_management.landlord', 'property_management.agent'],
+  canManageRentLateFees: ['property_management.landlord', 'property_management.agent'],
   canViewPropertyReports: ['property_management.landlord', 'property_management.agent'],
   canRecordOwnerPayout: ['property_management.landlord', 'property_management.agent'],
   canViewPropertySales: ['property_management.agent'],
@@ -495,7 +503,7 @@ export const ALL_PERMISSION_KEYS = [
   "canViewPropertyManagement", "canViewPropertyPortfolio", "canViewPropertyCollections", "canViewPropertyStatements", "canViewTenantPersonalDetails", "canManageTenantPersonalDetails", "canCreateTenantPersonalDetails", "canEditTenantPersonalDetails",
   "canManagePropertyOwners", "canManageProperties", "canManagePropertyUnits", "canCreatePropertyOwners", "canEditPropertyOwners", "canCreateProperties", "canEditProperties", "canCreatePropertyUnits", "canEditPropertyUnits",
   "canCreateTenancies", "canEditTenancies", "canEndTenancies", "canReactivateTenancies", "canManageTenancies", "canEditRentPeriods", "canRecordRentPayment", "canRecordTenantDeposit",
-  "canRefundTenantDeposit", "canApplyTenantDepositToRent", "canVoidRentPayment", "canManageRentPayment", "canViewRentPaymentPlans", "canManageRentPaymentPlans", "canCreateRentPaymentPlans", "canCancelRentPaymentPlans", "canViewRentPromises", "canManageRentPromises", "canEditRentPromiseNotes", "canAddRentPromiseFollowUps", "canCompleteRentPromiseFollowUps", "canViewTenantNotes", "canManageTenantNotes", "canEditTenantNotes", "canCompleteTenantNotes", "canAddTenantNoteFollowUps",
+  "canRefundTenantDeposit", "canApplyTenantDepositToRent", "canVoidRentPayment", "canManageRentPayment", "canViewRentPaymentPlans", "canManageRentPaymentPlans", "canCreateRentPaymentPlans", "canCancelRentPaymentPlans", "canViewRentPromises", "canManageRentPromises", "canEditRentPromiseNotes", "canAddRentPromiseFollowUps", "canCompleteRentPromiseFollowUps", "canViewTenantNotes", "canManageTenantNotes", "canEditTenantNotes", "canCompleteTenantNotes", "canAddTenantNoteFollowUps", "canViewMaintenanceRequests", "canCreateMaintenanceRequests", "canEditMaintenanceRequests", "canDeleteMaintenanceRequests", "canViewTenancyDocuments", "canUploadTenancyDocuments", "canDeleteTenancyDocuments", "canManageRentLateFees",
   "canViewPropertyReports", "canRecordOwnerPayout", "canViewPropertySales", "canCreatePropertySale",
   "canRecordPropertySalePayment", "canVoidPropertySalePayment", "canCancelPropertySale", "canManagePropertyLandInventory",
   "canViewPropertyLandPurchases", "canCreatePropertyLandPurchase", "canRecordPropertyLandPurchasePayment",
@@ -1232,6 +1240,14 @@ const PERMISSION_DETAIL_OVERRIDES = {
   canEditTenantNotes: { name: 'Edit tenant communication notes', description: 'Correct the interaction details, note text, related tenancy, priority, and follow-up date of an existing tenant note.' },
   canCompleteTenantNotes: { name: 'Complete tenant follow-ups', description: 'Mark an open tenant follow-up as completed.' },
   canAddTenantNoteFollowUps: { name: 'Add tenant note follow-ups', description: 'Append a dated follow-up entry to an existing tenant communication note.' },
+  canViewMaintenanceRequests: { name: 'View maintenance requests', description: 'View property maintenance requests, their status, priority, and resolution details.' },
+  canCreateMaintenanceRequests: { name: 'Create maintenance requests', description: 'Create new maintenance requests for properties and tenancies.' },
+  canEditMaintenanceRequests: { name: 'Edit maintenance requests', description: 'Update maintenance request details, assign work, change status, record costs, and add resolution notes.' },
+  canDeleteMaintenanceRequests: { name: 'Delete maintenance requests', description: 'Remove maintenance requests from the system.' },
+  canViewTenancyDocuments: { name: 'View tenancy documents', description: 'View and download lease agreements, contracts, and documents stored against a tenancy.' },
+  canUploadTenancyDocuments: { name: 'Upload tenancy documents', description: 'Upload and store documents such as lease agreements and signed contracts against a tenancy.' },
+  canDeleteTenancyDocuments: { name: 'Delete tenancy documents', description: 'Remove tenancy documents from the system.' },
+  canManageRentLateFees: { name: 'Manage rent late fees', description: 'Configure per-tenancy late fee rules and let the system charge penalties on overdue rent.' },
   canViewPropertyReports: { name: 'View property reports', description: 'View collections, outstanding rent, arrears aging, statements, and persistent arrears.' },
   canViewPropertySales: { name: 'View plot sales', description: 'View plot sale contracts, installment schedules, receipts, and balances.' },
   canCreatePropertySale: { name: 'Create plot sale', description: 'Create a full-payment or installment sale for an owned or landlord-owned plot.' },
@@ -1659,9 +1675,23 @@ export function permissionAllowedForTenant(permissionKey, tenantFeatures) {
 // =====================================================
 export function resolveEffectivePermissions(user, permissionRecord = null, inheritedPermissions = [], tenantFeatures = null) {
   if (!user) return [];
-  if (user.role === "saas_admin") return ["*"];
+  if (user.role === "saas_admin") {
+    // SaaS admins get CRM permissions only if they have the platform permission
+    const platformPerms = sanitizePlatformPermissions(permissionRecord?.platformPermissions);
+    const hasCRMPermission = platformPerms.includes('manage_crm_marketing');
+    if (hasCRMPermission) {
+      return ["canViewCRM", "canCreateCRM", "canEditCRM", "canDeleteCRM"];
+    }
+    return [];
+  }
   if (user.role === "platform_staff") {
-    return sanitizePlatformPermissions(permissionRecord?.platformPermissions);
+    // Platform staff get CRM permissions only if they have the platform permission
+    const platformPerms = sanitizePlatformPermissions(permissionRecord?.platformPermissions);
+    const hasCRMPermission = platformPerms.includes('manage_crm_marketing');
+    if (hasCRMPermission) {
+      return ["canViewCRM", "canCreateCRM", "canEditCRM", "canDeleteCRM"];
+    }
+    return [];
   }
   if (user.role === "owner") {
     const granted = new Set();
@@ -1720,12 +1750,15 @@ export function resolveEffectivePermissions(user, permissionRecord = null, inher
 
 // =====================================================
 // Resolve permissions for a user.
-// - saas_admin: wildcard "*" (platform-level, bypasses all checks)
+// - saas_admin: CRM permissions only (for marketing purposes)
 // - owner: ALL permissions (business owner has full access)
 // - Other roles: permissions come ONLY from the UserPermission table
 // =====================================================
 export function permissionsForUser(user, tenantFeatures = null) {
-  if (user.role === "saas_admin") return ["*"];
+  if (user.role === "saas_admin") {
+    // SaaS admins get CRM permissions for marketing purposes only
+    return ["canViewCRM", "canCreateCRM", "canEditCRM", "canDeleteCRM"];
+  }
   if (user.role === "owner") return resolveEffectivePermissions(user, null, [], tenantFeatures);
   // No role gets hardcoded permissions — must be explicitly assigned
   return [];

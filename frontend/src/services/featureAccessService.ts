@@ -44,7 +44,22 @@ class FeatureAccessService {
   private refreshInFlight = false
   private visibilityHandler: (() => void) | null = null
 
-  private constructor() {}
+  private constructor() {
+    // Load cached features on initialization for offline support
+    this.loadFromCache()
+  }
+
+  private loadFromCache() {
+    try {
+      const cached = localStorage.getItem('cachedFeatures')
+      if (cached) {
+        this.features = JSON.parse(cached)
+        this.notifyListeners()
+      }
+    } catch (error) {
+      console.error('Failed to load cached features:', error)
+    }
+  }
 
   static getInstance(): FeatureAccessService {
     if (!FeatureAccessService.instance) {
@@ -106,11 +121,10 @@ class FeatureAccessService {
     } catch (error) {
       if (requestId !== this.loadRequestId) return
       console.error('Failed to load features:', error)
+      // Fall back to cached features when offline
       if (this.loadedTenantId !== tenantId) {
-        this.features = {}
-        this.usageLimits = null
-        localStorage.removeItem('cachedFeatures')
-        this.loadedTenantId = null
+        this.loadFromCache()
+        this.loadedTenantId = tenantId
       }
       this.error = error instanceof Error ? error.message : 'Failed to load features'
     } finally {

@@ -72,7 +72,7 @@ test('receivables payment modal scrolls on mobile and saves the entered note', (
 });
 
 test('wallet deposits explain and report credit-sale settlement before wallet remainder', () => {
-  assert.match(receivablesPage, /Any outstanding credit-sale balance is settled first\. Only the remaining amount is added to the customer wallet\./);
+  assert.match(receivablesPage, /Any outstanding \{nouns\.invoiceLower\} balance is settled first\. Only the remaining amount is added to the \{nouns\.partyLower\} wallet\./);
   assert.match(receivablesPage, /paymentResult\?\.receivableApplied/);
   assert.match(receivablesPage, /paymentResult\?\.walletAmount/);
   assert.match(backendReceivables, /allocateWalletDeposit\(baseAmount, openSales\)/);
@@ -112,7 +112,7 @@ test('credit sales apply active wallet funds and tell staff the wallet amount us
   assert.match(backendCustomerCredit, /kind: 'sale_application', direction: 'out'/);
   assert.match(backendCustomerCredit, /walletAvailable - amount/);
   assert.match(receivablesPage, /walletCreditApplied/);
-  assert.match(receivablesPage, /from the customer wallet was applied to this sale/);
+  assert.match(receivablesPage, /from the \$\{nouns\.partyLower\} wallet was applied to this \$\{nouns\.invoiceLower\}/);
 });
 
 test('customer-profile payment dialog stays above its overlay and records an optional note', () => {

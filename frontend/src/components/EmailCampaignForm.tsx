@@ -1,0 +1,634 @@
+import { useState, useEffect, useCallback } from 'react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { RichTextArea } from '@/components/RichTextArea'
+import EmailBuilder from '@/components/EmailBuilder'
+import { useToast } from '@/hooks/use-toast'
+import { emailMarketingApi } from '@/lib/api'
+import { Megaphone, Users, Mail, Calendar, Building2, Phone, Globe, MapPin, Image as ImageIcon, Send, Eye, X, ChevronDown, ChevronUp, Sparkles } from 'lucide-react'
+import { Switch } from '@/components/ui/switch'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
+
+type Customer = { id: string; name: string; email: string; phone?: string }
+
+interface EmailCampaignFormProps {
+  open: boolean
+  onClose: () => void
+  onSuccess: () => void
+  editingCampaign?: any
+}
+
+export default function EmailCampaignForm({ open, onClose, onSuccess, editingCampaign }: EmailCampaignFormProps) {
+  const { toast } = useToast()
+  const [loading, setLoading] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [previewing, setPreviewing] = useState(false)
+  const [previewData, setPreviewData] = useState<any>(null)
+  
+  // Form state
+  const [name, setName] = useState('')
+  const [subject, setSubject] = useState('')
+  const [body, setBody] = useState('')
+  const [scheduledFor, setScheduledFor] = useState('')
+  
+  // Recipient selection
+  const [recipientMode, setRecipientMode] = useState<'segment' | 'specific'>('segment')
+  const [segment, setSegment] = useState('all')
+  const [selectedCustomers, setSelectedCustomers] = useState<string[]>([])
+  const [customerSearch, setCustomerSearch] = useState('')
+  const [availableCustomers, setAvailableCustomers] = useState<Customer[]>([])
+  
+  // Branding
+  const [useBranding, setUseBranding] = useState(false)
+  
+  // Visual email builder
+  const [useVisualBuilder, setUseVisualBuilder] = useState(false)
+  const [emailBuilderData, setEmailBuilderData] = useState<any>(null)
+  const [logoUrl, setLogoUrl] = useState('')
+  const [businessName, setBusinessName] = useState('')
+  const [contactEmail, setContactEmail] = useState('')
+  const [contactPhone, setContactPhone] = useState('')
+  const [website, setWebsite] = useState('')
+  const [address, setAddress] = useState('')
+  
+  // UI state
+  const [expandedSection, setExpandedSection] = useState<'recipients' | 'branding' | null>(null)
+
+  const segments = [
+    { value: 'all', label: 'All Customers', description: 'Send to all customers with email addresses' },
+    { value: 'active', label: 'Active Customers', description: 'Customers with recent activity (last 30 days)' },
+    { value: 'overdue', label: 'Overdue Customers', description: 'Customers with outstanding balances' },
+    { value: 'loyal', label: 'Loyal Customers', description: 'High-value customers' },
+    { value: 'inactive', label: 'Inactive Customers', description: 'Customers with no recent activity (last 90 days)' },
+  ]
+
+  // Load customers for selection
+  useEffect(() => {
+    if (open && recipientMode === 'specific') {
+      loadCustomers()
+    }
+  }, [open, recipientMode])
+
+  const loadCustomers = async () => {
+    try {
+      const data = await emailMarketingApi.getCampaign('preview') // This would need a new endpoint
+      // For now, we'll use a placeholder
+      setAvailableCustomers([])
+    } catch (error) {
+      console.error('Failed to load customers:', error)
+    }
+  }
+
+  // Initialize form when editing
+  useEffect(() => {
+    if (editingCampaign) {
+      setName(editingCampaign.name || '')
+      setSubject(editingCampaign.subject || '')
+      setBody(editingCampaign.body || '')
+      setScheduledFor(editingCampaign.scheduledFor ? editingCampaign.scheduledFor.slice(0, 16) : '')
+      
+      if (editingCampaign.recipientIds && editingCampaign.recipientIds.length > 0) {
+        setRecipientMode('specific')
+        setSelectedCustomers(editingCampaign.recipientIds)
+      } else {
+        setRecipientMode('segment')
+        setSegment(editingCampaign.segmentCriteria?.segment || 'all')
+      }
+      
+      if (editingCampaign.branding) {
+        setUseBranding(editingCampaign.branding.useCustomBranding || false)
+        setLogoUrl(editingCampaign.branding.logoUrl || '')
+        setBusinessName(editingCampaign.branding.businessName || '')
+        setContactEmail(editingCampaign.branding.contactEmail || '')
+        setContactPhone(editingCampaign.branding.contactPhone || '')
+        setWebsite(editingCampaign.branding.website || '')
+        setAddress(editingCampaign.branding.address || '')
+      }
+    } else {
+      // Reset form for new campaign
+      setName('')
+      setSubject('')
+      setBody('')
+      setScheduledFor('')
+      setRecipientMode('segment')
+      setSegment('all')
+      setSelectedCustomers([])
+      setUseBranding(false)
+      setLogoUrl('')
+      setBusinessName('')
+      setContactEmail('')
+      setContactPhone('')
+      setWebsite('')
+      setAddress('')
+    }
+  }, [editingCampaign, open])
+
+  const handlePreview = async () => {
+    if (!name || !subject || !body) {
+      toast({ title: 'Missing information', description: 'Please fill in campaign name, subject, and body.', variant: 'destructive' })
+      return
+    }
+
+    setPreviewing(true)
+    try {
+      const data = {
+        name: name.trim(),
+        subject: subject.trim(),
+        body: body.trim(),
+        segmentCriteria: recipientMode === 'segment' ? { segment } : null,
+        recipientIds: recipientMode === 'specific' ? selectedCustomers : null,
+        branding: useBranding ? {
+          logoUrl,
+          businessName,
+          contactEmail,
+          contactPhone,
+          website,
+          address,
+          useCustomBranding: true,
+        } : null,
+      }
+
+      if (editingCampaign) {
+        await emailMarketingApi.updateCampaign(editingCampaign.id, data)
+      } else {
+        const result = await emailMarketingApi.createCampaign(data)
+        // Preview the newly created campaign
+        const preview = await emailMarketingApi.previewRecipients(result.campaign.id)
+        setPreviewData(preview)
+      }
+      toast({ title: 'Preview ready', description: 'See recipient count below.' })
+    } catch (error: any) {
+      toast({ title: 'Preview failed', description: error?.message || 'Could not preview recipients.', variant: 'destructive' })
+    } finally {
+      setPreviewing(false)
+    }
+  }
+
+  const handleSave = async () => {
+    if (!name || !subject || !body) {
+      toast({ title: 'Missing information', description: 'Please fill in campaign name, subject, and body.', variant: 'destructive' })
+      return
+    }
+
+    if (recipientMode === 'specific' && selectedCustomers.length === 0) {
+      toast({ title: 'No recipients', description: 'Please select at least one customer.', variant: 'destructive' })
+      return
+    }
+
+    setSaving(true)
+    try {
+      const data: any = {
+        name: name.trim(),
+        subject: subject.trim(),
+        body: body.trim(),
+        segmentCriteria: recipientMode === 'segment' ? { segment } : null,
+        recipientIds: recipientMode === 'specific' ? selectedCustomers : null,
+        scheduledFor: scheduledFor || null,
+        branding: useBranding ? {
+          logoUrl,
+          businessName,
+          contactEmail,
+          contactPhone,
+          website,
+          address,
+          useCustomBranding: true,
+        } : null,
+      }
+
+      // Add email builder data if visual builder was used
+      if (useVisualBuilder && emailBuilderData) {
+        data.headerHtml = emailBuilderData.headerHtml
+        data.footerHtml = emailBuilderData.footerHtml
+        data.layoutConfig = emailBuilderData.layoutConfig
+        data.styles = emailBuilderData.styles
+        data.embeddedImages = emailBuilderData.embeddedImages
+      }
+
+      if (editingCampaign) {
+        await emailMarketingApi.updateCampaign(editingCampaign.id, data)
+        toast({ title: 'Campaign updated' })
+      } else {
+        await emailMarketingApi.createCampaign(data)
+        toast({ title: 'Campaign created' })
+      }
+      onClose()
+      onSuccess()
+    } catch (error: any) {
+      toast({ title: 'Could not save campaign', description: error?.message || 'Please try again.', variant: 'destructive' })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const toggleCustomerSelection = (customerId: string) => {
+    setSelectedCustomers(prev => 
+      prev.includes(customerId) 
+        ? prev.filter(id => id !== customerId)
+        : [...prev, customerId]
+    )
+  }
+
+  const filteredCustomers = availableCustomers.filter(c => 
+    c.name.toLowerCase().includes(customerSearch.toLowerCase()) ||
+    c.email.toLowerCase().includes(customerSearch.toLowerCase())
+  )
+
+  return (
+    <Dialog open={open} onOpenChange={onClose}>
+      <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Megaphone className="h-5 w-5 text-primary" />
+            {editingCampaign ? 'Edit Email Campaign' : 'Create Email Campaign'}
+          </DialogTitle>
+          <DialogDescription>
+            Design and send professional email campaigns to your customers
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-6 py-4">
+          {/* Campaign Basics */}
+          <Card className="border-2 border-primary/20">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-lg flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-primary" />
+                Campaign Details
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div>
+                <Label htmlFor="name">Campaign Name</Label>
+                <Input
+                  id="name"
+                  placeholder="e.g., Summer Sale 2024"
+                  value={name}
+                  onChange={e => setName(e.target.value)}
+                  maxLength={180}
+                  className="mt-1.5"
+                />
+              </div>
+              <div>
+                <Label htmlFor="subject">Email Subject</Label>
+                <Input
+                  id="subject"
+                  placeholder="e.g., Special Offer Inside - 20% Off!"
+                  value={subject}
+                  onChange={e => setSubject(e.target.value)}
+                  maxLength={180}
+                  className="mt-1.5"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <Label htmlFor="body">Email Content</Label>
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-blue-500" />
+                    <Switch
+                      checked={useVisualBuilder}
+                      onCheckedChange={setUseVisualBuilder}
+                    />
+                    <span className="text-sm text-muted-foreground">Visual Builder</span>
+                  </div>
+                </div>
+                {useVisualBuilder ? (
+                  <div className="mt-1.5 border rounded-lg overflow-hidden">
+                    <EmailBuilder
+                      initialData={{ subject, body: emailBuilderData?.bodyHtml || body }}
+                      onSave={(data) => {
+                        setEmailBuilderData(data)
+                        setBody(data.bodyHtml)
+                        setSubject(data.subject || subject)
+                      }}
+                      onCancel={() => setUseVisualBuilder(false)}
+                    />
+                  </div>
+                ) : (
+                  <>
+                    <div className="mt-1.5">
+                      <RichTextArea
+                        id="email-body"
+                        value={body}
+                        onChange={setBody}
+                        placeholder="Write your email content here. Use {{name}} to personalize with customer name..."
+                        className="min-h-[200px]"
+                      />
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Tip: Use {{'{'}name{'}'}} to personalize with customer name
+                    </p>
+                  </>
+                )}
+              </div>
+              <div>
+                <Label htmlFor="schedule">Schedule For (Optional)</Label>
+                <Input
+                  id="schedule"
+                  type="datetime-local"
+                  value={scheduledFor}
+                  onChange={e => setScheduledFor(e.target.value)}
+                  className="mt-1.5"
+                />
+                <p className="text-xs text-muted-foreground mt-1">
+                  Leave empty to send immediately
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Recipient Selection */}
+          <Card className="border-2">
+            <CardHeader 
+              className="pb-3 cursor-pointer hover:bg-muted/50 transition-colors"
+              onClick={() => setExpandedSection(expandedSection === 'recipients' ? null : 'recipients')}
+            >
+              <CardTitle className="text-lg flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Users className="h-4 w-4 text-primary" />
+                  Recipients
+                </div>
+                {expandedSection === 'recipients' ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+              </CardTitle>
+            </CardHeader>
+            {expandedSection === 'recipients' && (
+              <CardContent className="space-y-4 pt-4">
+                <div className="flex gap-4">
+                  <button
+                    type="button"
+                    onClick={() => setRecipientMode('segment')}
+                    className={`flex-1 p-4 rounded-lg border-2 text-left transition-all ${
+                      recipientMode === 'segment' 
+                        ? 'border-primary bg-primary/5' 
+                        : 'border-border hover:border-primary/50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 mb-2">
+                      <Users className="h-4 w-4" />
+                      <span className="font-medium">By Segment</span>
+                    </div>
+                    <p className="text-sm text-muted-foreground">
+                      Send to customer groups based on activity
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRecipientMode('specific')}
+                    className={`flex-1 p-4 rounded-lg border-2 text-left transition-all ${
+                      recipientMode === 'specific' 
+                        ? 'border-primary bg-primary/5' 
+                        : 'border-border hover:border-primary/50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 mb-2">
+                      <Mail className="h-4 w-4" />
+                      <span className="font-medium">Specific Customers</span>
+                    </div>
+                    <p className="text-sm text-muted-foreground">
+                      Choose individual customers
+                    </p>
+                  </button>
+                </div>
+
+                {recipientMode === 'segment' && (
+                  <div className="space-y-2">
+                    <Label>Select Segment</Label>
+                    {segments.map(s => (
+                      <button
+                        key={s.value}
+                        type="button"
+                        onClick={() => setSegment(s.value)}
+                        className={`w-full p-4 rounded-lg border-2 text-left transition-all ${
+                          segment === s.value 
+                            ? 'border-primary bg-primary/5' 
+                            : 'border-border hover:border-primary/50'
+                        }`}
+                      >
+                        <div className="font-medium">{s.label}</div>
+                        <div className="text-sm text-muted-foreground mt-1">{s.description}</div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {recipientMode === 'specific' && (
+                  <div className="space-y-3">
+                    <div>
+                      <Label htmlFor="customer-search">Search Customers</Label>
+                      <Input
+                        id="customer-search"
+                        placeholder="Search by name or email..."
+                        value={customerSearch}
+                        onChange={e => setCustomerSearch(e.target.value)}
+                        className="mt-1.5"
+                      />
+                    </div>
+                    <div className="border rounded-lg max-h-60 overflow-y-auto">
+                      {filteredCustomers.length === 0 ? (
+                        <p className="p-4 text-sm text-muted-foreground text-center">
+                          No customers found
+                        </p>
+                      ) : (
+                        filteredCustomers.map(customer => (
+                          <div
+                            key={customer.id}
+                            onClick={() => toggleCustomerSelection(customer.id)}
+                            className={`p-3 border-b last:border-b-0 cursor-pointer hover:bg-muted/50 transition-colors ${
+                              selectedCustomers.includes(customer.id) ? 'bg-primary/5' : ''
+                            }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <div>
+                                <div className="font-medium">{customer.name}</div>
+                                <div className="text-sm text-muted-foreground">{customer.email}</div>
+                              </div>
+                              <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
+                                selectedCustomers.includes(customer.id) 
+                                  ? 'bg-primary border-primary' 
+                                  : 'border-border'
+                              }`}>
+                                {selectedCustomers.includes(customer.id) && (
+                                  <div className="w-2.5 h-2.5 rounded-full bg-white" />
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                    <p className="text-sm text-muted-foreground">
+                      {selectedCustomers.length} customer{selectedCustomers.length !== 1 ? 's' : ''} selected
+                    </p>
+                  </div>
+                )}
+              </CardContent>
+            )}
+          </Card>
+
+          {/* Business Branding */}
+          <Card className="border-2">
+            <CardHeader 
+              className="pb-3 cursor-pointer hover:bg-muted/50 transition-colors"
+              onClick={() => setExpandedSection(expandedSection === 'branding' ? null : 'branding')}
+            >
+              <CardTitle className="text-lg flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Building2 className="h-4 w-4 text-primary" />
+                  Business Branding
+                </div>
+                {expandedSection === 'branding' ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+              </CardTitle>
+            </CardHeader>
+            {expandedSection === 'branding' && (
+              <CardContent className="space-y-4 pt-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <Label htmlFor="branding-toggle">Enable Custom Branding</Label>
+                    <p className="text-sm text-muted-foreground">Add your business logo and contact info to emails</p>
+                  </div>
+                  <Switch
+                    id="branding-toggle"
+                    checked={useBranding}
+                    onCheckedChange={setUseBranding}
+                  />
+                </div>
+
+                {useBranding && (
+                  <div className="space-y-4 pt-4 border-t">
+                    <div>
+                      <Label htmlFor="logo">Logo URL</Label>
+                      <div className="flex gap-2 mt-1.5">
+                        <Input
+                          id="logo"
+                          placeholder="https://example.com/logo.png"
+                          value={logoUrl}
+                          onChange={e => setLogoUrl(e.target.value)}
+                          className="flex-1"
+                        />
+                        <Button type="button" variant="outline" size="icon">
+                          <ImageIcon className="h-4 w-4" />
+                        </Button>
+                      </div>
+                      <p className="text-xs text-muted-foreground mt-1">
+                        Enter your logo URL or upload from your files
+                      </p>
+                    </div>
+
+                    <div>
+                      <Label htmlFor="business-name">Business Name</Label>
+                      <Input
+                        id="business-name"
+                        placeholder="Your Business Name"
+                        value={businessName}
+                        onChange={e => setBusinessName(e.target.value)}
+                        maxLength={180}
+                        className="mt-1.5"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <Label htmlFor="contact-email">Contact Email</Label>
+                        <Input
+                          id="contact-email"
+                          type="email"
+                          placeholder="contact@business.com"
+                          value={contactEmail}
+                          onChange={e => setContactEmail(e.target.value)}
+                          maxLength={180}
+                          className="mt-1.5"
+                        />
+                      </div>
+                      <div>
+                        <Label htmlFor="contact-phone">Contact Phone</Label>
+                        <Input
+                          id="contact-phone"
+                          type="tel"
+                          placeholder="+256 700 000 000"
+                          value={contactPhone}
+                          onChange={e => setContactPhone(e.target.value)}
+                          maxLength={80}
+                          className="mt-1.5"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <Label htmlFor="website">Website</Label>
+                      <Input
+                        id="website"
+                        type="url"
+                        placeholder="https://yourbusiness.com"
+                        value={website}
+                        onChange={e => setWebsite(e.target.value)}
+                        maxLength={500}
+                        className="mt-1.5"
+                      />
+                    </div>
+
+                    <div>
+                      <Label htmlFor="address">Address</Label>
+                      <Textarea
+                        id="address"
+                        placeholder="123 Business Street, City, Country"
+                        value={address}
+                        onChange={e => setAddress(e.target.value)}
+                        maxLength={500}
+                        rows={2}
+                        className="mt-1.5"
+                      />
+                    </div>
+                  </div>
+                )}
+              </CardContent>
+            )}
+          </Card>
+
+          {/* Preview */}
+          {previewData && (
+            <Card className="border-2 border-sky-200 bg-sky-50 dark:bg-sky-950/20">
+              <CardContent className="p-4">
+                <div className="flex items-center gap-2 text-sm">
+                  <Eye className="h-4 w-4 text-sky-600" />
+                  <span className="font-medium text-sky-900 dark:text-sky-100">
+                    Estimated Recipients: {previewData.totalRecipients}
+                  </span>
+                  {previewData.selectionMethod === 'specific' && (
+                    <span className="text-muted-foreground">(specific customers)</span>
+                  )}
+                  {previewData.selectionMethod === 'segment' && (
+                    <span className="text-muted-foreground">(segment: {previewData.segment})</span>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+        </div>
+
+        <div className="flex justify-end gap-3 border-t pt-4">
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button 
+            type="button" 
+            variant="outline" 
+            onClick={handlePreview}
+            disabled={previewing || !name || !subject || !body}
+          >
+            <Eye className="h-4 w-4 mr-2" />
+            {previewing ? 'Loading...' : 'Preview Recipients'}
+          </Button>
+          <Button 
+            type="button" 
+            onClick={handleSave}
+            disabled={saving || !name || !subject || !body}
+          >
+            <Send className="h-4 w-4 mr-2" />
+            {saving ? 'Saving...' : editingCampaign ? 'Update Campaign' : 'Create Campaign'}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}

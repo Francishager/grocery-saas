@@ -14,6 +14,14 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.print.PrintAttributes
+import android.print.PrintManager
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.core.content.ContextCompat
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -63,6 +71,67 @@ class JibuThermalPrinterModule : Module() {
         "bluetooth" -> printBluetooth(deviceId, bytes)
         "usb" -> printUsb(deviceId, bytes)
         else -> throw Exception("This printer connection is not supported on Android.")
+      }
+    }
+
+    AsyncFunction("printHtml") Coroutine { html: String, baseUrl: String? ->
+      printHtmlDocument(html, baseUrl)
+    }
+  }
+
+  private suspend fun printHtmlDocument(html: String, baseUrl: String?) {
+    val context = appContext.reactContext ?: throw Exception("Printing is unavailable on this device.")
+    if (html.isBlank()) throw Exception("There is nothing to print.")
+    if (html.length > 8_000_000) throw Exception("This document is too large to print from the app. Try a smaller report or print from a computer.")
+    suspendCancellableCoroutine { continuation ->
+      val handler = Handler(Looper.getMainLooper())
+      var finished = false
+      var timeout: Runnable? = null
+      fun finish(block: () -> Unit) {
+        if (finished) return
+        finished = true
+        timeout?.let { handler.removeCallbacks(it) }
+        block()
+      }
+      timeout = Runnable {
+        finish { if (continuation.isActive) continuation.resumeWith(Result.failure(Exception("The print preview took too long to load. Try again."))) }
+      }
+      handler.postDelayed(timeout, 20_000)
+      handler.post {
+        val printWebView = WebView(context)
+        try {
+          printWebView.settings.javaScriptEnabled = false
+          printWebView.settings.loadWithOverviewMode = true
+          printWebView.settings.useWideViewPort = true
+          printWebView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String?) {
+              try {
+                val printManager = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
+                val adapter = view.createPrintDocumentAdapter("JibuSales")
+                val attributes = PrintAttributes.Builder()
+                  .setResolution(PrintAttributes.Resolution("jibusales", "JibuSales", 300, 300))
+                  .build()
+                printManager.print("JibuSales document", adapter, attributes)
+                finish {
+                  if (continuation.isActive) continuation.resume(Unit)
+                  handler.postDelayed({ try { printWebView.destroy() } catch (_: Exception) { } }, 120_000)
+                }
+              } catch (error: Exception) {
+                finish { if (continuation.isActive) continuation.resumeWith(Result.failure(Exception("Could not open the print dialog: ${error.message ?: "unknown error"}"))) }
+              }
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+              if (request.isForMainFrame) {
+                finish { if (continuation.isActive) continuation.resumeWith(Result.failure(Exception("The print document could not be loaded."))) }
+              }
+            }
+          }
+          val safeBase = baseUrl?.takeIf { it.startsWith("https://") || it.startsWith("http://") } ?: "about:blank"
+          printWebView.loadDataWithBaseURL(safeBase, html, "text/html", "UTF-8", null)
+        } catch (error: Exception) {
+          finish { if (continuation.isActive) continuation.resumeWith(Result.failure(error)) }
+        }
       }
     }
   }

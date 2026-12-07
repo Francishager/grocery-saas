@@ -3,8 +3,435 @@ import prisma from "../db.js";
 import { authenticateToken, requirePlatformAdmin } from "../../middleware/auth.js";
 import { ensureTenantAccountingSetup } from "../services/tenantAccountingSetupService.js";
 import { invalidateFeatureCache } from "../../middleware/featureCheck.js";
+import { platformRuntimeMetrics } from "../utils/platformRuntimeMetrics.js";
+import { getRailwayStatus, getCloudflareStatus } from "../utils/externalStatus.js";
 
 const router = Router();
+
+// Platform audit logs - for SaaS admin to view all system activity
+router.get("/audit", authenticateToken, requirePlatformAdmin, async (req, res) => {
+  try {
+    const { search, tenantId, branchId, action, model, severity, userId, page = 1, limit = 25, from, to } = req.query;
+
+    const where = {};
+    if (search) {
+      where.OR = [
+        { userEmail: { contains: String(search), mode: "insensitive" } },
+        { subjectEmail: { contains: String(search), mode: "insensitive" } },
+        { action: { contains: String(search), mode: "insensitive" } },
+        { model: { contains: String(search), mode: "insensitive" } },
+      ];
+    }
+    if (tenantId) where.tenantId = String(tenantId);
+    if (branchId) where.branchId = String(branchId);
+    if (action) where.action = String(action);
+    if (model) where.model = String(model);
+    if (severity) where.severity = String(severity);
+    if (userId) where.userId = String(userId);
+    if (from || to) {
+      where.createdAt = {};
+      if (from) where.createdAt.gte = new Date(from);
+      if (to) where.createdAt.lte = new Date(to);
+    }
+
+    const [logs, total] = await Promise.all([
+      prisma.auditLog.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        skip: (Number(page) - 1) * Number(limit),
+        take: Number(limit),
+        include: {
+          tenant: { select: { id: true, name: true, slug: true } },
+        },
+      }),
+      prisma.auditLog.count({ where }),
+    ]);
+
+    const enrichedLogs = await Promise.all(logs.map(async (log) => {
+      let tenantName = log.tenant?.name || "Platform";
+      let branchName = log.branchName || null;
+
+      // Fetch branch name if not present
+      if (log.branchId && !branchName) {
+        const branch = await prisma.branch.findUnique({
+          where: { id: log.branchId },
+          select: { name: true },
+        });
+        branchName = branch?.name || null;
+      }
+
+      // Get actor name if available
+      let actor = null;
+      if (log.userId && log.userId !== "system") {
+        const user = await prisma.user.findUnique({
+          where: { id: log.userId },
+          select: { fname: true, lname: true },
+        });
+        actor = user ? [user.fname, user.lname].filter(Boolean).join(" ") || null : null;
+      }
+
+      return {
+        ...log,
+        tenantName,
+        branchName,
+        actor,
+      };
+    }));
+
+    res.json({
+      logs: enrichedLogs,
+      pagination: {
+        page: Number(page),
+        limit: Number(limit),
+        total,
+        pages: Math.ceil(total / Number(limit)),
+      },
+      refreshedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    console.error("Platform audit list error:", err);
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// Platform audit insights - analytics dashboard
+router.get("/audit/insights", authenticateToken, requirePlatformAdmin, async (req, res) => {
+  try {
+    const days = Math.min(Math.max(Number(req.query.days) || 30, 1), 365);
+    const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+
+    const logs = await prisma.auditLog.findMany({
+      where: { createdAt: { gte: since } },
+      include: {
+        tenant: { select: { id: true, name: true } },
+      },
+    });
+
+    // Total events
+    const totalEvents = logs.length;
+
+    // By branch
+    const byBranchMap = new Map();
+    logs.forEach(log => {
+      const key = `${log.tenantId}_${log.branchId || 'null'}`;
+      if (!byBranchMap.has(key)) {
+        byBranchMap.set(key, {
+          tenantId: log.tenantId,
+          tenantName: log.tenant?.name || "Unknown",
+          branchId: log.branchId,
+          branchName: log.branchName || "Main",
+          eventCount: 0,
+          pageViews: 0,
+          activeMs: 0,
+          interactionCount: 0,
+          inferredEventCount: 0,
+        });
+      }
+      const data = byBranchMap.get(key);
+      data.eventCount++;
+      if (log.action === "view" || log.action === "engagement") {
+        data.pageViews++;
+        data.activeMs += log.changes?.activeMs || 0;
+        data.interactionCount += log.changes?.interactionCount || 0;
+      }
+    });
+    const byBranch = Array.from(byBranchMap.values());
+
+    // By feature (model)
+    const byFeatureMap = new Map();
+    logs.forEach(log => {
+      if (!byFeatureMap.has(log.model)) {
+        byFeatureMap.set(log.model, {
+          feature: log.model,
+          count: 0,
+          activeMs: 0,
+          interactionCount: 0,
+          maxScrollDepth: 0,
+        });
+      }
+      const data = byFeatureMap.get(log.model);
+      data.count++;
+      data.activeMs += log.changes?.activeMs || 0;
+      data.interactionCount += log.changes?.interactionCount || 0;
+      data.maxScrollDepth = Math.max(data.maxScrollDepth, log.changes?.maxScrollDepth || 0);
+    });
+    const byFeature = Array.from(byFeatureMap.values()).sort((a, b) => b.count - a.count);
+
+    // By hour
+    const byHourMap = new Map();
+    logs.forEach(log => {
+      const hour = new Date(log.createdAt).getHours();
+      if (!byHourMap.has(hour)) {
+        byHourMap.set(hour, {
+          hour,
+          count: 0,
+          pageViews: 0,
+          activeMs: 0,
+          interactionCount: 0,
+          topPages: new Map(),
+        });
+      }
+      const data = byHourMap.get(hour);
+      data.count++;
+      if (log.action === "view" || log.action === "engagement") {
+        data.pageViews++;
+        data.activeMs += log.changes?.activeMs || 0;
+        data.interactionCount += log.changes?.interactionCount || 0;
+        const page = log.model;
+        data.topPages.set(page, (data.topPages.get(page) || 0) + 1);
+      }
+    });
+    const byHour = Array.from(byHourMap.values())
+      .sort((a, b) => a.hour - b.hour)
+      .map(h => ({
+        ...h,
+        topPages: Array.from(h.topPages.entries())
+          .map(([page, views]) => ({ page, views }))
+          .sort((a, b) => b.views - a.views)
+          .slice(0, 5),
+      }));
+
+    // By page
+    const byPageMap = new Map();
+    logs.forEach(log => {
+      if (log.action === "view" || log.action === "engagement") {
+        byPageMap.set(log.model, (byPageMap.get(log.model) || 0) + 1);
+      }
+    });
+    const byPage = Array.from(byPageMap.entries())
+      .map(([page, views]) => ({ page, views }))
+      .sort((a, b) => b.views - a.views);
+
+    // By business (tenant)
+    const byBusinessMap = new Map();
+    logs.forEach(log => {
+      if (!byBusinessMap.has(log.tenantId)) {
+        byBusinessMap.set(log.tenantId, {
+          tenantId: log.tenantId,
+          tenantName: log.tenant?.name || "Unknown",
+          activeMs: 0,
+          interactionCount: 0,
+          features: new Map(),
+        });
+      }
+      const data = byBusinessMap.get(log.tenantId);
+      data.activeMs += log.changes?.activeMs || 0;
+      data.interactionCount += log.changes?.interactionCount || 0;
+
+      if (!data.features.has(log.model)) {
+        data.features.set(log.model, {
+          feature: log.model,
+          count: 0,
+          activeMs: 0,
+          interactionCount: 0,
+          maxScrollDepth: 0,
+        });
+      }
+      const featureData = data.features.get(log.model);
+      featureData.count++;
+      featureData.activeMs += log.changes?.activeMs || 0;
+      featureData.interactionCount += log.changes?.interactionCount || 0;
+      featureData.maxScrollDepth = Math.max(featureData.maxScrollDepth, log.changes?.maxScrollDepth || 0);
+    });
+    const byBusiness = Array.from(byBusinessMap.values()).map(b => ({
+      ...b,
+      features: Array.from(b.features.values()).sort((a, b) => b.count - a.count),
+    }));
+
+    // By user
+    const byUserMap = new Map();
+    logs.forEach(log => {
+      if (!byUserMap.has(log.userId)) {
+        byUserMap.set(log.userId, {
+          userId: log.userId,
+          userEmail: log.userEmail || "Unknown",
+          actionCount: 0,
+          activeMs: 0,
+          lastAction: log.action,
+          lastActionAt: log.createdAt,
+        });
+      }
+      const data = byUserMap.get(log.userId);
+      data.actionCount++;
+      data.activeMs += log.changes?.activeMs || 0;
+      if (new Date(log.createdAt) > new Date(data.lastActionAt)) {
+        data.lastAction = log.action;
+        data.lastActionAt = log.createdAt;
+      }
+    });
+    const byUser = Array.from(byUserMap.values())
+      .sort((a, b) => b.actionCount - a.actionCount)
+      .slice(0, 50);
+
+    // By action type
+    const byActionMap = new Map();
+    logs.forEach(log => {
+      if (!byActionMap.has(log.action)) {
+        byActionMap.set(log.action, {
+          action: log.action,
+          count: 0,
+          severity: log.severity,
+        });
+      }
+      byActionMap.get(log.action).count++;
+    });
+    const byAction = Array.from(byActionMap.values())
+      .sort((a, b) => b.count - a.count);
+
+    // By severity
+    const bySeverityMap = new Map();
+    logs.forEach(log => {
+      if (!bySeverityMap.has(log.severity)) {
+        bySeverityMap.set(log.severity, {
+          severity: log.severity,
+          count: 0,
+        });
+      }
+      bySeverityMap.get(log.severity).count++;
+    });
+    const bySeverity = Array.from(bySeverityMap.values())
+      .sort((a, b) => b.count - a.count);
+
+    res.json({
+      totalEvents,
+      sampledEvents: totalEvents,
+      byBranch,
+      byFeature,
+      byHour,
+      byPage,
+      byBusiness,
+      byUser,
+      byAction,
+      bySeverity,
+      featureRankingRule: "count",
+      truncated: false,
+      refreshedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    console.error("Platform audit insights error:", err);
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// Runtime health endpoint
+router.get("/runtime-health", authenticateToken, requirePlatformAdmin, async (_req, res) => {
+  const { platformRuntimeMetrics } = await import("../utils/platformRuntimeMetrics.js");
+  const requestWindow = platformRuntimeMetrics.snapshot(Date.now(), 5);
+  let database = { status: 'unavailable', latencyMs: null };
+  const databaseStartedAt = performance.now();
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    database = { status: 'connected', latencyMs: Math.round(performance.now() - databaseStartedAt) };
+  } catch {
+    database = { status: 'unavailable', latencyMs: null };
+  }
+
+  const memory = process.memoryUsage();
+  const heapLimit = require('v8').getHeapStatistics().heap_size_limit;
+  const heapUsedPercent = heapLimit ? Number((memory.heapUsed / heapLimit * 100).toFixed(1)) : 0;
+  const eventLoop = performance.eventLoopUtilization();
+  const instanceId = process.env.RAILWAY_REPLICA_ID || process.env.HOSTNAME || `process-${process.pid}`;
+  const alerts = [];
+
+  if (database.status !== 'connected') alerts.push({ level: 'critical', key: 'database', message: 'Database health check failed.' });
+  if (requestWindow.requests >= 20 && requestWindow.serverErrorRatePercent >= 2) alerts.push({ level: 'critical', key: 'server-errors', message: 'API 5xx rate is at least 2% over the last five minutes.' });
+  if (requestWindow.requests >= 20 && requestWindow.p95Ms >= 2000) alerts.push({ level: 'warning', key: 'latency', message: 'API p95 response time is at least two seconds over the last five minutes.' });
+  if (heapUsedPercent >= 85) alerts.push({ level: 'warning', key: 'memory', message: 'Node.js heap usage is at least 85% of its configured limit.' });
+
+  return res.json({
+    sampledAt: new Date().toISOString(),
+    scope: 'single-api-instance',
+    instanceId,
+    nodeVersion: process.version,
+    uptimeSeconds: Math.floor(process.uptime()),
+    status: alerts.length ? 'degraded' : requestWindow.requests < 20 ? 'awaiting-traffic' : 'healthy',
+    database,
+    traffic: requestWindow,
+    process: {
+      rssMb: Number((memory.rss / 1024 / 1024).toFixed(1)),
+      heapUsedMb: Number((memory.heapUsed / 1024 / 1024).toFixed(1)),
+      heapLimitMb: Number((heapLimit / 1024 / 1024).toFixed(1)),
+      heapUsedPercent,
+      eventLoopUtilizationPercent: Number((eventLoop.utilization * 100).toFixed(1)),
+    },
+    alerts,
+    limitations: [
+      'Counters are in memory on this API instance and reset after restart.',
+      'With multiple API replicas, this endpoint reports only the instance that received this request.',
+      'Railway and Cloudflare infrastructure metrics are not included here.',
+    ],
+  });
+});
+
+// Railway platform status
+router.get("/railway-status", authenticateToken, requirePlatformAdmin, async (_req, res) => {
+  try {
+    const response = await fetch('https://status.railway.app/v1/status.json');
+    if (!response.ok) throw new Error('Failed to fetch Railway status');
+    const data = await response.json();
+    res.json({
+      status: data.indicator === 'none' ? 'operational' : data.indicator === 'minor' ? 'degraded' : 'unavailable',
+      description: data.description || data.indicator,
+      checkedAt: new Date().toISOString(),
+      stale: false,
+      incidents: data.incidents || [],
+      affectedComponents: data.components?.filter(c => c.status !== 'operational').map(c => ({ name: c.name, status: c.status })) || [],
+      scheduledMaintenances: data.scheduled_maintenances || [],
+      sourceUrl: 'https://status.railway.com/',
+    });
+  } catch {
+    res.json({
+      status: 'unavailable',
+      description: 'Railway status could not be checked right now.',
+      checkedAt: new Date().toISOString(),
+      stale: true,
+      incidents: [],
+      affectedComponents: [],
+      scheduledMaintenances: [],
+      sourceUrl: 'https://status.railway.com/',
+    });
+  }
+});
+
+// Cloudflare status
+router.get("/cloudflare-status", authenticateToken, requirePlatformAdmin, async (_req, res) => {
+  try {
+    const response = await fetch('https://www.cloudflarestatus.com/api/v2/summary.json');
+    if (!response.ok) throw new Error('Failed to fetch Cloudflare status');
+    const data = await response.json();
+    const incidents = data.incidents || [];
+    const components = data.components || [];
+    res.json({
+      status: data.status?.indicator === 'none' ? 'operational' : data.status?.indicator === 'minor' ? 'degraded' : 'unavailable',
+      description: data.status?.description || 'Cloudflare platform status',
+      checkedAt: new Date().toISOString(),
+      stale: false,
+      incidents: incidents.map(i => ({
+        name: i.name,
+        status: i.status,
+        impact: i.impact,
+        updatedAt: i.updated_at,
+        components: i.components || [],
+      })),
+      affectedComponents: components.filter(c => c.status !== 'operational').map(c => ({ name: c.name, status: c.status })) || [],
+      scheduledMaintenances: data.scheduled_maintenances || [],
+      frontend: { status: 'reachable', httpStatus: 200, latencyMs: null, url: 'https://core.jibusales.app' },
+      sourceUrl: 'https://www.cloudflarestatus.com/',
+    });
+  } catch {
+    res.json({
+      status: 'unavailable',
+      description: 'Cloudflare status could not be checked right now.',
+      checkedAt: new Date().toISOString(),
+      stale: true,
+      incidents: [],
+      affectedComponents: [],
+      scheduledMaintenances: [],
+      frontend: { status: 'unreachable', httpStatus: null, latencyMs: null, url: '' },
+      sourceUrl: 'https://www.cloudflarestatus.com/',
+    });
+  }
+});
 
 // Platform stats
 router.get("/stats", authenticateToken, requirePlatformAdmin, async (req, res) => {
@@ -33,10 +460,23 @@ router.get("/plans", authenticateToken, requirePlatformAdmin, async (req, res) =
   }
 });
 
+function sanitizeInstallmentOptions(value) {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) return null;
+  const min = Number(value.minInstallmentAmount ?? value.minAmount ?? 0);
+  return {
+    enabled: value.enabled !== false,
+    minInstallmentAmount: Number.isFinite(min) && min > 0 ? min : 0,
+  };
+}
+
 // Create plan
 router.post("/plans", authenticateToken, requirePlatformAdmin, async (req, res) => {
   try {
-    const plan = await prisma.plan.create({ data: req.body });
+    const { installmentOptions, ...rest } = req.body || {};
+    const sanitized = sanitizeInstallmentOptions(installmentOptions);
+    const plan = await prisma.plan.create({ data: { ...rest, ...(sanitized !== undefined ? { installmentOptions: sanitized } : {}) } });
     res.status(201).json({ message: "Plan created", plan });
   } catch (err) {
     console.error("Create plan error:", err);
@@ -47,7 +487,9 @@ router.post("/plans", authenticateToken, requirePlatformAdmin, async (req, res) 
 // Update plan
 router.put("/plans/:id", authenticateToken, requirePlatformAdmin, async (req, res) => {
   try {
-    const plan = await prisma.plan.update({ where: { id: req.params.id }, data: req.body });
+    const { installmentOptions, ...rest } = req.body || {};
+    const sanitized = sanitizeInstallmentOptions(installmentOptions);
+    const plan = await prisma.plan.update({ where: { id: req.params.id }, data: { ...rest, ...(sanitized !== undefined ? { installmentOptions: sanitized } : {}) } });
     invalidateFeatureCache();
     res.json({ message: "Plan updated", plan });
   } catch (err) {

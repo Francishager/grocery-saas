@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Activity, CalendarDays, ClipboardList, FilePlus2, Loader2, MoreHorizontal, Plus, RefreshCw, Users } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
+import { useFeatureAccess } from '@/services/featureAccessService'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -30,6 +31,7 @@ const emptyPrescriptionLine = () => ({ productId: '', quantity: '1', dosage: '',
 
 export default function ClinicManagementPage({ section }: { section: ClinicSection }) {
   const { hasPermission: granted } = useJWTAuth()
+  const { canAccessFeature } = useFeatureAccess()
   const hasPermission = useCallback((key: string) => {
     const legacyGrant: Record<string, string[]> = {
       canCreateClinicPatients: ['canManageClinicPatients'], canEditClinicPatients: ['canManageClinicPatients'],
@@ -47,6 +49,10 @@ export default function ClinicManagementPage({ section }: { section: ClinicSecti
   const [patients, setPatients] = useState<Row[]>([])
   const [appointments, setAppointments] = useState<Row[]>([])
   const [encounters, setEncounters] = useState<Row[]>([])
+  const [billingServices, setBillingServices] = useState<Row[]>([])
+  const [linkedInvoices, setLinkedInvoices] = useState<Record<string, Row>>({})
+  const [billingEncounterId, setBillingEncounterId] = useState('')
+  const [billingDraft, setBillingDraft] = useState({ productId: '', price: '' })
   const [prescriptions, setPrescriptions] = useState<Row[]>([])
   const [selectedPatientId, setSelectedPatientId] = useState('')
   const [patientMedicationHistory, setPatientMedicationHistory] = useState<Row[]>([])
@@ -61,6 +67,7 @@ export default function ClinicManagementPage({ section }: { section: ClinicSecti
   const load = useCallback(async () => {
     setLoading(true); setError('')
     const jobs: Array<Promise<void>> = []
+    let loadedEncounters: Row[] = []
     const canLoadPatients = hasPermission('canViewClinicPatients') || hasPermission('canEditClinicPatients')
     if (section === 'patients' && canLoadPatients) jobs.push(request<any>('/api/clinic/patients').then(data => setPatients(data.patients || [])))
     if (section === 'appointments') {
@@ -68,7 +75,7 @@ export default function ClinicManagementPage({ section }: { section: ClinicSecti
       if (canLoadPatients && hasPermission('canCreateClinicAppointments')) jobs.push(request<any>('/api/clinic/patients').then(data => setPatients(data.patients || [])))
     }
     if (section === 'encounters') {
-      if (hasPermission('canViewClinicEncounters')) jobs.push(request<any>('/api/clinic/encounters').then(data => setEncounters(data.encounters || [])))
+      if (hasPermission('canViewClinicEncounters')) jobs.push(request<any>('/api/clinic/encounters').then(data => { loadedEncounters = data.encounters || []; setEncounters(loadedEncounters) }))
       if (canLoadPatients && hasPermission('canCreateClinicEncounters')) jobs.push(request<any>('/api/clinic/patients').then(data => setPatients(data.patients || [])))
     }
     if (section === 'prescriptions') {
@@ -79,14 +86,58 @@ export default function ClinicManagementPage({ section }: { section: ClinicSecti
     const results = await Promise.allSettled(jobs)
     const failed = results.some(result => result.status === 'rejected')
     if (failed) setError('Some clinic records could not be refreshed. Check this user’s clinic permissions and retry.')
+    if (section === 'encounters' && canAccessFeature('receivables') && hasPermission('canCreateReceivable')) {
+      const [servicesResult, invoicesResult] = await Promise.allSettled([
+        request<any>('/api/clinic/billing-services'),
+        loadedEncounters.length
+          ? request<any>(`/api/receivables/source-invoices?sourceType=clinic_encounter&sourceIds=${loadedEncounters.map(row => row.id).join(',')}`)
+          : Promise.resolve({ invoices: [] }),
+      ])
+      if (servicesResult.status === 'fulfilled') setBillingServices(servicesResult.value.services || [])
+      if (invoicesResult.status === 'fulfilled') {
+        setLinkedInvoices(Object.fromEntries((invoicesResult.value.invoices || []).map((invoice: Row) => [invoice.sourceId, invoice])))
+      } else setError('Clinic records loaded, but invoice status could not be refreshed.')
+    } else {
+      setBillingServices([])
+      setLinkedInvoices({})
+    }
     setLoading(false)
-  }, [hasPermission, section])
+  }, [canAccessFeature, hasPermission, section])
 
   useEffect(() => { void load() }, [load])
   const save = async (path: string, body: unknown, success: string) => {
     setSaving(true); setError(''); setNotice('')
     try { await request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); setNotice(success); await load(); return true }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not save this record.'); return false }
+    finally { setSaving(false) }
+  }
+  const createClinicInvoice = async (encounter: Row) => {
+    const price = Number(billingDraft.price)
+    if (!billingDraft.productId || !Number.isFinite(price) || price <= 0) {
+      setError('Select a clinic service and enter a charge greater than zero.')
+      return
+    }
+    setSaving(true); setError(''); setNotice('')
+    try {
+      const result = await request<any>('/api/receivables/sales', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerId: encounter.customerId,
+          branchId: localStorage.getItem('selectedBranchId') || undefined,
+          items: [{ productId: billingDraft.productId, quantity: 1, price }],
+          paymentMethod: 'credit',
+          amountPaid: 0,
+          notes: `Clinic service charge for encounter ${encounter.id}`,
+          sourceType: 'clinic_encounter',
+          sourceId: encounter.id,
+        }),
+      })
+      setLinkedInvoices(current => ({ ...current, [encounter.id]: result }))
+      setBillingEncounterId('')
+      setBillingDraft({ productId: '', price: '' })
+      setNotice(`Invoice ${result.receiptNo} created and added to ${encounter.patientName}’s receivables.`)
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not create the clinic invoice.') }
     finally { setSaving(false) }
   }
   const savePrescription = async (event: React.FormEvent) => {
@@ -143,7 +194,12 @@ export default function ClinicManagementPage({ section }: { section: ClinicSecti
       </div>}
       {tab === 'Encounters' && <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(340px,0.8fr)]">
         {hasPermission('canCreateClinicEncounters') && <form className="space-y-3 rounded-md border border-border p-4" onSubmit={e => { e.preventDefault(); void save('/api/clinic/encounters', encounterForm, 'Clinical encounter saved.') }}><h2 className="font-semibold">Record encounter</h2><select required className={inputClass + ' w-full'} value={encounterForm.customerId} onChange={e => setEncounterForm({ ...encounterForm, customerId: e.target.value })}><option value="">Select patient</option>{patients.map(p => <option key={p.customerId} value={p.customerId}>{p.name}</option>)}</select><Input placeholder="Clinician" value={encounterForm.clinicianName} onChange={e => setEncounterForm({ ...encounterForm, clinicianName: e.target.value })} /><Input required placeholder="Chief complaint" value={encounterForm.chiefComplaint} onChange={e => setEncounterForm({ ...encounterForm, chiefComplaint: e.target.value })} /><Textarea placeholder="Assessment" value={encounterForm.assessment} onChange={e => setEncounterForm({ ...encounterForm, assessment: e.target.value })} /><Textarea placeholder="Diagnosis" value={encounterForm.diagnosis} onChange={e => setEncounterForm({ ...encounterForm, diagnosis: e.target.value })} /><Textarea placeholder="Treatment plan" value={encounterForm.treatmentPlan} onChange={e => setEncounterForm({ ...encounterForm, treatmentPlan: e.target.value })} /><Textarea placeholder="Clinical note" value={encounterForm.notes} onChange={e => setEncounterForm({ ...encounterForm, notes: e.target.value })} /><Button className="w-full" disabled={saving}><FilePlus2 className="mr-2 h-4 w-4" />Save encounter</Button></form>}
-        <div className="space-y-2">{encounters.map(e => <article key={e.id} className="rounded-md border border-border p-4"><div className="flex justify-between gap-3"><div><p className="font-semibold">{e.patientName} <span className="font-normal text-muted-foreground">· {e.medicalRecordNo}</span></p><p className="mt-1 text-sm">{e.chiefComplaint}</p></div><time className="shrink-0 text-xs text-muted-foreground">{new Date(e.createdAt).toLocaleString()}</time></div><p className="mt-3 text-sm"><strong>Assessment:</strong> {e.assessment || '—'}</p><p className="mt-1 text-sm"><strong>Diagnosis:</strong> {e.diagnosis || '—'}</p><p className="mt-1 text-sm"><strong>Plan:</strong> {e.treatmentPlan || '—'}</p></article>)}{!encounters.length && <div className="rounded-md border border-border p-8 text-center text-muted-foreground">No clinical encounters recorded.</div>}</div>
+        <div className="space-y-2">{encounters.map(e => <article key={e.id} className="rounded-md border border-border p-4"><div className="flex justify-between gap-3"><div><p className="font-semibold">{e.patientName} <span className="font-normal text-muted-foreground">· {e.medicalRecordNo}</span></p><p className="mt-1 text-sm">{e.chiefComplaint}</p></div><time className="shrink-0 text-xs text-muted-foreground">{new Date(e.createdAt).toLocaleString()}</time></div><p className="mt-3 text-sm"><strong>Assessment:</strong> {e.assessment || '—'}</p><p className="mt-1 text-sm"><strong>Diagnosis:</strong> {e.diagnosis || '—'}</p><p className="mt-1 text-sm"><strong>Plan:</strong> {e.treatmentPlan || '—'}</p>
+          {linkedInvoices[e.id] ? <div className="mt-3 rounded-md border border-border bg-muted/30 p-3 text-sm"><strong>Invoice {linkedInvoices[e.id].receiptNo}</strong><span className="ml-2 text-muted-foreground">{linkedInvoices[e.id].paymentStatus} · Balance {Number(linkedInvoices[e.id].balance || 0).toLocaleString()}</span></div> : canAccessFeature('receivables') && hasPermission('canCreateReceivable') && <div className="mt-3">
+            {billingEncounterId === e.id ? <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_160px_auto_auto] sm:items-end"><label className="grid gap-1 text-xs font-medium">Clinic service<select className={inputClass} value={billingDraft.productId} onChange={event => { const service = billingServices.find(row => row.id === event.target.value); setBillingDraft({ productId: event.target.value, price: service ? String(service.price) : '' }) }}><option value="">Select service</option>{billingServices.map(service => <option key={service.id} value={service.id}>{service.name}{service.category?.name ? ` · ${service.category.name}` : ''}</option>)}</select></label><label className="grid gap-1 text-xs font-medium">Charge amount<Input type="number" min="0.01" step="0.01" value={billingDraft.price} onChange={event => setBillingDraft(current => ({ ...current, price: event.target.value }))} /></label><Button disabled={saving || !billingServices.length} onClick={() => void createClinicInvoice(e)}>{saving ? 'Creating…' : 'Create invoice'}</Button><Button type="button" variant="outline" disabled={saving} onClick={() => setBillingEncounterId('')}>Cancel</Button></div> : <Button size="sm" variant="outline" onClick={() => { setBillingEncounterId(e.id); setBillingDraft({ productId: '', price: '' }) }}><FilePlus2 className="mr-2 h-4 w-4" />Create customer invoice</Button>}
+            {billingEncounterId === e.id && !billingServices.length && <p className="mt-2 text-xs text-muted-foreground">Add a service item to the service catalogue before invoicing this encounter.</p>}
+          </div>}
+        </article>)}{!encounters.length && <div className="rounded-md border border-border p-8 text-center text-muted-foreground">No clinical encounters recorded.</div>}</div>
       </div>}
       {tab === 'Prescriptions' && <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(340px,0.8fr)]">
         {hasPermission('canCreateClinicPrescriptions') && <form className="space-y-3 rounded-md border border-border p-4" onSubmit={savePrescription}>

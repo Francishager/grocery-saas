@@ -31,6 +31,7 @@ import DailyBusinessReport from '@/components/DailyBusinessReport'
 import WeeklySalesCharts from '@/components/WeeklySalesCharts'
 import RentalReportView from '@/components/RentalReportView'
 import { canViewReportItem } from '@/lib/reportPermissions'
+import { getBusinessNouns, type BusinessNouns } from '@/lib/businessNouns'
 
 type IconType = React.ComponentType<{ className?: string }>
 
@@ -71,6 +72,25 @@ const weekRangeForInput = (offset = 0) => {
   const value = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
   return { from: value(start), to: value(end) }
 }
+const localizeReportLabel = (text: string, nouns: BusinessNouns): string => {
+  if (!text) return text
+  const replacements: Array<[RegExp, string]> = [
+    [/\bCustomers\b/g, nouns.parties],
+    [/\bCustomer\b/g, nouns.party],
+    [/\bSuppliers\b/g, nouns.suppliers],
+    [/\bSupplier\b/g, nouns.supplier],
+    [/\bProducts\b/g, nouns.items],
+    [/\bProduct\b/g, nouns.item],
+    [/\bItems\b/g, nouns.items],
+    [/\bItem\b/g, nouns.item],
+  ]
+  let out = replacements.reduce((acc, [pattern, replacement]) => acc.replace(pattern, replacement), text)
+  const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  out = out.replace(new RegExp(`${escapeRegExp(nouns.item)} & ${escapeRegExp(nouns.item)}`, 'g'), nouns.item)
+  out = out.replace(new RegExp(`${escapeRegExp(nouns.items)} & ${escapeRegExp(nouns.items)}`, 'g'), nouns.items)
+  return out
+}
+
 const saleJobColumns = [dateCol('date', 'Date'), textCol('cardNo', 'Job Card'), textCol('receiptNo', 'Receipt'), textCol('customer', 'Customer'), textCol('product', 'Product / Service Sold'), textCol('service', 'Service'), textCol('source', 'Service Type'), numberCol('quantity', 'Quantity'), textCol('cashier', 'Cashier'), textCol('technician', 'Technician'), textCol('status', 'Job Status'), textCol('saleStatus', 'Sale Status'), textCol('description', 'Job Details'), textCol('completionNotes', 'Completion Notes'), currencyCol('totalCost', 'Service Costs')]
 
 const PIE_COLORS = ['#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#f97316', '#ec4899', '#84cc16', '#6366f1', '#14b8a6']
@@ -2100,12 +2120,24 @@ export default function ReportsPage() {
   const { hasPermission, user } = useJWTAuth()
   const { canAccessFeature } = useFeatureAccess()
   const online = useOnlineStatus()
+  const nouns = useMemo(() => getBusinessNouns(user?.businessType, canAccessFeature), [user?.businessType, canAccessFeature])
 
-  const visibleCategories = useMemo(() => CATEGORIES.flatMap(c => c.id === 'services' ? [
-    { ...c, items: c.items.filter(item => !serviceReportPermissions[item.id]) },
-    { ...c, id: 'service-business', label: 'Service Business Reports', feature: 'service.reports', items: c.items.filter(item => serviceReportPermissions[item.id]) },
-  ] : [c]).map(c => ({ ...c, items: c.items.filter(item => (!item.feature || canAccessFeature(item.feature)) && canViewReportItem(item.id, item.permission || serviceReportPermissions[item.id] || c.permission, hasPermission)) }))
-    .filter(c => c.items.length > 0 && (c.id !== 'property-management' || canAccessFeature('property_management.landlord') || canAccessFeature('property_management.agent')) && (!c.feature || canAccessFeature(c.feature))), [hasPermission, canAccessFeature])
+  const visibleCategories = useMemo(() => {
+    const localize = <T extends { label: string }>(entry: T): T => ({ ...entry, label: localizeReportLabel(entry.label, nouns) })
+    return CATEGORIES.flatMap(c => c.id === 'services' ? [
+      { ...c, items: c.items.filter(item => !serviceReportPermissions[item.id]) },
+      { ...c, id: 'service-business', label: 'Service Business Reports', feature: 'service.reports', items: c.items.filter(item => serviceReportPermissions[item.id]) },
+    ] : [c]).map(c => ({ ...c, items: c.items.filter(item => (!item.feature || canAccessFeature(item.feature)) && canViewReportItem(item.id, item.permission || serviceReportPermissions[item.id] || c.permission, hasPermission)) }))
+      .filter(c => c.items.length > 0 && (c.id !== 'property-management' || canAccessFeature('property_management.landlord') || canAccessFeature('property_management.agent')) && (!c.feature || canAccessFeature(c.feature)))
+      .map(c => localize({
+        ...c,
+        items: c.items.map(item => localize({
+          ...item,
+          columns: item.columns?.map(col => localize(col)),
+          summaryKeys: item.summaryKeys?.map(key => localize(key)),
+        })),
+      }))
+  }, [hasPermission, canAccessFeature, nouns])
   const ALL_VISIBLE_REPORTS = useMemo(() => visibleCategories.flatMap(c => c.items.map(i => ({ ...i, categoryId: c.id, categoryLabel: c.label }))), [visibleCategories])
 
   const currentReport = useMemo(() => ALL_VISIBLE_REPORTS.find(r => r.id === selectedReport), [selectedReport, ALL_VISIBLE_REPORTS])
@@ -2573,7 +2605,7 @@ export default function ReportsPage() {
                 {currentReport.entityType && (
                   <div>
                     <Label className="text-xs">
-                      {currentReport.entityType === 'customer' ? 'Customer' : currentReport.entityType === 'supplier' ? 'Supplier' : currentReport.entityType === 'tenancy' ? 'Tenant / tenancy' : 'Product'}
+                      {currentReport.entityType === 'customer' ? nouns.party : currentReport.entityType === 'supplier' ? nouns.supplier : currentReport.entityType === 'tenancy' ? 'Tenant / tenancy' : nouns.item}
                     </Label>
                     {currentReport.entityType === 'product' && (
                       <Input
@@ -2634,11 +2666,11 @@ export default function ReportsPage() {
                       </Select>
                     </div>
                     <div>
-                      <Label className="text-xs">Customer</Label>
+                      <Label className="text-xs">{nouns.party}</Label>
                       <Select value={selectedDailyCustomerId || 'all'} onValueChange={(value) => setSelectedDailyCustomerId(value === 'all' ? '' : value)}>
-                        <SelectTrigger className="w-[180px]"><SelectValue placeholder="All Customers" /></SelectTrigger>
+                        <SelectTrigger className="w-[180px]"><SelectValue placeholder={`All ${nouns.parties}`} /></SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="all">All Customers</SelectItem>
+                          <SelectItem value="all">All {nouns.parties}</SelectItem>
                           {dailyCustomerList.map((customer) => <SelectItem key={customer.id} value={customer.id}>{customer.label}</SelectItem>)}
                         </SelectContent>
                       </Select>

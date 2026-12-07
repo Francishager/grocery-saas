@@ -3,7 +3,7 @@ import multer from 'multer';
 import { moveToTrash, assertOutsideTrash } from '../services/trashService.js';
 import { createHash, randomInt } from "node:crypto";
 import prisma from "../db.js";
-import { authenticateToken, requirePermission, requireAnyPermission, requireFeature } from "../../middleware/auth.js";
+import { authenticateToken, requirePermission, requireAnyPermission, requireFeature, blockPlatformStaffFromTenantData } from "../../middleware/auth.js";
 import { getTenantFeatures, hasFeatureAccess } from '../../middleware/featureCheck.js';
 import { attachProductServiceLinks, saveProductServiceLinks } from '../services/saleServiceJobs.js';
 import {
@@ -749,7 +749,7 @@ async function categorySharingScope(tenantId) {
 }
 
 // List products
-router.get("/", authenticateToken, async (req, res) => {
+router.get("/", authenticateToken, blockPlatformStaffFromTenantData, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const tenantId = scope.tenantId;
@@ -875,7 +875,7 @@ router.get("/", authenticateToken, async (req, res) => {
 });
 
 // Existing product attribute values power the selectable fields in the product form.
-router.get("/attributes/options", authenticateToken, async (req, res) => {
+router.get("/attributes/options", authenticateToken, blockPlatformStaffFromTenantData, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const where = {
@@ -900,7 +900,7 @@ router.get("/attributes/options", authenticateToken, async (req, res) => {
 });
 
 // Categories
-router.get("/categories", authenticateToken, async (req, res) => {
+router.get("/categories", authenticateToken, blockPlatformStaffFromTenantData, async (req, res) => {
   try {
     const tenantId = tenantIdFromUser(req.user);
     if (!tenantId) return res.status(403).json({ error: "Tenant access required" });
@@ -929,7 +929,7 @@ router.get("/categories", authenticateToken, async (req, res) => {
   }
 });
 
-router.post("/categories", authenticateToken, (req, res, next) => {
+router.post("/categories", authenticateToken, blockPlatformStaffFromTenantData, (req, res, next) => {
   const categoryType = req.body?.categoryType || 'product';
   const permissions = { service: 'canCreateService', rental: 'canCreateRental' };
   if (!['product', ...Object.keys(permissions)].includes(categoryType)) return res.status(400).json({ error: "Invalid category type" });
@@ -967,7 +967,7 @@ router.post("/categories", authenticateToken, (req, res, next) => {
 });
 
 // Get single product
-router.get("/:id", authenticateToken, async (req, res) => {
+router.get("/:id", authenticateToken, blockPlatformStaffFromTenantData, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const product = await prisma.product.findFirst({
@@ -982,7 +982,7 @@ router.get("/:id", authenticateToken, async (req, res) => {
   }
 });
 
-router.post('/:id/image', authenticateToken, requireFeature('rentals'), (req, res, next) => {
+router.post('/:id/image', authenticateToken, blockPlatformStaffFromTenantData, requireFeature('rentals'), (req, res, next) => {
   const permissions = req.user?.permissions || [];
   if (permissions.includes('*') || permissions.includes('canEditRental') || permissions.includes('canCreateRental')) return next();
   return res.status(403).json({ error: 'Permission denied: canCreateRental or canEditRental required' });
@@ -1018,7 +1018,7 @@ router.post('/:id/image', authenticateToken, requireFeature('rentals'), (req, re
   }
 });
 
-router.delete('/:id/image', authenticateToken, requirePermission('canEditRental'), requireFeature('rentals'), async (req, res) => {
+router.delete('/:id/image', authenticateToken, blockPlatformStaffFromTenantData, requirePermission('canEditRental'), requireFeature('rentals'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: 'query', allowOwnerAll: true });
     const product = await prisma.product.findFirst({
@@ -1035,7 +1035,7 @@ router.delete('/:id/image', authenticateToken, requirePermission('canEditRental'
 });
 
 // Product price/cost history
-router.get("/:id/price-history", authenticateToken, requirePermission("canViewPriceHistory"), async (req, res) => {
+router.get("/:id/price-history", authenticateToken, blockPlatformStaffFromTenantData, requirePermission("canViewPriceHistory"), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const product = await prisma.product.findFirst({
@@ -1059,7 +1059,7 @@ router.get("/:id/price-history", authenticateToken, requirePermission("canViewPr
 });
 
 // Create product
-router.post("/", authenticateToken, requireItemTypePermission('create'), async (req, res) => {
+router.post("/", authenticateToken, blockPlatformStaffFromTenantData, requireItemTypePermission('create'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, {
       source: "body",
@@ -1214,7 +1214,7 @@ router.post("/", authenticateToken, requireItemTypePermission('create'), async (
 });
 
 // Update product
-router.put("/:id", authenticateToken, async (req, res) => {
+router.put("/:id", authenticateToken, blockPlatformStaffFromTenantData, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const existing = await prisma.product.findFirst({
@@ -1431,7 +1431,7 @@ router.put("/:id", authenticateToken, async (req, res) => {
 });
 
 // Adjust product stock separately from product detail updates
-router.post("/:id/stock-adjust", authenticateToken, async (req, res) => {
+router.post("/:id/stock-adjust", authenticateToken, blockPlatformStaffFromTenantData, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "body", allowOwnerAll: true });
     const product = await prisma.product.findFirst({
@@ -1566,7 +1566,7 @@ router.post("/:id/stock-adjust", authenticateToken, async (req, res) => {
 });
 
 // Delete product
-router.delete("/:id", authenticateToken, async (req, res) => {
+router.delete("/:id", authenticateToken, blockPlatformStaffFromTenantData, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const product = await prisma.product.findFirst({ where: scopedWhere(scope, { id: req.params.id }) });
@@ -1592,7 +1592,7 @@ router.delete("/:id", authenticateToken, async (req, res) => {
 // ==================== PRODUCT UNITS (Multi-UOM) ====================
 
 // Get units for a product
-router.get("/:productId/units", authenticateToken, requireFeature('inventory.multi_unit'), async (req, res) => {
+router.get("/:productId/units", authenticateToken, blockPlatformStaffFromTenantData, requireFeature('inventory.multi_unit'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const product = await prisma.product.findFirst({ where: scopedWhere(scope, { id: req.params.productId }) });
@@ -1603,7 +1603,7 @@ router.get("/:productId/units", authenticateToken, requireFeature('inventory.mul
 });
 
 // Add a selling unit to a product
-router.post("/:productId/units", authenticateToken, requireFeature('inventory.multi_unit'), requirePermission("canCreateProduct"), async (req, res) => {
+router.post("/:productId/units", authenticateToken, blockPlatformStaffFromTenantData, requireFeature('inventory.multi_unit'), requirePermission("canCreateProduct"), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const product = await prisma.product.findFirst({ where: scopedWhere(scope, { id: req.params.productId }) });
@@ -1623,7 +1623,7 @@ router.post("/:productId/units", authenticateToken, requireFeature('inventory.mu
 });
 
 // Update a selling unit
-router.put("/:productId/units/:unitId", authenticateToken, requireFeature('inventory.multi_unit'), requirePermission("canEditProduct"), async (req, res) => {
+router.put("/:productId/units/:unitId", authenticateToken, blockPlatformStaffFromTenantData, requireFeature('inventory.multi_unit'), requirePermission("canEditProduct"), async (req, res) => {
   try {
     const { unitName, conversionFactor, sellingPrice, isDefault } = req.body;
     const normalizedUnitName = unitName == null ? undefined : String(unitName).trim().replace(/\s+/g, ' ');
@@ -1671,7 +1671,7 @@ router.put("/:productId/units/:unitId", authenticateToken, requireFeature('inven
 });
 
 // Delete a selling unit
-router.delete("/:productId/units/:unitId", authenticateToken, requireFeature('inventory.multi_unit'), requirePermission("canEditProduct"), async (req, res) => {
+router.delete("/:productId/units/:unitId", authenticateToken, blockPlatformStaffFromTenantData, requireFeature('inventory.multi_unit'), requirePermission("canEditProduct"), async (req, res) => {
   try {
     const unit = await prisma.productUnit.findUnique({ where: { id: req.params.unitId } });
     if (!unit) return res.status(404).json({ error: "Unit not found" });
@@ -1685,7 +1685,7 @@ router.delete("/:productId/units/:unitId", authenticateToken, requireFeature('in
 // Frontend parses the Excel file and sends JSON rows.
 // Backend validates each row and returns detailed errors.
 // =====================================================
-router.post("/import", authenticateToken, requirePermission("canImportInventory"), async (req, res) => {
+router.post("/import", authenticateToken, blockPlatformStaffFromTenantData, requirePermission("canImportInventory"), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, {
       source: "body",

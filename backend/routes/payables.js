@@ -509,8 +509,27 @@ router.post('/purchases', authenticateToken, requirePermission('canCreatePayable
     if (products.length !== productIds.length) return res.status(400).json({ error: 'One or more products were not found' })
 
     const purchaseItems = items.map((item) => {
-      const product = productsById.get(item.productId)
+      const product = item.productId ? productsById.get(item.productId) : null
       const quantity = Math.max(1, Number.parseInt(item.quantity, 10) || 1)
+      if (!product) {
+        const customName = String(item.name || item.description || '').trim()
+        if (!customName) {
+          throw Object.assign(new Error('Each item needs a catalog product or a name.'), { statusCode: 400 })
+        }
+        const cost = toMoney(item.cost ?? item.price)
+        return {
+          productId: null,
+          customName,
+          quantity,
+          enteredQuantity: quantity,
+          unitName: null,
+          conversionFactor: 1,
+          cost,
+          total: cost * quantity,
+          oldCost: null,
+          itemType: 'service'
+        }
+      }
       const cost = toMoney(item.cost, product?.cost || 0)
 
       return {
@@ -521,7 +540,8 @@ router.post('/purchases', authenticateToken, requirePermission('canCreatePayable
         conversionFactor: 1,
         cost,
         total: cost * quantity,
-        oldCost: product.cost
+        oldCost: product.cost,
+        itemType: product.itemType || 'product'
       }
     })
 
@@ -581,6 +601,7 @@ router.post('/purchases', authenticateToken, requirePermission('canCreatePayable
         data: purchaseItems.map(item => ({
           purchaseId: createdPurchase.id,
           productId: item.productId,
+          customName: item.customName || null,
           quantity: item.quantity,
           enteredQuantity: item.enteredQuantity,
           unitName: item.unitName,
@@ -591,8 +612,8 @@ router.post('/purchases', authenticateToken, requirePermission('canCreatePayable
       })
 
       for (const item of purchaseItems) {
+        if (!item.productId || item.itemType === 'service') continue
         const product = productsById.get(item.productId)
-        if (product && product.itemType === 'service') continue
         await tx.product.update({
           where: { id: item.productId },
           data: {

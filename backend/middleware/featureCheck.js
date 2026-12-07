@@ -142,6 +142,11 @@ export function requireFeature(featureName) {
       return res.status(401).json({ message: 'Authentication required' });
     }
 
+    // Platform admins bypass feature checks
+    if (PLATFORM_ROLES.includes(req.user.role) || req.user.isPlatformUser) {
+      return next();
+    }
+
     const tenantId = req.user.tenantId || req.user.tenant_id || req.user.business_id;
     if (!tenantId) {
       return res.status(403).json({

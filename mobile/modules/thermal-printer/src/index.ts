@@ -10,6 +10,7 @@ export type NativePrinter = {
 type JibuThermalPrinterModuleType = {
   listPrinters(): Promise<NativePrinter[]>
   print(transport: NativePrinter['transport'], deviceId: string, commands: string[]): Promise<void>
+  printHtml(html: string, baseUrl?: string): Promise<void>
 }
 
 export default requireOptionalNativeModule<JibuThermalPrinterModuleType>('JibuThermalPrinter')

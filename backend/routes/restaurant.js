@@ -1,7 +1,7 @@
 import express from 'express'
 import { randomUUID } from 'node:crypto'
 import prisma from '../src/db.js'
-import { authenticateToken, requireAnyPermission, requirePermission } from '../middleware/auth.js'
+import { authenticateToken, requireAnyPermission, requirePermission, loadUserPermissions, canUseTransactionAccountForPayment } from '../middleware/auth.js'
 import { getTenantFeatures, hasFeatureAccess, requireAnyFeature, requireFeature } from '../middleware/featureCheck.js'
 import { handleBranchError, resolveBranchScope, scopedWhere } from '../src/utils/branchAccess.js'
 import { resolveEffectivePermissions } from '../src/utils/permissions.js'
@@ -11,6 +11,9 @@ import jwt from 'jsonwebtoken'
 import { deleteCloudinaryAsset, safeCloudinaryId, uploadBufferToCloudinary } from '../src/utils/cloudinaryUpload.js'
 import { getJwtSecret } from '../src/utils/jwtSecret.js'
 import { createRateLimiter } from '../src/middleware/rateLimit.js'
+import { ensureTransactionAccounts, syncLinkedTransactionAccountBalance, linkedCashAccountId } from '../src/utils/accountingSync.js'
+import { cashSaleRecognitionLines, getReceivablesAccountingConfig, postReceivablesJournal } from '../src/services/receivablesAccountingService.js'
+import { deductRestaurantOrderInventory } from '../src/services/restaurantOrderInventoryService.js'
 
 const router = express.Router()
 const HR_WAITER_LINK_PERMISSIONS = ['canViewHR', 'canCreateHREmployee', 'canEditHREmployee']
@@ -33,6 +36,64 @@ const waiterLoginLimiter = createRateLimiter({
   max: 10,
   keyGenerator: req => `${String(req.body?.code || '').trim().toLowerCase()}:${req.ip || 'unknown'}`,
 })
+
+async function recordRestaurantSaleCollection(tx, req, { tenantId, branchId, sale, paymentMethod, cashAccountId, waiterId = null }) {
+  if (waiterId && !cashAccountId) {
+    throw Object.assign(new Error('Assign an active transaction account to this waiter before they collect a bill.'), { statusCode: 409, code: 'WAITER_COLLECTION_ACCOUNT_REQUIRED' })
+  }
+  const selectedCashAccountId = waiterId ? cashAccountId : (cashAccountId || req.userCashAccountId || req.user?.cashAccountId)
+  if (!selectedCashAccountId) throw Object.assign(new Error('Assign an active transaction account to the cashier or waiter before collecting this bill.'), { statusCode: 409, code: 'COLLECTION_ACCOUNT_REQUIRED' })
+  if (paymentMethod === 'wallet') {
+    throw Object.assign(new Error('Customer wallet payment is not available from restaurant checkout yet. Choose a supported payment method.'), { statusCode: 400, code: 'WALLET_CHECKOUT_UNAVAILABLE' })
+  }
+
+  const cashAccount = await tx.cashAccount.findFirst({ where: { id: selectedCashAccountId, tenantId, isActive: true } })
+  if (!cashAccount) throw Object.assign(new Error('Your assigned transaction account is unavailable. Ask an administrator to assign an active account.'), { statusCode: 409 })
+  if (cashAccount.branchId && branchId && cashAccount.branchId !== branchId) {
+    throw Object.assign(new Error('The assigned transaction account belongs to another branch.'), { statusCode: 403 })
+  }
+  const accountType = String(cashAccount.type || '').toLowerCase()
+  const methodType = {
+    cash: ['cash', 'safe'],
+    card: ['card'],
+    mobile_money: ['mobile_money'],
+    bank_transfer: ['bank'],
+    safe: ['safe', 'cash'],
+  }
+  if (!(methodType[String(paymentMethod || 'cash').toLowerCase()] || []).includes(accountType)) {
+    throw Object.assign(new Error(`The assigned ${cashAccount.name} account does not match the selected payment method.`), { statusCode: 400 })
+  }
+  if (!canUseTransactionAccountForPayment(req, cashAccount, paymentMethod || 'cash')) {
+    throw Object.assign(new Error('You do not have permission to receive payment into this transaction account.'), { statusCode: 403 })
+  }
+
+  const updatedAccount = await tx.cashAccount.update({ where: { id: cashAccount.id }, data: { balance: { increment: sale.total } } })
+  await tx.cashTransaction.create({ data: {
+    tenantId, accountId: cashAccount.id, type: 'sale', amount: sale.total,
+    balanceAfter: updatedAccount.balance, reference: sale.receiptNo,
+    description: `Restaurant order sale: ${sale.receiptNo}${waiterId ? ` - collected by waiter ${waiterId}` : ''}`,
+    userId: req.user.id, waiterId,
+  } })
+  await ensureTransactionAccounts(tx, tenantId)
+  await syncLinkedTransactionAccountBalance(tx, tenantId, cashAccount.id)
+
+  const accountingConfig = await getReceivablesAccountingConfig(tx, tenantId)
+  if (accountingConfig?.isEnabled) {
+    const linkedAccount = await tx.account.findFirst({
+      where: { tenantId, description: { contains: `cashAccount:${cashAccount.id}` }, isActive: true },
+    })
+    if (!linkedAccount || linkedCashAccountId(linkedAccount) !== cashAccount.id) {
+      throw Object.assign(new Error('The assigned transaction account is not linked to the chart of accounts. Ask an accounting administrator to sync transaction accounts.'), { statusCode: 409 })
+    }
+    await postReceivablesJournal(tx, {
+      tenantId, branchId, userId: req.user.id,
+      sourceType: 'POS_SALE', sourceId: sale.id, date: sale.createdAt,
+      reference: sale.receiptNo, description: `Restaurant order sale ${sale.receiptNo}`,
+      lines: cashSaleRecognitionLines(accountingConfig, sale, sale.items || [], linkedAccount.id),
+    })
+  }
+  return { recorded: true, cashAccountId: cashAccount.id }
+}
 
 async function readWaiterSession(req) {
   let claims
@@ -61,39 +122,6 @@ const menuImageUpload = multer({
   fileFilter: (_req, file, callback) => ['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)
     ? callback(null, true) : callback(new Error('UNSUPPORTED_MENU_IMAGE')),
 })
-
-async function deductRestaurantOrderInventory(tx, tenantId, items) {
-  const requiredByProduct = new Map()
-
-  for (const item of items) {
-    const recipe = await tx.recipe.findFirst({
-      where: { productId: item.productId, tenantId, isActive: true },
-      include: { ingredients: true },
-    })
-    if (recipe) {
-      for (const ingredient of recipe.ingredients) {
-        const required = Number(ingredient.quantity || 0) * Number(item.quantity || 0)
-        requiredByProduct.set(ingredient.productId, (requiredByProduct.get(ingredient.productId) || 0) + required)
-      }
-    } else if (item.product?.itemType !== 'service') {
-      requiredByProduct.set(item.productId, (requiredByProduct.get(item.productId) || 0) + Number(item.quantity || 0))
-    }
-  }
-
-  for (const [productId, quantity] of requiredByProduct) {
-    if (!Number.isFinite(quantity) || quantity <= 0) continue
-    const result = await tx.product.updateMany({
-      where: { id: productId, tenantId, quantity: { gte: quantity } },
-      data: { quantity: { decrement: quantity } },
-    })
-    if (result.count !== 1) {
-      const product = await tx.product.findFirst({ where: { id: productId, tenantId }, select: { name: true, quantity: true } })
-      const error = new Error(`${product?.name || 'An inventory item'} has insufficient stock to complete this order.`)
-      error.statusCode = 409
-      throw error
-    }
-  }
-}
 
 function parseMenuImage(req, res, next) {
   menuImageUpload.single('image')(req, res, error => {
@@ -355,7 +383,7 @@ router.get('/waiters', authenticateToken, requirePermission('canViewRestaurant')
     const scope = await resolveBranchScope(prisma, req)
     const waiters = await prisma.waiter.findMany({
       where: scopedWhere(scope),
-      select: { id: true, name: true, phone: true, code: true, isActive: true, branchId: true, employeeId: true, pinHash: true, tenant: { select: { slug: true } }, _count: { select: { orders: true, tips: true } } },
+      select: { id: true, name: true, phone: true, code: true, isActive: true, branchId: true, employeeId: true, cashAccountId: true, cashAccount: { select: { id: true, name: true, type: true } }, pinHash: true, tenant: { select: { slug: true } }, _count: { select: { orders: true, tips: true } } },
       orderBy: { name: 'asc' }
     })
     res.json(waiters.map(({ pinHash, tenant, ...waiter }) => ({ ...waiter, businessSlug: tenant.slug, hasPin: Boolean(pinHash) })))
@@ -374,30 +402,61 @@ router.get('/waiters/hr-employees', authenticateToken, requireAnyPermission(['ca
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.post('/waiters', authenticateToken, requirePermission('canCreateRestaurant'), requireFeature('restaurant.waiters'), async (req, res) => {
+router.get('/waiters/payment-accounts', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarOrders']), loadUserPermissions, requireFeature('restaurant.waiters'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
-    const { name, phone, code, pin, employeeId } = req.body
+    const accounts = await prisma.cashAccount.findMany({
+      where: { ...scopedWhere(scope), isActive: true },
+      select: { id: true, name: true, type: true, currency: true, branchId: true },
+      orderBy: { name: 'asc' },
+    })
+    const methods = { cash: 'cash', safe: 'safe', mobile_money: 'mobile_money', bank: 'bank_transfer', card: 'card' }
+    res.json(accounts.filter(account => canUseTransactionAccountForPayment(req, account, methods[String(account.type || '').toLowerCase()])))
+  } catch (error) { handleBranchError(res, error) }
+})
+
+async function validateWaiterCashAccount(req, scope, cashAccountId) {
+  if (!cashAccountId) return null
+  const account = await prisma.cashAccount.findFirst({
+    where: { id: cashAccountId, tenantId: scope.tenantId, isActive: true },
+    select: { id: true, name: true, type: true, branchId: true },
+  })
+  if (!account || (scope.branchId && account.branchId && account.branchId !== scope.branchId)) {
+    throw Object.assign(new Error('Choose an active transaction account in your business branch.'), { statusCode: 400 })
+  }
+  const methods = { cash: 'cash', safe: 'safe', mobile_money: 'mobile_money', bank: 'bank_transfer', card: 'card' }
+  if (!canUseTransactionAccountForPayment(req, account, methods[String(account.type || '').toLowerCase()])) {
+    throw Object.assign(new Error('You do not have permission to assign this transaction account.'), { statusCode: 403 })
+  }
+  return account
+}
+
+router.post('/waiters', authenticateToken, requirePermission('canCreateRestaurant'), loadUserPermissions, requireFeature('restaurant.waiters'), async (req, res) => {
+  try {
+    const scope = await resolveBranchScope(prisma, req)
+    const { name, phone, code, pin, employeeId, cashAccountId } = req.body
     const employee = employeeId ? await findLinkableHrEmployee(req, scope, employeeId) : null
     const employeeDetails = employee ? waiterDetailsFromEmployee(employee) : null
     if (!(employeeDetails?.name || name?.trim())) return res.status(400).json({ error: 'Waiter name is required' })
     if (!/^\d{4,8}$/.test(String(pin || ''))) return res.status(400).json({ error: 'Set a PIN with 4 to 8 digits.' })
+    await validateWaiterCashAccount(req, scope, cashAccountId)
     const loginCode = await uniqueWaiterCode(scope.tenantId, code)
     const waiter = await prisma.waiter.create({
-      data: { name: employeeDetails?.name || name, phone: employeeDetails ? employeeDetails.phone : phone, code: loginCode, employeeId: employee?.id || null, pinHash: await bcrypt.hash(String(pin), 12), pinUpdatedAt: new Date(), tenantId: scope.tenantId, branchId: employee?.branchId || scope.branchId }
+      data: { name: employeeDetails?.name || name, phone: employeeDetails ? employeeDetails.phone : phone, code: loginCode, employeeId: employee?.id || null, cashAccountId: cashAccountId || null, pinHash: await bcrypt.hash(String(pin), 12), pinUpdatedAt: new Date(), tenantId: scope.tenantId, branchId: employee?.branchId || scope.branchId }
     })
     const { pinHash: _pinHash, pinUpdatedAt: _pinUpdatedAt, ...safeWaiter } = waiter
     res.status(201).json({ ...safeWaiter, hasPin: true })
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.put('/waiters/:id', authenticateToken, requirePermission('canEditRestaurant'), requireFeature('restaurant.waiters'), async (req, res) => {
+router.put('/waiters/:id', authenticateToken, requirePermission('canEditRestaurant'), loadUserPermissions, requireFeature('restaurant.waiters'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const existing = await prisma.waiter.findFirst({ where: scopedWhere(scope, { id: req.params.id }) })
     if (!existing) return res.status(404).json({ error: 'Waiter not found.' })
-    const { name, phone, code, isActive, pin, employeeId } = req.body
+    const { name, phone, code, isActive, pin, employeeId, cashAccountId } = req.body
     if (pin !== undefined && pin !== '' && !/^\d{4,8}$/.test(String(pin))) return res.status(400).json({ error: 'PIN must contain 4 to 8 digits.' })
+    if (cashAccountId !== undefined) await validateWaiterCashAccount(req, scope, cashAccountId)
     const employee = employeeId ? await findLinkableHrEmployee(req, scope, employeeId) : null
     const loginCode = code === undefined ? existing.code : await uniqueWaiterCode(scope.tenantId, code, existing.id)
     const retainedEmployee = employeeId === undefined && existing.employeeId
@@ -412,6 +471,7 @@ router.put('/waiters/:id', authenticateToken, requirePermission('canEditRestaura
         phone: employeeDetails ? employeeDetails.phone : phone,
         code: loginCode,
         isActive,
+        ...(cashAccountId !== undefined ? { cashAccountId: cashAccountId || null } : {}),
         ...(employeeId !== undefined ? { employeeId: employee?.id || null, ...(employee ? { branchId: employee.branchId || scope.branchId } : {}) } : {}),
         ...(pin ? { pinHash: await bcrypt.hash(String(pin), 12), pinUpdatedAt: new Date() } : {}),
       },
@@ -796,15 +856,17 @@ router.put('/orders/:id/move', authenticateToken, requirePermission('canEditRest
 })
 
 // Complete order and create sale
-router.post('/orders/:id/complete', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarOrders']), requireAnyFeature(['restaurant.orders', 'bar']), async (req, res) => {
+router.post('/orders/:id/complete', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarOrders']), loadUserPermissions, requireAnyFeature(['restaurant.orders', 'bar']), async (req, res) => {
   try {
     const { paymentMethod, discount, tipAmount, tipWaiterId } = req.body
+    const method = String(paymentMethod || 'cash').toLowerCase()
+    if (!['cash', 'safe', 'card', 'mobile_money', 'bank_transfer'].includes(method)) return res.status(400).json({ error: 'Choose a supported payment method.' })
     const scope = await resolveBranchScope(prisma, req)
     const result = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM restaurant_orders WHERE id = ${req.params.id} AND "tenantId" = ${scope.tenantId} FOR UPDATE`
       const order = await tx.restaurantOrder.findFirst({
         where: scopedWhere(scope, { id: req.params.id }),
-        include: { items: { include: { product: true } }, table: true, waiter: { select: { id: true, name: true, phone: true, code: true, isActive: true } }, customer: true }
+        include: { items: { include: { product: true } }, table: true, waiter: { select: { id: true, name: true, phone: true, code: true, isActive: true, cashAccountId: true } }, customer: true }
       })
       if (!order) throw Object.assign(new Error('Order not found'), { statusCode: 404 })
       if (hasBarOnlyAccess(req) && order.items.some(item => item.station !== 'bar')) throw Object.assign(new Error('Order not found'), { statusCode: 404 })
@@ -839,10 +901,19 @@ router.post('/orders/:id/complete', authenticateToken, requireAnyPermission(['ca
           discount: finalDiscount,
           tax: 0,
           total,
-          paymentMethod: paymentMethod || 'cash',
+          paymentMethod: method,
           status: 'completed',
           items: { create: saleItems }
         }
+      })
+
+      await recordRestaurantSaleCollection(tx, req, {
+        tenantId: order.tenantId,
+        branchId: order.branchId,
+        paymentMethod: method,
+        cashAccountId: order.waiter ? order.waiter.cashAccountId : (req.userCashAccountId || req.user?.cashAccountId),
+        waiterId: order.waiter?.id || null,
+        sale: { ...sale, items: order.items.map((item, index) => ({ ...item, cost: saleItems[index]?.cost })) },
       })
 
       await deductRestaurantOrderInventory(tx, order.tenantId, order.items)
@@ -867,13 +938,16 @@ router.post('/orders/:id/complete', authenticateToken, requireAnyPermission(['ca
 router.post('/orders/:id/split', authenticateToken, requirePermission('canEditRestaurant'), requireFeature('restaurant.split_bills'), async (req, res) => {
   try {
     const { splits } = req.body // array of { itemIds: [], paymentMethod, tipAmount }
+    if (Array.isArray(splits) && splits.some(split => !['cash', 'safe', 'card', 'mobile_money', 'bank_transfer'].includes(String(split.paymentMethod || 'cash').toLowerCase()))) {
+      return res.status(400).json({ error: 'Every bill split needs a supported payment method.' })
+    }
     const scope = await resolveBranchScope(prisma, req)
     if (!Array.isArray(splits) || splits.length === 0) return res.status(400).json({ error: 'Add at least one bill split.' })
     const sales = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM restaurant_orders WHERE id = ${req.params.id} AND "tenantId" = ${scope.tenantId} FOR UPDATE`
       const order = await tx.restaurantOrder.findFirst({
         where: scopedWhere(scope, { id: req.params.id }),
-        include: { items: { include: { product: true } }, waiter: { select: { id: true, name: true, phone: true, code: true, isActive: true } }, customer: true }
+        include: { items: { include: { product: true } }, waiter: { select: { id: true, name: true, phone: true, code: true, isActive: true, cashAccountId: true } }, customer: true }
       })
       if (!order) throw Object.assign(new Error('Order not found'), { statusCode: 404 })
       if (order.status === 'completed' || order.status === 'cancelled') throw Object.assign(new Error('Order is already completed or cancelled.'), { statusCode: 409 })
@@ -890,15 +964,25 @@ router.post('/orders/:id/split', authenticateToken, requirePermission('canEditRe
         if (!splitItems.length) throw Object.assign(new Error('Each bill split must contain at least one order item.'), { statusCode: 400 })
         const subtotal = splitItems.reduce((sum, item) => sum + item.total, 0)
         const tip = Number(split.tipAmount) || 0
+        if (!Number.isFinite(tip) || tip < 0) throw Object.assign(new Error('Tip amount must be zero or greater.'), { statusCode: 400 })
         const total = subtotal + tip
+        const method = String(split.paymentMethod || 'cash').toLowerCase()
         const receiptNo = `RCP-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
         const sale = await tx.sale.create({
           data: {
             receiptNo, tenantId: order.tenantId, branchId: order.branchId,
             userId: req.user.id, servedBy: order.waiter?.name || [req.user.fname, req.user.lname].filter(Boolean).join(' ').trim() || req.user.email || 'Server not recorded', customerName: order.customer?.name || null, subtotal, discount: 0, tax: 0, total,
-            paymentMethod: split.paymentMethod || 'cash', status: 'completed',
-            items: { create: splitItems.map(item => ({ productId: item.productId, quantity: item.quantity, price: item.price, discount: item.discount, total: item.total })) }
+            paymentMethod: method, status: 'completed',
+            items: { create: splitItems.map(item => ({ productId: item.productId, quantity: item.quantity, price: item.price, cost: item.product.cost, discount: item.discount, total: item.total })) }
           }
+        })
+        await recordRestaurantSaleCollection(tx, req, {
+          tenantId: order.tenantId,
+          branchId: order.branchId,
+          paymentMethod: method,
+          cashAccountId: order.waiter ? order.waiter.cashAccountId : (req.userCashAccountId || req.user?.cashAccountId),
+          waiterId: order.waiter?.id || null,
+          sale: { ...sale, items: splitItems.map(item => ({ ...item, cost: item.product.cost })) },
         })
         createdSales.push(sale)
       }

@@ -6,7 +6,7 @@ import { authenticateToken, requirePermission, requireAnyPermission, loadUserPer
 import { requireAnyFeature, getTenantFeatures, hasFeatureAccess } from '../../middleware/featureCheck.js'
 import { ensurePropertyAccounting, ensurePropertyCashLedgerAccount, recordPropertyCashMovement, postPropertyJournal, reversePropertyJournal, propertyRentChargeLines, propertyRentReceiptLines, rentAdvanceApplicationLines, propertyRentPlanReclassificationLines, propertyRentPlanReceiptLines, propertyRentPlanCancellationLines, propertyDepositReceiptLines, propertyOwnerPayoutLines, propertySaleOwnerPayoutLines, propertyDepositRefundLines, propertyDepositRentApplicationLines, propertyOpeningDepositLines, propertyOpeningRentSettlementLines, propertySaleRecognitionLines, propertySalePaymentLines, propertyLandAcquisitionLines, propertyLandPurchaseLines, propertyLandPurchasePaymentLines } from '../services/propertyAccountingService.js'
 import { getPayablesAccountingConfig, validatePayablesAccountingConfig } from '../services/payablesAccountingService.js'
-import { safeCloudinaryId, uploadBufferToCloudinary } from '../utils/cloudinaryUpload.js'
+import { safeCloudinaryId, uploadBufferToCloudinary, deleteCloudinaryAsset } from '../utils/cloudinaryUpload.js'
 import { calculateRentAging } from '../utils/rentAging.js'
 import { countUnpaidRentMonths, proratedStartingMonthRent, tenancyOccupiesRentPeriod } from '../utils/propertyTenancy.js'
 import { correctedRentChargeValues, nextRentRatePeriod, recordTenancyRentRate, recordUnitRentRate, rentAmountForPeriod, monthKey as rentRateMonthKey } from '../services/propertyRentRateService.js'
@@ -16,6 +16,7 @@ import { calculateRentPromiseProgress } from '../utils/rentPromiseProgress.js'
 
 const router = Router()
 const identityUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 3 } })
+const documentUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } })
 const money = value => Math.round((Number(value) || 0) * 100) / 100
 const tenantIdOf = req => req.user?.tenantId
 const monthKey = date => `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`
@@ -766,6 +767,16 @@ router.put('/tenancies/:id', requireAnyPermission(['canEditTenancies', 'canEditT
     if (rentAmount !== undefined && (!Number.isFinite(rentAmount) || rentAmount <= 0)) return badRequest(res, 'Monthly rent must be greater than zero.')
     if (depositRequired !== undefined && (!Number.isFinite(depositRequired) || depositRequired < 0)) return badRequest(res, 'Required deposit cannot be negative.')
 
+    const lateFeeRequested = ['lateFeeType', 'lateFeeValue', 'lateFeeGraceDays'].some(field => req.body[field] !== undefined)
+    if (lateFeeRequested && !req.user?.permissions?.includes('*') && !req.user?.permissions?.includes('canManageRentLateFees')) return res.status(403).json({ error: 'You do not have permission to manage rent late fees.' })
+    const lateFeeType = req.body.lateFeeType === undefined ? undefined : (['percent', 'fixed'].includes(String(req.body.lateFeeType)) ? String(req.body.lateFeeType) : null)
+    const lateFeeValue = req.body.lateFeeValue === undefined ? undefined : Number(req.body.lateFeeValue)
+    const lateFeeGraceDays = req.body.lateFeeGraceDays === undefined ? undefined : Number(req.body.lateFeeGraceDays)
+    if (req.body.lateFeeType !== undefined && lateFeeType === null) return badRequest(res, 'Late fee type must be percent or fixed.')
+    if (lateFeeValue !== undefined && (!Number.isFinite(lateFeeValue) || lateFeeValue < 0 || lateFeeValue > 1000000)) return badRequest(res, 'Enter a valid late fee amount or percentage.')
+    if (lateFeeGraceDays !== undefined && (!Number.isInteger(lateFeeGraceDays) || lateFeeGraceDays < 0 || lateFeeGraceDays > 90)) return badRequest(res, 'Late fee grace days must be a whole number from 0 to 90.')
+    if (lateFeeType === 'percent' && lateFeeValue !== undefined && lateFeeValue > 100) return badRequest(res, 'A percentage late fee cannot exceed 100%.')
+
     const nextStartDate = startDateInput !== undefined ? submittedDate : startMonth === undefined ? tenancy.startDate : monthStart(startMonth)
     const startDateChanged = nextStartDate.toISOString().slice(0, 10) !== new Date(tenancy.startDate).toISOString().slice(0, 10)
 
@@ -781,6 +792,11 @@ router.put('/tenancies/:id', requireAnyPermission(['canEditTenancies', 'canEditT
       ...(startDateChanged ? { startDate: nextStartDate } : {}),
       ...(rentAmount !== undefined ? { rentAmount: money(rentAmount) } : {}),
       ...(depositRequired !== undefined ? { depositRequired: money(depositRequired) } : {}),
+      ...(lateFeeType !== undefined || lateFeeValue !== undefined || lateFeeGraceDays !== undefined ? {
+        lateFeeType: lateFeeType === undefined ? (lateFeeValue !== undefined && lateFeeValue > 0 ? 'percent' : null) : lateFeeType,
+        lateFeeValue: money(lateFeeValue ?? 0),
+        lateFeeGraceDays: lateFeeGraceDays ?? 0,
+      } : {}),
     }
     const updated = await prisma.$transaction(async tx => {
       if (startDateChanged) {
@@ -2022,13 +2038,43 @@ export async function runPropertyRentAutomation(now = new Date()) {
   for (const charge of candidates) {
     const remaining = money(Math.max(0, charge.amount - charge.amountPaid))
     if (!remaining) continue
+    const label = `${charge.tenancy.unit.property.name} · ${charge.tenancy.unit.unitCode}`
+
+    // Late fee: once per overdue rent period, after the configured grace days.
+    // The fee is stored as a separate charge keyed `LF-<period>` so it sorts
+    // outside normal YYYY-MM rent periods and never inflates unpaid-month counts.
+    const lateFeeValue = Number(charge.tenancy?.lateFeeValue || 0)
+    if (lateFeeValue > 0 && charge.tenancy?.lateFeeType && charge.status === 'overdue') {
+      const daysOverdue = Math.floor((now.getTime() - new Date(charge.dueDate).getTime()) / 86400000)
+      if (daysOverdue > Number(charge.tenancy.lateFeeGraceDays || 0)) {
+        const feeAmount = charge.tenancy.lateFeeType === 'percent' ? money(charge.amount * lateFeeValue / 100) : money(lateFeeValue)
+        if (feeAmount > 0) {
+          const feePeriod = `LF-${charge.period}`
+          const feeCharge = await prisma.rentCharge.upsert({
+            where: { tenancyId_period: { tenancyId: charge.tenancyId, period: feePeriod } },
+            update: {},
+            create: { tenantId: charge.tenantId, tenancyId: charge.tenancyId, period: feePeriod, dueDate: new Date(), amount: feeAmount, description: `Late fee — rent for ${charge.period}`, status: 'unpaid' },
+          })
+          const feeUser = await prisma.user.findFirst({ where: { tenantId: charge.tenantId, isActive: true }, select: { id: true } })
+          if (feeUser) {
+            const config = await ensurePropertyAccounting(prisma, charge.tenantId)
+            await postPropertyJournal(prisma, {
+              tenantId: charge.tenantId, userId: feeUser.id, sourceType: 'PROPERTY_RENT_CHARGE', sourceId: feeCharge.id,
+              date: feeCharge.dueDate, reference: `LATEFEE-${charge.tenancyId}-${charge.period}`,
+              description: `Late fee for ${charge.tenancy.tenantName}, ${label}`,
+              lines: propertyRentChargeLines(config, { amount: feeCharge.amount, managed: Boolean(charge.tenancy.unit.property.ownerId), description: `Late fee ${charge.period}` }),
+            })
+          }
+        }
+      }
+    }
+
     const daysUntilDue = Math.ceil((new Date(charge.dueDate).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86400000)
     const reminderType = daysUntilDue > 0 ? 'upcoming' : daysUntilDue === 0 ? 'due' : 'overdue'
     if (reminderType === 'overdue' && Math.abs(daysUntilDue) % 7 !== 0) continue
     const scheduledFor = new Date(now); scheduledFor.setUTCHours(0, 0, 0, 0)
     const inserted = await prisma.propertyRentReminder.createMany({ data: [{ tenantId: charge.tenantId, tenancyId: charge.tenancyId, period: charge.period, reminderType, scheduledFor, sentAt: now, status: 'sent' }], skipDuplicates: true })
     if (!inserted.count) continue
-    const label = `${charge.tenancy.unit.property.name} · ${charge.tenancy.unit.unitCode}`
     await prisma.notification.create({ data: { tenantId: charge.tenantId, title: reminderType === 'upcoming' ? 'Rent due soon' : reminderType === 'due' ? 'Rent due today' : 'Rent payment overdue', message: `${charge.tenancy.tenantName}: ${charge.tenancy.currency} ${remaining.toLocaleString()} for ${charge.period} at ${label}.`, type: reminderType === 'overdue' ? 'warning' : 'info', metadata: { link: '/tenant/property-management?tab=tenancies', tenancyId: charge.tenancyId, period: charge.period } } })
   }
 }
@@ -2630,6 +2676,181 @@ router.post('/sales/:id/cancel', requirePermission('canCancelPropertySale'), asy
     })
     res.json(result)
   } catch (error) { const status = error.statusCode || 500; if (status === 500) console.error('Cancel plot sale failed:', error); res.status(status).json({ error: status === 500 ? 'Could not cancel plot sale.' : error.message }) }
+})
+
+// =====================================================
+// MAINTENANCE REQUESTS
+// =====================================================
+const MAINTENANCE_CATEGORIES = ['plumbing', 'electrical', 'structural', 'appliance', 'painting', 'cleaning', 'security', 'garden', 'other']
+const MAINTENANCE_PRIORITIES = ['low', 'normal', 'high', 'urgent']
+const MAINTENANCE_STATUSES = ['open', 'in_progress', 'completed', 'cancelled']
+
+const maintenanceInclude = {
+  property: { select: { id: true, name: true } },
+  unit: { select: { id: true, unitCode: true } },
+  tenancy: { select: { id: true, tenantName: true } },
+  createdBy: { select: { id: true, fname: true, lname: true } },
+}
+
+router.get('/maintenance', requirePermission('canViewMaintenanceRequests'), async (req, res) => {
+  try {
+    const where = { tenantId: tenantIdOf(req) }
+    if (req.query.status && MAINTENANCE_STATUSES.includes(String(req.query.status))) where.status = String(req.query.status)
+    if (req.query.priority && MAINTENANCE_PRIORITIES.includes(String(req.query.priority))) where.priority = String(req.query.priority)
+    if (req.query.category && MAINTENANCE_CATEGORIES.includes(String(req.query.category))) where.category = String(req.query.category)
+    if (req.query.tenancyId) where.tenancyId = String(req.query.tenancyId)
+    if (req.query.propertyId) where.propertyId = String(req.query.propertyId)
+    if (req.query.unitId) where.unitId = String(req.query.unitId)
+    const rows = await prisma.propertyMaintenanceRequest.findMany({ where, include: maintenanceInclude, orderBy: [{ status: 'asc' }, { priority: 'desc' }, { createdAt: 'desc' }], take: 500 })
+    res.json(rows)
+  } catch (error) { console.error('Load maintenance requests failed:', error); res.status(500).json({ error: 'Could not load maintenance requests.' }) }
+})
+
+router.post('/maintenance', requirePermission('canCreateMaintenanceRequests'), async (req, res) => {
+  try {
+    const tenantId = tenantIdOf(req)
+    const title = String(req.body.title || '').trim()
+    if (!title) return badRequest(res, 'A short title is required.')
+    if (title.length > 200) return badRequest(res, 'Title must be 200 characters or fewer.')
+    const category = MAINTENANCE_CATEGORIES.includes(String(req.body.category)) ? String(req.body.category) : 'general'
+    const priority = MAINTENANCE_PRIORITIES.includes(String(req.body.priority)) ? String(req.body.priority) : 'normal'
+    let propertyId = req.body.propertyId ? String(req.body.propertyId) : null
+    let unitId = req.body.unitId ? String(req.body.unitId) : null
+    let tenancyId = req.body.tenancyId ? String(req.body.tenancyId) : null
+    if (tenancyId) {
+      const tenancy = await prisma.propertyTenancy.findFirst({ where: { id: tenancyId, tenantId }, select: { id: true, unitId: true, unit: { select: { propertyId: true } } } })
+      if (!tenancy) return badRequest(res, 'Select a tenancy in this business.')
+      unitId = unitId || tenancy.unitId
+      propertyId = propertyId || tenancy.unit.propertyId
+    }
+    if (unitId) {
+      const unit = await prisma.propertyUnit.findFirst({ where: { id: unitId, property: { tenantId } }, select: { id: true, propertyId: true } })
+      if (!unit) return badRequest(res, 'Select a unit in this business.')
+      propertyId = propertyId || unit.propertyId
+      unitId = unit.id
+    }
+    if (propertyId) {
+      const property = await prisma.managedProperty.findFirst({ where: { id: propertyId, tenantId }, select: { id: true } })
+      if (!property) return badRequest(res, 'Select a property in this business.')
+    }
+    const created = await prisma.propertyMaintenanceRequest.create({
+      data: {
+        tenantId,
+        propertyId, unitId, tenancyId,
+        title,
+        description: String(req.body.description || '').trim().slice(0, 5000) || null,
+        category, priority,
+        reportedByName: String(req.body.reportedByName || '').trim().slice(0, 200) || null,
+        contactPhone: String(req.body.contactPhone || '').trim().slice(0, 60) || null,
+        assignedTo: String(req.body.assignedTo || '').trim().slice(0, 200) || null,
+        createdById: req.user.id,
+      },
+      include: maintenanceInclude,
+    })
+    res.status(201).json(created)
+  } catch (error) { console.error('Create maintenance request failed:', error); res.status(500).json({ error: 'Could not create the maintenance request.' }) }
+})
+
+router.patch('/maintenance/:id', requirePermission('canEditMaintenanceRequests'), async (req, res) => {
+  try {
+    const existing = await prisma.propertyMaintenanceRequest.findFirst({ where: { id: req.params.id, tenantId: tenantIdOf(req) } })
+    if (!existing) return res.status(404).json({ error: 'Maintenance request not found.' })
+    const data = {}
+    if (req.body.title !== undefined) {
+      const title = String(req.body.title).trim()
+      if (!title || title.length > 200) return badRequest(res, 'Title must be 1–200 characters.')
+      data.title = title
+    }
+    if (req.body.description !== undefined) data.description = String(req.body.description).trim().slice(0, 5000) || null
+    if (req.body.category !== undefined) {
+      if (!MAINTENANCE_CATEGORIES.includes(String(req.body.category))) return badRequest(res, 'Unknown maintenance category.')
+      data.category = String(req.body.category)
+    }
+    if (req.body.priority !== undefined) {
+      if (!MAINTENANCE_PRIORITIES.includes(String(req.body.priority))) return badRequest(res, 'Unknown priority.')
+      data.priority = String(req.body.priority)
+    }
+    if (req.body.status !== undefined) {
+      if (!MAINTENANCE_STATUSES.includes(String(req.body.status))) return badRequest(res, 'Unknown status.')
+      data.status = String(req.body.status)
+      if (String(req.body.status) === 'completed') data.completedAt = new Date()
+      if (['open', 'in_progress'].includes(String(req.body.status))) data.completedAt = null
+    }
+    if (req.body.reportedByName !== undefined) data.reportedByName = String(req.body.reportedByName).trim().slice(0, 200) || null
+    if (req.body.contactPhone !== undefined) data.contactPhone = String(req.body.contactPhone).trim().slice(0, 60) || null
+    if (req.body.assignedTo !== undefined) data.assignedTo = String(req.body.assignedTo).trim().slice(0, 200) || null
+    if (req.body.cost !== undefined) {
+      const cost = Number(req.body.cost)
+      if (!Number.isFinite(cost) || cost < 0) return badRequest(res, 'Cost cannot be negative.')
+      data.cost = money(cost)
+    }
+    if (req.body.resolutionNotes !== undefined) data.resolutionNotes = String(req.body.resolutionNotes).trim().slice(0, 5000) || null
+    const updated = await prisma.propertyMaintenanceRequest.update({ where: { id: existing.id }, data, include: maintenanceInclude })
+    res.json(updated)
+  } catch (error) { console.error('Update maintenance request failed:', error); res.status(500).json({ error: 'Could not update the maintenance request.' }) }
+})
+
+router.delete('/maintenance/:id', requirePermission('canDeleteMaintenanceRequests'), async (req, res) => {
+  try {
+    const existing = await prisma.propertyMaintenanceRequest.findFirst({ where: { id: req.params.id, tenantId: tenantIdOf(req) } })
+    if (!existing) return res.status(404).json({ error: 'Maintenance request not found.' })
+    await prisma.propertyMaintenanceRequest.delete({ where: { id: existing.id } })
+    res.json({ ok: true })
+  } catch (error) { console.error('Delete maintenance request failed:', error); res.status(500).json({ error: 'Could not delete the maintenance request.' }) }
+})
+
+// =====================================================
+// TENANCY DOCUMENTS
+// =====================================================
+const TENANCY_DOCUMENT_KINDS = ['lease_agreement', 'contract', 'addendum', 'id_document', 'inspection', 'receipt', 'other']
+
+router.get('/tenancies/:id/documents', requirePermission('canViewTenancyDocuments'), async (req, res) => {
+  try {
+    const tenancy = await prisma.propertyTenancy.findFirst({ where: { id: req.params.id, tenantId: tenantIdOf(req) }, select: { id: true } })
+    if (!tenancy) return res.status(404).json({ error: 'Tenancy not found.' })
+    const documents = await prisma.propertyTenancyDocument.findMany({ where: { tenantId: tenantIdOf(req), tenancyId: tenancy.id }, orderBy: { createdAt: 'desc' } })
+    res.json(documents)
+  } catch (error) { console.error('Load tenancy documents failed:', error); res.status(500).json({ error: 'Could not load tenancy documents.' }) }
+})
+
+router.post('/tenancies/:id/documents', documentUpload.single('file'), requirePermission('canUploadTenancyDocuments'), async (req, res) => {
+  try {
+    const tenantId = tenantIdOf(req)
+    const tenancy = await prisma.propertyTenancy.findFirst({ where: { id: req.params.id, tenantId }, select: { id: true, tenantName: true } })
+    if (!tenancy) return res.status(404).json({ error: 'Tenancy not found.' })
+    if (!req.file?.buffer?.length) return badRequest(res, 'Choose a file to upload.')
+    const kind = TENANCY_DOCUMENT_KINDS.includes(String(req.body.kind)) ? String(req.body.kind) : 'other'
+    const title = String(req.body.title || req.file.originalname || 'Document').trim().slice(0, 200) || 'Document'
+    const result = await uploadBufferToCloudinary(req.file.buffer, {
+      folder: `jibusales/property-documents/${tenantId}`,
+      publicId: `${Date.now()}-${safeCloudinaryId(req.file.originalname || 'document')}`,
+      resourceType: 'auto',
+    })
+    const document = await prisma.propertyTenancyDocument.create({
+      data: {
+        tenantId, tenancyId: tenancy.id, kind, title,
+        fileUrl: result.secure_url,
+        fileName: String(req.file.originalname || '').slice(0, 300) || null,
+        mimeType: String(req.file.mimetype || '').slice(0, 120) || null,
+        sizeBytes: req.file.size || null,
+        cloudinaryPublicId: result.public_id || null,
+        uploadedById: req.user.id,
+      },
+    })
+    res.status(201).json(document)
+  } catch (error) { console.error('Upload tenancy document failed:', error); res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Could not upload the document.' }) }
+})
+
+router.delete('/tenancy-documents/:id', requirePermission('canDeleteTenancyDocuments'), async (req, res) => {
+  try {
+    const document = await prisma.propertyTenancyDocument.findFirst({ where: { id: req.params.id, tenantId: tenantIdOf(req) } })
+    if (!document) return res.status(404).json({ error: 'Document not found.' })
+    if (document.cloudinaryPublicId) {
+      try { await deleteCloudinaryAsset(document.cloudinaryPublicId, String(document.mimeType || '').startsWith('image/') ? 'image' : 'raw') } catch (cloudError) { console.error('Cloudinary document cleanup failed:', cloudError.message) }
+    }
+    await prisma.propertyTenancyDocument.delete({ where: { id: document.id } })
+    res.json({ ok: true })
+  } catch (error) { console.error('Delete tenancy document failed:', error); res.status(500).json({ error: 'Could not delete the document.' }) }
 })
 
 export default router

@@ -58,6 +58,10 @@ public class JibuThermalPrinterModule: Module, CBCentralManagerDelegate, CBPerip
       peripheral.delegate = self
       self.central.connect(peripheral, options: nil)
     }.runOnQueue(.main)
+
+    AsyncFunction("printHtml") { (_ html: String, _ baseUrl: String?, promise: Promise) in
+      promise.reject("UNSUPPORTED_PLATFORM", "Document printing is not available in this iOS build yet. Use a compatible printer or open JibuSales in Safari.")
+    }
   }
 
   public func centralManagerDidUpdateState(_ central: CBCentralManager) {

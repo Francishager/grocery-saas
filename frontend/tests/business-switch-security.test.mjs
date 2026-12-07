@@ -79,7 +79,7 @@ test('explicitly disabled verification and non-owner switching do not display ow
   const auth = await read('../src/contexts/JWTAuthContext.tsx')
   const layout = await read('../src/components/layout/TenantLayout.tsx')
   assert.match(auth, /if \(BUSINESS_SWITCH_SECURITY_ENABLED\) \{[\s\S]*security\/status/)
-  assert.match(layout, /if \(!BUSINESS_SWITCH_SECURITY_ENABLED \|\| user\?\.role !== 'owner' \|\| businesses\.length < 2\) \{[\s\S]*await switchBusiness\(nextTenantId\)/)
+  assert.match(layout, /const securityBypass = !BUSINESS_SWITCH_SECURITY_ENABLED \|\| user\?\.role !== 'owner'[\s\S]*if \(securityBypass\) \{[\s\S]*await switchBusiness\(nextTenantId\)/)
 })
 
 test('server refuses to switch unless the assertion has a fresh challenge and verified user presence', async () => {
@@ -132,7 +132,7 @@ test('fresh server-scoped security status avoids a verification screen for singl
   const app = await read('../src/App.tsx')
   const auth = await read('../src/contexts/JWTAuthContext.tsx')
   assert.match(auth, /securityScopeVersion\?: number/)
-  assert.match(app, /user\.securityScopeVersion === 1/)
+  assert.match(app, /user\.securityScopeVersion === 2/)
   assert.match(app, /if \(!user\.securitySetupRequired\) return <>{children}<\/>/)
   assert.ok(auth.indexOf('const updateUser = useCallback') < auth.indexOf('const switchBusiness = useCallback'))
 })

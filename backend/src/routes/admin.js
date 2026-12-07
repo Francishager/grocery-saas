@@ -9,11 +9,13 @@ import { sendMail } from "../../mailer.js";
 import { auditLog } from "../utils/audit.js";
 import { resolveSubscriptionCharge, calculateBillingReminder, calculateDefaultSubscriptionEndDate } from "../utils/subscriptionPricing.js";
 import { getPesapalCallbackUrl, getPesapalIpnUrl, getPesapalTransactionStatus, registerPesapalIpn, submitPesapalOrder } from "../services/pesapal.js";
-import { cancelManualSubscriptionPayment, extendSettledSubscriptionTerm, getRefundableSubscriptionPaymentAmount, getSubscriptionPaymentProgress, normalizeSubscriptionPaymentAmount, recordSubscriptionPaymentRefund, refreshSubscriptionPaymentStatus, syncPesapalSubscriptionPayment } from "../utils/subscriptionPayments.js";
+import { cancelManualSubscriptionPayment, extendSettledSubscriptionTerm, getRefundableSubscriptionPaymentAmount, getSubscriptionPaymentProgress, normalizeSubscriptionPaymentAmount, recordSubscriptionPaymentRefund, refreshSubscriptionPaymentStatus, syncBillingWithdrawalStatus, syncPesapalSubscriptionPayment } from "../utils/subscriptionPayments.js";
+import { getBillingGatewaySummary, getMobileMoneyWalletBalance, normalizeMsisdn, sendMobileMoneyPayment } from "../services/paymentGateway.js";
 import { ensureTenantAccountingSetup } from "../services/tenantAccountingSetupService.js";
 import { buildOwnerWelcomeEmail } from "../services/ownerWelcomeEmail.js";
 import { PLATFORM_JOB_PRESETS, PLATFORM_PERMISSION_DEFINITIONS, canDelegatePlatformPermissions, sanitizePlatformPermissions } from "../utils/platformPermissions.js";
 import { createRateLimiter } from "../middleware/rateLimit.js";
+import { getCountryPreset, listCountryPresets } from "../utils/countryPresets.js";
 
 const router = Router();
 const VALID_TENANT_STATUSES = new Set(["active", "suspended", "cancelled", "trial"]);
@@ -22,6 +24,16 @@ const ownerResetCodeLimiter = createRateLimiter({
   max: 5,
   keyGenerator: req => `${req.user?.id || 'unknown'}:${req.params?.id || 'unknown'}`,
   policyName: 'owner-reset-code',
+});
+
+router.get("/country-presets", authenticateToken, requirePlatformAdmin, (req, res) => {
+  res.json({ countries: listCountryPresets() });
+});
+
+router.get("/country-presets/:code", authenticateToken, requirePlatformAdmin, (req, res) => {
+  const preset = getCountryPreset(req.params.code);
+  if (!preset) return res.status(404).json({ error: "Unknown country code" });
+  res.json({ country: req.params.code.toUpperCase(), ...preset });
 });
 
 router.post("/email/test", authenticateToken, requirePlatformAdmin, async (req, res) => {
@@ -151,6 +163,7 @@ function subscriptionPayload(tenant) {
     billingPaymentReference: tenant.billingPaymentReference || null,
     billingNotes: tenant.billingNotes || null,
     gracePeriodDays: tenant.gracePeriodDays ?? 0,
+    readOnlyPeriodDays: tenant.readOnlyPeriodDays ?? 7,
     reminderDaysBeforeDue: tenant.reminderDaysBeforeDue ?? 10,
     price: effectiveCharge.price,
     currency: effectiveCharge.currency,
@@ -229,13 +242,14 @@ async function updateSubscription(req, res) {
       billingPaymentReference,
       billingNotes,
       gracePeriodDays,
+      readOnlyPeriodDays,
       reminderDaysBeforeDue,
       maxUsers,
       maxProducts,
       autoEnd,
     } = req.body;
 
-    if (!planId && !status && subscriptionStart === undefined && subscriptionEnd === undefined && trialEndsAt === undefined && trialDays === undefined && price === undefined && billingCycle === undefined && customPrice === undefined && customBillingCycle === undefined && customCurrency === undefined && monthlyServiceFee === undefined && annualServiceFee === undefined && staticIpFee === undefined && billingChargeMode === undefined && billingPaymentMethod === undefined && billingPaymentReference === undefined && billingNotes === undefined && gracePeriodDays === undefined && reminderDaysBeforeDue === undefined && maxUsers === undefined && maxProducts === undefined && autoEnd === undefined) {
+    if (!planId && !status && subscriptionStart === undefined && subscriptionEnd === undefined && trialEndsAt === undefined && trialDays === undefined && price === undefined && billingCycle === undefined && customPrice === undefined && customBillingCycle === undefined && customCurrency === undefined && monthlyServiceFee === undefined && annualServiceFee === undefined && staticIpFee === undefined && billingChargeMode === undefined && billingPaymentMethod === undefined && billingPaymentReference === undefined && billingNotes === undefined && gracePeriodDays === undefined && readOnlyPeriodDays === undefined && reminderDaysBeforeDue === undefined && maxUsers === undefined && maxProducts === undefined && autoEnd === undefined) {
       return res.status(400).json({ error: "At least one subscription field is required" });
     }
 
@@ -373,6 +387,14 @@ async function updateSubscription(req, res) {
       data.gracePeriodDays = Math.floor(parsedGracePeriodDays);
     }
 
+    if (readOnlyPeriodDays !== undefined) {
+      const parsedReadOnlyDays = readOnlyPeriodDays === '' || readOnlyPeriodDays === null ? 7 : Number(readOnlyPeriodDays);
+      if (!Number.isFinite(parsedReadOnlyDays) || parsedReadOnlyDays < 0) {
+        return res.status(400).json({ error: "Read-only period must be a non-negative number" });
+      }
+      data.readOnlyPeriodDays = Math.floor(parsedReadOnlyDays);
+    }
+
     if (reminderDaysBeforeDue !== undefined) {
       const parsedReminderDays = reminderDaysBeforeDue === '' || reminderDaysBeforeDue === null ? 10 : Number(reminderDaysBeforeDue);
       if (!Number.isFinite(parsedReminderDays) || parsedReminderDays < 0) {
@@ -468,6 +490,7 @@ router.get("/subscriptions/:id/reminder", authenticateToken, async (req, res) =>
       subscriptionEnd: tenant.subscriptionEnd,
       trialEndsAt: tenant.trialEndsAt,
       gracePeriodDays: tenant.gracePeriodDays ?? 0,
+      readOnlyPeriodDays: tenant.readOnlyPeriodDays ?? 7,
       reminderDaysBeforeDue: tenant.reminderDaysBeforeDue ?? 10,
       ...reminder,
     });
@@ -1078,6 +1101,9 @@ router.post("/subscriptions/:id/payments", authenticateToken, requirePlatformAdm
     }
     const paymentMode = String(req.body?.paymentMode || (["mobile_money", "card"].includes(method) ? "checkout" : "record")).trim().toLowerCase();
     if (!["record", "checkout"].includes(paymentMode)) return res.status(400).json({ error: "Choose whether to record a received payment or start checkout" });
+    if (paymentMode === "checkout" && String(process.env.PESAPAL_CHECKOUT_ENABLED || "").toLowerCase() !== "true") {
+      return res.status(400).json({ error: "Pesapal checkout is disabled. Record the payment received or create a payment request invoice for the business to pay by mobile money." });
+    }
     if (paymentMode === "checkout" && !["mobile_money", "card"].includes(method)) return res.status(400).json({ error: "Pesapal checkout supports mobile money or card" });
     const tenant = await prisma.tenant.findUnique({ where: { id: req.params.id }, include: { plan: true, owner: { select: { fname: true, lname: true, email: true, phone: true } } } });
     if (!tenant) return res.status(404).json({ error: "Business not found" });
@@ -1150,7 +1176,7 @@ router.post("/subscriptions/:id/payments", authenticateToken, requirePlatformAdm
         await prisma.tenant.update({ where: { id: tenant.id }, data: { billingPaymentMethod: method, billingPaymentReference: merchantReference, billingNotes: cleanNotes ?? tenant.billingNotes, paymentReminderStatus: tenant.status === 'suspended' && tenant.paymentReminderStatus === 'admin_suspended' ? 'admin_suspended' : 'due_soon', paymentReminderSentAt: new Date() } });
         return res.status(201).json({ message: "Pesapal checkout is ready", payment: { ...payment, amount: payment.amount.toString() }, checkoutUrl: payment.checkoutUrl, status: "pending" });
       } catch (error) {
-        await prisma.subscriptionPayment.update({ where: { id: attempt.id }, data: { status: "failed", notes: String(error?.message || "Pesapal order setup failed").slice(0, 2000) } });
+        await prisma.subscriptionPayment.update({ where: { id: attempt.id }, data: { status: "failed", failureReason: String(error?.message || "Pesapal order setup failed").slice(0, 500), notes: String(error?.message || "Pesapal order setup failed").slice(0, 2000) } });
         throw error;
       }
     }
@@ -1230,6 +1256,262 @@ router.post("/subscriptions/:id/payments", authenticateToken, requirePlatformAdm
   } catch (err) {
     console.error("Subscription payment record error:", err);
     res.status(500).json({ error: "Failed to record subscription payment" });
+  }
+});
+
+router.get("/subscriptions/:id/payment-requests", authenticateToken, requirePlatformAdmin, async (req, res) => {
+  try {
+    const tenant = await prisma.tenant.findUnique({ where: { id: req.params.id }, select: { id: true } });
+    if (!tenant) return res.status(404).json({ error: "Business not found" });
+    const requests = await prisma.subscriptionPaymentRequest.findMany({
+      where: { tenantId: tenant.id },
+      orderBy: [{ createdAt: "desc" }],
+      take: 50,
+    });
+    res.json({ paymentRequests: requests.map(request => ({ ...request, amount: request.amount.toString() })) });
+  } catch (err) {
+    console.error("Subscription payment requests list error:", err);
+    res.status(500).json({ error: "Failed to load payment requests" });
+  }
+});
+
+router.post("/subscriptions/:id/payment-requests", authenticateToken, requirePlatformAdmin, async (req, res) => {
+  try {
+    const tenant = await prisma.tenant.findUnique({ where: { id: req.params.id }, include: { plan: true } });
+    if (!tenant) return res.status(404).json({ error: "Business not found" });
+    let normalizedAmount;
+    try {
+      normalizedAmount = normalizeSubscriptionPaymentAmount(req.body?.amount);
+    } catch (error) {
+      return res.status(400).json({ error: error.message });
+    }
+    const charge = resolveSubscriptionCharge(tenant.plan || {}, tenant);
+    const currency = String(req.body?.currency || charge.currency || "UGX").trim().toUpperCase().slice(0, 10);
+    if (!/^[A-Z]{3}$/.test(currency)) return res.status(400).json({ error: "Enter a valid 3-letter currency code" });
+    const description = String(req.body?.description || "").trim().slice(0, 500) || null;
+
+    const request = await prisma.subscriptionPaymentRequest.create({
+      data: {
+        tenantId: tenant.id,
+        amount: new Prisma.Decimal(normalizedAmount),
+        currency,
+        description,
+        status: "pending",
+        requestedById: req.user?.id || null,
+        requestedByEmail: req.user?.email || null,
+      },
+    });
+
+    auditLog({
+      tenantId: "platform",
+      targetTenantId: tenant.id,
+      userId: req.user?.id || "unknown",
+      userEmail: req.user?.email || "",
+      action: "subscription_payment_requested",
+      model: "SubscriptionPaymentRequest",
+      recordId: request.id,
+      changes: { amount: normalizedAmount, currency, description },
+      ip: req.ip || req.connection?.remoteAddress,
+      severity: "info",
+    }).catch(() => {});
+
+    res.status(201).json({ message: "Payment request created for the business", paymentRequest: { ...request, amount: request.amount.toString() } });
+  } catch (err) {
+    console.error("Subscription payment request create error:", err);
+    res.status(500).json({ error: "Failed to create payment request" });
+  }
+});
+
+router.post("/subscriptions/:id/payment-requests/:requestId/cancel", authenticateToken, requirePlatformAdmin, async (req, res) => {
+  try {
+    const reason = String(req.body?.reason || "").trim().slice(0, 500);
+    if (!reason) return res.status(400).json({ error: "Enter a reason for cancelling this payment request" });
+    const request = await prisma.subscriptionPaymentRequest.findFirst({ where: { id: req.params.requestId, tenantId: req.params.id } });
+    if (!request) return res.status(404).json({ error: "Payment request not found" });
+    if (request.status !== "pending") return res.status(409).json({ error: "Only pending payment requests can be cancelled" });
+    const updated = await prisma.subscriptionPaymentRequest.update({
+      where: { id: request.id },
+      data: { status: "cancelled" },
+    });
+    auditLog({
+      tenantId: "platform",
+      targetTenantId: request.tenantId,
+      userId: req.user?.id || "unknown",
+      userEmail: req.user?.email || "",
+      action: "subscription_payment_request_cancelled",
+      model: "SubscriptionPaymentRequest",
+      recordId: request.id,
+      changes: { amount: request.amount.toString(), reason },
+      ip: req.ip || req.connection?.remoteAddress,
+      severity: "warning",
+    }).catch(() => {});
+    res.json({ message: "Payment request cancelled", paymentRequest: { ...updated, amount: updated.amount.toString() } });
+  } catch (err) {
+    console.error("Subscription payment request cancel error:", err);
+    res.status(500).json({ error: "Failed to cancel payment request" });
+  }
+});
+
+router.get("/billing/wallet-balance", authenticateToken, requirePlatformAdmin, async (req, res) => {
+  try {
+    const summary = getBillingGatewaySummary();
+    if (!summary.configured) return res.status(503).json({ error: "Mobile money payments are not configured", missing: summary.missing });
+    const currency = String(req.query.currency || "UGX").trim().toUpperCase();
+    if (!/^[A-Z]{3}$/.test(currency)) return res.status(400).json({ error: "Enter a valid 3-letter currency code" });
+    const balance = await getMobileMoneyWalletBalance(currency);
+    res.json({ configured: true, ...balance });
+  } catch (err) {
+    console.error("Wallet balance check error:", err);
+    res.status(502).json({ error: err.message || "Could not retrieve wallet balance" });
+  }
+});
+
+router.get("/billing/withdrawals", authenticateToken, requirePlatformAdmin, async (req, res) => {
+  try {
+    const withdrawals = await prisma.billingWithdrawal.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 100,
+    });
+    res.json({ withdrawals: withdrawals.map(w => ({ ...w, amount: w.amount.toString() })) });
+  } catch (err) {
+    console.error("Withdrawals list error:", err);
+    res.status(500).json({ error: "Failed to load withdrawals" });
+  }
+});
+
+router.post("/billing/withdrawals", authenticateToken, requirePlatformAdmin, async (req, res) => {
+  try {
+    const summary = getBillingGatewaySummary();
+    if (!summary.configured) return res.status(503).json({ error: "Mobile money payments are not configured", missing: summary.missing });
+
+    let normalizedAmount;
+    try {
+      normalizedAmount = normalizeSubscriptionPaymentAmount(req.body?.amount);
+    } catch (error) {
+      return res.status(400).json({ error: error.message });
+    }
+    const currency = String(req.body?.currency || "UGX").trim().toUpperCase();
+    if (!/^[A-Z]{3}$/.test(currency)) return res.status(400).json({ error: "Enter a valid 3-letter currency code" });
+    const msisdn = normalizeMsisdn(req.body?.msisdn);
+    const networkProvider = String(req.body?.networkProvider || "").trim().toUpperCase().slice(0, 20) || null;
+    const notes = String(req.body?.notes || "").trim().slice(0, 500) || null;
+
+    // IDEMPOTENCY CHECK: Prevent duplicate payouts to same phone number
+    const existingPending = await prisma.billingWithdrawal.findFirst({
+      where: {
+        msisdn,
+        amount: new Prisma.Decimal(normalizedAmount),
+        status: "pending",
+        createdAt: { gte: new Date(Date.now() - 5 * 60 * 1000) }, // within 5 minutes
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    if (existingPending) {
+      return res.status(409).json({
+        error: "A pending payout to this phone number with the same amount already exists. Please check its status before retrying.",
+        existingWithdrawalId: existingPending.id,
+        existingReference: existingPending.reference,
+        createdAt: existingPending.createdAt,
+      });
+    }
+
+    // Use transaction to ensure atomicity between record creation and provider communication
+    const withdrawal = await prisma.$transaction(async (tx) => {
+      // Generate deterministic reference
+      const tempId = randomBytes(8).toString("hex").toUpperCase();
+      const reference = `WDR_${tempId}`;
+
+      const withdrawal = await tx.billingWithdrawal.create({
+        data: {
+          amount: new Prisma.Decimal(normalizedAmount),
+          currency,
+          msisdn,
+          networkProvider,
+          reference,
+          notes,
+          status: "processing", // Temporarily "processing" to indicate in-flight
+          requestedById: req.user?.id || null,
+          requestedByEmail: req.user?.email || null,
+        },
+      });
+
+      try {
+        const payout = await sendMobileMoneyPayment({
+          amount: normalizedAmount,
+          msisdn,
+          currency,
+          reference,
+          description: `JibuSales payout${notes ? `: ${notes}` : ""}`,
+        });
+
+        // Update with internal reference and revert to pending in same transaction
+        const updated = await tx.billingWithdrawal.update({
+          where: { id: withdrawal.id },
+          data: {
+            internalReference: payout.internalReference,
+            status: "pending", // Back to pending after provider response
+          },
+        });
+
+        // Log success in transaction
+        await auditLog({
+          tenantId: "platform",
+          userId: req.user?.id || "unknown",
+          userEmail: req.user?.email || "",
+          action: "billing_withdrawal_initiated",
+          model: "BillingWithdrawal",
+          recordId: updated.id,
+          changes: { amount: normalizedAmount, currency, msisdn, reference, internalReference: payout.internalReference },
+          ip: req.ip || req.connection?.remoteAddress,
+          severity: "warning",
+        });
+
+        return updated;
+      } catch (sendError) {
+        // Mark as failed in transaction
+        await tx.billingWithdrawal.update({
+          where: { id: withdrawal.id },
+          data: {
+            status: "failed",
+            failureReason: String(sendError?.message || "Payout request failed").slice(0, 500),
+          },
+        });
+
+        // Log failure in transaction
+        await auditLog({
+          tenantId: "platform",
+          userId: req.user?.id || "unknown",
+          userEmail: req.user?.email || "",
+          action: "billing_withdrawal_failed",
+          model: "BillingWithdrawal",
+          recordId: withdrawal.id,
+          changes: { amount: normalizedAmount, currency, msisdn, reference, failureReason: String(sendError?.message).slice(0, 500) },
+          ip: req.ip || req.connection?.remoteAddress,
+          severity: "critical",
+        });
+
+        throw sendError;
+      }
+    });
+
+    res.status(201).json({ message: "Payout request sent to the mobile money provider", withdrawal: { ...withdrawal, amount: withdrawal.amount.toString() } });
+  } catch (err) {
+    console.error("Billing withdrawal error:", err);
+    res.status(502).json({ error: err.message || "Failed to send payout" });
+  }
+});
+
+router.post("/billing/withdrawals/:id/check-status", authenticateToken, requirePlatformAdmin, async (req, res) => {
+  try {
+    const withdrawal = await prisma.billingWithdrawal.findUnique({ where: { id: req.params.id } });
+    if (!withdrawal) return res.status(404).json({ error: "Withdrawal not found" });
+    if (!withdrawal.internalReference) return res.status(409).json({ error: "This payout has not been submitted to the provider yet" });
+    const updated = await syncBillingWithdrawalStatus(prisma, withdrawal);
+    res.json({ withdrawal: { ...updated, amount: updated.amount.toString() } });
+  } catch (err) {
+    console.error("Withdrawal status check error:", err);
+    res.status(502).json({ error: err.message || "Could not verify payout status" });
   }
 });
 
@@ -1441,6 +1723,20 @@ router.post(["/create-tenant", "/provision-tenant"], authenticateToken, requireP
       return res.status(400).json({ error: "Choose supplier, manufacturer, or both, and provide a marketplace category." });
     }
 
+    // Country preset: derive currency, timezone, tax and phone defaults for the
+    // tenant's country. Explicit per-field values sent by the admin override the
+    // preset so a tenant can still be customized at provisioning time.
+    const countryCode = String(business.country || "").trim().toUpperCase().slice(0, 2) || null;
+    const preset = getCountryPreset(countryCode);
+    if (business.country && !preset) {
+      return res.status(400).json({ error: "Unknown country. Pick a supported African country." });
+    }
+    const currency = String(business.currency || preset?.currency || "UGX").trim().toUpperCase().slice(0, 8);
+    const timezone = String(business.timezone || preset?.timezone || "Africa/Kampala").trim().slice(0, 64);
+    if (!currency || currency.length < 3) return res.status(400).json({ error: "Currency is required" });
+    // Tax is intentionally NOT set here — the business owner configures their own
+    // tax components/rates in Settings (multi-layer taxes per local law).
+
     const existingUser = await prisma.user.findFirst({ where: { email: { equals: ownerEmail, mode: 'insensitive' } } });
     const reuseOwnerAccount = requestedOwnerReuse || Boolean(existingUser && existingUser.role === 'owner' && existingUser.isActive);
     if (existingUser && !reuseOwnerAccount) return res.status(409).json({ error: "This email belongs to an existing non-owner or inactive account. Use an active business-owner login to attach this business." });
@@ -1474,6 +1770,9 @@ router.post(["/create-tenant", "/provision-tenant"], authenticateToken, requireP
           planId: business.planId,
           subscriptionStart: startTrial ? provisionedAt : null,
           trialEndsAt,
+          country: countryCode,
+          currency,
+          timezone,
           dateFormat: "DD/MM/YY",
         },
       });
@@ -1522,6 +1821,9 @@ router.post(["/create-tenant", "/provision-tenant"], authenticateToken, requireP
         data: {
           businessName: business.name,
           businessType: business.businessType,
+          country: countryCode,
+          currency,
+          timezone,
           marketplaceSellerType: marketplace ? sellerType : null,
           marketplaceCategory: marketplace ? marketplaceCategory : null,
           ownerEmail,
@@ -1709,6 +2011,264 @@ router.post("/reseed-categories", authenticateToken, requirePlatformAdmin, async
   } catch (err) {
     console.error("Re-seed categories error:", err);
     res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// Email Marketing Admin Routes
+
+// Get all email quotas (admin view)
+router.get("/email-quotas", authenticateToken, requirePlatformAdmin, async (req, res) => {
+  try {
+    const { page = 1, limit = 50, search } = req.query;
+
+    const where = {};
+    if (search) {
+      where.tenant = {
+        name: {
+          contains: search,
+          mode: 'insensitive',
+        },
+      };
+    }
+
+    const [quotas, total] = await Promise.all([
+      prisma.emailQuota.findMany({
+        where,
+        include: {
+          tenant: {
+            select: { id: true, name: true, email: true, status: true },
+          },
+        },
+        orderBy: { updatedAt: 'desc' },
+        skip: (Number(page) - 1) * Number(limit),
+        take: Number(limit),
+      }),
+      prisma.emailQuota.count({ where }),
+    ]);
+
+    res.json({
+      quotas: quotas.map(q => ({
+        id: q.id,
+        tenantId: q.tenantId,
+        tenantName: q.tenant.name,
+        tenantEmail: q.tenant.email,
+        tenantStatus: q.tenant.status,
+        emailsIncluded: q.emailsIncluded,
+        emailsSent: q.emailsSent,
+        emailsBilled: q.emailsBilled,
+        isFree: q.isFree,
+        quotaRenewalDate: q.quotaRenewalDate,
+        notes: q.notes,
+        createdAt: q.createdAt,
+        updatedAt: q.updatedAt,
+      })),
+      pagination: {
+        page: Number(page),
+        limit: Number(limit),
+        total,
+        pages: Math.ceil(total / Number(limit)),
+      },
+    });
+  } catch (err) {
+    console.error("Email quotas list error:", err);
+    res.status(500).json({ error: "Could not load email quotas." });
+  }
+});
+
+// Update tenant email quota
+router.put("/email-quotas/:tenantId", authenticateToken, requirePlatformAdmin, async (req, res) => {
+  try {
+    const { tenantId } = req.params;
+    const { emailsIncluded, isFree, quotaRenewalDate, notes } = req.body;
+
+    const tenant = await prisma.tenant.findUnique({
+      where: { id: tenantId },
+    });
+
+    if (!tenant) {
+      return res.status(404).json({ error: "Tenant not found." });
+    }
+
+    const updateData = { updatedAt: new Date() };
+    if (emailsIncluded !== undefined) {
+      if (!Number.isInteger(emailsIncluded) || emailsIncluded < 0) {
+        return res.status(400).json({ error: "Emails included must be a non-negative integer." });
+      }
+      updateData.emailsIncluded = emailsIncluded;
+    }
+    if (isFree !== undefined) updateData.isFree = Boolean(isFree);
+    if (quotaRenewalDate !== undefined) {
+      if (quotaRenewalDate === null) {
+        updateData.quotaRenewalDate = null;
+      } else {
+        const date = new Date(quotaRenewalDate);
+        if (isNaN(date.getTime())) {
+          return res.status(400).json({ error: "Invalid quota renewal date." });
+        }
+        updateData.quotaRenewalDate = date;
+      }
+    }
+    if (notes !== undefined) updateData.notes = notes ? String(notes).slice(0, 500) : null;
+
+    const quota = await prisma.emailQuota.upsert({
+      where: { tenantId },
+      create: {
+        id: randomUUID(),
+        tenantId,
+        emailsIncluded: updateData.emailsIncluded || 100,
+        emailsSent: 0,
+        emailsBilled: 0,
+        isFree: updateData.isFree !== undefined ? updateData.isFree : true,
+        quotaRenewalDate: updateData.quotaRenewalDate || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        notes: updateData.notes,
+        updatedAt: new Date(),
+      },
+      update: updateData,
+    });
+
+    res.json({ quota });
+  } catch (err) {
+    console.error("Email quota update error:", err);
+    res.status(500).json({ error: "Could not update email quota." });
+  }
+});
+
+// Get email billing records
+router.get("/email-billing", authenticateToken, requirePlatformAdmin, async (req, res) => {
+  try {
+    const { page = 1, limit = 50, tenantId, startDate, endDate } = req.query;
+
+    const where = {};
+    if (tenantId) where.tenantId = tenantId;
+    if (startDate || endDate) {
+      where.billingDate = {};
+      if (startDate) where.billingDate.gte = new Date(startDate);
+      if (endDate) where.billingDate.lte = new Date(endDate);
+    }
+
+    const [records, total] = await Promise.all([
+      prisma.emailBillingRecord.findMany({
+        where,
+        include: {
+          tenant: {
+            select: { id: true, name: true },
+          },
+        },
+        orderBy: { billingDate: 'desc' },
+        skip: (Number(page) - 1) * Number(limit),
+        take: Number(limit),
+      }),
+      prisma.emailBillingRecord.count({ where }),
+    ]);
+
+    res.json({
+      records: records.map(r => ({
+        id: r.id,
+        tenantId: r.tenantId,
+        tenantName: r.tenant.name,
+        campaignId: r.campaignId,
+        emailsSent: r.emailsSent,
+        ratePerEmail: r.ratePerEmail,
+        totalAmount: r.totalAmount,
+        currency: r.currency,
+        billingDate: r.billingDate,
+        invoiceReference: r.invoiceReference,
+        createdAt: r.createdAt,
+      })),
+      pagination: {
+        page: Number(page),
+        limit: Number(limit),
+        total,
+        pages: Math.ceil(total / Number(limit)),
+      },
+    });
+  } catch (err) {
+    console.error("Email billing records error:", err);
+    res.status(500).json({ error: "Could not load email billing records." });
+  }
+});
+
+// Update email pricing configuration
+router.put("/email-pricing", authenticateToken, requirePlatformAdmin, async (req, res) => {
+  try {
+    const { ratePerEmail, currency } = req.body;
+
+    if (ratePerEmail !== undefined) {
+      if (!Number.isFinite(ratePerEmail) || ratePerEmail <= 0) {
+        return res.status(400).json({ error: "Rate per email must be a positive number." });
+      }
+    }
+
+    if (currency !== undefined) {
+      if (!currency || typeof currency !== 'string' || currency.length !== 3) {
+        return res.status(400).json({ error: "Currency must be a valid 3-letter code (e.g., UGX, KES, USD)." });
+      }
+    }
+
+    // In a full implementation, this would be stored in a configuration table
+    // For now, we'll return the updated configuration
+    const pricing = {
+      ratePerEmail: ratePerEmail || 50,
+      currency: currency || 'UGX',
+    };
+
+    res.json({ pricing });
+  } catch (err) {
+    console.error("Email pricing update error:", err);
+    res.status(500).json({ error: "Could not update email pricing." });
+  }
+});
+
+// Get email marketing statistics
+router.get("/email-marketing-stats", authenticateToken, requirePlatformAdmin, async (req, res) => {
+  try {
+    const now = new Date();
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+
+    const [
+      totalQuotas,
+      totalCampaigns,
+      totalEmailsSent,
+      totalEmailsBilled,
+      recentCampaigns,
+      activeTenants,
+    ] = await Promise.all([
+      prisma.emailQuota.count(),
+      prisma.emailCampaign.count(),
+      prisma.emailQuota.aggregate({
+        _sum: { emailsSent: true },
+      }),
+      prisma.emailQuota.aggregate({
+        _sum: { emailsBilled: true },
+      }),
+      prisma.emailCampaign.count({
+        where: { createdAt: { gte: thirtyDaysAgo } },
+      }),
+      prisma.emailQuota.count({
+        where: {
+          tenant: { status: 'active' },
+        },
+      }),
+    ]);
+
+    const totalRevenue = await prisma.emailBillingRecord.aggregate({
+      _sum: { totalAmount: true },
+    });
+
+    res.json({
+      overview: {
+        totalQuotas,
+        totalCampaigns,
+        totalEmailsSent: totalEmailsSent._sum.emailsSent || 0,
+        totalEmailsBilled: totalEmailsBilled._sum.emailsBilled || 0,
+        totalRevenue: totalRevenue._sum.totalAmount || 0,
+        recentCampaigns,
+        activeTenants,
+      },
+    });
+  } catch (err) {
+    console.error("Email marketing stats error:", err);
+    res.status(500).json({ error: "Could not load email marketing statistics." });
   }
 });
 

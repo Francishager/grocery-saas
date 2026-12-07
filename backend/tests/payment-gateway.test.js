@@ -8,6 +8,7 @@ import {
   getBillingGatewaySummary,
   normalizeRelworxStatus,
   verifyRelworxWebhookSignature,
+  processTenantBillingPayment,
 } from '../src/services/paymentGateway.js';
 
 test('normalizeMsisdn converts local Ugandan numbers into E.164 format', () => {
@@ -29,12 +30,25 @@ test('buildBillingPaymentRequest returns a provider-ready reference and amount',
   assert.match(request.reference, /^BILL_/);
 });
 
-test('getBillingGatewaySummary reports a mock provider when no gateway env vars are configured', () => {
+test('Relworx is the selected provider but fails closed unless gateway, webhook and Fixie secrets are configured', () => {
+  const names = ['RELWORX_API_KEY', 'RELWORX_ACCOUNT_NO', 'RELWORX_WEBHOOK_KEY', 'RELWORX_WEBHOOK_URL', 'FIXIE_URL', 'FIXIE_PROXY_URL'];
+  const previous = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  for (const name of names) delete process.env[name];
   const summary = getBillingGatewaySummary();
+  for (const [name, value] of Object.entries(previous)) value === undefined ? delete process.env[name] : process.env[name] = value;
 
   assert.equal(summary.configured, false);
-  assert.equal(summary.provider, 'mock');
-  assert.equal(summary.mode, 'simulation');
+  assert.equal(summary.provider, 'relworx');
+  assert.equal(summary.mode, 'unconfigured');
+  assert.deepEqual(summary.missing.sort(), ['FIXIE_URL', 'RELWORX_ACCOUNT_NO', 'RELWORX_API_KEY', 'RELWORX_WEBHOOK_KEY', 'RELWORX_WEBHOOK_URL'].sort());
+});
+
+test('an unconfigured Relworx request is rejected instead of simulated as a completed payment', async () => {
+  const names = ['RELWORX_API_KEY', 'RELWORX_ACCOUNT_NO', 'RELWORX_WEBHOOK_KEY', 'RELWORX_WEBHOOK_URL', 'FIXIE_URL', 'FIXIE_PROXY_URL'];
+  const previous = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  for (const name of names) delete process.env[name];
+  await assert.rejects(processTenantBillingPayment({ amount: 250000, msisdn: '0771234567', networkProvider: 'MTN', tenantId: 'tenant-1' }), /not configured/);
+  for (const [name, value] of Object.entries(previous)) value === undefined ? delete process.env[name] : process.env[name] = value;
 });
 
 test('normalizeRelworxStatus maps provider values to the tenant billing state', () => {
@@ -51,7 +65,7 @@ test('verifyRelworxWebhookSignature accepts a valid signed payload', () => {
     status: 'completed',
   };
 
-  const timestamp = '1710000000';
+  const timestamp = String(Math.floor(Date.now() / 1000));
   const params = {
     customer_reference: payload.customer_reference,
     internal_reference: payload.internal_reference,
@@ -69,4 +83,14 @@ test('verifyRelworxWebhookSignature accepts a valid signed payload', () => {
   const valid = verifyRelworxWebhookSignature(`t=${timestamp},v=${signature}`, payload, webhookUrl);
 
   assert.equal(valid, true);
+});
+
+test('verifyRelworxWebhookSignature rejects missing authentication configuration and signatures', () => {
+  const previous = process.env.RELWORX_WEBHOOK_KEY;
+  delete process.env.RELWORX_WEBHOOK_KEY;
+  assert.equal(verifyRelworxWebhookSignature(null, {}), false);
+  process.env.RELWORX_WEBHOOK_KEY = previous || 'test-webhook-key';
+  assert.equal(verifyRelworxWebhookSignature(null, {}), false);
+  if (previous === undefined) delete process.env.RELWORX_WEBHOOK_KEY;
+  else process.env.RELWORX_WEBHOOK_KEY = previous;
 });

@@ -155,7 +155,8 @@ export default function SalesPage() {
   const [showScanner, setShowScanner] = useState(false)
   const [scannerFailed, setScannerFailed] = useState(false)
   const [barcodeInput, setBarcodeInput] = useState('')
-  const [taxConfig, setTaxConfig] = useState<{ taxEnabled: boolean; taxRate: number; taxId: string } | null>(null)
+  const [taxConfig, setTaxConfig] = useState<{ taxEnabled: boolean; taxRate: number; taxId: string; components?: { name: string; rate: number; active: boolean }[] } | null>(null)
+  const [activePromos, setActivePromos] = useState<any[]>([])
   const [businessSettings, setBusinessSettings] = useState<any>(null)
   const [customers, setCustomers] = useState<CustomerOption[]>([])
   const [creditAlertCustomer, setCreditAlertCustomer] = useState<CustomerOption | null>(null)
@@ -172,6 +173,7 @@ export default function SalesPage() {
   useEffect(() => {
     loadRecentSales()
     loadTaxConfig()
+    loadPromotions()
     loadBusinessSettings()
     loadCustomers()
     branchesApi.active().then(setBranches).catch(() => {})
@@ -336,6 +338,25 @@ export default function SalesPage() {
     return true
   }
 
+  const addCustomItemToCart = () => {
+    const id = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+    setCart((prev) => [
+      ...prev,
+      {
+        id,
+        isCustom: true,
+        product_id: '',
+        name: '',
+        qty: 1,
+        selling_price: 0,
+        cost_price: 0,
+        cashDiscount: 0,
+        itemType: 'service',
+        serviceJobs: [],
+      },
+    ])
+  }
+
   const updateCartQty = (id: string | number, qty: number) => {
     if (qty < 1) {
       removeFromCart(id)
@@ -353,7 +374,17 @@ export default function SalesPage() {
   const loadTaxConfig = async () => {
     try {
       const data = await settingsApi.getTaxConfig()
-      setTaxConfig({ taxEnabled: data.taxEnabled, taxRate: data.taxRate || 0, taxId: data.taxId || '' })
+      setTaxConfig({ taxEnabled: data.taxEnabled, taxRate: data.taxRate || 0, taxId: data.taxId || '', components: Array.isArray(data.components) ? data.components : [] })
+    } catch {}
+  }
+
+  const loadPromotions = async () => {
+    try {
+      const res = await apiFetch('/api/promotions/active')
+      if (res.ok) {
+        const data = await res.json()
+        setActivePromos(Array.isArray(data.promotions) ? data.promotions : [])
+      }
     } catch {}
   }
 
@@ -412,6 +443,67 @@ export default function SalesPage() {
     }
   }
 
+  // Promotion preview — mirrors backend promotionEngine for display only.
+  // The backend re-applies promos authoritatively at checkout; nothing is sent.
+  const promoProductById = useMemo(() => {
+    const map = new Map<string, any>()
+    for (const p of inventory as any[]) map.set(String(p.id), p)
+    return map
+  }, [inventory])
+
+  const promoDealQuantity = (item: CartItem, promo: any, product: any): number => {
+    const promoUnit = String(promo?.promoUnit || '').trim().toLowerCase()
+    const qty = Number(item.qty) || 0
+    if (!promoUnit || !product) return qty
+    const norm = (v: any) => String(v || '').trim().toLowerCase()
+    const baseQty = qty * Number(item.conversionFactor || 1)
+    if (promoUnit === norm(product.baseUnit)) return baseQty
+    if (promoUnit === norm(product.contentsUnit) && Number(product.contentsPerBaseUnit) > 0) {
+      return baseQty * Number(product.contentsPerBaseUnit)
+    }
+    const unit = (product.units || []).find((u: any) => norm(u.unitName) === promoUnit)
+    if (unit && Number(unit.conversionFactor) > 0) return baseQty / Number(unit.conversionFactor)
+    return qty
+  }
+
+  const promoSavingFor = (item: CartItem): { saving: number; name: string } => {
+    const qty = Number(item.qty) || 0
+    const price = Number(item.selling_price) || 0
+    if (qty <= 0 || price <= 0) return { saving: 0, name: '' }
+    const pid = item.isCustom ? null : (item.productId ?? item.id)
+    const product = pid != null ? promoProductById.get(String(pid)) : null
+    const lineTotal = price * qty
+    let best = 0
+    let bestName = ''
+    for (const p of activePromos) {
+      if (p.productId && String(p.productId) !== String(pid)) continue
+      const dealQty = promoDealQuantity(item, p, product)
+      if (dealQty <= 0 || dealQty < (Number(p.minQuantity) || 1)) continue
+      const pricePerDealUnit = dealQty > 0 ? lineTotal / dealQty : 0
+      let saving = 0
+      if (p.promoType === 'percent_off') {
+        const pct = Number(p.discountPercent) || 0
+        if (pct > 0 && pct <= 100) saving = Math.round(lineTotal * pct / 100 * 100) / 100
+      } else if (p.promoType === 'price_override') {
+        const pp = Number(p.promoPrice)
+        if (Number.isFinite(pp) && pp >= 0 && pp < pricePerDealUnit) saving = Math.round((pricePerDealUnit - pp) * dealQty * 100) / 100
+      } else if (p.promoType === 'bulk_price') {
+        const size = Number(p.bundleSize) || 0
+        const bp = Number(p.bundlePrice)
+        if (size >= 1 && Number.isFinite(bp) && bp >= 0) {
+          const groups = Math.floor(dealQty / size)
+          if (groups >= 1) saving = Math.max(0, Math.round((lineTotal - (groups * bp + (dealQty - groups * size) * pricePerDealUnit)) * 100) / 100)
+        }
+      }
+      if (saving > best) { best = saving; bestName = p.name || 'Promo' }
+    }
+    return { saving: best, name: bestName }
+  }
+  const promoByItemId = new Map(cart.map((item) => [item.id, promoSavingFor(item)]))
+  const cartPromoSavings = cart.reduce((sum, item) => sum + promoByItemId.get(item.id)!.saving, 0)
+  const productPromoBadge = (productId: string | number) =>
+    activePromos.find((p) => p.productId && String(p.productId) === String(productId))?.name || null
+
   const cartSubtotal = cart.reduce(
     (sum, item) => sum + item.selling_price * item.qty,
     0
@@ -420,9 +512,11 @@ export default function SalesPage() {
     (sum, item) => sum + (item.cashDiscount || 0),
     0
   )
-  const taxableAmount = Math.max(0, cartSubtotal - lineCashDiscounts - invoiceCashDiscount)
+  const taxableAmount = Math.max(0, cartSubtotal - lineCashDiscounts - invoiceCashDiscount - cartPromoSavings)
   const cartTax = (taxConfig?.taxEnabled && taxConfig?.taxRate) ? Math.round(taxableAmount * taxConfig.taxRate / 100 * 100) / 100 : 0
-  const cartTotal = Math.max(0, cartSubtotal - lineCashDiscounts - invoiceCashDiscount + cartTax)
+  const activeTaxComponents = (taxConfig?.components || []).filter((c) => c.active && Number(c.rate) > 0)
+  const taxBreakdownLabel = activeTaxComponents.length ? ` (${activeTaxComponents.map((c) => `${c.name} ${c.rate}%`).join(' + ')})` : ''
+  const cartTotal = Math.max(0, cartSubtotal - lineCashDiscounts - invoiceCashDiscount - cartPromoSavings + cartTax)
   const unitsPerBase = transactionCurrency === baseCurrency ? 1 : Number(liveCurrencyRates?.rates?.[transactionCurrency] || 0)
   const rateToBase = unitsPerBase > 0 ? 1 / unitsPerBase : 0
   const freshRateAvailable = transactionCurrency === baseCurrency || liveCurrencyRates?.cacheStatus === 'fresh'
@@ -491,9 +585,9 @@ export default function SalesPage() {
   const buildCurrentSaleReceiptPreview = (saleId: string, receiptNoValue: string, settings = businessSettings, customerName?: string) => {
     const subtotal = cart.reduce((sum, item) => sum + item.selling_price * item.qty, 0)
     const lineCashDiscounts = cart.reduce((sum, item) => sum + (item.cashDiscount || 0), 0)
-    const taxableAmount = Math.max(0, subtotal - lineCashDiscounts - invoiceCashDiscount)
+    const taxableAmount = Math.max(0, subtotal - lineCashDiscounts - invoiceCashDiscount - cartPromoSavings)
     const tax = (taxConfig?.taxEnabled && taxConfig?.taxRate) ? Math.round(taxableAmount * taxConfig.taxRate / 100 * 100) / 100 : 0
-    const total = Math.max(0, subtotal - lineCashDiscounts - invoiceCashDiscount + tax)
+    const total = Math.max(0, subtotal - lineCashDiscounts - invoiceCashDiscount - cartPromoSavings + tax)
     const amountPaidValue = amountPaid !== '' ? Number(amountPaid) : null
     const changeGivenValue = amountPaidValue != null && changeDue > 0 ? changeDue : 0
     const cashierName = [user?.fname, user?.lname].filter(Boolean).join(' ').trim() || user?.name || 'Cashier'
@@ -573,6 +667,10 @@ export default function SalesPage() {
       toast({ variant: 'destructive', title: 'Cart is empty', description: 'Add at least one item to checkout.' })
       return
     }
+    if (cart.some((item) => item.isCustom && !item.name.trim())) {
+      toast({ variant: 'destructive', title: 'Name every custom item', description: 'Custom items and fees need a description before checkout.' })
+      return
+    }
     if (prescriptionContext?.id && !online) {
       toast({ variant: 'destructive', title: 'Connect to complete this prescription sale', description: 'Prescription-linked sales need an online receipt so the clinic receives the confirmed fulfillment.' })
       return
@@ -591,7 +689,7 @@ export default function SalesPage() {
         const saleId = `offline-${Date.now()}`
         const receiptNo = `OFF-${String(Date.now()).slice(-5)}`
         const subtotal = cart.reduce((sum, item) => sum + item.selling_price * item.qty, 0)
-        const total = Math.max(0, subtotal - lineCashDiscounts - invoiceCashDiscount + cartTax)
+        const total = Math.max(0, subtotal - lineCashDiscounts - invoiceCashDiscount - cartPromoSavings + cartTax)
 
         const saleData = {
           id: saleId,
@@ -603,7 +701,8 @@ export default function SalesPage() {
           paymentMethod: paymentMode,
           status: 'completed',
           items: cart.map(c => ({
-            productId: c.productId,
+            productId: c.isCustom ? null : c.productId,
+            customName: c.isCustom ? c.name : null,
             quantity: c.qty,
             unitName: c.unitName || null,
             price: c.selling_price,
@@ -618,6 +717,7 @@ export default function SalesPage() {
 
         // Deduct stock locally
         for (const item of cart) {
+          if (item.isCustom || !item.productId) continue
           const product = await db.products.get(item.productId)
           if (product) {
             await db.products.update(item.productId, {
@@ -628,7 +728,13 @@ export default function SalesPage() {
 
         // Queue for sync
         await queueMutation('sales', 'create', saleId, {
-          cart: cart.map(c => ({
+          cart: cart.map(c => c.isCustom ? {
+            customName: c.name,
+            qty: c.qty,
+            price: c.selling_price,
+            discount: c.discount || 0,
+            cashDiscount: c.cashDiscount || 0,
+          } : {
             productId: c.productId,
             qty: c.qty,
             price: c.selling_price,
@@ -636,7 +742,7 @@ export default function SalesPage() {
             cashDiscount: c.cashDiscount || 0,
             unitName: c.unitName || null,
             conversionFactor: c.conversionFactor ?? null,
-          })),
+          }),
           paymentMethod: paymentMode,
           customerName: customerName?.trim() || undefined,
           customerId: exactMatchedCustomer?.id,
@@ -784,7 +890,7 @@ export default function SalesPage() {
       cost_price: String(item.cost_price ?? ''),
       unit_price: String(item.unit_price ?? ''),
       categoryId: (item as any).categoryId || '',
-      expiryDate: (item as any).expiryDate ? new Date((item as any).expiryDate).toISOString().split('T')[0] : '',
+      expiryDate: hasFeature('inventory.expiry_date_field') && (item as any).expiryDate ? new Date((item as any).expiryDate).toISOString().split('T')[0] : '',
     })
     setShowQuickEditScanner(false)
     // Load categories if not already loaded
@@ -805,7 +911,7 @@ export default function SalesPage() {
         cost_price: quickEditForm.cost_price !== '' ? Number(quickEditForm.cost_price) : 0,
         unit_price: quickEditForm.unit_price !== '' ? Number(quickEditForm.unit_price) : 0,
         categoryId: quickEditForm.categoryId || null,
-        expiryDate: quickEditForm.expiryDate || null,
+        expiryDate: hasFeature('inventory.expiry_date_field') ? (quickEditForm.expiryDate || null) : undefined,
         itemType,
       } as any)
       toast({ title: 'Item updated', description: quickEditItem.product_name })
@@ -1008,6 +1114,11 @@ export default function SalesPage() {
                                 <p className="font-bold text-primary whitespace-nowrap">
                                   {formatCurrency(item.unit_price)}
                                 </p>
+                                {productPromoBadge(item.id) && (
+                                  <span className="shrink-0 rounded bg-green-100 px-2 py-0.5 text-xs font-semibold text-green-700" title={productPromoBadge(item.id) || ''}>
+                                    Promo
+                                  </span>
+                                )}
                                 {canEditItem(item) && (
                                   <button
                                     onClick={(e) => { e.stopPropagation(); openQuickEdit(item) }}
@@ -1084,6 +1195,11 @@ export default function SalesPage() {
                                 <p className="font-bold text-primary whitespace-nowrap">
                                   {formatCurrency(item.unit_price)}
                                 </p>
+                                {productPromoBadge(item.id) && (
+                                  <span className="shrink-0 rounded bg-green-100 px-2 py-0.5 text-xs font-semibold text-green-700" title={productPromoBadge(item.id) || ''}>
+                                    Promo
+                                  </span>
+                                )}
                                 {canEditItem(item) && (
                                   <button
                                     onClick={(e) => { e.stopPropagation(); openQuickEdit(item) }}
@@ -1185,6 +1301,16 @@ export default function SalesPage() {
                 </p>
               ) : (
                 <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="mb-3 w-full"
+                    onClick={addCustomItemToCart}
+                  >
+                    <Plus className="mr-1 h-4 w-4" />
+                    Add custom item / fee
+                  </Button>
                   <div className="space-y-3 mb-4">
                     {cart.map((item) => (
                       <div
@@ -1192,11 +1318,45 @@ export default function SalesPage() {
                         className="grid justify-items-center gap-3 rounded-lg border p-2 text-center sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start sm:justify-items-stretch sm:text-left"
                       >
                         <div className="min-w-0">
-                          <p className="font-medium whitespace-normal break-words leading-snug">{item.name}</p>
-                          <p className="text-sm text-muted-foreground">
-                            {formatCurrency(item.selling_price)} each
-                            {item.unitName && <span className="ml-1 text-xs">({item.unitName})</span>}
-                          </p>
+                          {item.isCustom ? (
+                            <div className="space-y-1">
+                              <Input
+                                value={item.name}
+                                onChange={(e) =>
+                                  setCart((prev) => prev.map((c) => c.id === item.id ? { ...c, name: e.target.value } : c))
+                                }
+                                placeholder="Custom item or service fee"
+                                className="h-8 text-sm"
+                              />
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs text-muted-foreground">Price:</span>
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  value={item.selling_price || ''}
+                                  onChange={(e) =>
+                                    setCart((prev) => prev.map((c) => c.id === item.id ? { ...c, selling_price: parseFloat(e.target.value) || 0 } : c))
+                                  }
+                                  className="w-24 h-7 text-xs"
+                                  placeholder="0"
+                                />
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <p className="font-medium whitespace-normal break-words leading-snug">{item.name}</p>
+                              <p className="text-sm text-muted-foreground">
+                                {formatCurrency(item.selling_price)} each
+                                {item.unitName && <span className="ml-1 text-xs">({item.unitName})</span>}
+                              </p>
+                              {promoByItemId.get(item.id)!.saving > 0 && (
+                                <p className="text-xs font-medium text-green-600">
+                                  {promoByItemId.get(item.id)!.name} −{formatCurrency(promoByItemId.get(item.id)!.saving)}
+                                </p>
+                              )}
+                            </>
+                          )}
                           <div className="flex items-center justify-center gap-1 mt-1 sm:justify-start">
                             <span className="text-xs text-muted-foreground">Disc:</span>
                             <Input
@@ -1231,7 +1391,7 @@ export default function SalesPage() {
                             <Trash2 className="h-4 w-4" />
                           </Button>
                         </div>
-                        {canCreateSaleJobs && (item.itemType === 'service' || !!item.includedServices?.length) && <>
+                        {!item.isCustom && canCreateSaleJobs && (item.itemType === 'service' || !!item.includedServices?.length) && <>
                           {serviceOptionsError && <p role="alert" className="col-span-full text-sm text-red-600">{serviceOptionsError}</p>}
                           <SaleServiceJobsEditor item={item} technicians={saleTechnicians} currentUserId={user?.id} disabled={processing} onChange={serviceJobs => setCart(prev => prev.map(row => row.id === item.id ? { ...row, serviceJobs } : row))} />
                         </>}
@@ -1332,9 +1492,15 @@ export default function SalesPage() {
                         </button>
                       )}
                     </div>
+                    {cartPromoSavings > 0 && (
+                      <div className="flex justify-between mb-1 text-sm">
+                        <span className="font-medium text-green-600">Promotions</span>
+                        <span className="text-green-600">-{formatCurrency(cartPromoSavings)}</span>
+                      </div>
+                    )}
                     {cartTax > 0 && (
                       <div className="flex justify-between mb-1 text-sm">
-                        <span className="font-medium">Tax{taxConfig?.taxId ? ` (${taxConfig.taxId})` : ''}</span>
+                        <span className="font-medium">Tax{taxBreakdownLabel || (taxConfig?.taxId ? ` (${taxConfig.taxId})` : '')}</span>
                         <span>{formatCurrency(cartTax)}</span>
                       </div>
                     )}
@@ -1810,15 +1976,17 @@ export default function SalesPage() {
                 className="mt-1"
               />
             </div>
-            <div>
-              <Label>Expiry Date</Label>
-              <Input
-                type="date"
-                value={quickEditForm.expiryDate}
-                onChange={(e) => setQuickEditForm({ ...quickEditForm, expiryDate: e.target.value })}
-                className="mt-1"
-              />
-            </div>
+            {hasFeature('inventory.expiry_date_field') && (
+              <div>
+                <Label>Expiry Date</Label>
+                <Input
+                  type="date"
+                  value={quickEditForm.expiryDate}
+                  onChange={(e) => setQuickEditForm({ ...quickEditForm, expiryDate: e.target.value })}
+                  className="mt-1"
+                />
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setQuickEditItem(null)}>Cancel</Button>

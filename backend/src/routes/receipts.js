@@ -1,7 +1,7 @@
 import { Router } from "express";
 import PDFDocument from "pdfkit";
 import prisma from "../db.js";
-import { authenticateToken } from "../../middleware/auth.js";
+import { authenticateToken, blockPlatformStaffFromTenantData } from "../../middleware/auth.js";
 import { auditLog } from "../utils/audit.js";
 import { handleBranchError, resolveBranchScope, scopedWhere } from "../utils/branchAccess.js";
 
@@ -20,7 +20,7 @@ function formatReceiptDate(value) {
 }
 
 function receiptItemName(item) {
-  const productName = item.product?.name || "Item";
+  const productName = item.product?.name || item.customName || "Item";
   return item.unitName ? `${productName} (${item.unitName})` : productName;
 }
 
@@ -99,6 +99,7 @@ function receiptJson(data) {
     subtotal: sale.subtotal || 0,
     discount: sale.discount || 0,
     tax: sale.tax || 0,
+    taxBreakdown: Array.isArray(sale.taxBreakdown) ? sale.taxBreakdown : [],
     total: sale.total || 0,
     amountPaid: sale.amountPaid != null ? Number(sale.amountPaid) / (sale.exchangeRateToBase || 1) : null,
     changeGiven: sale.changeGiven != null ? Number(sale.changeGiven) / (sale.exchangeRateToBase || 1) : null,
@@ -126,7 +127,7 @@ function receiptJson(data) {
   };
 }
 
-router.get("/:saleId", authenticateReceipt, requireReceiptAccess, async (req, res) => {
+router.get("/:saleId", authenticateReceipt, blockPlatformStaffFromTenantData, requireReceiptAccess, async (req, res) => {
   try {
     const data = await getReceiptData(req);
     if (!data) return res.status(404).json({ error: "Sale not found" });
@@ -149,7 +150,7 @@ router.get("/:saleId", authenticateReceipt, requireReceiptAccess, async (req, re
 });
 
 // Generate PDF receipt for a sale
-router.get("/:saleId/pdf", authenticateReceipt, requireReceiptAccess, async (req, res) => {
+router.get("/:saleId/pdf", authenticateReceipt, blockPlatformStaffFromTenantData, requireReceiptAccess, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const sale = await prisma.sale.findFirst({
@@ -255,8 +256,12 @@ router.get("/:saleId/pdf", authenticateReceipt, requireReceiptAccess, async (req
     doc.fontSize(9).font("Helvetica-Bold");
     doc.text(`Subtotal:${formatNum(receiptAmount(sale.subtotal)).padStart(32)}`);
     if (sale.discount > 0) doc.text(`Discount:${formatNum(receiptAmount(sale.discount)).padStart(31)}`);
-    if (tenant?.taxEnabled && sale.tax > 0) doc.text(`Tax${tenant.taxId ? ` (${tenant.taxId})` : ""}:${formatNum(receiptAmount(sale.tax)).padStart(28)}`);
-    else if (!tenant?.taxEnabled) doc.text(`Tax: 0.00`);
+    const taxLines = Array.isArray(sale.taxBreakdown) ? sale.taxBreakdown.filter((c) => Number(c?.amount) > 0) : [];
+    if (taxLines.length) {
+      for (const c of taxLines) doc.text(`  ${c.name}${c.rate ? ` ${c.rate}%` : ""}:${formatNum(receiptAmount(c.amount)).padStart(28)}`);
+    }
+    if ((taxLines.length > 0 || tenant?.taxEnabled) && sale.tax > 0) doc.text(`Tax${tenant.taxId ? ` (${tenant.taxId})` : ""}:${formatNum(receiptAmount(sale.tax)).padStart(28)}`);
+    else if (!tenant?.taxEnabled && !taxLines.length) doc.text(`Tax: 0.00`);
     doc.fontSize(11).font("Helvetica-Bold").text(`TOTAL (${receiptCurrency}):${formatNum(sale.foreignTotal ?? receiptAmount(sale.total)).padStart(24)}`);
     if (receiptCurrency !== baseCurrency) doc.fontSize(8).font("Helvetica-Bold").text(`Base equivalent (${baseCurrency}): ${formatNum(sale.total)}`);
     if (sale.amountPaid != null) {
@@ -291,7 +296,7 @@ router.get("/:saleId/pdf", authenticateReceipt, requireReceiptAccess, async (req
 });
 
 // Get ESC/POS raw commands for thermal printing (sent via Web Serial API from frontend)
-router.get("/:saleId/escpos", authenticateReceipt, requireReceiptAccess, async (req, res) => {
+router.get("/:saleId/escpos", authenticateReceipt, blockPlatformStaffFromTenantData, requireReceiptAccess, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const sale = await prisma.sale.findFirst({
@@ -362,8 +367,12 @@ router.get("/:saleId/escpos", authenticateReceipt, requireReceiptAccess, async (
     // Totals
     cmds.push(escText(`Subtotal:${formatNum(receiptAmount(sale.subtotal)).padStart(27)}`));
     if (sale.discount > 0) cmds.push(escText(`Discount:${formatNum(receiptAmount(sale.discount)).padStart(26)}`));
-    if (tenant?.taxEnabled && sale.tax > 0) cmds.push(escText(`Tax${tenant.taxId ? ` (${tenant.taxId})` : ""}:${formatNum(receiptAmount(sale.tax)).padStart(24)}`));
-    else if (!tenant?.taxEnabled) cmds.push(escText(`Tax: 0.00`));
+    const taxLines = Array.isArray(sale.taxBreakdown) ? sale.taxBreakdown.filter((c) => Number(c?.amount) > 0) : [];
+    if (taxLines.length) {
+      for (const c of taxLines) cmds.push(escText(`  ${c.name}${c.rate ? ` ${c.rate}%` : ""}:${formatNum(receiptAmount(c.amount)).padStart(24)}`));
+    }
+    if ((taxLines.length > 0 || tenant?.taxEnabled) && sale.tax > 0) cmds.push(escText(`Tax${tenant.taxId ? ` (${tenant.taxId})` : ""}:${formatNum(receiptAmount(sale.tax)).padStart(24)}`));
+    else if (!tenant?.taxEnabled && !taxLines.length) cmds.push(escText(`Tax: 0.00`));
     cmds.push(escDoubleText(`TOTAL ${receiptCurrency}:${formatNum(sale.foreignTotal ?? receiptAmount(sale.total)).padStart(20)}`));
     if (receiptCurrency !== baseCurrency) cmds.push(escText(`Base equiv. ${baseCurrency}:${formatNum(sale.total).padStart(18)}`));
     if (sale.amountPaid != null) {

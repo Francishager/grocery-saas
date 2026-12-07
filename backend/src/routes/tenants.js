@@ -4,17 +4,17 @@ import { Prisma } from "@prisma/client";
 import prisma from "../db.js";
 import { authenticateToken, requirePermission, requirePlatformAdmin, tenantAccountAccessPayload } from "../../middleware/auth.js";
 import { tenantIdFromUser } from "../utils/branchAccess.js";
-import { resolveSubscriptionCharge, calculateBillingReminder, calculateAnnualPartialPaymentReminderWindow } from "../utils/subscriptionPricing.js";
-import { buildBillingPaymentRequest, getBillingGatewaySummary, processTenantBillingPayment, normalizeRelworxStatus, verifyRelworxWebhookSignature } from "../services/paymentGateway.js";
+import { resolveInstallmentOptions, resolveSubscriptionCharge, calculateBillingReminder, calculateAnnualPartialPaymentReminderWindow, getSubscriptionReadOnlyWindow } from "../utils/subscriptionPricing.js";
+import { buildBillingPaymentRequest, getBillingGatewaySummary, processTenantBillingPayment, getRelworxRequestStatus, normalizeRelworxStatus, verifyRelworxWebhookSignature } from "../services/paymentGateway.js";
 import { invalidateFeatureCache } from "../../middleware/featureCheck.js";
 import { getTenantLimits } from "../utils/usageLimits.js";
 import { getPesapalCallbackUrl, getPesapalTransactionStatus, normalizePesapalStatus, submitPesapalOrder } from "../services/pesapal.js";
-import { extendSettledSubscriptionTerm, getSubscriptionPaymentProgress, normalizeSubscriptionPaymentAmount, refreshSubscriptionPaymentStatus, syncPesapalSubscriptionPayment } from "../utils/subscriptionPayments.js";
+import { extendSettledSubscriptionTerm, getSubscriptionPaymentProgress, normalizeSubscriptionPaymentAmount, PAYMENT_REQUEST_NOTE_PREFIX, refreshSubscriptionPaymentStatus, settleSubscriptionPaymentRequest, syncBillingWithdrawalStatus, syncPesapalSubscriptionPayment, syncRelworxSubscriptionPayment } from "../utils/subscriptionPayments.js";
 
 const router = Router();
 const VALID_TENANT_STATUSES = new Set(["active", "suspended", "cancelled", "trial"]);
 
-async function startPesapalSubscriptionPayment({ tenant, amount, currency, paymentMethod, phone, email, payerName, firstName, lastName, returnPath, recordedBy, invoice }) {
+async function startPesapalSubscriptionPayment({ tenant, amount, currency, paymentMethod, phone, email, payerName, firstName, lastName, returnPath, recordedBy, invoice, customNotes }) {
   const merchantReference = `JS-${tenant.id.slice(0, 18)}-${Date.now()}-${randomBytes(3).toString("hex")}`;
   const normalizedAmount = normalizeSubscriptionPaymentAmount(amount);
   const attempt = await prisma.subscriptionPayment.create({
@@ -32,7 +32,7 @@ async function startPesapalSubscriptionPayment({ tenant, amount, currency, payme
       recordedById: recordedBy?.id || null,
       recordedByEmail: recordedBy?.email || null,
       status: "pending",
-      notes: invoice ? `JIBUSALES_INVOICE:${JSON.stringify(invoice)}` : "Pesapal checkout initiated",
+      notes: customNotes || (invoice ? `JIBUSALES_INVOICE:${JSON.stringify(invoice)}` : "Pesapal checkout initiated"),
     },
   });
 
@@ -63,7 +63,7 @@ async function startPesapalSubscriptionPayment({ tenant, amount, currency, payme
     });
     return payment;
   } catch (error) {
-    await prisma.subscriptionPayment.update({ where: { id: attempt.id }, data: { status: "failed", notes: String(error?.message || "Pesapal order setup failed").slice(0, 2000) } });
+    await prisma.subscriptionPayment.update({ where: { id: attempt.id }, data: { status: "failed", failureReason: String(error?.message || "Pesapal order setup failed").slice(0, 500), notes: String(error?.message || "Pesapal order setup failed").slice(0, 2000) } });
     throw error;
   }
 }
@@ -167,6 +167,15 @@ router.get("/me/billing-reminder", authenticateToken, async (req, res) => {
       take: 100,
       select: { id: true, amount: true, currency: true, paymentMethod: true, reference: true, merchantReference: true, status: true, provider: true, paidAt: true, createdAt: true, notes: true, refunds: { select: { id: true, amount: true, reason: true, refundedAt: true } } },
     });
+    const paymentRequests = await prisma.subscriptionPaymentRequest.findMany({
+      where: { tenantId: tenant.id },
+      orderBy: [{ createdAt: 'desc' }],
+      take: 25,
+      select: { id: true, amount: true, currency: true, description: true, status: true, paidAt: true, createdAt: true },
+    });
+    const installmentOptions = resolveInstallmentOptions(tenant.plan || {});
+    const readOnlyWindow = getSubscriptionReadOnlyWindow(tenant);
+    const accessMode = tenant.status === 'suspended' ? 'suspended' : (Number(paymentProgress?.progress.remainingAmount || 0) > 0.01 && readOnlyWindow?.active ? 'read_only' : 'full');
 
     res.json({
       tenantId: tenant.id,
@@ -192,6 +201,7 @@ router.get("/me/billing-reminder", authenticateToken, async (req, res) => {
       subscriptionEnd: tenant.subscriptionEnd,
       trialEndsAt: tenant.trialEndsAt,
       gracePeriodDays: tenant.gracePeriodDays ?? 0,
+      readOnlyPeriodDays: tenant.readOnlyPeriodDays ?? 7,
       reminderDaysBeforeDue: tenant.reminderDaysBeforeDue ?? 10,
       billingReference: tenant.billingPaymentReference,
       payments: payments.map((payment) => {
@@ -202,6 +212,10 @@ router.get("/me/billing-reminder", authenticateToken, async (req, res) => {
         return { ...payment, amount: Number(payment.amount), invoice };
       }),
       paymentStatus: paymentProgress?.progress.isPaid ? 'paid' : paymentProgress?.progress.isPartiallyPaid ? 'partial' : tenant.paymentReminderStatus === 'grace_period' ? 'grace_period' : 'due_soon',
+      accessMode,
+      readOnlyUntil: readOnlyWindow?.endsAt || null,
+      installmentOptions,
+      paymentRequests: paymentRequests.map(request => ({ ...request, amount: Number(request.amount) })),
       ...reminder,
     });
   } catch (err) {
@@ -237,6 +251,14 @@ router.get("/me/billing-reminder/status", authenticateToken, async (req, res) =>
         console.warn("Pesapal billing status refresh failed:", error.message);
       }
     }
+    if (payment?.provider === "relworx" && payment.gatewayTrackingId && !["completed", "failed", "reversed", "cancelled"].includes(payment.status)) {
+      try {
+        const providerStatus = await getRelworxRequestStatus(payment.gatewayTrackingId);
+        payment = await syncRelworxSubscriptionPayment(prisma, payment, providerStatus);
+      } catch (error) {
+        console.warn("Relworx billing status refresh failed:", error.message);
+      }
+    }
     const status = payment?.status?.toUpperCase() || (tenant.paymentReminderStatus === "paid" ? "COMPLETED" : tenant.billingPaymentReference ? "PENDING" : "NOT_STARTED");
 
     res.json({
@@ -256,7 +278,8 @@ router.post("/me/billing-reminder", authenticateToken, requirePermission("canPay
   try {
     const tenantId = tenantIdFromUser(req.user);
     if (!tenantId) return res.status(403).json({ error: "Tenant access required" });
-    const { networkProvider, phoneNumber, paymentMethod = "mobile_money", gateway = "pesapal", email } = req.body || {};
+    const { networkProvider, phoneNumber, paymentMethod = "mobile_money", email } = req.body || {};
+    const gateway = String(req.body?.gateway || process.env.BILLING_DEFAULT_PROVIDER || 'relworx').toLowerCase();
     const periodCount = Number(req.body?.periodCount ?? 1);
 
     const tenant = await prisma.tenant.findUnique({
@@ -267,29 +290,85 @@ router.post("/me/billing-reminder", authenticateToken, requirePermission("canPay
     if (!tenant) {
       return res.status(404).json({ error: "Tenant not found" });
     }
-    if (String(tenant.status).toLowerCase() === 'trial') {
-      return res.status(409).json({ error: "Subscription checkout is unavailable during a trial. Contact JibuSales to upgrade your plan.", code: "TRIAL_UPGRADE_REQUIRED" });
-    }
 
     const charge = resolveSubscriptionCharge(tenant.plan || {}, tenant);
     const paymentProgress = await getSubscriptionPaymentProgress(prisma, tenant.id);
-    const maxPeriods = charge.billingCycle === 'yearly' ? 5 : 12;
-    if (!Number.isInteger(periodCount) || periodCount < 1 || periodCount > maxPeriods) {
-      return res.status(400).json({ error: `Choose between 1 and ${maxPeriods} ${charge.billingCycle === 'yearly' ? 'years' : 'months'}` });
+    const installmentOptions = resolveInstallmentOptions(tenant.plan || {});
+
+    const paymentRequestId = String(req.body?.paymentRequestId || "").trim();
+    let paymentRequest = null;
+    if (paymentRequestId) {
+      paymentRequest = await prisma.subscriptionPaymentRequest.findFirst({
+        where: { id: paymentRequestId, tenantId: tenant.id },
+      });
+      if (!paymentRequest) return res.status(404).json({ error: "Payment request not found" });
+      if (paymentRequest.status !== "pending") return res.status(409).json({ error: "This payment request is no longer pending" });
+    } else if (String(tenant.status).toLowerCase() === 'trial') {
+      return res.status(409).json({ error: "Subscription checkout is unavailable during a trial. Contact JibuSales to upgrade your plan.", code: "TRIAL_UPGRADE_REQUIRED" });
     }
-    if (paymentProgress?.hasOutstandingBalance && periodCount > 1) {
-      return res.status(409).json({ error: "Pay the outstanding subscription balance before selecting additional periods", code: "SUBSCRIPTION_BALANCE_DUE" });
+
+    let amountDue;
+    let chargeAmount;
+    let periodTotal = 0;
+    let currentPeriodRemainder = 0;
+    const paymentCurrency = paymentRequest ? (paymentRequest.currency || charge.currency) : charge.currency;
+    let isPartialPayment = false;
+    const paymentRequestPayload = paymentRequest ? {
+      requestId: paymentRequest.id,
+      description: paymentRequest.description || null,
+      amount: Number(paymentRequest.amount),
+      currency: paymentRequest.currency,
+    } : null;
+
+    if (paymentRequest) {
+      amountDue = Number(paymentRequest.amount);
+      chargeAmount = amountDue;
+    } else {
+      const maxPeriods = charge.billingCycle === 'yearly' ? 5 : 12;
+      if (!Number.isInteger(periodCount) || periodCount < 1 || periodCount > maxPeriods) {
+        return res.status(400).json({ error: `Choose between 1 and ${maxPeriods} ${charge.billingCycle === 'yearly' ? 'years' : 'months'}` });
+      }
+      if (paymentProgress?.hasOutstandingBalance && periodCount > 1) {
+        return res.status(409).json({ error: "Pay the outstanding subscription balance before selecting additional periods", code: "SUBSCRIPTION_BALANCE_DUE" });
+      }
+      periodTotal = charge.total;
+      currentPeriodRemainder = paymentProgress?.hasOutstandingBalance
+        ? paymentProgress.progress.remainingAmount
+        : periodTotal;
+      if (currentPeriodRemainder <= 0) currentPeriodRemainder = periodTotal;
+      amountDue = Math.max(0, currentPeriodRemainder) + (periodTotal * (periodCount - 1));
+      if (amountDue <= 0) return res.status(409).json({ error: "The selected subscription period is already fully paid" });
+      chargeAmount = amountDue;
+
+      const customAmount = req.body?.amount;
+      if (customAmount !== undefined && customAmount !== null && String(customAmount).trim() !== '') {
+        let requestedAmount;
+        try {
+          requestedAmount = Number(normalizeSubscriptionPaymentAmount(customAmount));
+        } catch (error) {
+          return res.status(400).json({ error: error.message });
+        }
+        if (requestedAmount > amountDue + 0.001) {
+          return res.status(400).json({ error: `Amount cannot exceed the ${amountDue.toFixed(2)} ${charge.currency} due` });
+        }
+        if (requestedAmount < amountDue - 0.001) {
+          if (!installmentOptions.enabled) {
+            return res.status(400).json({ error: "This plan does not allow installment payments. Pay the full amount due." });
+          }
+          if (installmentOptions.minInstallmentAmount > 0 && requestedAmount < installmentOptions.minInstallmentAmount - 0.001) {
+            return res.status(400).json({ error: `Each installment must be at least ${installmentOptions.minInstallmentAmount} ${charge.currency}` });
+          }
+          isPartialPayment = true;
+        }
+        chargeAmount = requestedAmount;
+      }
     }
-    const periodTotal = charge.total;
-    let currentPeriodRemainder = paymentProgress?.hasOutstandingBalance
-      ? paymentProgress.progress.remainingAmount
-      : periodTotal;
-    if (currentPeriodRemainder <= 0) currentPeriodRemainder = periodTotal;
-    const amountDue = Math.max(0, currentPeriodRemainder) + (periodTotal * (periodCount - 1));
-    if (amountDue <= 0) return res.status(409).json({ error: "The selected subscription period is already fully paid" });
     const provider = String(networkProvider).toUpperCase();
 
     if (String(gateway).toLowerCase() === "pesapal") {
+      if (String(process.env.PESAPAL_CHECKOUT_ENABLED || "").toLowerCase() !== "true") {
+        return res.status(400).json({ error: "Pesapal checkout is currently disabled. Please pay via mobile money." });
+      }
       const method = String(paymentMethod).toLowerCase();
       if (!["mobile_money", "card"].includes(method)) return res.status(400).json({ error: "Pesapal supports mobile money and card checkout here" });
       const payerPhone = String(phoneNumber || req.user?.phone || "").trim();
@@ -300,7 +379,7 @@ router.post("/me/billing-reminder", authenticateToken, requirePermission("canPay
       const names = String(tenant.name || "Business").trim().split(/\s+/);
       const isBalanceOnlyPayment = Boolean(paymentProgress?.hasOutstandingBalance);
       const billedTotal = isBalanceOnlyPayment ? paymentProgress.periodTotal : amountDue;
-      const invoice = {
+      const invoice = paymentRequestPayload ? null : {
         planName: tenant.plan?.name || 'Subscription',
         periodCount,
         periodUnit: charge.billingCycle,
@@ -323,8 +402,8 @@ router.post("/me/billing-reminder", authenticateToken, requirePermission("canPay
       };
       const payment = await startPesapalSubscriptionPayment({
         tenant,
-        amount: amountDue,
-        currency: charge.currency,
+        amount: chargeAmount,
+        currency: paymentCurrency,
         paymentMethod: method,
         phone: payerPhone,
         email: payerEmail,
@@ -334,40 +413,30 @@ router.post("/me/billing-reminder", authenticateToken, requirePermission("canPay
         returnPath: "/tenant/settings",
         recordedBy: req.user,
         invoice,
+        customNotes: paymentRequestPayload ? `${PAYMENT_REQUEST_NOTE_PREFIX}${JSON.stringify(paymentRequestPayload)}` : null,
       });
       return res.status(201).json({
         message: "Pesapal checkout is ready",
         status: "PENDING",
         amountDue,
+        chargeAmount,
+        isPartialPayment,
+        paymentRequest: paymentRequestPayload ? { id: paymentRequest.id, amount: amountDue, currency: paymentCurrency } : null,
         checkoutUrl: payment.checkoutUrl,
         payment: { id: payment.id, reference: payment.merchantReference, status: payment.status, checkoutUrl: payment.checkoutUrl },
         gateway: { provider: "pesapal", mode: String(process.env.PESAPAL_ENV || "sandbox").toLowerCase() },
       });
     }
 
-    if (String(gateway).toLowerCase() !== "relworx") return res.status(400).json({ error: "Choose Pesapal or Relworx" });
-    if (!networkProvider || !phoneNumber) return res.status(400).json({ error: "Network provider and phone number are required for Relworx" });
-    if (!getBillingGatewaySummary().configured) {
-      return res.status(503).json({ error: "Relworx is not configured, so no payment was taken. Select Pesapal or contact the administrator." });
+    if (String(gateway).toLowerCase() !== "relworx") return res.status(400).json({ error: "Mobile money is the available payment method" });
+    if (!networkProvider || !phoneNumber) return res.status(400).json({ error: "Network provider and phone number are required for mobile money payment" });
+    const gatewaySummary = getBillingGatewaySummary();
+    if (!gatewaySummary.configured) {
+      console.error("Mobile money gateway missing configuration:", gatewaySummary.missing.join(', '));
+      return res.status(503).json({ error: "Mobile money payments are temporarily unavailable. Please contact JibuSales support." });
     }
 
-    const paymentRequest = buildBillingPaymentRequest({
-      amount: amountDue,
-      msisdn: phoneNumber,
-      networkProvider: provider,
-      tenantId: tenant.id,
-    });
-
-    const paymentResult = await processTenantBillingPayment({
-      amount: paymentRequest.amount,
-      msisdn: paymentRequest.msisdn,
-      networkProvider: paymentRequest.networkProvider,
-      tenantId: tenant.id,
-      tenantName: tenant.name,
-    });
-    const paymentStatus = normalizeRelworxStatus(paymentResult.status).toLowerCase();
-    const merchantReference = String(paymentResult.reference || paymentRequest.reference);
-    const invoice = {
+    const invoice = paymentRequestPayload ? null : {
       planName: tenant.plan?.name || 'Subscription',
       periodCount,
       periodUnit: charge.billingCycle,
@@ -380,12 +449,52 @@ router.post("/me/billing-reminder", authenticateToken, requirePermission("canPay
       total: amountDue,
       issuedAt: new Date().toISOString(),
     };
+
+    const billingRequest = buildBillingPaymentRequest({
+      amount: chargeAmount,
+      msisdn: phoneNumber,
+      networkProvider: provider,
+      tenantId: tenant.id,
+    });
+
+    let paymentResult;
+    try {
+      paymentResult = await processTenantBillingPayment({
+        amount: billingRequest.amount,
+        msisdn: billingRequest.msisdn,
+        networkProvider: billingRequest.networkProvider,
+        tenantId: tenant.id,
+        tenantName: tenant.name,
+      });
+    } catch (gatewayError) {
+      await prisma.subscriptionPayment.create({
+        data: {
+          tenantId: tenant.id,
+          amount: normalizeSubscriptionPaymentAmount(String(chargeAmount)),
+          currency: String(paymentCurrency).toUpperCase(),
+          paymentMethod: String(paymentMethod || 'mobile_money').toLowerCase(),
+          provider: 'relworx',
+          merchantReference: billingRequest.reference,
+          payerPhone: phoneNumber,
+          recordedById: req.user?.id || null,
+          recordedByEmail: req.user?.email || null,
+          status: 'failed',
+          failureReason: String(gatewayError?.message || 'Mobile money payment request failed').slice(0, 500),
+          notes: paymentRequestPayload
+            ? `${PAYMENT_REQUEST_NOTE_PREFIX}${JSON.stringify(paymentRequestPayload)}`
+            : `JIBUSALES_INVOICE:${JSON.stringify(invoice)}`,
+        },
+      }).catch(recordError => console.error('Failed payment record save error:', recordError));
+      throw gatewayError;
+    }
+    const paymentStatus = normalizeRelworxStatus(paymentResult.status).toLowerCase();
+    const merchantReference = String(paymentResult.reference || billingRequest.reference);
     const payment = await prisma.$transaction(async tx => {
       const receipt = await tx.subscriptionPayment.create({
         data: {
           tenantId: tenant.id,
-          amount: normalizeSubscriptionPaymentAmount(String(paymentResult.amount ?? amountDue)),
-          currency: String(paymentResult.currency || charge.currency).toUpperCase(),
+          amount: normalizeSubscriptionPaymentAmount(String(paymentResult.amount ?? chargeAmount)),
+          currency: String(paymentResult.currency || paymentCurrency).toUpperCase(),
           paymentMethod: String(paymentMethod || 'mobile_money').toLowerCase(),
           provider: paymentResult.provider || 'relworx',
           merchantReference,
@@ -395,9 +504,12 @@ router.post("/me/billing-reminder", authenticateToken, requirePermission("canPay
           recordedByEmail: req.user?.email || null,
           status: paymentStatus,
           ...(paymentStatus === 'completed' ? { paidAt: new Date() } : {}),
-          notes: `JIBUSALES_INVOICE:${JSON.stringify(invoice)}`,
+          notes: paymentRequestPayload
+            ? `${PAYMENT_REQUEST_NOTE_PREFIX}${JSON.stringify(paymentRequestPayload)}`
+            : `JIBUSALES_INVOICE:${JSON.stringify(invoice)}`,
         },
       });
+      if (paymentStatus === 'completed') await settleSubscriptionPaymentRequest(tx, receipt);
       await tx.tenant.update({
         where: { id: tenantId },
         data: {
@@ -414,12 +526,15 @@ router.post("/me/billing-reminder", authenticateToken, requirePermission("canPay
       return { receipt, progress };
     });
 
-    res.json({
+    res.status(201).json({
       message: paymentResult.message || "Mobile money payment prompt confirmed",
       provider: paymentResult.networkProvider || provider,
       phoneNumber: paymentResult.msisdn || phoneNumber,
       status: paymentResult.status,
       amountDue,
+      chargeAmount,
+      isPartialPayment,
+      paymentRequest: paymentRequestPayload ? { id: paymentRequest.id, amount: amountDue, currency: paymentCurrency } : null,
       paymentRecord: { id: payment.receipt.id, reference: merchantReference, status: payment.receipt.status },
       progress: payment.progress,
       payment: paymentResult,
@@ -489,78 +604,32 @@ router.post("/billing-reminder/relworx/webhook", async (req, res) => {
     const signatureHeader = req.headers["x-relworx-signature"] || req.headers["relworx-signature"];
     const webhookUrl = process.env.RELWORX_WEBHOOK_URL || `${process.env.BASE_URL || 'http://localhost:3000'}/api/tenants/billing-reminder/relworx/webhook`;
 
-    if (process.env.RELWORX_WEBHOOK_KEY && signatureHeader && !verifyRelworxWebhookSignature(signatureHeader, payload, webhookUrl)) {
+    if (!verifyRelworxWebhookSignature(signatureHeader, payload, webhookUrl)) {
       return res.status(401).json({ error: "Invalid webhook signature" });
     }
 
-    const reference = payload.customer_reference || payload.reference || payload.internal_reference || payload.external_reference;
-    const requestStatus = normalizeRelworxStatus(payload.request_status || payload.status || payload.payment_status);
+    const reference = String(payload.customer_reference || '');
 
     if (!reference) {
       return res.status(400).json({ error: "Missing payment reference in webhook payload" });
     }
 
-    const subscriptionPayment = await prisma.subscriptionPayment.findFirst({
-      where: { provider: 'relworx', merchantReference: String(reference) },
-    });
-    if (subscriptionPayment) {
-      const nextStatus = requestStatus === 'COMPLETED' ? 'completed' : requestStatus === 'FAILED' ? 'failed' : 'pending';
-      const updated = await prisma.$transaction(async tx => {
-        const current = await tx.subscriptionPayment.findUnique({ where: { id: subscriptionPayment.id } });
-        if (!current || ['completed', 'failed', 'reversed', 'cancelled'].includes(current.status)) return current;
-        const changed = await tx.subscriptionPayment.updateMany({
-          where: { id: current.id, status: current.status },
-          data: {
-            status: nextStatus,
-            ...(nextStatus === 'completed' ? { paidAt: new Date() } : {}),
-            ...(payload.payment_method ? { gatewayPaymentMethod: String(payload.payment_method).slice(0, 40) } : {}),
-            ...(payload.confirmation_code ? { reference: String(payload.confirmation_code).slice(0, 200) } : {}),
-          },
-        });
-        if (changed.count !== 1) return tx.subscriptionPayment.findUnique({ where: { id: current.id } });
-        await tx.tenant.update({
-          where: { id: current.tenantId },
-          data: {
-            paymentReminderStatus: nextStatus === 'completed' ? 'paid' : 'due_soon',
-            paymentReminderSentAt: new Date(),
-          },
-        });
-        if (nextStatus === 'completed') await extendSettledSubscriptionTerm(tx, current.tenantId, new Date());
-        await refreshSubscriptionPaymentStatus(tx, current.tenantId, new Date());
-        return tx.subscriptionPayment.findUnique({ where: { id: current.id } });
-      });
-      return res.status(200).json({ received: true, matched: true, tenantId: updated?.tenantId, status: updated?.status, reference });
-    }
-
-    const tenant = await prisma.tenant.findFirst({
-      where: {
-        billingPaymentReference: {
-          contains: String(reference),
-        },
-      },
-    });
-
-    if (!tenant) {
+    const payment = await prisma.subscriptionPayment.findFirst({ where: { provider: 'relworx', merchantReference: reference } });
+    if (!payment?.gatewayTrackingId) {
+      const withdrawal = await prisma.billingWithdrawal.findUnique({ where: { reference } });
+      if (withdrawal) {
+        const customerReference = String(payload.customer_reference || '');
+        if (customerReference && customerReference !== withdrawal.reference) {
+          return res.status(200).json({ received: true, matched: false, reference });
+        }
+        const updatedWithdrawal = await syncBillingWithdrawalStatus(prisma, withdrawal);
+        return res.status(200).json({ received: true, matched: true, kind: 'withdrawal', status: updatedWithdrawal?.status, reference });
+      }
       return res.status(200).json({ received: true, matched: false, reference });
     }
-
-    const normalizedStatus = requestStatus === "COMPLETED" ? "paid" : "due_soon";
-
-    await prisma.tenant.update({
-      where: { id: tenant.id },
-      data: {
-        paymentReminderStatus: normalizedStatus,
-        paymentReminderSentAt: new Date(),
-      },
-    });
-
-    return res.status(200).json({
-      received: true,
-      matched: true,
-      tenantId: tenant.id,
-      status: normalizedStatus,
-      reference,
-    });
+    const verifiedStatus = await getRelworxRequestStatus(payment.gatewayTrackingId);
+    const updated = await syncRelworxSubscriptionPayment(prisma, payment, verifiedStatus);
+    return res.status(200).json({ received: true, matched: true, tenantId: updated?.tenantId, status: updated?.status, reference });
   } catch (err) {
     console.error("Relworx billing webhook error:", err);
     return res.status(500).json({ error: "Webhook processing failed" });

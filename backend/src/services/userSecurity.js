@@ -13,6 +13,8 @@ export function isBusinessSwitchSecurityEnabled() {
   return process.env.BUSINESS_SWITCH_SECURITY_ENABLED !== 'false'
 }
 
+export const BUSINESS_SWITCH_SECURITY_SCOPE_VERSION = 2
+
 export async function requiresBusinessSwitchSecurity({ id, role, tenantId }) {
   if (!isBusinessSwitchSecurityEnabled()) return false
   if (!id) return false
@@ -34,7 +36,11 @@ export async function requiresBusinessSwitchSecurity({ id, role, tenantId }) {
 }
 
 export function hasBusinessSwitchSecuritySetup(user) {
-  return Boolean(user?.securitySetupCompletedAt && ['passkey', 'password'].includes(user?.businessSwitchSecurityMethod))
+  return Boolean(
+    user?.securitySetupCompletedAt
+    && ['passkey', 'password'].includes(user?.businessSwitchSecurityMethod)
+    && Number(user?.securityScopeVersion || 0) >= BUSINESS_SWITCH_SECURITY_SCOPE_VERSION
+  )
 }
 
 export function selectAuthenticationCredentials(credentials, hostname, preferredRpID) {
@@ -129,7 +135,7 @@ export async function verifyRegistration(req, user, response, name) {
         backedUp: credentialBackedUp, name: String(name || 'This device').trim().slice(0, 80) || 'This device',
       },
     })
-    await tx.user.update({ where: { id: user.id }, data: { securitySetupCompletedAt: new Date(), businessSwitchSecurityMethod: 'passkey' } })
+    await tx.user.update({ where: { id: user.id }, data: { securitySetupCompletedAt: new Date(), businessSwitchSecurityMethod: 'passkey', securityScopeVersion: BUSINESS_SWITCH_SECURITY_SCOPE_VERSION } })
     await tx.userSecurityChallenge.deleteMany({ where: { id: challenge.id } })
   })
   return { method: 'passkey' }

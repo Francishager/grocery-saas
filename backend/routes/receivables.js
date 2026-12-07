@@ -25,6 +25,8 @@ import { ensureCustomerWalletAccount, getCustomerWalletBalance, postWalletJourna
 import { openCustomerWallet, recordCustomerWalletOpeningBalance } from '../src/services/customerWalletService.js'
 import { resolveTenantTransactionCurrency, toBaseCurrency, toTransactionCurrency } from '../src/services/currencyRates.js'
 import { allocatePharmacySaleBatches } from '../src/services/pharmacyBatchService.js'
+import { deductRestaurantOrderInventory } from '../src/services/restaurantOrderInventoryService.js'
+import { advanceContractPeriod, isContractPeriodDue } from '../src/utils/serviceContractBilling.js'
 import {
   attachCustomerReceivableBalances,
   calculateCustomerReceivableBalance,
@@ -70,7 +72,7 @@ const receivablePaymentFingerprint = (saleId, salePaid, linkedPayments) =>
 
 async function applyLinkedServiceRevenueSplit(client, scope, saleItems, productsById) {
   const productIds = saleItems
-    .filter((item) => productsById.get(item.productId)?.itemType !== 'service')
+    .filter((item) => item.productId && productsById.get(item.productId)?.itemType !== 'service')
     .map((item) => item.productId)
   const links = productIds.length
     ? await client.productServiceLink.findMany({
@@ -82,7 +84,7 @@ async function applyLinkedServiceRevenueSplit(client, scope, saleItems, products
   for (const item of saleItems) {
     const product = productsById.get(item.productId)
     const lineTotal = toMoney(item.total)
-    if (product?.itemType === 'service') {
+    if (!item.productId || product?.itemType === 'service') {
       item.productRevenue = 0
       item.serviceRevenue = lineTotal
       continue
@@ -508,7 +510,7 @@ router.get('/customers/:id/credit-info', authenticateToken, requirePermission('c
         date: sale.createdAt,
         dueDate: sale.dueDate,
         productId: item.productId,
-        productName: item.product?.name || 'Item',
+        productName: item.product?.name || item.customName || 'Item',
         itemType: item.product?.itemType || 'product',
         quantity: item.quantity,
         unitName: item.unitName || item.product?.baseUnit || '',
@@ -560,7 +562,7 @@ router.get('/customers/:id/credit-info', authenticateToken, requirePermission('c
           }] : sale.items.map((item) => ({
           id: item.id,
           productId: item.productId,
-          productName: item.product?.name || 'Item',
+          productName: item.product?.name || item.customName || 'Item',
           itemType: item.product?.itemType || 'product',
           quantity: item.quantity,
           unitName: item.unitName || item.product?.baseUnit || '',
@@ -983,7 +985,7 @@ router.get('/customers/:id/history', authenticateToken, requirePermission('canVi
         }] : sale.items.map((item) => ({
           id: item.id,
           productId: item.productId,
-          productName: item.product?.name || 'Item',
+          productName: item.product?.name || item.customName || 'Item',
           sku: item.product?.sku || '',
           itemType: item.product?.itemType || 'product',
           quantity: item.quantity,
@@ -1124,7 +1126,7 @@ router.get('/customers/:id/history', authenticateToken, requirePermission('canVi
         items: (payment.sale?.items || []).map((item) => ({
           id: item.id,
           productId: item.productId,
-          productName: item.product?.name || 'Item',
+          productName: item.product?.name || item.customName || 'Item',
           sku: item.product?.sku || '',
           itemType: item.product?.itemType || 'product',
           quantity: item.quantity,
@@ -1190,7 +1192,7 @@ router.get('/customers/:id/history', authenticateToken, requirePermission('canVi
         items: access.returns ? (stockReturn?.items || []).map((item) => ({
           id: item.id,
           productId: item.productId,
-          productName: item.product?.name || 'Item',
+          productName: item.product?.name || item.customName || 'Item',
           sku: item.product?.sku || '',
           itemType: item.product?.itemType || 'product',
           quantity: item.quantity,
@@ -1226,7 +1228,7 @@ router.get('/customers/:id/history', authenticateToken, requirePermission('canVi
         items: ret.items.map((item) => ({
           id: item.id,
           productId: item.productId,
-          productName: item.product?.name || 'Item',
+          productName: item.product?.name || item.customName || 'Item',
           sku: item.product?.sku || '',
           itemType: item.product?.itemType || 'product',
           quantity: item.quantity,
@@ -1259,7 +1261,7 @@ router.get('/customers/:id/history', authenticateToken, requirePermission('canVi
         items: sale.items.map((item) => ({
           id: item.id,
           productId: item.productId,
-          productName: item.product?.name || 'Item',
+          productName: item.product?.name || item.customName || 'Item',
           sku: item.product?.sku || '',
           itemType: item.product?.itemType || 'product',
           quantity: item.quantity,
@@ -2228,6 +2230,20 @@ router.get('/sales', authenticateToken, requirePermission('canViewReceivable'), 
 })
 
 // Create new sale (credit or cash)
+router.get('/source-invoices', authenticateToken, requirePermission('canCreateReceivable'), requireFeature('receivables'), requireTenant, async (req, res) => {
+  const sourceType = String(req.query.sourceType || '')
+  const sourceIds = [...new Set(String(req.query.sourceIds || '').split(',').map(value => value.trim()).filter(Boolean))].slice(0, 500)
+  if (!['service_appointment', 'service_work_order', 'clinic_encounter', 'service_contract_period', 'restaurant_order'].includes(sourceType)) return res.status(400).json({ error: 'Choose a supported invoice source.' })
+  if (!sourceIds.length) return res.json({ invoices: [] })
+  try {
+    const invoices = await prisma.saleRecord.findMany({
+      where: { tenantId: tenantIdFromUser(req.user), sourceType, sourceId: { in: sourceIds } },
+      select: { id: true, sourceId: true, receiptNo: true, total: true, amountPaid: true, balance: true, paymentStatus: true, customerId: true },
+    })
+    res.json({ invoices })
+  } catch (error) { handleBranchError(res, error, 'Could not load linked invoices.') }
+})
+
 router.post('/sales', authenticateToken, requirePermission('canCreateReceivable'), requireFeature('receivables'), requireTenant, loadUserPermissions, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, {
@@ -2237,7 +2253,7 @@ router.post('/sales', authenticateToken, requirePermission('canCreateReceivable'
     })
     const { 
       customerId, 
-      items, 
+      items: requestedItems,
       paymentMethod, 
       tax = 0,
       discount = 0,
@@ -2248,11 +2264,40 @@ router.post('/sales', authenticateToken, requirePermission('canCreateReceivable'
       phoneNumber,
       transactionId,
       currency,
-      unitsPerBase
+      unitsPerBase,
+      sourceType: requestedSourceType,
+      sourceId: requestedSourceId
     } = req.body
+    const sourceType = String(requestedSourceType || '').trim() || null
+    const sourceId = String(requestedSourceId || '').trim() || null
+    let items = requestedItems
+    let linkedRestaurantOrder = null
     const fx = await resolveTenantTransactionCurrency(prisma, scope.tenantId, currency, unitsPerBase)
 
     if (!customerId) return res.status(400).json({ error: 'Customer is required' })
+    if (Boolean(sourceType) !== Boolean(sourceId)) return res.status(400).json({ error: 'A source type and source record are both required.' })
+    if (sourceType === 'restaurant_order') {
+      const features = await getTenantFeatures(scope.tenantId)
+      linkedRestaurantOrder = await prisma.restaurantOrder.findFirst({
+        where: scopedWhere(scope, { id: sourceId }),
+        include: { items: { include: { product: true } }, customer: true },
+      })
+      if (!linkedRestaurantOrder) return res.status(404).json({ error: 'Restaurant/bar order not found in this branch.' })
+      const barOnlyOrder = linkedRestaurantOrder.items.length > 0 && linkedRestaurantOrder.items.every(item => item.station === 'bar')
+      const granted = req.user?.permissions || []
+      const permitted = granted.includes('*') || (barOnlyOrder
+        ? req.userPermissions?.canViewBarOrders === true || req.userPermissions?.canEditBarOrders === true
+        : req.userPermissions?.canViewRestaurant === true || req.userPermissions?.canEditRestaurant === true)
+      if (!permitted) return res.status(403).json({ error: 'You do not have permission to invoice this restaurant/bar order.' })
+      if (barOnlyOrder ? !hasFeatureAccess(features, 'bar') && !hasFeatureAccess(features, 'restaurant.orders') : !hasFeatureAccess(features, 'restaurant.orders')) {
+        return res.status(403).json({ error: 'Restaurant or Bar orders are not enabled for this business.' })
+      }
+      if (linkedRestaurantOrder.status !== 'served') return res.status(409).json({ error: 'Only served restaurant/bar orders can be invoiced.' })
+      if (linkedRestaurantOrder.customerId && linkedRestaurantOrder.customerId !== customerId) return res.status(400).json({ error: 'The selected customer does not match this order.' })
+      if (!linkedRestaurantOrder.items.length) return res.status(400).json({ error: 'This order has no billable items.' })
+      items = linkedRestaurantOrder.items.map(item => ({ productId: item.productId, quantity: item.quantity, price: item.price, discount: item.discount }))
+      if (Number(discount) !== 0 || Number(tax) !== 0 || Number(amountPaid) !== 0) return res.status(400).json({ error: 'Restaurant/bar order invoices use the saved order total and are created on account.' })
+    }
     if (!Array.isArray(items) || items.length === 0) return res.status(400).json({ error: 'At least one sale item is required' })
     if (items.some((item) => Boolean(item.unitName)) && !hasFeatureAccess(await getTenantFeatures(scope.tenantId), 'inventory.multi_unit')) {
       return res.status(403).json({ error: 'Selling Units (Multi-UOM) is not enabled for this business.', code: 'FEATURE_NOT_ENABLED', feature: 'inventory.multi_unit' })
@@ -2275,8 +2320,29 @@ router.post('/sales', authenticateToken, requirePermission('canCreateReceivable'
     if (products.length !== productIds.length) return res.status(400).json({ error: 'One or more products were not found' })
 
     const saleItems = items.map((item) => {
-      const product = productsById.get(item.productId)
+      const product = item.productId ? productsById.get(item.productId) : null
       const quantity = Math.max(1, Number.parseInt(item.quantity, 10) || 1)
+      if (!product) {
+        const customName = String(item.name || item.description || '').trim()
+        if (!customName) {
+          throw Object.assign(new Error('Each item needs a catalog product or a name.'), { statusCode: 400 })
+        }
+        const price = toMoney(item.price)
+        const itemDiscount = toMoney(item.discount)
+        return {
+          productId: null,
+          customName,
+          quantity,
+          baseQty: quantity,
+          price,
+          cost: 0,
+          discount: itemDiscount,
+          unitName: null,
+          conversionFactor: 1,
+          itemType: 'service',
+          total: Math.max(0, price * quantity - itemDiscount)
+        }
+      }
       let price = toMoney(item.price, product?.price || 0)
       let conversionFactor = item.conversionFactor != null ? Number(item.conversionFactor) : null
       const unitName = item.unitName || null
@@ -2297,7 +2363,7 @@ router.post('/sales', authenticateToken, requirePermission('canCreateReceivable'
       const itemDiscount = toMoney(item.discount)
       const lineTotal = Math.max(0, price * quantity - itemDiscount)
 
-      if (product.itemType !== 'service' && product.quantity < baseQty) {
+      if (sourceType !== 'restaurant_order' && product.itemType !== 'service' && product.quantity < baseQty) {
         throw Object.assign(new Error(`${product.name} has only ${product.quantity} in stock`), { statusCode: 400 })
       }
 
@@ -2314,6 +2380,89 @@ router.post('/sales', authenticateToken, requirePermission('canCreateReceivable'
         total: lineTotal
       }
     })
+
+    if (Boolean(sourceType) !== Boolean(sourceId)) return res.status(400).json({ error: 'A source type and source record are both required.' })
+    if (sourceType && !['service_appointment', 'service_work_order', 'clinic_encounter', 'service_contract_period', 'restaurant_order'].includes(sourceType)) {
+      return res.status(400).json({ error: 'This invoice source is not supported.' })
+    }
+    let linkedServiceAppointment = null
+    let linkedServiceWorkOrder = null
+    let linkedServiceContract = null
+    let contractPeriod = null
+    if (sourceType === 'service_contract_period') {
+      const [contractId, periodText, extra] = sourceId.split('|')
+      if (!contractId || !/^\d{4}-\d{2}-\d{2}$/.test(periodText || '') || extra) return res.status(400).json({ error: 'Choose a valid service contract billing period.' })
+      const permitted = req.user?.isPlatformUser || ['saas_admin', 'platform_admin', 'super_admin', 'owner'].includes(req.user?.role)
+        || req.user?.permissions?.includes('*') || req.userPermissions?.canViewServiceContract === true
+        || req.userPermissions?.canCreateServiceContract === true
+      if (!permitted) return res.status(403).json({ error: 'You do not have permission to bill service contracts.' })
+      if (!hasFeatureAccess(await getTenantFeatures(scope.tenantId), 'service.contracts')) return res.status(403).json({ error: 'Service Contracts are not enabled for this business.' })
+      linkedServiceContract = await prisma.serviceContract.findFirst({ where: { id: contractId, tenantId: scope.tenantId } })
+      contractPeriod = new Date(`${periodText}T00:00:00.000Z`)
+      if (!linkedServiceContract || linkedServiceContract.status !== 'active') return res.status(404).json({ error: 'Active service contract not found.' })
+      if (!isContractPeriodDue(linkedServiceContract, contractPeriod)) return res.status(409).json({ error: 'This contract billing period is not due or has already been billed.' })
+      if (linkedServiceContract.customerId !== customerId) return res.status(400).json({ error: 'The selected customer does not match this contract.' })
+      if (linkedServiceContract.branchId && linkedServiceContract.branchId !== scope.branchId) return res.status(400).json({ error: 'Bill this contract from its assigned branch.' })
+      if (saleItems.length !== 1 || saleItems[0].itemType !== 'service' || !saleItems[0].productId) return res.status(400).json({ error: 'Choose one configured service item for the contract invoice.' })
+      const contractDiscount = toMoney(Number(linkedServiceContract.value) * Number(linkedServiceContract.discountPercent || 0) / 100)
+      saleItems[0] = { ...saleItems[0], quantity: 1, baseQty: 1, price: toMoney(linkedServiceContract.value), discount: contractDiscount, total: Math.max(0, toMoney(linkedServiceContract.value) - contractDiscount) }
+    }
+    if (sourceType === 'service_appointment') {
+      const permitted = req.user?.isPlatformUser || ['saas_admin', 'platform_admin', 'super_admin', 'owner'].includes(req.user?.role)
+        || req.user?.permissions?.includes('*') || req.user?.permissions?.includes('canViewServiceAppointment')
+        || req.userPermissions?.canViewServiceAppointment === true
+      if (!permitted) return res.status(403).json({ error: 'You do not have permission to view the source appointment.' })
+      linkedServiceAppointment = await prisma.appointment.findFirst({ where: { id: sourceId, tenantId: scope.tenantId } })
+      if (!linkedServiceAppointment) return res.status(404).json({ error: 'Service appointment not found.' })
+      if (linkedServiceAppointment.status !== 'completed') return res.status(409).json({ error: 'Complete the service appointment before creating its invoice.' })
+      if (!linkedServiceAppointment.productId || saleItems.length !== 1 || saleItems[0].productId !== linkedServiceAppointment.productId || saleItems[0].itemType !== 'service') {
+        return res.status(400).json({ error: 'The invoice must use the saved service attached to this appointment.' })
+      }
+      if (linkedServiceAppointment.customerId && linkedServiceAppointment.customerId !== customerId) {
+        return res.status(400).json({ error: 'The selected customer does not match this appointment.' })
+      }
+      if (linkedServiceAppointment.branchId && linkedServiceAppointment.branchId !== scope.branchId) {
+        return res.status(400).json({ error: 'Create this invoice from the appointment’s assigned branch.' })
+      }
+    }
+    if (sourceType === 'restaurant_order') {
+      if (saleItems.some(item => item.itemType === 'service' && !item.productId)) return res.status(400).json({ error: 'Restaurant order contains an invalid item.' })
+      const sourceTotal = linkedRestaurantOrder.items.reduce((sum, item) => sum + toMoney(item.total), 0)
+      const invoiceTotal = saleItems.reduce((sum, item) => sum + toMoney(item.total), 0)
+      if (Math.abs(sourceTotal - invoiceTotal) > 0.01) return res.status(409).json({ error: 'The saved order total changed. Refresh the order and try again.' })
+    }
+    if (sourceType === 'service_work_order') {
+      const permitted = req.user?.isPlatformUser || ['saas_admin', 'platform_admin', 'super_admin', 'owner'].includes(req.user?.role)
+        || req.user?.permissions?.includes('*') || req.user?.permissions?.includes('canViewServiceWorkOrder')
+        || req.userPermissions?.canViewServiceWorkOrder === true
+      if (!permitted) return res.status(403).json({ error: 'You do not have permission to view the source work order.' })
+      linkedServiceWorkOrder = await prisma.workOrder.findFirst({ where: { id: sourceId, tenantId: scope.tenantId, serviceKind: 'work_order' } })
+      if (!linkedServiceWorkOrder) return res.status(404).json({ error: 'Service work order not found.' })
+      if (linkedServiceWorkOrder.status !== 'completed') return res.status(409).json({ error: 'Complete the work order before creating its invoice.' })
+      if (!linkedServiceWorkOrder.productId || saleItems.length !== 1 || saleItems[0].productId !== linkedServiceWorkOrder.productId || saleItems[0].itemType !== 'service') {
+        return res.status(400).json({ error: 'The invoice must use the saved service attached to this work order.' })
+      }
+      if (linkedServiceWorkOrder.customerId && linkedServiceWorkOrder.customerId !== customerId) {
+        return res.status(400).json({ error: 'The selected customer does not match this work order.' })
+      }
+      if (linkedServiceWorkOrder.branchId && linkedServiceWorkOrder.branchId !== scope.branchId) {
+        return res.status(400).json({ error: 'Create this invoice from the work order’s assigned branch.' })
+      }
+    }
+    if (sourceType === 'clinic_encounter') {
+      const permitted = req.user?.isPlatformUser || ['saas_admin', 'platform_admin', 'super_admin', 'owner'].includes(req.user?.role)
+        || req.user?.permissions?.includes('*') || req.user?.permissions?.includes('canViewClinicEncounters')
+        || req.userPermissions?.canViewClinicEncounters === true || req.user?.permissions?.includes('canCreateClinicEncounters')
+        || req.userPermissions?.canCreateClinicEncounters === true
+      if (!permitted) return res.status(403).json({ error: 'You do not have permission to view the source clinical encounter.' })
+      if (!hasFeatureAccess(await getTenantFeatures(scope.tenantId), 'clinic_management')) {
+        return res.status(403).json({ error: 'Clinic Management is not enabled for this business.' })
+      }
+      const encounter = await prisma.$queryRaw`SELECT id, "customerId" FROM clinic_encounters WHERE id = ${sourceId} AND "tenantId" = ${scope.tenantId}`
+      if (!encounter.length) return res.status(404).json({ error: 'Clinical encounter not found.' })
+      if (encounter[0].customerId !== customerId) return res.status(400).json({ error: 'The selected customer does not match this encounter.' })
+      if (saleItems.some(item => item.itemType !== 'service')) return res.status(400).json({ error: 'Clinic encounter invoices must use service items. Prescribed medicines are billed by the pharmacy sale workflow.' })
+    }
 
     await applyLinkedServiceRevenueSplit(prisma, scope, saleItems, productsById)
 
@@ -2345,6 +2494,57 @@ router.post('/sales', authenticateToken, requirePermission('canCreateReceivable'
 
     const sale = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM customers WHERE id = ${customerId} AND "tenantId" = ${scope.tenantId} FOR UPDATE`
+      let transactionServiceAppointment = linkedServiceAppointment
+      let transactionServiceWorkOrder = linkedServiceWorkOrder
+      let transactionServiceContract = linkedServiceContract
+      let transactionRestaurantOrder = linkedRestaurantOrder
+      if (sourceType === 'service_appointment') {
+        await tx.$queryRaw`SELECT id FROM appointments WHERE id = ${sourceId} AND "tenantId" = ${scope.tenantId} FOR UPDATE`
+        transactionServiceAppointment = await tx.appointment.findFirst({ where: { id: sourceId, tenantId: scope.tenantId } })
+        if (!transactionServiceAppointment || transactionServiceAppointment.status !== 'completed') {
+          throw Object.assign(new Error('Complete the service appointment before creating its invoice.'), { statusCode: 409 })
+        }
+        if (!transactionServiceAppointment.productId || saleItems.length !== 1 || saleItems[0].productId !== transactionServiceAppointment.productId || saleItems[0].itemType !== 'service') {
+          throw Object.assign(new Error('The invoice must use the saved service attached to this appointment.'), { statusCode: 400 })
+        }
+        if (transactionServiceAppointment.customerId && transactionServiceAppointment.customerId !== customerId) {
+          throw Object.assign(new Error('The selected customer does not match this appointment.'), { statusCode: 400 })
+        }
+      } else if (sourceType === 'service_work_order') {
+        await tx.$queryRaw`SELECT id FROM work_orders WHERE id = ${sourceId} AND "tenantId" = ${scope.tenantId} FOR UPDATE`
+        transactionServiceWorkOrder = await tx.workOrder.findFirst({ where: { id: sourceId, tenantId: scope.tenantId, serviceKind: 'work_order' } })
+        if (!transactionServiceWorkOrder || transactionServiceWorkOrder.status !== 'completed') {
+          throw Object.assign(new Error('Complete the work order before creating its invoice.'), { statusCode: 409 })
+        }
+        if (!transactionServiceWorkOrder.productId || saleItems.length !== 1 || saleItems[0].productId !== transactionServiceWorkOrder.productId || saleItems[0].itemType !== 'service') {
+          throw Object.assign(new Error('The invoice must use the saved service attached to this work order.'), { statusCode: 400 })
+        }
+        if (transactionServiceWorkOrder.customerId && transactionServiceWorkOrder.customerId !== customerId) {
+          throw Object.assign(new Error('The selected customer does not match this work order.'), { statusCode: 400 })
+        }
+      } else if (sourceType === 'clinic_encounter') {
+        await tx.$queryRaw`SELECT id FROM clinic_encounters WHERE id = ${sourceId} AND "tenantId" = ${scope.tenantId} FOR UPDATE`
+      } else if (sourceType === 'service_contract_period') {
+        await tx.$queryRaw`SELECT id FROM service_contracts WHERE id = ${linkedServiceContract.id} AND "tenantId" = ${scope.tenantId} FOR UPDATE`
+        transactionServiceContract = await tx.serviceContract.findFirst({ where: { id: linkedServiceContract.id, tenantId: scope.tenantId } })
+        if (!transactionServiceContract || transactionServiceContract.status !== 'active' || !isContractPeriodDue(transactionServiceContract, contractPeriod)) {
+          throw Object.assign(new Error('This contract billing period is no longer due.'), { statusCode: 409 })
+        }
+      } else if (sourceType === 'restaurant_order') {
+        await tx.$queryRaw`SELECT id FROM restaurant_orders WHERE id = ${sourceId} AND "tenantId" = ${scope.tenantId} FOR UPDATE`
+        transactionRestaurantOrder = await tx.restaurantOrder.findFirst({
+          where: scopedWhere(scope, { id: sourceId }),
+          include: { items: { include: { product: true } } },
+        })
+        if (!transactionRestaurantOrder || transactionRestaurantOrder.status !== 'served') throw Object.assign(new Error('Only served restaurant/bar orders can be invoiced.'), { statusCode: 409 })
+        if (transactionRestaurantOrder.customerId && transactionRestaurantOrder.customerId !== customerId) throw Object.assign(new Error('The selected customer does not match this order.'), { statusCode: 409 })
+        const lockedTotal = transactionRestaurantOrder.items.reduce((sum, item) => sum + toMoney(item.total), 0)
+        if (Math.abs(lockedTotal - computedTotal) > 0.01) throw Object.assign(new Error('The saved order total changed. Refresh the order and try again.'), { statusCode: 409 })
+      }
+      if (sourceType) {
+        const alreadyInvoiced = await tx.saleRecord.findFirst({ where: { tenantId: scope.tenantId, sourceType, sourceId }, select: { receiptNo: true } })
+        if (alreadyInvoiced) throw Object.assign(new Error(`This record is already invoiced (${alreadyInvoiced.receiptNo}).`), { statusCode: 409 })
+      }
       let customerBalanceBefore = await calculateCustomerReceivableBalance(tx, scope, customerId)
       let activeWallet = walletFeatureEnabledForTenant ? await tx.customerWallet.findFirst({ where: { tenantId: scope.tenantId, customerId, isActive: true } }) : null
       if (walletFeatureEnabledForTenant && !activeWallet && Number(customerBalanceBefore?.balance) < -0.009) {
@@ -2362,6 +2562,8 @@ router.post('/sales', authenticateToken, requirePermission('canCreateReceivable'
           data: {
           receiptNo,
           tenantId: scope.tenantId,
+          sourceType,
+          sourceId,
           branchId: scope.branchId,
           userId: req.user.id,
           customerId,
@@ -2389,12 +2591,26 @@ router.post('/sales', authenticateToken, requirePermission('canCreateReceivable'
         }
       })
 
+      if (sourceType === 'service_appointment' && transactionServiceAppointment && !transactionServiceAppointment.customerId) {
+        await tx.appointment.update({
+          where: { id: sourceId },
+          data: { customerId, customerName: customer.name, customerPhone: customer.phone || null, customerEmail: customer.email || null },
+        })
+      }
+      if (sourceType === 'service_work_order' && transactionServiceWorkOrder && !transactionServiceWorkOrder.customerId) {
+        await tx.workOrder.update({
+          where: { id: sourceId },
+          data: { customerId, customerName: customer.name, customerPhone: customer.phone || null, customerEmail: customer.email || null },
+        })
+      }
+
       await allocatePharmacySaleBatches(tx, { tenantId: scope.tenantId, branchId: scope.branchId, sourceId: createdSale.id, sourceType: 'credit', items: saleItems });
 
       await tx.saleRecordItem.createMany({
         data: saleItems.map(item => ({
           saleId: createdSale.id,
           productId: item.productId,
+          customName: item.customName || null,
           quantity: item.quantity,
           price: item.price,
           cost: item.cost,
@@ -2424,17 +2640,18 @@ router.post('/sales', authenticateToken, requirePermission('canCreateReceivable'
         })
       }
 
-      for (const item of saleItems) {
-        const product = productsById.get(item.productId)
-        if (product && product.itemType === 'service') continue
-        await tx.product.update({
-          where: { id: item.productId },
-          data: {
-            quantity: {
-              decrement: item.baseQty
-            }
-          }
-        })
+      if (sourceType === 'restaurant_order' && transactionRestaurantOrder) {
+        await deductRestaurantOrderInventory(tx, scope.tenantId, transactionRestaurantOrder.items)
+      } else {
+        for (const item of saleItems) {
+          if (!item.productId) continue
+          const product = productsById.get(item.productId)
+          if (product && product.itemType === 'service') continue
+          await tx.product.update({
+            where: { id: item.productId },
+            data: { quantity: { decrement: item.baseQty } }
+          })
+        }
       }
 
       if (paid > 0) {
@@ -2550,6 +2767,12 @@ router.post('/sales', authenticateToken, requirePermission('canCreateReceivable'
       }
 
       const remainingOnCredit = Math.max(0, toMoney(balance) - toMoney(creditApplied))
+      if (sourceType === 'service_contract_period' && transactionServiceContract) {
+        await tx.serviceContract.update({
+          where: { id: transactionServiceContract.id },
+          data: { nextBillingDate: advanceContractPeriod(contractPeriod, transactionServiceContract.billingCycle) },
+        })
+      }
       if (remainingOnCredit > 0.01) {
         const duplicateProfiles = await findStrongCustomerIdentityDuplicates(tx, {
           tenantId: scope.tenantId,
@@ -2570,6 +2793,21 @@ router.post('/sales', authenticateToken, requirePermission('canCreateReceivable'
         balance: Math.max(0, toMoney(customerBalanceBefore?.balance)),
       }, remainingOnCredit)
       if (!creditCheck.valid) throw Object.assign(new Error(creditCheck.message), { statusCode: creditCheck.statusCode || 400, code: creditCheck.code })
+
+      if (sourceType === 'restaurant_order' && transactionRestaurantOrder) {
+        await tx.restaurantOrder.update({
+          where: { id: transactionRestaurantOrder.id },
+          data: {
+            customerId,
+            status: 'completed',
+            paymentStatus: paymentStatusFor(computedTotal, Math.max(0, computedTotal - remainingOnCredit)),
+            paymentMethod: 'credit',
+          },
+        })
+        if (transactionRestaurantOrder.tableId) {
+          await tx.restaurantTable.update({ where: { id: transactionRestaurantOrder.tableId }, data: { status: 'cleaning' } })
+        }
+      }
 
       await reconcileCustomerReceivableBalance(tx, scope, customerId)
       return { ...createdSale, creditApplied }
@@ -2594,6 +2832,9 @@ router.post('/sales', authenticateToken, requirePermission('canCreateReceivable'
     res.status(201).json({ ...withUser(printableSale), creditApplied: sale.creditApplied || 0 })
   } catch (error) {
     console.error('Create sale error:', error)
+    if (error.code === 'P2002' && req.body?.sourceType && req.body?.sourceId) {
+      return res.status(409).json({ error: 'This record has already been invoiced.' })
+    }
     if (error.statusCode) return res.status(error.statusCode).json({ error: error.message, ...(error.code ? { code: error.code } : {}) })
     handleBranchError(res, error, 'Failed to create sale')
   }

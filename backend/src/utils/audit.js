@@ -134,7 +134,8 @@ export function auditMiddleware() {
             : null,
           userId: req.user?.id || "unknown",
           userEmail: req.user?.email || "",
-          branchId: req.body?.branchId || req.body?.branch_id || req.params?.branchId || req.query?.branchId || req.user?.branchId || null,
+          branchId: req.body?.branchId || req.body?.branch_id || req.params?.branchId || req.query?.branchId || req.user?.branchId || req.user?.cashAccount?.branchId || null,
+          branchName: req.body?.branchName || req.body?.branch_name || null,
           action: isSensitiveOperation ? action + "_sensitive" : action,
           model,
           recordId,
@@ -235,4 +236,97 @@ function extractModel(url) {
 function extractRecordId(req) {
   // Try to get ID from params or body
   return req.params?.id || req.body?.id || req.body?.tenantId || req.body?.planId || req.body?.featureId || req.body?.userId || null;
+}
+
+/**
+ * Log user login event
+ */
+export async function logLogin(req, user, success = true, reason = null) {
+  try {
+    const action = success ? "login" : "login_failed";
+    const statusCode = success ? 200 : 401;
+
+    await auditLog({
+      tenantId: user?.tenantId || "platform",
+      targetTenantId: user?.tenantId || null,
+      userId: user?.id || "unknown",
+      userEmail: user?.email || String(req.body?.email || '').trim().toLowerCase().slice(0, 254),
+      branchId: req.body?.branchId || req.query?.branchId || user?.branchId || null,
+      action,
+      model: "Authentication",
+      recordId: user?.id || null,
+      changes: reason ? { reason } : null,
+      ip: req.ip || req.connection?.remoteAddress,
+      statusCode,
+      severity: success ? "info" : "warning",
+    });
+  } catch (err) {
+    console.error("Login audit log failed:", err.message);
+  }
+}
+
+/**
+ * Log user logout event
+ */
+export async function logLogout(req, user) {
+  try {
+    await auditLog({
+      tenantId: user?.tenantId || "platform",
+      userId: user?.id || "unknown",
+      userEmail: user?.email || "",
+      branchId: user?.branchId || null,
+      action: "logout",
+      model: "Authentication",
+      recordId: user?.id || null,
+      ip: req.ip || req.connection?.remoteAddress,
+      statusCode: 200,
+      severity: "info",
+    });
+  } catch (err) {
+    console.error("Logout audit log failed:", err.message);
+  }
+}
+
+/**
+ * Log branch switch event
+ */
+export async function logBranchSwitch(req, user, fromBranchId, toBranchId) {
+  try {
+    await auditLog({
+      tenantId: user?.tenantId || "platform",
+      userId: user?.id || "unknown",
+      userEmail: user?.email || "",
+      branchId: toBranchId || null,
+      action: "branch_switch",
+      model: "Branch",
+      recordId: toBranchId || null,
+      changes: { fromBranchId, toBranchId },
+      ip: req.ip || req.connection?.remoteAddress,
+      statusCode: 200,
+      severity: "info",
+    });
+  } catch (err) {
+    console.error("Branch switch audit log failed:", err.message);
+  }
+}
+
+/**
+ * Log page view event
+ */
+export async function logPageView(req, user, page, branchId = null) {
+  try {
+    await auditLog({
+      tenantId: user?.tenantId || "platform",
+      userId: user?.id || "unknown",
+      userEmail: user?.email || "",
+      branchId: branchId || user?.branchId || null,
+      action: "view",
+      model: page,
+      ip: req.ip || req.connection?.remoteAddress,
+      statusCode: 200,
+      severity: "info",
+    });
+  } catch (err) {
+    console.error("Page view audit log failed:", err.message);
+  }
 }

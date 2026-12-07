@@ -113,9 +113,9 @@ export default function UserGuidePage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">User Guide Management</h1>
+          <h1 className="text-xl sm:text-2xl font-bold">User Guide Management</h1>
           <p className="text-sm text-muted-foreground mt-1">Manage step-by-step guides with images for tenant users</p>
         </div>
         <button

@@ -80,6 +80,18 @@ router.get('/catalogue', requirePermission('canCreateClinicPrescriptions'), asyn
   } catch (error) { fail(res, error, 'Could not load inventory items for prescriptions.'); }
 });
 
+router.get('/billing-services', requirePermission('canCreateReceivable'), requireFeature('receivables'), async (req, res) => {
+  try {
+    const services = await prisma.product.findMany({
+      where: { tenantId: tenantId(req), isActive: true, itemType: 'service' },
+      select: { id: true, name: true, price: true, category: { select: { name: true } } },
+      orderBy: { name: 'asc' },
+      take: 1000,
+    });
+    res.json({ services });
+  } catch (error) { fail(res, error, 'Could not load clinic billing services.'); }
+});
+
 router.patch('/patients/:customerId', requirePermission('canEditClinicPatients'), async (req, res) => {
   const name = req.body.name === undefined ? undefined : text(req.body.name);
   if (name !== undefined && !name) return res.status(400).json({ error: 'Patient name cannot be empty.' });

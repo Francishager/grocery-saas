@@ -65,7 +65,7 @@ test('login and session user payloads include the server-computed security requi
   const source = await read('../src/routes/auth.js')
   assert.match(source, /async function userPayload/)
   assert.match(source, /const securitySetupRequired = await requiresBusinessSwitchSecurity\(user\) && !hasBusinessSwitchSecuritySetup\(user\)/)
-  assert.match(source, /securityScopeVersion: 1/)
+  assert.match(source, /securityScopeVersion: BUSINESS_SWITCH_SECURITY_SCOPE_VERSION/)
   assert.match(source, /user: await userPayload\(context\.sessionUser, userPerm, tenantFeatures\)/)
 })
 

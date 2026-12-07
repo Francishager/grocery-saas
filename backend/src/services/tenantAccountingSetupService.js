@@ -135,7 +135,21 @@ export async function setupTenantAccountingSystem(client, { tenantId, userId }) 
 }
 
 export async function countAccountingHistory(client, tenantId) {
-  const historyModels = ['sale', 'saleRecord', 'purchase', 'supplierPurchase', 'customerPayment', 'supplierPayment', 'expense', 'journalEntry', 'creditNote', 'debitNote', 'saleReturn', 'customerWithdrawal', 'cashTransaction']
+  const historyModels = [
+    'sale', 'saleRecord', 'purchase', 'supplierPurchase', 'customerPayment', 'customerPaymentAllocation',
+    'customerCreditApplication', 'customerWithdrawal', 'customerWallet', 'customerWalletTransaction',
+    'supplierPayment', 'expense', 'journalEntry', 'creditNote', 'debitNote', 'saleReturn', 'cashTransaction',
+    'procurementInvoice', 'procurementPaymentApproval', 'procurementPurchaseOrder', 'procurementGoodsReceipt',
+    'rental', 'rentalPayment', 'rentalCreditNote',
+    'managedProperty', 'propertyTenancy', 'rentCharge', 'propertyRentPayment', 'propertyRentPaymentPlan',
+    'propertyRentPromise', 'propertyOwnerPayout', 'propertySale', 'propertySaleInstallment',
+    'propertySalePayment', 'propertyLandPurchase', 'propertyLandPurchasePayment',
+    'fuelCard', 'fuelCardTransaction', 'fuelTank', 'fuelStockMovement', 'fuelStockAdjustment',
+    'fuelDelivery', 'fuelMeterReading', 'fuelShiftReport', 'fuelSale', 'fuelVehicle',
+    'fuelMaintenanceRecord', 'fuelDipstickReading', 'fuelCompliance',
+    'restaurantOrder', 'reservation', 'delivery', 'appointment', 'workOrder', 'serviceContract',
+    'carWashRecord', 'garageService', 'salonCommission', 'serviceJobCard', 'tip',
+  ]
   const historyCounts = await Promise.all([
     ...historyModels.map((model) => client[model].count({ where: { tenantId } })),
     client.customer.count({ where: { tenantId, OR: [{ balance: { gt: 0 } }, { openingBalance: { gt: 0 } }] } }),

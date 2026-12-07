@@ -1,4 +1,35 @@
 import crypto from 'crypto';
+import { ProxyAgent } from 'undici';
+
+function relworxApiUrl(path) {
+  const baseUrl = String(process.env.RELWORX_BASE_URL || 'https://payments.relworx.com/api').replace(/\/$/, '');
+  const parsed = new URL(baseUrl);
+  if (parsed.protocol !== 'https:') throw new Error('Payment provider API URL must use HTTPS');
+  return `${baseUrl}${path}`;
+}
+
+export function getFixieProxyUrl() {
+  const proxyUrl = String(
+    process.env.FIXIE_URL || process.env.FIXIE_PROXY_URL || process.env.RELWORX_PROXY_URL || ''
+  ).trim();
+  if (!proxyUrl) return null;
+  try {
+    const parsed = new URL(proxyUrl);
+    if (!['http:', 'https:'].includes(parsed.protocol)) return null;
+    return proxyUrl;
+  } catch {
+    return null;
+  }
+}
+
+let fixieDispatcher = null;
+
+function getFixieDispatcher() {
+  const proxyUrl = getFixieProxyUrl();
+  if (!proxyUrl) return null;
+  if (!fixieDispatcher) fixieDispatcher = new ProxyAgent(proxyUrl);
+  return fixieDispatcher;
+}
 
 export function normalizeMsisdn(msisdn) {
   const raw = String(msisdn || '').trim().replace(/\s+/g, '');
@@ -30,13 +61,19 @@ export function buildBillingPaymentRequest({ amount, msisdn, networkProvider, te
 }
 
 export function getBillingGatewaySummary() {
-  const configured = Boolean(process.env.RELWORX_API_KEY && process.env.RELWORX_ACCOUNT_NO);
+  const configured = Boolean(process.env.RELWORX_API_KEY && process.env.RELWORX_ACCOUNT_NO && process.env.RELWORX_WEBHOOK_KEY && process.env.RELWORX_WEBHOOK_URL && getFixieProxyUrl());
   return {
     configured,
-    provider: configured ? 'relworx' : 'mock',
-    mode: configured ? 'live' : 'simulation',
-    baseUrl: process.env.RELWORX_BASE_URL || null,
+    provider: 'relworx',
+    mode: configured ? 'live' : 'unconfigured',
     accountNo: process.env.RELWORX_ACCOUNT_NO || null,
+    missing: [
+      ...(!process.env.RELWORX_API_KEY ? ['RELWORX_API_KEY'] : []),
+      ...(!process.env.RELWORX_ACCOUNT_NO ? ['RELWORX_ACCOUNT_NO'] : []),
+      ...(!process.env.RELWORX_WEBHOOK_KEY ? ['RELWORX_WEBHOOK_KEY'] : []),
+      ...(!process.env.RELWORX_WEBHOOK_URL ? ['RELWORX_WEBHOOK_URL'] : []),
+      ...(!getFixieProxyUrl() ? ['FIXIE_URL'] : []),
+    ],
   };
 }
 
@@ -64,10 +101,12 @@ export function parseRelworxSignatureHeader(signatureHeader) {
 
 export function verifyRelworxWebhookSignature(signatureHeader, payload, webhookUrl = process.env.RELWORX_WEBHOOK_URL || `${process.env.BASE_URL || 'http://localhost:3000'}/api/tenants/billing-reminder/relworx/webhook`) {
   const webhookKey = process.env.RELWORX_WEBHOOK_KEY;
-  if (!webhookKey || !signatureHeader) return true;
+  if (!webhookKey || !signatureHeader) return false;
 
   const { timestamp, signature } = parseRelworxSignatureHeader(signatureHeader);
   if (!timestamp || !signature) return false;
+  const timestampNumber = Number(timestamp);
+  if (!Number.isInteger(timestampNumber) || Math.abs(Date.now() / 1000 - timestampNumber) > 24 * 60 * 60) return false;
 
   const params = {
     customer_reference: payload?.customer_reference,
@@ -81,8 +120,9 @@ export function verifyRelworxWebhookSignature(signatureHeader, payload, webhookU
 
   const signedData = sortedEntries.reduce((acc, [key, value]) => `${acc}${key}${value}`, `${webhookUrl}${timestamp}`);
   const expectedSignature = crypto.createHmac('sha256', webhookKey).update(signedData).digest('hex');
-
-  return expectedSignature === signature;
+  const expected = Buffer.from(expectedSignature, 'hex');
+  const received = Buffer.from(signature, 'hex');
+  return expected.length === received.length && crypto.timingSafeEqual(expected, received);
 }
 
 export async function processTenantBillingPayment({ amount, msisdn, networkProvider, tenantId, tenantName }) {
@@ -95,25 +135,9 @@ export async function processTenantBillingPayment({ amount, msisdn, networkProvi
 
   const summary = getBillingGatewaySummary();
 
-  if (!summary.configured) {
-    return {
-      provider: 'mock',
-      mode: 'simulation',
-      configured: false,
-      paymentId: `mock_${payload.reference}`,
-      reference: payload.reference,
-      amount: payload.amount,
-      currency: payload.currency,
-      networkProvider: payload.networkProvider,
-      msisdn: payload.msisdn,
-      status: 'COMPLETED',
-      message: 'Live Relworx gateway is not configured. The billing request was simulated successfully for this tenant.',
-      tenantName: tenantName || tenantId || 'tenant',
-      createdAt: new Date().toISOString(),
-    };
-  }
+  if (!summary.configured) throw new Error(`Mobile money checkout is not configured (${summary.missing.join(', ')} missing)`);
 
-  const response = await fetch(`${summary.baseUrl || 'https://payments.relworx.com/api'}/mobile-money/request-payment`, {
+  const response = await fetch(relworxApiUrl('/mobile-money/request-payment'), {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${process.env.RELWORX_API_KEY}`,
@@ -128,12 +152,13 @@ export async function processTenantBillingPayment({ amount, msisdn, networkProvi
       amount: Number(payload.amount),
       description: payload.description,
     }),
+    dispatcher: getFixieDispatcher(),
   });
 
   const data = await response.json().catch(() => ({}));
 
-  if (!response.ok) {
-    const errorText = data?.message || data?.error || 'Relworx request failed';
+  if (!response.ok || data?.success !== true || !data?.internal_reference) {
+    const errorText = data?.message || data?.error || 'Mobile money payment request failed';
     throw new Error(errorText);
   }
 
@@ -141,16 +166,102 @@ export async function processTenantBillingPayment({ amount, msisdn, networkProvi
     provider: 'relworx',
     mode: 'live',
     configured: true,
-    paymentId: data?.payment_id || data?.paymentId || payload.reference,
-    reference: data?.reference || payload.reference,
-    amount: Number(data?.amount ?? payload.amount),
-    currency: data?.currency || payload.currency,
+    paymentId: String(data.internal_reference),
+    reference: payload.reference,
+    amount: payload.amount,
+    currency: payload.currency,
     networkProvider: payload.networkProvider,
     msisdn: payload.msisdn,
-    status: data?.status || data?.request_status || 'PENDING',
-    message: data?.message || 'Relworx mobile money request initiated successfully.',
+    status: 'PENDING',
+    message: data?.message || 'Mobile money payment request initiated successfully.',
     rawResponse: data,
     tenantName: tenantName || tenantId || 'tenant',
     createdAt: new Date().toISOString(),
   };
+}
+
+export async function getMobileMoneyWalletBalance(currency = 'UGX') {
+  const summary = getBillingGatewaySummary();
+  if (!summary.configured) throw new Error('Mobile money payments are not configured');
+  const url = new URL(relworxApiUrl('/mobile-money/check-wallet-balance'));
+  url.searchParams.set('account_no', String(summary.accountNo));
+  url.searchParams.set('currency', String(currency || 'UGX').toUpperCase());
+  const response = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${process.env.RELWORX_API_KEY}`,
+      Accept: 'application/vnd.relworx.v2',
+      'Content-Type': 'application/json',
+    },
+    dispatcher: getFixieDispatcher(),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data?.success !== true) {
+    throw new Error(data?.message || data?.error || 'Could not retrieve mobile money wallet balance');
+  }
+  return { balance: Number(data?.balance ?? 0), currency: String(currency || 'UGX').toUpperCase(), raw: data };
+}
+
+export async function sendMobileMoneyPayment({ amount, msisdn, currency = 'UGX', reference, description }) {
+  const summary = getBillingGatewaySummary();
+  if (!summary.configured) throw new Error('Mobile money payments are not configured');
+  const normalizedAmount = Number(amount || 0);
+  if (!Number.isFinite(normalizedAmount) || normalizedAmount <= 0) throw new Error('A valid payout amount is required');
+  const normalizedReference = String(reference || '').trim();
+  if (normalizedReference.length < 8 || normalizedReference.length > 36) throw new Error('Payout reference must be 8-36 characters');
+
+  const response = await fetch(relworxApiUrl('/mobile-money/send-payment'), {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${process.env.RELWORX_API_KEY}`,
+      Accept: 'application/vnd.relworx.v2',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      account_no: summary.accountNo,
+      reference: normalizedReference,
+      msisdn: normalizeMsisdn(msisdn),
+      currency: String(currency || 'UGX').toUpperCase(),
+      amount: normalizedAmount,
+      description: String(description || 'JibuSales payout').slice(0, 200),
+    }),
+    dispatcher: getFixieDispatcher(),
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data?.success !== true || !data?.internal_reference) {
+    const errorText = data?.message || data?.error || 'Mobile money payout request failed';
+    throw new Error(errorText);
+  }
+
+  return {
+    provider: 'relworx',
+    internalReference: String(data.internal_reference),
+    reference: normalizedReference,
+    amount: normalizedAmount,
+    currency: String(currency || 'UGX').toUpperCase(),
+    msisdn: normalizeMsisdn(msisdn),
+    status: 'PENDING',
+    message: data?.message || 'Mobile money payout initiated successfully.',
+    rawResponse: data,
+  };
+}
+
+export async function getRelworxRequestStatus(internalReference) {
+  if (!getBillingGatewaySummary().configured) throw new Error('Mobile money payments are not configured');
+  const url = new URL(relworxApiUrl('/mobile-money/check-request-status'));
+  url.searchParams.set('internal_reference', String(internalReference));
+  url.searchParams.set('account_no', String(process.env.RELWORX_ACCOUNT_NO));
+  const response = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${process.env.RELWORX_API_KEY}`,
+      Accept: 'application/vnd.relworx.v2',
+      'Content-Type': 'application/json',
+    },
+    dispatcher: getFixieDispatcher(),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data?.success !== true) {
+    throw new Error(data?.message || data?.error || 'Could not verify mobile money payment status');
+  }
+  return data;
 }

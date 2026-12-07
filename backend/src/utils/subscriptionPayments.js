@@ -1,5 +1,43 @@
 import { calculateSubscriptionPaymentProgress, resolveSubscriptionCharge } from './subscriptionPricing.js';
 
+export const PAYMENT_REQUEST_NOTE_PREFIX = 'JIBUSALES_PAYMENT_REQUEST:';
+
+export function isPaymentRequestReceipt(payment) {
+  return Boolean(payment?.notes && String(payment.notes).startsWith(PAYMENT_REQUEST_NOTE_PREFIX));
+}
+
+export function readPaymentRequestNote(notes) {
+  if (!String(notes || '').startsWith(PAYMENT_REQUEST_NOTE_PREFIX)) return null;
+  try { return JSON.parse(String(notes).slice(PAYMENT_REQUEST_NOTE_PREFIX.length)); } catch { return null; }
+}
+
+export async function settleSubscriptionPaymentRequest(tx, payment) {
+  if (!payment || payment.status !== 'completed') return null;
+  const requestRef = readPaymentRequestNote(payment.notes);
+  const requestId = requestRef?.requestId;
+  if (!requestId) return null;
+  return tx.subscriptionPaymentRequest.updateMany({
+    where: { id: requestId, tenantId: payment.tenantId, status: 'pending' },
+    data: { status: 'paid', paidAt: payment.paidAt || new Date(), paymentId: payment.id },
+  });
+}
+
+export function extractGatewayFailureReason(gatewayStatus, fallback = 'Payment failed at the provider') {
+  const candidates = [
+    gatewayStatus?.failure_reason,
+    gatewayStatus?.reason,
+    gatewayStatus?.result_description,
+    gatewayStatus?.status_description,
+    gatewayStatus?.message,
+    gatewayStatus?.error,
+    gatewayStatus?.description,
+  ];
+  const found = candidates
+    .map(value => String(value || '').trim())
+    .find(value => value && !/^(completed|successful|success|pending|processing|failed|rejected|declined)$/i.test(value));
+  return (found || fallback).slice(0, 500);
+}
+
 export function normalizeSubscriptionPaymentAmount(value) {
   const amount = typeof value === 'string' ? value.trim() : String(value ?? '');
   if (!/^\d{1,16}(?:\.\d{1,2})?$/.test(amount)) {
@@ -73,8 +111,9 @@ export async function getSubscriptionPaymentProgress(tx, tenantId, asOf = new Da
     }),
   ]);
   const charge = resolveSubscriptionCharge(tenant.plan || {}, tenant);
+  const subscriptionReceipts = receipts.filter(receipt => !isPaymentRequestReceipt(receipt));
   const invoiceGroups = new Map();
-  for (const receipt of receipts) {
+  for (const receipt of subscriptionReceipts) {
     const invoice = readBillingInvoice(receipt.notes);
     const billedTotal = Number(invoice?.billedTotal ?? invoice?.total);
     if (!invoice || !Number.isFinite(billedTotal) || billedTotal <= 0) continue;
@@ -104,11 +143,11 @@ export async function getSubscriptionPaymentProgress(tx, tenantId, asOf = new Da
   const legacyBalanceTotal = charge.chargeMode === 'service' ? charge.price : charge.total;
   const periodTotal = trackedInvoice?.billedTotal || legacyBalanceTotal;
   const coveredByActiveTerm = tenant.subscriptionEnd && new Date(tenant.subscriptionEnd) > asOf;
-  const recordedThisPeriod = receipts.some(receipt => new Date(receipt.paidAt) >= periodStart && Number(receipt.amount || 0) > 0);
-  const legacyReceiptsThisPeriod = receipts
+  const recordedThisPeriod = subscriptionReceipts.some(receipt => new Date(receipt.paidAt) >= periodStart && Number(receipt.amount || 0) > 0);
+  const legacyReceiptsThisPeriod = subscriptionReceipts
     .filter(receipt => new Date(receipt.paidAt) >= periodStart && !readBillingInvoice(receipt.notes))
     .reduce((sum, receipt) => sum + Math.max(0, Number(receipt.amount || 0) - (receipt.refunds || []).reduce((refundSum, refund) => refundSum + Number(refund.amount || 0), 0)), 0);
-  const netReceiptsThisPeriod = receipts
+  const netReceiptsThisPeriod = subscriptionReceipts
     .filter(receipt => new Date(receipt.paidAt) >= periodStart)
     .reduce((sum, receipt) => sum + Math.max(0, Number(receipt.amount || 0) - (receipt.refunds || []).reduce((refundSum, refund) => refundSum + Number(refund.amount || 0), 0)), 0);
   const trackedPaidAmount = trackedInvoice?.paidAmount ?? (isServiceOnlyOverride ? legacyReceiptsThisPeriod : netReceiptsThisPeriod);
@@ -261,6 +300,8 @@ export async function syncPesapalSubscriptionPayment(prisma, payment, gatewaySta
         status,
         ...(gatewayStatus?.confirmation_code ? { reference: String(gatewayStatus.confirmation_code).slice(0, 200) } : {}),
         ...(gatewayStatus?.payment_method ? { gatewayPaymentMethod: String(gatewayStatus.payment_method).slice(0, 40) } : {}),
+        ...(status === 'failed' || status === 'reversed' ? { failureReason: extractGatewayFailureReason(gatewayStatus) } : {}),
+        ...(status === 'completed' ? { failureReason: null } : {}),
         ...(status === 'completed'
           ? { paidAt: gatewayStatus?.created_date && !Number.isNaN(new Date(gatewayStatus.created_date).getTime()) ? new Date(gatewayStatus.created_date) : new Date() }
           : {}),
@@ -268,6 +309,7 @@ export async function syncPesapalSubscriptionPayment(prisma, payment, gatewaySta
     });
     if (transitioned.count !== 1) return tx.subscriptionPayment.findUnique({ where: { id: current.id } });
     const updated = await tx.subscriptionPayment.findUnique({ where: { id: current.id } });
+    if (status === 'completed') await settleSubscriptionPaymentRequest(tx, updated);
     if (status === 'completed') {
       await tx.tenant.update({
         where: { id: current.tenantId },
@@ -282,6 +324,102 @@ export async function syncPesapalSubscriptionPayment(prisma, payment, gatewaySta
       await refreshSubscriptionPaymentStatus(tx, current.tenantId, new Date());
     }
     return updated;
+  });
+}
+
+export async function syncRelworxSubscriptionPayment(prisma, payment, gatewayStatus) {
+  const { normalizeRelworxStatus } = await import('../services/paymentGateway.js');
+  const customerReference = String(gatewayStatus?.customer_reference || '');
+  const internalReference = String(gatewayStatus?.internal_reference || '');
+  if (customerReference !== payment.merchantReference) throw new Error('Relworx customer reference did not match this payment');
+  if (!payment.gatewayTrackingId || internalReference !== payment.gatewayTrackingId) throw new Error('Relworx internal reference did not match this payment');
+
+  const status = normalizeRelworxStatus(gatewayStatus?.request_status || gatewayStatus?.status).toLowerCase();
+  if (status === 'completed') {
+    let amountMatches = false;
+    try { amountMatches = normalizeSubscriptionPaymentAmount(String(gatewayStatus?.amount)) === payment.amount.toFixed(2); } catch { amountMatches = false; }
+    if (!amountMatches || String(gatewayStatus?.currency || '').toUpperCase() !== String(payment.currency).toUpperCase()) {
+      throw new Error('Relworx payment amount or currency does not match the recorded subscription charge');
+    }
+  }
+
+  return prisma.$transaction(async tx => {
+    const current = await tx.subscriptionPayment.findUnique({ where: { id: payment.id } });
+    if (!current || ['reversed', 'cancelled'].includes(current.status) || (current.status === 'completed' && status === 'completed')) return current;
+    const changed = await tx.subscriptionPayment.updateMany({
+      where: { id: current.id, provider: 'relworx', status: current.status, merchantReference: customerReference, gatewayTrackingId: internalReference },
+      data: {
+        status,
+        ...(gatewayStatus?.provider_transaction_id ? { reference: String(gatewayStatus.provider_transaction_id).slice(0, 200) } : {}),
+        ...(gatewayStatus?.provider ? { gatewayPaymentMethod: String(gatewayStatus.provider).slice(0, 40) } : {}),
+        ...(status === 'failed' || status === 'reversed' ? { failureReason: extractGatewayFailureReason(gatewayStatus) } : {}),
+        ...(status === 'completed' ? { failureReason: null } : {}),
+        ...(status === 'completed' ? { paidAt: gatewayStatus?.completed_at && !Number.isNaN(new Date(gatewayStatus.completed_at).getTime()) ? new Date(gatewayStatus.completed_at) : new Date() } : {}),
+      },
+    });
+    if (changed.count !== 1) return tx.subscriptionPayment.findUnique({ where: { id: current.id } });
+    const updated = await tx.subscriptionPayment.findUnique({ where: { id: current.id } });
+    if (status === 'completed') await settleSubscriptionPaymentRequest(tx, updated);
+    await tx.tenant.update({
+      where: { id: current.tenantId },
+      data: {
+        paymentReminderStatus: status === 'completed' ? 'paid' : 'due_soon',
+        paymentReminderSentAt: new Date(),
+        ...(status === 'completed' ? { billingPaymentMethod: updated.paymentMethod, billingPaymentReference: current.merchantReference } : {}),
+      },
+    });
+    if (status === 'completed') await extendSettledSubscriptionTerm(tx, current.tenantId, updated.paidAt || new Date());
+    if (['completed', 'failed', 'reversed'].includes(status)) await refreshSubscriptionPaymentStatus(tx, current.tenantId, new Date());
+    return updated;
+  });
+}
+
+export async function syncBillingWithdrawalStatus(prisma, withdrawal) {
+  const { getRelworxRequestStatus, normalizeRelworxStatus } = await import('../services/paymentGateway.js');
+  
+  // STATUS TRANSITION VALIDATION: Prevent status regression
+  const allowedTransitions = {
+    'pending': ['completed', 'failed', 'cancelled'],
+    'processing': ['completed', 'failed', 'cancelled'],
+    'completed': [], // Once completed, cannot be changed
+    'failed': ['pending'], // Can retry failed withdrawals
+    'cancelled': [], // Once cancelled, cannot be changed
+  };
+  
+  if (!withdrawal) {
+    throw new Error('Withdrawal not found');
+  }
+  
+  if (!allowedTransitions[withdrawal.status]?.includes('pending') && withdrawal.status !== 'pending') {
+    // Only allow querying status for pending/processing withdrawals
+    return withdrawal;
+  }
+  
+  if (!withdrawal?.internalReference) {
+    throw new Error('This payout has not been submitted to the provider yet');
+  }
+  
+  const gatewayStatus = await getRelworxRequestStatus(withdrawal.internalReference);
+  const internalReference = String(gatewayStatus?.internal_reference || '');
+  
+  if (internalReference && internalReference !== withdrawal.internalReference) {
+    throw new Error('Payout internal reference did not match this withdrawal');
+  }
+  
+  const normalized = normalizeRelworxStatus(gatewayStatus?.status || gatewayStatus?.request_status || gatewayStatus?.payment_status);
+  const status = normalized === 'COMPLETED' ? 'completed' : normalized === 'FAILED' ? 'failed' : 'pending';
+  
+  if (status === 'pending') return withdrawal;
+  
+  const failureReason = status === 'failed' ? String(gatewayStatus?.message || gatewayStatus?.error || 'Payout failed at the mobile money provider').slice(0, 500) : null;
+  
+  return prisma.billingWithdrawal.update({
+    where: { id: withdrawal.id },
+    data: { 
+      status, 
+      failureReason, 
+      completedAt: status === 'completed' ? new Date() : null,
+    },
   });
 }
 

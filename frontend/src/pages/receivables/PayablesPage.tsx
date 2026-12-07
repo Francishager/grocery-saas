@@ -19,6 +19,7 @@ import { useOnlineStatus } from '@/db/hooks'
 import { getLocalSuppliers, getLocalPurchases, getLocalPayablePayments, getLocalProducts } from '@/db/hybrid'
 import { UsageLimitBanner } from '@/components/UsageLimitBanner'
 import TransactionReceiptButton from '@/components/TransactionReceiptButton'
+import { getBusinessNouns } from '@/lib/businessNouns'
 import { 
   Building2, 
   FileText, 
@@ -80,11 +81,12 @@ interface SupplierPurchase {
     tank?: { name: string; fuelType: string }
   } | null
   items: Array<{
-    product: {
+    product?: {
       id: string
       name: string
       sku: string
-    }
+    } | null
+    customName?: string | null
     quantity: number
     cost: number
     total: number
@@ -116,12 +118,22 @@ interface PurchaseDraftItem {
   productId: string
   quantity: string
   cost: string
+  isCustom?: boolean
+  customName?: string
 }
 
 const createEmptyPurchaseItem = (): PurchaseDraftItem => ({
   productId: '',
   quantity: '1',
   cost: '',
+})
+
+const createCustomPurchaseItem = (): PurchaseDraftItem => ({
+  productId: '',
+  quantity: '1',
+  cost: '',
+  isCustom: true,
+  customName: '',
 })
 
 const parseAmount = (value: string | number | undefined) => {
@@ -142,8 +154,9 @@ const DetailRow = ({ label, value }: { label: string; value: React.ReactNode }) 
 )
 
 export default function PayablesPage() {
-  const { hasPermission } = useJWTAuth()
+  const { user, hasPermission } = useJWTAuth()
   const { hasFeature } = useFeatureAccess()
+  const nouns = getBusinessNouns(user?.businessType, hasFeature)
   const baseCurrency = getTenantCurrency()
   const navigate = useNavigate()
   const { toast } = useToast()
@@ -230,7 +243,7 @@ export default function PayablesPage() {
           const data = await response.json()
           setSuppliers(data.suppliers)
         } else {
-          throw new Error(await readResponseError(response, 'Failed to load suppliers'))
+          throw new Error(await readResponseError(response, `Failed to load ${nouns.suppliersLower}`))
         }
       } else {
         const local = await getLocalSuppliers(overrides?.search ?? searchTerm, overrides?.status ?? statusFilter)
@@ -241,7 +254,7 @@ export default function PayablesPage() {
         const local = await getLocalSuppliers(overrides?.search ?? searchTerm, overrides?.status ?? statusFilter)
         setSuppliers(local)
       } catch {
-        toast({ title: 'Error', description: error instanceof Error ? error.message : 'Failed to load suppliers', variant: 'destructive' })
+        toast({ title: 'Error', description: error instanceof Error ? error.message : `Failed to load ${nouns.suppliersLower}`, variant: 'destructive' })
       }
     } finally {
       if (showPageLoading) setLoading(false)
@@ -317,14 +330,14 @@ export default function PayablesPage() {
     try {
       const response = await apiFetch('/api/payables/suppliers?status=active&limit=100')
       if (!response.ok) {
-        throw new Error(await readResponseError(response, 'Failed to load supplier options'))
+        throw new Error(await readResponseError(response, `Failed to load ${nouns.supplierLower} options`))
       }
       const data = await response.json()
       setSupplierOptions(data.suppliers || [])
     } catch (error) {
       toast({
         title: 'Error',
-        description: error instanceof Error ? error.message : 'Failed to load supplier options',
+        description: error instanceof Error ? error.message : `Failed to load ${nouns.supplierLower} options`,
         variant: 'destructive'
       })
     }
@@ -362,17 +375,23 @@ export default function PayablesPage() {
     event.preventDefault()
 
     const items = purchaseItems
-      .filter((item) => item.productId)
-      .map((item) => ({
-        productId: item.productId,
-        quantity: Math.max(1, parseInt(item.quantity, 10) || 1),
-        cost: parseAmount(item.cost),
-      }))
+      .filter((item) => item.productId || (item.isCustom && item.customName?.trim()))
+      .map((item) => item.productId
+        ? {
+            productId: item.productId,
+            quantity: Math.max(1, parseInt(item.quantity, 10) || 1),
+            cost: parseAmount(item.cost),
+          }
+        : {
+            name: item.customName!.trim(),
+            quantity: Math.max(1, parseInt(item.quantity, 10) || 1),
+            cost: parseAmount(item.cost),
+          })
 
     if (!purchaseForm.supplierId || items.length === 0) {
       toast({
-        title: 'Missing purchase details',
-        description: 'Select a supplier and at least one item.',
+        title: `Missing ${nouns.purchaseLower} details`,
+        description: `Select a ${nouns.supplierLower} and at least one ${nouns.itemLower}.`,
         variant: 'destructive'
       })
       return
@@ -399,12 +418,12 @@ export default function PayablesPage() {
       })
 
       if (!response.ok) {
-        throw new Error(await readResponseError(response, 'Failed to create purchase'))
+        throw new Error(await readResponseError(response, `Failed to create ${nouns.purchaseLower}`))
       }
 
       toast({
         title: 'Success',
-        description: 'Purchase recorded. Stock-tracked item quantities have been added to inventory.'
+        description: `${nouns.purchase} recorded. Stock-tracked ${nouns.itemsLower} quantities have been added to inventory.`
       })
       setShowPurchaseModal(false)
       setPurchaseForm({
@@ -424,7 +443,7 @@ export default function PayablesPage() {
     } catch (error) {
       toast({
         title: 'Error',
-        description: error instanceof Error ? error.message : 'Failed to create purchase',
+        description: error instanceof Error ? error.message : `Failed to create ${nouns.purchaseLower}`,
         variant: 'destructive'
       })
     } finally {
@@ -435,7 +454,7 @@ export default function PayablesPage() {
   const recordPayment = async () => {
     const supplier = selectedPurchase?.supplier || selectedSupplierForPayment
     if (!supplier) {
-      toast({ variant: 'destructive', title: 'Select a supplier first' })
+      toast({ variant: 'destructive', title: `Select a ${nouns.supplierLower} first` })
       return
     }
     if (!paymentAmount || parseFloat(paymentAmount) <= 0) {
@@ -502,7 +521,7 @@ export default function PayablesPage() {
       active: 'default',
       inactive: 'secondary',
       blocked: 'destructive'
-    }
+    } as const
     return (
       <Badge variant={variants[status as keyof typeof variants]}>
         {status.charAt(0).toUpperCase() + status.slice(1)}
@@ -516,7 +535,7 @@ export default function PayablesPage() {
       partial: 'secondary',
       unpaid: 'destructive',
       overdue: 'destructive'
-    }
+    } as const
     return (
       <Badge variant={variants[status as keyof typeof variants]}>
         {status.charAt(0).toUpperCase() + status.slice(1)}
@@ -540,7 +559,7 @@ export default function PayablesPage() {
         <div className="text-center">
           <Building2 className="mx-auto h-12 w-12 text-muted-foreground mb-4" />
           <h2 className="text-lg font-semibold">Access Denied</h2>
-          <p className="text-muted-foreground">You don't have permission to access supplier management.</p>
+          <p className="text-muted-foreground">You don't have permission to access {nouns.suppliersLower} management.</p>
         </div>
       </div>
     )
@@ -552,7 +571,7 @@ export default function PayablesPage() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold">Payables Management</h1>
-          <p className="text-muted-foreground">Manage suppliers and outstanding payments</p>
+          <p className="text-muted-foreground">Manage {nouns.suppliersLower} and outstanding payments</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" onClick={() => {
@@ -560,16 +579,16 @@ export default function PayablesPage() {
             setShowSupplierModal(true)
           }}>
             <Plus className="h-4 w-4 mr-2" />
-            Add Supplier
+            Add {nouns.supplier}
           </Button>
           <Button onClick={openPurchaseModal}>
             <FileText className="h-4 w-4 mr-2" />
-            New Purchase
+            New {nouns.purchase}
           </Button>
         </div>
       </div>
 
-      <UsageLimitBanner resource="suppliers" label="Suppliers" currentCount={suppliers.length} />
+      <UsageLimitBanner resource="suppliers" label={nouns.suppliers} currentCount={suppliers.length} />
 
       {/* Tabs */}
       <div className="flex space-x-1 border-b">
@@ -583,7 +602,7 @@ export default function PayablesPage() {
                 : 'border-transparent text-muted-foreground hover:text-foreground'
             }`}
           >
-            {tab === 'landlords' ? 'Landlord Payables' : tab.charAt(0).toUpperCase() + tab.slice(1)}
+            {tab === 'landlords' ? 'Landlord Payables' : tab === 'suppliers' ? nouns.suppliers : tab === 'purchases' ? nouns.purchases : 'Payments'}
           </button>
         ))}
       </div>
@@ -593,7 +612,7 @@ export default function PayablesPage() {
         <div className="flex items-center gap-2 flex-1 min-w-[200px]">
           <Search className="h-4 w-4 text-muted-foreground" />
           <Input
-            placeholder="Search suppliers..."
+            placeholder={`Search ${nouns.suppliersLower}...`}
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="max-w-sm"
@@ -739,8 +758,8 @@ export default function PayablesPage() {
                       View Details
                     </Button>
                     <TransactionReceiptButton data={{
-                      title: 'Supplier purchase record', reference: purchase.refNo || `PUR-${purchase.id.slice(-8)}`,
-                      date: purchase.createdAt, amount: purchase.total, partyLabel: 'Supplier', partyName: purchase.supplier.name,
+                      title: `${nouns.supplier} purchase record`, reference: purchase.refNo || `PUR-${purchase.id.slice(-8)}`,
+                      date: purchase.createdAt, amount: purchase.total, partyLabel: nouns.supplier, partyName: purchase.supplier.name,
                       fields: [{ label: 'Amount paid', value: purchase.amountPaid }, { label: 'Balance', value: purchase.balance }, { label: 'Payment status', value: purchase.paymentStatus }, { label: 'Recorded by', value: `${purchase.user?.fname || ''} ${purchase.user?.lname || ''}`.trim() }, { label: 'Notes', value: purchase.notes }],
                     }} />
                   </div>
@@ -791,8 +810,8 @@ export default function PayablesPage() {
                       </p>
                     )}
                     <div className="mt-3"><TransactionReceiptButton data={{
-                      title: 'Supplier payment receipt', reference: payment.reference || `PAY-${payment.id.slice(-8)}`,
-                      date: payment.createdAt, amount: payment.amount, partyLabel: 'Supplier', partyName: payment.supplier.name,
+                      title: `${nouns.supplier} payment receipt`, reference: payment.reference || `PAY-${payment.id.slice(-8)}`,
+                      date: payment.createdAt, amount: payment.amount, partyLabel: nouns.supplier, partyName: payment.supplier.name,
                       fields: [{ label: 'Payment method', value: payment.paymentMethod }, { label: 'Purchase reference', value: payment.purchase?.refNo }, { label: 'Reference', value: payment.reference }, { label: 'Notes', value: payment.notes }],
                     }} /></div>
                   </div>
@@ -833,17 +852,17 @@ export default function PayablesPage() {
       {showPurchaseModal && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
           <div className="min-w-0 w-full max-w-4xl max-h-[90vh] overflow-x-hidden overflow-y-auto rounded-lg bg-white p-4 sm:p-6">
-            <h3 className="text-lg font-semibold mb-4">New Supplier Purchase</h3>
+            <h3 className="text-lg font-semibold mb-4">New {nouns.purchase}</h3>
             <form onSubmit={createPurchase} className="space-y-5">
               <div className="grid gap-4 md:grid-cols-2">
                 <div>
-                  <Label>Supplier</Label>
+                  <Label>{nouns.supplier}</Label>
                   <Select
                     value={purchaseForm.supplierId}
                     onValueChange={(value) => setPurchaseForm((prev) => ({ ...prev, supplierId: value }))}
                   >
                     <SelectTrigger>
-                      <SelectValue placeholder="Select supplier" />
+                      <SelectValue placeholder={`Select ${nouns.supplierLower}`} />
                     </SelectTrigger>
                     <SelectContent>
                       {(supplierOptions.length ? supplierOptions : suppliers).map((supplier) => (
@@ -868,16 +887,27 @@ export default function PayablesPage() {
 
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <Label>Items</Label>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setPurchaseItems((prev) => [...prev, createEmptyPurchaseItem()])}
-                  >
-                    <Plus className="h-4 w-4 mr-1" />
-                    Add Item
-                  </Button>
+                  <Label>{nouns.items}</Label>
+                  <div className="flex gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setPurchaseItems((prev) => [...prev, createEmptyPurchaseItem()])}
+                    >
+                      <Plus className="h-4 w-4 mr-1" />
+                      Add {nouns.item}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setPurchaseItems((prev) => [...prev, createCustomPurchaseItem()])}
+                    >
+                      <Plus className="h-4 w-4 mr-1" />
+                      Custom {nouns.item}
+                    </Button>
+                  </div>
                 </div>
 
                 {purchaseItems.map((item, index) => {
@@ -887,6 +917,14 @@ export default function PayablesPage() {
                   const isRental = selectedItemType === 'rental'
                   return (
                   <div key={index} className="grid min-w-0 w-full grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_6rem_minmax(0,8.75rem)_2.5rem]">
+                    {item.isCustom ? (
+                      <Input
+                        value={item.customName || ''}
+                        onChange={(event) => updatePurchaseItem(index, { customName: event.target.value })}
+                        placeholder={`Custom ${nouns.itemLower} name`}
+                        className="h-10 min-w-0 w-full"
+                      />
+                    ) : (
                     <FormSelectSearch
                       containerClassName="min-w-0 w-full"
                       options={products.map((product) => {
@@ -900,12 +938,13 @@ export default function PayablesPage() {
                       })}
                       value={item.productId}
                       onChange={(value) => handlePurchaseProductChange(index, String(value || ''))}
-                      placeholder="Select item"
-                      searchPlaceholder="Search item, SKU, barcode, size, brand..."
-                      emptyText="No matching items found"
+                      placeholder={`Select ${nouns.itemLower}`}
+                      searchPlaceholder={`Search ${nouns.itemLower}, SKU, barcode, size, brand...`}
+                      emptyText={`No matching ${nouns.itemsLower} found`}
                       clearable={false}
                       className="h-10 min-w-0 w-full border-input bg-background text-foreground"
                     />
+                    )}
                     <Input
                       type="number"
                       min="1"
@@ -982,7 +1021,7 @@ export default function PayablesPage() {
                   Cancel
                 </Button>
                 <Button type="submit" disabled={savingPurchase}>
-                  {savingPurchase ? 'Saving...' : 'Record Purchase'}
+                  {savingPurchase ? 'Saving...' : `Record ${nouns.purchase}`}
                 </Button>
               </div>
             </form>
@@ -997,7 +1036,7 @@ export default function PayablesPage() {
             <h3 className="text-lg font-semibold mb-4">Record Payment</h3>
             <div className="space-y-4">
               <div>
-                <Label>Supplier</Label>
+                <Label>{nouns.supplier}</Label>
                 <p className="font-medium">{selectedPurchase?.supplier.name || selectedSupplierForPayment?.name}</p>
                 {selectedPurchase ? (
                   <p className="text-sm text-muted-foreground">Ref: {selectedPurchase.refNo}</p>
@@ -1018,7 +1057,7 @@ export default function PayablesPage() {
                   placeholder="0.00"
                   max={(selectedPurchase?.balance ?? selectedSupplierForPayment?.openingBalanceOutstanding) != null ? (selectedPurchase?.balance ?? selectedSupplierForPayment?.openingBalanceOutstanding)! / (paymentRateToBase || 1) : undefined}
                 />
-                {paymentCurrency !== baseCurrency && paymentRateToBase && <p className="mt-1 text-xs text-muted-foreground">Supplier payable/cash posting: {(Number(paymentAmount || 0) * paymentRateToBase).toLocaleString(undefined, { maximumFractionDigits: 2 })} {baseCurrency}</p>}
+                {paymentCurrency !== baseCurrency && paymentRateToBase && <p className="mt-1 text-xs text-muted-foreground">{nouns.supplier} payable/cash posting: {(Number(paymentAmount || 0) * paymentRateToBase).toLocaleString(undefined, { maximumFractionDigits: 2 })} {baseCurrency}</p>}
               </div>
               <TransactionCurrencyControl baseCurrency={baseCurrency} currency={paymentCurrency} enabled={hasFeature('settings.currencies')} amount={Number(paymentAmount || 0)} onCurrencyChange={setPaymentCurrency} onRateChange={(rate, units) => { setPaymentRateToBase(rate); setPaymentUnitsPerBase(units) }} />
               
@@ -1057,7 +1096,7 @@ export default function PayablesPage() {
                     </select>
                   </div>
                   <div>
-                    <Label>Supplier Phone Number</Label>
+                    <Label>{nouns.supplier} Phone Number</Label>
                     <Input
                       value={phoneNumber}
                       onChange={(e) => setPhoneNumber(e.target.value)}
@@ -1118,7 +1157,7 @@ export default function PayablesPage() {
                   {selectedSupplierDetail ? selectedSupplierDetail.name : selectedPurchaseDetail?.refNo}
                 </h3>
                 <p className="text-sm text-muted-foreground">
-                  {selectedSupplierDetail ? 'Supplier details' : 'Supplier purchase details'}
+                  {selectedSupplierDetail ? `${nouns.supplier} details` : `${nouns.purchase} details`}
                 </p>
               </div>
               <Button variant="outline" size="sm" onClick={closeDetails}>
@@ -1148,7 +1187,7 @@ export default function PayablesPage() {
             {selectedPurchaseDetail && (
               <div className="space-y-5">
                 <div>
-                  <DetailRow label="Supplier" value={selectedPurchaseDetail.supplier.name} />
+                  <DetailRow label={nouns.supplier} value={selectedPurchaseDetail.supplier.name} />
                   <DetailRow label="Status" value={getPaymentStatusBadge(selectedPurchaseDetail.paymentStatus)} />
                   <DetailRow label="Total" value={formatCurrency(selectedPurchaseDetail.total)} />
                   <DetailRow label="Amount Paid" value={formatCurrency(selectedPurchaseDetail.amountPaid)} />
@@ -1163,7 +1202,7 @@ export default function PayablesPage() {
                 </div>
 
                 <div>
-                  <h4 className="mb-2 text-sm font-semibold">{selectedPurchaseDetail.fuelDelivery ? 'Fuel Delivery' : 'Items'}</h4>
+                  <h4 className="mb-2 text-sm font-semibold">{selectedPurchaseDetail.fuelDelivery ? 'Fuel Delivery' : nouns.items}</h4>
                   <div className="space-y-2">
                     {selectedPurchaseDetail.fuelDelivery ? (
                       <div className="rounded-md border p-3 text-sm">
@@ -1178,11 +1217,11 @@ export default function PayablesPage() {
                       </div>
                     ) : selectedPurchaseDetail.items?.length ? (
                       selectedPurchaseDetail.items.map((item, index) => (
-                        <div key={`${item.product?.id || index}-${index}`} className="rounded-md border p-3 text-sm">
+                        <div key={`${item.product?.id || item.customName || index}-${index}`} className="rounded-md border p-3 text-sm">
                           <div className="flex items-start justify-between gap-4">
                             <div>
-                              <p className="font-medium">{item.product?.name || 'Product'}</p>
-                              <p className="text-xs text-muted-foreground">{item.product?.sku || 'No SKU'}</p>
+                              <p className="font-medium">{item.product?.name || item.customName || 'Item'}</p>
+                              <p className="text-xs text-muted-foreground">{item.product?.sku || (item.customName ? 'Custom item' : 'No SKU')}</p>
                             </div>
                             <p className="font-semibold">{formatCurrency(Number(item.total || 0))}</p>
                           </div>
@@ -1192,7 +1231,7 @@ export default function PayablesPage() {
                         </div>
                       ))
                     ) : (
-                      <p className="text-sm text-muted-foreground">No items found for this purchase.</p>
+                      <p className="text-sm text-muted-foreground">No {nouns.itemsLower} found for this {nouns.purchaseLower}.</p>
                     )}
                   </div>
                 </div>

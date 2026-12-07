@@ -63,6 +63,16 @@ export function resolveSubscriptionCharge(plan = {}, tenant = {}) {
   };
 }
 
+export function resolveInstallmentOptions(plan = {}) {
+  const raw = plan?.installmentOptions;
+  const options = raw && typeof raw === 'object' ? raw : {};
+  const minAmount = Number(options.minInstallmentAmount ?? options.minAmount ?? 0);
+  return {
+    enabled: options.enabled !== false,
+    minInstallmentAmount: Number.isFinite(minAmount) && minAmount > 0 ? minAmount : 0,
+  };
+}
+
 export function calculateBillingReminder(tenant = {}) {
   const now = tenant.now ? new Date(tenant.now) : new Date();
   const subscriptionEnd = tenant.subscriptionEnd ? new Date(tenant.subscriptionEnd) : null;
@@ -129,6 +139,22 @@ export function shouldSuspendForSubscriptionPayment(tenant = {}, hasOutstandingB
   if (String(tenant.status || '').trim().toLowerCase() !== 'active' || !hasOutstandingBalance) return false;
   const reminder = calculateBillingReminder({ ...tenant, now });
   return reminder.isOverdue === true;
+}
+
+export function getSubscriptionReadOnlyWindow(tenant = {}, now = new Date()) {
+  const reminder = calculateBillingReminder({ ...tenant, now });
+  if (reminder.isOverdue !== true || !reminder.gracePeriodEndsAt) return null;
+  const readOnlyPeriodDays = Math.max(0, Number(tenant.readOnlyPeriodDays ?? 7) || 0);
+  const startsAt = new Date(reminder.gracePeriodEndsAt);
+  const endsAt = new Date(startsAt.getTime() + readOnlyPeriodDays * 24 * 60 * 60 * 1000);
+  const current = now instanceof Date ? now : new Date(now);
+  return {
+    startsAt: startsAt.toISOString(),
+    endsAt: endsAt.toISOString(),
+    readOnlyPeriodDays,
+    active: current >= startsAt && current < endsAt,
+    expired: current >= endsAt,
+  };
 }
 
 export function calculateSubscriptionPaymentProgress(amountDue, paidAmount) {

@@ -257,25 +257,26 @@ export const TenantDetailPage: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <button onClick={() => navigate('/saas/businesses')} className="p-2 border rounded-lg hover:bg-gray-50">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+          <button onClick={() => navigate('/saas/businesses')} className="p-2 border rounded-lg hover:bg-gray-50 shrink-0">
             <ArrowLeft size={20} />
           </button>
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 bg-blue-100 rounded-lg flex items-center justify-center">
-              <Building size={24} className="text-blue-600" />
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="w-10 h-10 sm:w-12 sm:h-12 bg-blue-100 rounded-lg flex items-center justify-center shrink-0">
+              <Building size={20} className="text-blue-600 sm:hidden" />
+              <Building size={24} className="text-blue-600 hidden sm:block" />
             </div>
-            <div>
-              <h1 className="text-2xl font-bold">{detail.name}</h1>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-bold truncate">{detail.name}</h1>
               <div className="flex items-center gap-2 mt-1">
-                <span className="text-sm text-gray-500">{detail.slug}</span>
+                <span className="text-sm text-gray-500 truncate">{detail.slug}</span>
                 {statusBadge(detail.status)}
               </div>
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button onClick={() => { setTab('overview'); setEditInfo(!editInfo) }} className={`px-4 py-2 border rounded-lg hover:bg-gray-50 flex items-center gap-2 ${editInfo ? 'bg-blue-50 border-blue-300 text-blue-700' : ''}`}>
             <Pencil size={16} />
             {editInfo ? 'Editing' : 'Edit'}
@@ -302,15 +303,15 @@ export const TenantDetailPage: React.FC = () => {
       </div>
 
       {/* Tabs */}
-      <div className="border-b">
-        <div className="flex gap-1">
+      <div className="border-b -mx-4 px-4 lg:mx-0 lg:px-0 overflow-x-auto">
+        <div className="flex gap-1 min-w-max">
           {tabs.map(t => {
             const Icon = t.icon
             return (
               <button
                 key={t.id}
                 onClick={() => setTab(t.id)}
-                className={`flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 transition-colors ${
+                className={`flex items-center gap-2 px-3 sm:px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
                   tab === t.id ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700'
                 }`}
               >

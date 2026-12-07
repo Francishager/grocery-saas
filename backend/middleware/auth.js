@@ -5,7 +5,7 @@ import { resolveEffectivePermissions, ROLE_DEFAULTS } from '../src/utils/permiss
 import { platformPermissionForRequest } from '../src/utils/platformPermissions.js';
 import { getTenantFeatures, hasFeatureAccess } from './featureCheck.js';
 import { workingHoursAccessPayload } from '../src/utils/workingHours.js';
-import { shouldSuspendForSubscriptionPayment } from '../src/utils/subscriptionPricing.js';
+import { shouldSuspendForSubscriptionPayment, getSubscriptionReadOnlyWindow } from '../src/utils/subscriptionPricing.js';
 import { getSubscriptionPaymentProgress } from '../src/utils/subscriptionPayments.js';
 import { getJwtSecret } from '../src/utils/jwtSecret.js';
 import { hasTenantOwnerAccess } from '../src/utils/businessMembership.js';
@@ -84,6 +84,16 @@ const isTrialBillingStatusRead = (req) => {
   return String(req.method || '').toUpperCase() === 'GET' && path.endsWith('/me/billing-reminder');
 };
 
+const READ_ONLY_SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const READ_ONLY_ALLOWED_PREFIXES = ['/api/auth/', '/api/tenants/me/billing-reminder'];
+
+const isReadOnlyAllowedRequest = (req) => {
+  const method = String(req.method || '').toUpperCase();
+  if (READ_ONLY_SAFE_METHODS.has(method)) return true;
+  const path = String(req.originalUrl || req.url || '').split('?')[0];
+  return READ_ONLY_ALLOWED_PREFIXES.some((prefix) => path === prefix || path.startsWith(prefix));
+};
+
 export const enforceTenantSubscriptionAccess = async (tenant, user = {}) => {
   const existingBlock = tenantAccountAccessPayload(tenant, user);
   if (existingBlock) {
@@ -101,6 +111,17 @@ export const enforceTenantSubscriptionAccess = async (tenant, user = {}) => {
   const hasOutstandingBalance = Number(billing?.progress.remainingAmount || 0) > 0.01;
   if (!shouldSuspendForSubscriptionPayment(tenant, hasOutstandingBalance)) return null;
 
+  const readOnlyWindow = getSubscriptionReadOnlyWindow(tenant);
+  if (readOnlyWindow?.active) {
+    return {
+      message: 'Your subscription payment is overdue. This business is in read-only mode: you can view data and reports, but changes are paused until the balance is settled.',
+      error: 'Business account is in read-only mode',
+      code: 'SUBSCRIPTION_READ_ONLY',
+      tenantStatus: 'read_only',
+      readOnlyUntil: readOnlyWindow.endsAt,
+    };
+  }
+
   const suspended = await prisma.tenant.updateMany({
     where: { id: tenant.id, status: 'active', subscriptionEnd: tenant.subscriptionEnd },
     data: { status: 'suspended', paymentReminderStatus: 'subscription_overdue' },
@@ -109,7 +130,7 @@ export const enforceTenantSubscriptionAccess = async (tenant, user = {}) => {
 
   const latestTenant = await prisma.tenant.findUnique({
     where: { id: tenant.id },
-    select: { id: true, name: true, status: true, trialEndsAt: true, subscriptionEnd: true, gracePeriodDays: true, paymentReminderStatus: true },
+    select: { id: true, name: true, status: true, trialEndsAt: true, subscriptionEnd: true, gracePeriodDays: true, readOnlyPeriodDays: true, paymentReminderStatus: true },
   });
   const latestBlock = tenantAccountAccessPayload(latestTenant, user);
   return latestTenant?.status === 'suspended' && latestTenant.paymentReminderStatus === 'subscription_overdue'
@@ -159,7 +180,7 @@ export const authenticateToken = async (req, res, next) => {
     // - other roles: explicit grants from the UserPermission table plus any inherited permissions.
     const currentUser = await prisma.user.findUnique({
       where: { id: decoded.id },
-      select: { id: true, email: true, role: true, tenantId: true, isActive: true, cashAccountId: true, workingHours: true, securitySetupCompletedAt: true, businessSwitchSecurityMethod: true },
+      select: { id: true, email: true, role: true, tenantId: true, isActive: true, cashAccountId: true, workingHours: true, securitySetupCompletedAt: true, businessSwitchSecurityMethod: true, securityScopeVersion: true },
     });
     if (!currentUser?.isActive) return res.status(401).json({ message: 'User not found or inactive', code: 'USER_INACTIVE' });
     const isSecurityEndpoint = req.baseUrl === '/api/auth' && String(req.path || '').startsWith('/security/');
@@ -178,7 +199,7 @@ export const authenticateToken = async (req, res, next) => {
     if (requestedTenantId) {
       tenant = await prisma.tenant.findUnique({
         where: { id: requestedTenantId },
-        select: { id: true, ownerId: true, name: true, slug: true, status: true, trialEndsAt: true, subscriptionEnd: true, gracePeriodDays: true, paymentReminderStatus: true, timezone: true, workingHours: true },
+        select: { id: true, ownerId: true, name: true, slug: true, status: true, trialEndsAt: true, subscriptionEnd: true, gracePeriodDays: true, readOnlyPeriodDays: true, paymentReminderStatus: true, timezone: true, workingHours: true },
       });
       if (!tenant && !isPlatformAdminUser(decoded)) {
         return res.status(403).json({
@@ -203,12 +224,20 @@ export const authenticateToken = async (req, res, next) => {
     decoded = { ...decoded, ...currentUser, tenantId, activeTenantId: tenantId, role: effectiveRole };
     if (tenantId) {
       const tenantBlock = await enforceTenantSubscriptionAccess(tenant, decoded);
-      const allowedBillingAccess = tenantBlock && (
-        (tenantBlock.code === 'SUBSCRIPTION_PAYMENT_REQUIRED' && isTenantBillingRequest(req)) ||
-        (tenantBlock.code === 'TRIAL_EXPIRED' && isTrialBillingStatusRead(req))
-      );
-      if (tenantBlock && !allowedBillingAccess) {
-        return res.status(403).json(tenantBlock);
+      if (tenantBlock?.code === 'SUBSCRIPTION_READ_ONLY') {
+        if (!isReadOnlyAllowedRequest(req)) {
+          return res.status(403).json(tenantBlock);
+        }
+        req.tenantAccessMode = 'read_only';
+        decoded.tenantAccessMode = 'read_only';
+      } else {
+        const allowedBillingAccess = tenantBlock && (
+          (tenantBlock.code === 'SUBSCRIPTION_PAYMENT_REQUIRED' && isTenantBillingRequest(req)) ||
+          (tenantBlock.code === 'TRIAL_EXPIRED' && isTrialBillingStatusRead(req))
+        );
+        if (tenantBlock && !allowedBillingAccess) {
+          return res.status(403).json(tenantBlock);
+        }
       }
       const hoursBlock = workingHoursAccessPayload(currentUser, tenant);
       if (hoursBlock) return res.status(403).json(hoursBlock);
@@ -333,19 +362,50 @@ export const blockPlatformAdmin = (req, res, next) => {
   if (!req.user) {
     return res.status(401).json({ message: 'Authentication required' });
   }
-  
-  const isPlatformAdmin = 
-    PLATFORM_ROLES.includes(req.user.role) || 
+
+  const isPlatformAdmin =
+    PLATFORM_ROLES.includes(req.user.role) ||
     req.user.isPlatformUser === true ||
     req.user.is_platform_user === true;
-  
+
   if (isPlatformAdmin) {
-    return res.status(403).json({ 
+    return res.status(403).json({
       message: 'JibuSales Admin cannot access business data',
       code: 'PLATFORM_ADMIN_BLOCKED',
     });
   }
-  
+
+  next();
+};
+
+/**
+ * Block ALL platform users from accessing tenant business data
+ * This includes saas_admin, platform_staff, platform_admin, and super_admin.
+ * Platform users should NEVER access tenant business data (sales, inventory,
+ * products, customers, receipts, etc.) - these are strictly for tenant users only.
+ *
+ * If a platform user needs to access tenant data for support, they must:
+ * 1. Be granted a temporary tenant staff role within that specific tenant
+ * 2. Or use a separate support mechanism with full audit logging
+ */
+export const blockPlatformStaffFromTenantData = (req, res, next) => {
+  if (!req.user) {
+    return res.status(401).json({ message: 'Authentication required' });
+  }
+
+  // Block ALL platform users from accessing tenant business data
+  const isPlatformUser =
+    PLATFORM_ROLES.includes(req.user.role) ||
+    req.user.isPlatformUser === true ||
+    req.user.is_platform_user === true;
+
+  if (isPlatformUser) {
+    return res.status(403).json({
+      message: 'Platform users cannot access tenant business data. Tenant data is strictly for tenant users only.',
+      code: 'PLATFORM_USER_BLOCKED_FROM_TENANT_DATA',
+    });
+  }
+
   next();
 };
 
@@ -399,7 +459,7 @@ export const requirePermission = (permission) => {
       console.error('requirePermission fallback error:', err);
     }
 
-    return res.status(403).json({ 
+    return res.status(403).json({
       message: 'Permission denied',
       required: permission,
     });
@@ -752,6 +812,7 @@ export default {
   requirePlatformAdmin,
   requireTenant,
   blockPlatformAdmin,
+  blockPlatformStaffFromTenantData,
   optionalAuth,
   requirePermission,
   requireAnyPermission,

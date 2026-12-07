@@ -68,8 +68,8 @@ export const SaaSAdminDashboard: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div><h1 className="text-2xl font-bold">Platform Dashboard</h1><p className="text-gray-500">Manage tenants, plans, and platform features</p></div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div><h1 className="text-xl sm:text-2xl font-bold">Platform Dashboard</h1><p className="text-gray-500">Manage tenants, plans, and platform features</p></div>
         <button onClick={fetchStats} className="px-3 py-2 border rounded-lg hover:bg-gray-50 flex items-center gap-2"><RefreshCw size={18} /> Refresh</button>
       </div>
 

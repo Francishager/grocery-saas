@@ -42,6 +42,7 @@ export interface User {
   isPlatformUser?: boolean
   /** Tenant ID for business users */
   tenantId?: string
+  businessType?: string | null
   tenantStatus?: string | null
   securitySetupRequired?: boolean
   securityScopeVersion?: number
@@ -507,7 +508,7 @@ export const JWTAuthProvider: React.FC<JWTAuthProviderProps> = ({
         updateUser({
           securitySetupRequired: Boolean(securityStatus.setupRequired),
           businessSwitchSecurityMethod: securityMethod,
-          securityScopeVersion: 1,
+          securityScopeVersion: 2,
         })
         if (securityStatus.setupRequired) {
           const setupError = new Error('Set up business-switch security before switching businesses.') as Error & { code?: string }
@@ -515,7 +516,7 @@ export const JWTAuthProvider: React.FC<JWTAuthProviderProps> = ({
           throw setupError
         }
         if (requireVerification && !securityMethod) {
-          updateUser({ securitySetupRequired: true, securityScopeVersion: 1 })
+          updateUser({ securitySetupRequired: true, securityScopeVersion: 2 })
           const setupError = new Error('Set up account security before switching businesses.') as Error & { code?: string }
           setupError.code = 'SECURITY_SETUP_REQUIRED'
           throw setupError
@@ -551,7 +552,7 @@ export const JWTAuthProvider: React.FC<JWTAuthProviderProps> = ({
       const data = await response.json().catch(() => ({}))
       if (!response.ok) {
         if (data.code === 'SECURITY_SETUP_REQUIRED') {
-          updateUser({ securitySetupRequired: true, securityScopeVersion: 1 })
+          updateUser({ securitySetupRequired: true, securityScopeVersion: 2 })
           const setupError = new Error(data.error || data.message || 'Set up business-switch security before switching businesses.') as Error & { code?: string }
           setupError.code = 'SECURITY_SETUP_REQUIRED'
           throw setupError

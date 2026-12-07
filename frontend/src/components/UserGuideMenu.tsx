@@ -294,7 +294,7 @@ export default function UserGuideMenu() {
   return (
     <>
       {/* Sidebar card */}
-      <div className="border-t border-gray-200 bg-gradient-to-br from-indigo-50 to-purple-50 rounded-lg p-4 mx-3 mb-3">
+      <div className="border-t border-gray-200 bg-gradient-to-br from-indigo-50 to-purple-50 dark:from-slate-900 dark:to-slate-800 rounded-lg p-4 mx-3 mb-3">
         <button
           onClick={() => setIsModalOpen(true)}
           className="w-full flex items-center justify-between gap-3"
