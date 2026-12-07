@@ -43,6 +43,9 @@ export default function EmailCampaignForm({ open, onClose, onSuccess, editingCam
   const [selectedCustomers, setSelectedCustomers] = useState<string[]>([])
   const [customerSearch, setCustomerSearch] = useState('')
   const [availableCustomers, setAvailableCustomers] = useState<Customer[]>([])
+  const [customersLoading, setCustomersLoading] = useState(false)
+  const [customerLoadError, setCustomerLoadError] = useState('')
+  const [customerLoadAttempt, setCustomerLoadAttempt] = useState(0)
   
   // Branding
   const [useBranding, setUseBranding] = useState(false)
@@ -68,22 +71,17 @@ export default function EmailCampaignForm({ open, onClose, onSuccess, editingCam
     { value: 'inactive', label: 'Inactive Customers', description: 'Customers with no recent activity (last 90 days)' },
   ]
 
-  // Load customers for selection
   useEffect(() => {
-    if ((open || inline) && recipientMode === 'specific') {
-      loadCustomers()
-    }
-  }, [open, inline, recipientMode])
-
-  const loadCustomers = async () => {
-    try {
-      const data = await emailMarketingApi.getCampaign('preview') // This would need a new endpoint
-      // For now, we'll use a placeholder
-      setAvailableCustomers([])
-    } catch (error) {
-      console.error('Failed to load customers:', error)
-    }
-  }
+    if (!(open || inline) || recipientMode !== 'specific') return
+    let active = true
+    setCustomersLoading(true)
+    setCustomerLoadError('')
+    emailMarketingApi.listRecipients({ search: customerSearch.trim() || undefined, limit: 100 })
+      .then(data => { if (active) setAvailableCustomers(data.customers || []) })
+      .catch((error: any) => { if (active) setCustomerLoadError(error?.message || 'Could not load campaign recipients.') })
+      .finally(() => { if (active) setCustomersLoading(false) })
+    return () => { active = false }
+  }, [open, inline, recipientMode, customerSearch, customerLoadAttempt])
 
   // Initialize form when editing
   useEffect(() => {
@@ -234,9 +232,11 @@ export default function EmailCampaignForm({ open, onClose, onSuccess, editingCam
     )
   }
 
-  const filteredCustomers = availableCustomers.filter(c => 
-    c.name.toLowerCase().includes(customerSearch.toLowerCase()) ||
-    c.email.toLowerCase().includes(customerSearch.toLowerCase())
+  const filteredCustomers = availableCustomers.filter(c =>
+    Boolean(c.email?.trim()) && (
+      c.name.toLowerCase().includes(customerSearch.toLowerCase()) ||
+      c.email.toLowerCase().includes(customerSearch.toLowerCase())
+    )
   )
 
   const formBody = (
@@ -417,7 +417,11 @@ export default function EmailCampaignForm({ open, onClose, onSuccess, editingCam
                       />
                     </div>
                     <div className="border rounded-lg max-h-60 overflow-y-auto">
-                      {filteredCustomers.length === 0 ? (
+                      {customersLoading ? (
+                        <p className="p-4 text-sm text-muted-foreground text-center">Loading customers…</p>
+                      ) : customerLoadError ? (
+                        <div className="p-4 text-center"><p className="text-sm text-destructive">{customerLoadError}</p><Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => setCustomerLoadAttempt(value => value + 1)}>Retry</Button></div>
+                      ) : filteredCustomers.length === 0 ? (
                         <p className="p-4 text-sm text-muted-foreground text-center">
                           No customers found
                         </p>

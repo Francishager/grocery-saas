@@ -595,6 +595,9 @@ export const rentalsApi = {
 
 // Email Marketing endpoints
 export const emailMarketingApi = {
+  listRecipients: (params?: { search?: string; limit?: number }) =>
+    api.get<any>('/api/email-marketing/recipients', { params }),
+
   getQuota: () =>
     api.get<any>('/api/email-marketing/quota'),
   

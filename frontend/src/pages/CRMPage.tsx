@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ComponentType, type FormEvent, type ReactNode } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Activity, CalendarDays, ChevronLeft, ChevronRight, CircleHelp, Megaphone, Plus, Search, Share2, Ticket, Users, X } from 'lucide-react'
 import { AIWritingAssist } from '@/components/AIWritingAssist'
 import { RichTextArea, RichTextDisplay } from '@/components/RichTextArea'
@@ -35,6 +35,7 @@ export default function CRMPage() {
   const { hasPermission, user } = useJWTAuth()
   const { hasFeature } = useFeatureAccess()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const hasRentals = hasFeature('rentals')
   const canCreate = hasPermission('canCreateCRM') || (hasRentals && hasPermission('canCreateRental'))
   const canEdit = hasPermission('canEditCRM') || (hasRentals && hasPermission('canEditRental'))
@@ -51,10 +52,17 @@ export default function CRMPage() {
   const [customers, setCustomers] = useState<Customer[]>([])
   const [workspace, setWorkspace] = useState<Workspace>(emptyWorkspace)
   const [loading, setLoading] = useState(true)
-  const [tab, setTab] = useState<'overview' | 'pipeline' | 'contacts' | 'activities' | 'support' | 'marketing'>('overview')
+  const [tab, setTab] = useState<'overview' | 'pipeline' | 'contacts' | 'activities' | 'support' | 'marketing'>(() => {
+    const requested = searchParams.get('tab')
+    return requested === 'marketing' && canViewEmailMarketing ? requested : 'overview'
+  })
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
   const [pagination, setPagination] = useState({ page: 1, limit: 25, total: 0, pages: 0 })
+
+  useEffect(() => {
+    if (searchParams.get('tab') === 'marketing' && canViewEmailMarketing) setTab('marketing')
+  }, [searchParams, canViewEmailMarketing])
   const [segmentCounts, setSegmentCounts] = useState<Record<string, number>>({})
   const [calendarOpen, setCalendarOpen] = useState(false)
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1))
@@ -242,7 +250,7 @@ export default function CRMPage() {
       <div><p className="text-sm text-muted-foreground">Customer relationships</p><h1 className="text-2xl font-semibold">CRM</h1><p className="mt-1 text-sm text-muted-foreground">Contacts, pipeline, interactions, support, and customer growth in one workspace.</p></div>
       <Button variant="outline" onClick={() => setCalendarOpen(true)}><CalendarDays className="mr-2 h-4 w-4" />Calendar <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-xs">{allCalendarItems.length}</span></Button>
     </header>
-    <nav className="flex gap-1 overflow-x-auto border-b" aria-label="CRM sections">{nav.map(([id, label]) => <button key={id} onClick={() => setTab(id)} className={`shrink-0 border-b-2 px-3 py-2 text-sm ${tab === id ? 'border-primary font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>{label}</button>)}</nav>
+    <nav className="flex gap-1 overflow-x-auto border-b" aria-label="CRM sections">{nav.map(([id, label]) => <button key={id} onClick={() => { setTab(id); setSearchParams(current => { const next = new URLSearchParams(current); if (id === 'overview') next.delete('tab'); else next.set('tab', id); return next }, { replace: true }) }} className={`shrink-0 border-b-2 px-3 py-2 text-sm ${tab === id ? 'border-primary font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>{label}</button>)}</nav>
 
     {tab === 'overview' && <div className="space-y-5">
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5"><Metric icon={Users} label="Contacts" value={pagination.total} /><Metric icon={Activity} label="Open pipeline" value={formatCurrency(leadValue)} /><Metric icon={Activity} label="Closed lead win rate" value={winRate} /><Metric icon={Ticket} label="Open support cases" value={openCases.length} /><Metric icon={CalendarDays} label="Follow-ups scheduled" value={allCalendarItems.length} /></div>
@@ -267,11 +275,11 @@ export default function CRMPage() {
     </RecordSection>}
 
     {tab === 'marketing' && canViewEmailMarketing && <RecordSection canCreate={canCreateEmailCampaign} title="Email Marketing" description="Create and send professional email campaigns to your customers." action="Create campaign" onAdd={() => {
-      navigate('/tenant/email-marketing/campaigns/new')
+      navigate('/tenant/rentals/crm/marketing/campaigns/new')
     }}>
       <div className="mb-4 flex gap-2 rounded-md border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-100"><CircleHelp className="mt-0.5 h-4 w-4 shrink-0" /><p>Email delivery requires customer consent and a configured delivery provider; CRM will not send messages without those safeguards.</p></div>
       <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-5">{audienceSegments.map(segment => <div key={segment} className="rounded-md border p-3"><p className="text-xs capitalize text-muted-foreground">{segment}</p><p className="mt-1 font-semibold tabular-nums">{segmentCounts[segment] ?? '—'}</p></div>)}</div>
-      {emailCampaigns.length ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{emailCampaigns.map(campaign => <Card key={campaign.id}><CardContent className="space-y-3 p-4"><div className="flex items-start gap-3"><span className="rounded-md bg-primary/10 p-2 text-primary"><Megaphone className="h-4 w-4" /></span><div className="min-w-0 flex-1"><p className="font-medium">{campaign.name}</p><p className="text-sm text-muted-foreground capitalize">{campaign.status}</p></div></div><p className="text-sm font-medium">{campaign.subject || 'No subject'}</p><p className="text-sm text-muted-foreground">{campaign.recipientCount || 0} recipients</p><div className="flex justify-end gap-2 border-t pt-2"><Button size="sm" variant="ghost" onClick={() => navigate(`/tenant/email-marketing/campaigns/${campaign.id}`)}>Edit</Button><Button size="sm" variant="ghost" onClick={() => void removeEmailCampaign(campaign.id)} aria-label="Delete campaign"><X className="h-4 w-4" /></Button></div></CardContent></Card>)}</div> : <Empty text="No email campaigns created yet." />}
+      {emailCampaigns.length ? <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{emailCampaigns.map(campaign => <Card key={campaign.id}><CardContent className="space-y-3 p-4"><div className="flex items-start gap-3"><span className="rounded-md bg-primary/10 p-2 text-primary"><Megaphone className="h-4 w-4" /></span><div className="min-w-0 flex-1"><p className="font-medium">{campaign.name}</p><p className="text-sm text-muted-foreground capitalize">{campaign.status}</p></div></div><p className="text-sm font-medium">{campaign.subject || 'No subject'}</p><p className="text-sm text-muted-foreground">{campaign.recipientCount || 0} recipients</p><div className="flex justify-end gap-2 border-t pt-2"><Button size="sm" variant="ghost" onClick={() => navigate(`/tenant/rentals/crm/marketing/campaigns/${campaign.id}`)}>Edit</Button><Button size="sm" variant="ghost" onClick={() => void removeEmailCampaign(campaign.id)} aria-label="Delete campaign"><X className="h-4 w-4" /></Button></div></CardContent></Card>)}</div> : <Empty text="No email campaigns created yet." />}
     </RecordSection>}
 
     {loading && <p className="text-xs text-muted-foreground">Refreshing CRM data…</p>}

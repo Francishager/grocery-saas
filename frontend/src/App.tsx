@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, ReactNode } from 'react'
-import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
+import { Routes, Route, Navigate, useLocation, useParams } from 'react-router-dom'
 import { Toaster } from '@/components/ui/toaster'
 import { AppFeedback } from '@/lib/appFeedback'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
@@ -44,7 +44,6 @@ const RentalsPage = lazy(() => import('@/pages/RentalsPage'))
 const RentalItemsPage = lazy(() => import('@/pages/RentalItemsPage'))
 const RentalPaymentsPage = lazy(() => import('@/pages/RentalPaymentsPage'))
 const RentalCRMPage = lazy(() => import('@/pages/CRMPage'))
-const EmailMarketingPage = lazy(() => import('@/pages/EmailMarketingPage'))
 const EmailCampaignPage = lazy(() => import('@/pages/EmailCampaignPage'))
 const RentalPlannerPage = lazy(() => import('@/pages/RentalPlannerPage'))
 const PropertyManagementPage = lazy(() => import('@/pages/PropertyManagementPage'))
@@ -300,9 +299,11 @@ function App() {
           <Route path="rentals/bookings" element={<FeatureGuard feature="rentals" permission="canViewRental"><RentalsPage section="bookings" /></FeatureGuard>} />
           <Route path="rentals/planner" element={<FeatureGuard feature={['rentals', 'planner']} permission={['canViewRental', 'canViewPlanner', 'canManagePlanner']}><RentalPlannerPage /></FeatureGuard>} />
           <Route path="rentals/crm" element={<FeatureGuard feature={['rentals', 'crm']} permission={['canViewRental', 'canViewCRM']}><RentalCRMPage /></FeatureGuard>} />
-          <Route path="email-marketing" element={<FeatureGuard feature={['crm', 'customers.email_marketing']} permission="canViewEmailMarketing"><EmailMarketingPage /></FeatureGuard>} />
-          <Route path="email-marketing/campaigns/:id" element={<FeatureGuard feature={['crm', 'customers.email_marketing']} permission="canViewEmailMarketing"><EmailCampaignPage /></FeatureGuard>} />
-          <Route path="email-marketing/campaigns/new" element={<FeatureGuard feature={['crm', 'customers.email_marketing']} permission="canCreateEmailCampaign"><EmailCampaignPage /></FeatureGuard>} />
+          <Route path="email-marketing" element={<Navigate to="/tenant/rentals/crm?tab=marketing" replace />} />
+          <Route path="email-marketing/campaigns/:id" element={<LegacyEmailCampaignRedirect />} />
+          <Route path="email-marketing/campaigns/new" element={<Navigate to="/tenant/rentals/crm/marketing/campaigns/new" replace />} />
+          <Route path="rentals/crm/marketing/campaigns/:id" element={<FeatureGuard feature={['crm', 'customers.email_marketing']} permission="canViewEmailMarketing"><EmailCampaignPage /></FeatureGuard>} />
+          <Route path="rentals/crm/marketing/campaigns/new" element={<FeatureGuard feature={['crm', 'customers.email_marketing']} permission="canCreateEmailCampaign"><EmailCampaignPage /></FeatureGuard>} />
           <Route path="rentals/returns" element={<FeatureGuard feature="rentals" permission="canViewRental"><RentalsPage section="returns" /></FeatureGuard>} />
           <Route path="rentals/items" element={<Navigate to="/tenant/inventory/rentals" replace />} />
           <Route path="rentals/payments" element={<FeatureGuard feature="rentals" permission="canViewRental"><RentalPaymentsPage /></FeatureGuard>} />
@@ -390,6 +391,11 @@ function App() {
       <AppFeedback />
     </SecurityEnrollmentGate>
   )
+}
+
+function LegacyEmailCampaignRedirect() {
+  const { id = '' } = useParams()
+  return <Navigate to={`/tenant/rentals/crm/marketing/campaigns/${encodeURIComponent(id)}`} replace />
 }
 
 export default App

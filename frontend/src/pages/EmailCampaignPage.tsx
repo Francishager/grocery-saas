@@ -34,7 +34,7 @@ export default function EmailCampaignPage() {
       setCampaign(data.campaign)
     } catch (error: any) {
       toast({ title: 'Failed to load campaign', description: error?.message || 'Could not load campaign.', variant: 'destructive' })
-      navigate('/tenant/email-marketing')
+      navigate('/tenant/rentals/crm?tab=marketing')
     } finally {
       setLoading(false)
     }
@@ -80,7 +80,7 @@ export default function EmailCampaignPage() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
-          <Button variant="outline" size="icon" onClick={() => navigate('/tenant/email-marketing')}>
+          <Button variant="outline" size="icon" onClick={() => navigate('/tenant/rentals/crm?tab=marketing')}>
             <ArrowLeft className="h-4 w-4" />
           </Button>
           <div>
@@ -144,12 +144,12 @@ export default function EmailCampaignPage() {
       <EmailCampaignForm
         inline
         open
-        onClose={() => navigate('/tenant/email-marketing')}
+        onClose={() => navigate('/tenant/rentals/crm?tab=marketing')}
         onSuccess={() => {
           if (id) {
             loadCampaign(id)
           } else {
-            navigate('/tenant/email-marketing')
+            navigate('/tenant/rentals/crm?tab=marketing')
           }
         }}
         editingCampaign={campaign}

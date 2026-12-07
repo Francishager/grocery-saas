@@ -137,6 +137,31 @@ router.get('/campaigns', ...access, requirePermission('canViewEmailMarketing'), 
   }
 });
 
+router.get('/recipients', ...access, requirePermission('canViewEmailMarketing'), async (req, res) => {
+  try {
+    const tenantId = req.user.tenantId || req.user.tenant_id;
+    const search = String(req.query.search || '').trim().slice(0, 120);
+    const limit = Math.min(Math.max(Number.parseInt(String(req.query.limit || '100'), 10) || 100, 1), 100);
+    const where = { tenantId, email: { not: '' } };
+    if (search) {
+      where.OR = [
+        { name: { contains: search, mode: 'insensitive' } },
+        { email: { contains: search, mode: 'insensitive' } },
+      ];
+    }
+    const customers = await prisma.customer.findMany({
+      where,
+      select: { id: true, name: true, email: true },
+      orderBy: { name: 'asc' },
+      take: limit,
+    });
+    res.json({ customers });
+  } catch (error) {
+    console.error('Email campaign recipient lookup failed:', error);
+    res.status(500).json({ error: 'Could not load campaign recipients.' });
+  }
+});
+
 // Get single campaign
 router.get('/campaigns/:id', ...access, requirePermission('canViewEmailMarketing'), async (req, res) => {
   try {
