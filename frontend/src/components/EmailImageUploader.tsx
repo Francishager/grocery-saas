@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/hooks/use-toast'
 import { Upload, X, Image as ImageIcon, Loader2 } from 'lucide-react'
+import { emailMarketingApi } from '@/lib/api'
 
 interface EmailImageUploaderProps {
   onImageSelect: (imageUrl: string) => void
@@ -46,26 +47,7 @@ export default function EmailImageUploader({ onImageSelect, campaignId, template
     setUploading(true)
 
     try {
-      const formData = new FormData()
-      formData.append('image', file)
-      if (campaignId) formData.append('campaignId', campaignId)
-      if (templateId) formData.append('templateId', templateId)
-      if (altText) formData.append('altText', altText)
-
-      const response = await fetch('/api/email-marketing/images', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${localStorage.getItem('token')}`
-        },
-        body: formData
-      })
-
-      if (!response.ok) {
-        const error = await response.json()
-        throw new Error(error.error || 'Failed to upload image')
-      }
-
-      const data = await response.json()
+      const data = await emailMarketingApi.uploadImage(file, campaignId, templateId, altText)
       setImageUrl(data.image.url)
       onImageSelect(data.image.url)
 

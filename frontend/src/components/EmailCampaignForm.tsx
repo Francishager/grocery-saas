@@ -171,9 +171,36 @@ export default function EmailCampaignForm({ open, onClose, onSuccess, editingCam
     }
   }
 
+  const campaignValidationError = () => {
+    if (!name.trim() || !subject.trim() || !body.trim()) return 'Please fill in campaign name, subject, and body.'
+    if (name.trim().length > 180 || subject.trim().length > 180) return 'Campaign name and subject must be 180 characters or fewer.'
+    if (body.trim().length > 10000) return 'Campaign content exceeds 10,000 characters. Shorten the message or remove extra formatting.'
+    if (recipientMode === 'specific' && selectedCustomers.length === 0) return 'Select at least one customer.'
+    if (recipientMode === 'specific' && selectedCustomers.length > 5000) return 'Select no more than 5,000 customers per campaign.'
+    if (recipientMode === 'segment' && !segments.some(item => item.value === segment)) return 'Choose a valid customer segment.'
+    if (scheduledFor && (!Number.isFinite(new Date(scheduledFor).getTime()) || new Date(scheduledFor) <= new Date())) return 'Choose a future schedule time.'
+    if (useBranding) {
+      if (logoUrl.trim()) {
+        try {
+          if (new URL(logoUrl.trim()).protocol !== 'https:') return 'Use a public HTTPS image link or upload the logo file.'
+        } catch {
+          return 'Use a public HTTPS image link or upload the logo file.'
+        }
+      }
+      if (logoUrl.length > 500) return 'Logo URL must be 500 characters or fewer.'
+      if (businessName.length > 180) return 'Business name must be 180 characters or fewer.'
+      if (contactEmail.length > 180) return 'Contact email must be 180 characters or fewer.'
+      if (contactPhone.length > 80) return 'Contact phone must be 80 characters or fewer.'
+      if (website.length > 500) return 'Website URL must be 500 characters or fewer.'
+      if (address.length > 500) return 'Address must be 500 characters or fewer.'
+    }
+    return ''
+  }
+
   const handlePreview = async () => {
-    if (!name || !subject || !body) {
-      toast({ title: 'Missing information', description: 'Please fill in campaign name, subject, and body.', variant: 'destructive' })
+    const validationError = campaignValidationError()
+    if (validationError) {
+      toast({ title: 'Check campaign details', description: validationError, variant: 'destructive' })
       return
     }
 
@@ -213,13 +240,9 @@ export default function EmailCampaignForm({ open, onClose, onSuccess, editingCam
   }
 
   const handleSave = async () => {
-    if (!name || !subject || !body) {
-      toast({ title: 'Missing information', description: 'Please fill in campaign name, subject, and body.', variant: 'destructive' })
-      return
-    }
-
-    if (recipientMode === 'specific' && selectedCustomers.length === 0) {
-      toast({ title: 'No recipients', description: 'Please select at least one customer.', variant: 'destructive' })
+    const validationError = campaignValidationError()
+    if (validationError) {
+      toast({ title: 'Check campaign details', description: validationError, variant: 'destructive' })
       return
     }
 
@@ -553,6 +576,7 @@ export default function EmailCampaignForm({ open, onClose, onSuccess, editingCam
                           placeholder="Or paste a public HTTPS image link"
                           value={logoUrl}
                           onChange={e => setLogoUrl(e.target.value)}
+                          maxLength={500}
                           className="w-full"
                         />
                       </div>

@@ -93,9 +93,10 @@ export async function verifyMailTransport() {
   throw new Error("Email is not configured. Configure GMass/Gmail SMTP or RESEND_API_KEY.");
 }
 
-export async function sendMail(to, subject, html, from = null) {
+export async function sendMail(to, subject, html, from = null, options = {}) {
   const config = readMailConfig();
   const sender = from || config.sender;
+  const replyTo = String(options?.replyTo || '').trim();
   try {
     if (config.emailProvider === "smtp2go") {
       if (!config.smtp2goApiKey) throw new Error("EMAIL_PROVIDER=smtp2go requires SMTP2GO_API_KEY.");
@@ -113,6 +114,7 @@ export async function sendMail(to, subject, html, from = null) {
           to: [to],
           subject,
           html_body: html,
+          ...(replyTo ? { custom_headers: [{ header: "Reply-To", value: replyTo }] } : {}),
           fastaccept: true,
         }),
         signal: AbortSignal.timeout(10000),
@@ -133,7 +135,7 @@ export async function sendMail(to, subject, html, from = null) {
       if (!resendSender) throw new Error("Set RESEND_FROM to a sender address verified by Resend.");
       const resend = getResendClient();
       if (!resend) throw new Error("EMAIL_PROVIDER=resend requires RESEND_API_KEY.");
-      const { data, error } = await resend.emails.send({ from: resendSender, to, subject, html });
+      const { data, error } = await resend.emails.send({ from: resendSender, to, subject, html, ...(replyTo ? { replyTo } : {}) });
       if (error) throw error;
       console.log("Email sent via Resend", { to, from: resendSender, messageId: data?.id });
       return { messageId: data?.id };
@@ -145,7 +147,7 @@ export async function sendMail(to, subject, html, from = null) {
       if (config.smtpUser.toLowerCase() === "gmass" && !sender) {
         throw new Error("Set EMAIL_FROM or GMASS_SMTP_FROM to the connected Gmail address for GMass SMTP.");
       }
-      const info = await getSmtpTransport(config).sendMail({ from: sender, to, subject, html });
+      const info = await getSmtpTransport(config).sendMail({ from: sender, to, subject, html, ...(replyTo ? { replyTo } : {}) });
       console.log("Email sent via SMTP", { to, from: sender, messageId: info?.messageId });
       return { messageId: info?.messageId };
     }
@@ -154,7 +156,7 @@ export async function sendMail(to, subject, html, from = null) {
     const resend = getResendClient();
     if (!resend) throw new Error("Email is not configured. Configure GMass/Gmail SMTP or RESEND_API_KEY.");
     const resendSender = from || config.sender;
-    const { data, error } = await resend.emails.send({ from: resendSender, to, subject, html });
+    const { data, error } = await resend.emails.send({ from: resendSender, to, subject, html, ...(replyTo ? { replyTo } : {}) });
     if (error) throw error;
     console.log("Email sent via Resend", { to, from: resendSender, messageId: data?.id });
     return { messageId: data?.id };

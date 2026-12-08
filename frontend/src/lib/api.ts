@@ -703,12 +703,12 @@ export const emailMarketingApi = {
     return fetch('/api/email-marketing/images', {
       method: 'POST',
       headers: {
-        'Authorization': `Bearer ${localStorage.getItem('token')}`
+        'Authorization': `Bearer ${getAuthToken() || ''}`
       },
       body: formData
     }).then(async res => {
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data?.error || `Image upload failed (${res.status}).`)
+      if (!res.ok) throw new Error(data?.error || data?.message || `Image upload failed (${res.status}).`)
       return data
     })
   },

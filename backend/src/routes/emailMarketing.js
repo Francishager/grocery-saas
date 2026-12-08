@@ -874,7 +874,8 @@ router.post('/campaigns/:id/send', ...access, requirePermission('canEditEmailCam
           customer.email,
           campaign.subject,
           brandedBody,
-          customSender,
+          null,
+          { replyTo: customSender },
         );
 
         await prisma.emailCampaignRecipient.updateMany({
@@ -882,7 +883,6 @@ router.post('/campaigns/:id/send', ...access, requirePermission('canEditEmailCam
           data: {
             status: 'sent',
             sentAt: new Date(),
-            deliveredAt: new Date(),
           },
         });
 
@@ -899,6 +899,18 @@ router.post('/campaigns/:id/send', ...access, requirePermission('canEditEmailCam
         });
         bouncedCount++;
       }
+    }
+
+    if (sentCount === 0) {
+      await prisma.emailCampaign.update({
+        where: { id: campaign.id },
+        data: {
+          status: 'failed',
+          stats: { totalRecipients: recipientCount, sent: 0, delivered: 0, opened: 0, clicked: 0, bounced: bouncedCount },
+          updatedAt: new Date(),
+        },
+      });
+      return res.status(502).json({ error: 'The email provider rejected every recipient. Check the backend email-provider logs and verified sender configuration before retrying.' });
     }
 
     // Update quota
@@ -939,7 +951,7 @@ router.post('/campaigns/:id/send', ...access, requirePermission('canEditEmailCam
         stats: {
           totalRecipients: recipientCount,
           sent: sentCount,
-          delivered: sentCount - bouncedCount,
+          delivered: 0,
           opened: 0,
           clicked: 0,
           bounced: bouncedCount,

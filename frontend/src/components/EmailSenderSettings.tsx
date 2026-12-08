@@ -131,8 +131,9 @@ export default function EmailSenderSettings() {
           <div className="flex items-start gap-3 rounded-lg border border-green-200 bg-green-50 p-4 dark:border-green-900 dark:bg-green-950/20">
             <CheckCircle className="h-5 w-5 text-green-600 dark:text-green-400 mt-0.5" />
             <div className="flex-1">
-              <p className="font-medium text-green-900 dark:text-green-100">Verified sender email</p>
+              <p className="font-medium text-green-900 dark:text-green-100">Verified business reply address</p>
               <p className="text-sm text-green-700 dark:text-green-300">{config.senderEmail}</p>
+              <p className="mt-1 text-xs text-green-700 dark:text-green-300">Campaigns are sent through JibuSales’ verified delivery service; customer replies go to this address.</p>
               {config.verifiedAt && (
                 <p className="text-xs text-green-600 dark:text-green-400 mt-1">
                   Verified on {new Date(config.verifiedAt).toLocaleDateString('en-GB')}
@@ -153,15 +154,15 @@ export default function EmailSenderSettings() {
             <div className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4 dark:border-amber-900 dark:bg-amber-950/20">
               <AlertCircle className="h-5 w-5 text-amber-600 dark:text-amber-400 mt-0.5" />
               <div className="flex-1">
-                <p className="font-medium text-amber-900 dark:text-amber-100">Custom sender not configured</p>
+                <p className="font-medium text-amber-900 dark:text-amber-100">Business reply address not configured</p>
                 <p className="text-sm text-amber-700 dark:text-amber-300">
-                  Email campaigns will use the default system sender. Configure a custom sender to send campaigns from your business email.
+                  Campaigns use JibuSales’ verified delivery service. Verify your business email so customer replies reach your team.
                 </p>
               </div>
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="sender-email">Sender Email</Label>
+              <Label htmlFor="sender-email">Business Reply Email</Label>
               <Input
                 id="sender-email"
                 type="email"
@@ -171,7 +172,7 @@ export default function EmailSenderSettings() {
                 disabled={verifying || !online}
               />
               <p className="text-xs text-muted-foreground">
-                This email will be used as the sender for all email campaigns. You'll need to verify ownership before it can be used.
+                Customer replies will go to this email after you verify that you control it.
               </p>
             </div>
 
