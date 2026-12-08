@@ -1,8 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { resolveSubscriptionCharge, calculateBillingReminder, calculateSubscriptionPaymentProgress, shouldSuspendForSubscriptionPayment, calculateAnnualPartialPaymentReminderWindow } from '../src/utils/subscriptionPricing.js';
+import { resolveSubscriptionCharge, calculateBillingReminder, calculateDefaultSubscriptionEndDate, calculateSubscriptionPaymentProgress, shouldSuspendForSubscriptionPayment, calculateAnnualPartialPaymentReminderWindow } from '../src/utils/subscriptionPricing.js';
 import { addSubscriptionPeriods } from '../src/utils/subscriptionPayments.js';
+
+test('automatic subscription end dates use the selected monthly and yearly billing cycles', () => {
+  assert.equal(calculateDefaultSubscriptionEndDate({ subscriptionStart: '2026-03-15', billingCycle: 'monthly' }).toISOString(), '2026-04-15T00:00:00.000Z');
+  assert.equal(calculateDefaultSubscriptionEndDate({ subscriptionStart: '2026-03-15', billingCycle: 'yearly' }).toISOString(), '2027-03-15T00:00:00.000Z');
+});
+
+test('automatic subscription end dates clamp month ends and leap days without overflowing', () => {
+  assert.equal(calculateDefaultSubscriptionEndDate({ subscriptionStart: '2026-01-31', billingCycle: 'monthly' }).toISOString(), '2026-02-28T00:00:00.000Z');
+  assert.equal(calculateDefaultSubscriptionEndDate({ subscriptionStart: '2024-02-29', billingCycle: 'yearly' }).toISOString(), '2025-02-28T00:00:00.000Z');
+});
 
 test('calculateBillingReminder marks billing as due soon and tracks the grace period window', () => {
   const now = new Date();

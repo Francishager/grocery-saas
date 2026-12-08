@@ -430,18 +430,19 @@ async function updateSubscription(req, res) {
     }
 
     const shouldAutoCalculateEndDate = (autoEnd === true || autoEnd === 'true') && subscriptionEnd === undefined;
+    const subscriptionBillingCycle = data.customBillingCycle !== undefined ? data.customBillingCycle : tenant.customBillingCycle;
     if (targetPlanId && plan && shouldAutoCalculateEndDate) {
       const startDate = data.subscriptionStart || tenant.subscriptionStart || new Date();
       const autoEndDate = calculateDefaultSubscriptionEndDate({
         subscriptionStart: startDate,
-        billingCycle: plan.billingCycle || tenant.plan?.billingCycle || 'monthly',
+        billingCycle: subscriptionBillingCycle || plan.billingCycle || tenant.plan?.billingCycle || 'monthly',
       });
       if (autoEndDate) data.subscriptionEnd = autoEndDate;
     } else if (targetPlanId && subscriptionStart !== undefined && subscriptionEnd === undefined && tenant.subscriptionEnd === null && plan) {
       const startDate = data.subscriptionStart || tenant.subscriptionStart || new Date();
       const autoEndDate = calculateDefaultSubscriptionEndDate({
         subscriptionStart: startDate,
-        billingCycle: plan.billingCycle || tenant.plan?.billingCycle || 'monthly',
+        billingCycle: subscriptionBillingCycle || plan.billingCycle || tenant.plan?.billingCycle || 'monthly',
       });
       if (autoEndDate) data.subscriptionEnd = autoEndDate;
     }

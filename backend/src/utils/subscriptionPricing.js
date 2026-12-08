@@ -10,14 +10,18 @@ export function calculateDefaultSubscriptionEndDate({ subscriptionStart, billing
     return null;
   }
 
-  const endDate = new Date(startDate);
-  const normalizedCycle = String(billingCycle || 'monthly').trim().toLowerCase();
-  if (normalizedCycle === 'yearly' || normalizedCycle === 'annual') {
-    endDate.setFullYear(endDate.getFullYear() + 1);
-  } else {
-    endDate.setMonth(endDate.getMonth() + 1);
-  }
+  const normalizedCycle = normalizeBillingCycle(billingCycle);
+  const startYear = startDate.getUTCFullYear();
+  const startMonth = startDate.getUTCMonth();
+  const startDay = startDate.getUTCDate();
+  const monthsToAdd = normalizedCycle === 'yearly' ? 12 : 1;
+  const targetMonthDate = new Date(Date.UTC(startYear, startMonth + monthsToAdd, 1));
+  const targetYear = targetMonthDate.getUTCFullYear();
+  const targetMonth = targetMonthDate.getUTCMonth();
+  const lastTargetDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
 
+  const endDate = new Date(startDate);
+  endDate.setUTCFullYear(targetYear, targetMonth, Math.min(startDay, lastTargetDay));
   return endDate;
 }
 
