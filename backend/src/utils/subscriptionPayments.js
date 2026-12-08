@@ -203,7 +203,7 @@ export async function recordSubscriptionPaymentRefund(prisma, { paymentId, amoun
     });
     await refreshSubscriptionPaymentStatus(tx, refundable.payment.tenantId, new Date());
     return { payment: refundable.payment, refund, refundableAmount: refundable.refundableAmount - refundAmount };
-  }, { isolationLevel: 'Serializable' });
+  }, { isolationLevel: 'Serializable', timeout: 30000 });
 }
 
 export async function refreshSubscriptionPaymentStatus(tx, tenantId, asOf = new Date()) {
@@ -324,7 +324,44 @@ export async function syncPesapalSubscriptionPayment(prisma, payment, gatewaySta
       await refreshSubscriptionPaymentStatus(tx, current.tenantId, new Date());
     }
     return updated;
+  }, { timeout: 30000 });
+}
+
+export async function syncPendingGatewayPayments(prisma, { tenantId, paymentIds, limit = 25 } = {}) {
+  const pending = await prisma.subscriptionPayment.findMany({
+    where: {
+      status: 'pending',
+      provider: { in: ['pesapal', 'relworx'] },
+      gatewayTrackingId: { not: null },
+      ...(tenantId ? { tenantId } : {}),
+      ...(paymentIds?.length ? { id: { in: paymentIds } } : {}),
+    },
+    select: { id: true },
+    orderBy: { createdAt: 'desc' },
+    take: Math.min(100, Math.max(1, Number(limit) || 25)),
   });
+  let synced = 0;
+  for (const row of pending) {
+    try {
+      const payment = await prisma.subscriptionPayment.findUnique({ where: { id: row.id } });
+      if (!payment || payment.status !== 'pending' || !payment.gatewayTrackingId) continue;
+      if (payment.provider === 'pesapal') {
+        const { getPesapalTransactionStatus } = await import('../services/pesapal.js');
+        const gatewayStatus = await getPesapalTransactionStatus(payment.gatewayTrackingId);
+        await syncPesapalSubscriptionPayment(prisma, payment, gatewayStatus);
+      } else if (payment.provider === 'relworx') {
+        const { getRelworxRequestStatus } = await import('../services/paymentGateway.js');
+        const gatewayStatus = await getRelworxRequestStatus(payment.gatewayTrackingId);
+        await syncRelworxSubscriptionPayment(prisma, payment, gatewayStatus);
+      } else {
+        continue;
+      }
+      synced += 1;
+    } catch (error) {
+      console.warn('Pending subscription payment sync failed:', error.message);
+    }
+  }
+  return synced;
 }
 
 export async function syncRelworxSubscriptionPayment(prisma, payment, gatewayStatus) {
@@ -371,7 +408,7 @@ export async function syncRelworxSubscriptionPayment(prisma, payment, gatewaySta
     if (status === 'completed') await extendSettledSubscriptionTerm(tx, current.tenantId, updated.paidAt || new Date());
     if (['completed', 'failed', 'reversed'].includes(status)) await refreshSubscriptionPaymentStatus(tx, current.tenantId, new Date());
     return updated;
-  });
+  }, { timeout: 30000 });
 }
 
 export async function syncBillingWithdrawalStatus(prisma, withdrawal) {

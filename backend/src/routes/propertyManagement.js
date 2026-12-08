@@ -9,7 +9,7 @@ import { getPayablesAccountingConfig, validatePayablesAccountingConfig } from '.
 import { safeCloudinaryId, uploadBufferToCloudinary, deleteCloudinaryAsset } from '../utils/cloudinaryUpload.js'
 import { calculateRentAging } from '../utils/rentAging.js'
 import { countUnpaidRentMonths, proratedStartingMonthRent, tenancyOccupiesRentPeriod } from '../utils/propertyTenancy.js'
-import { correctedRentChargeValues, nextRentRatePeriod, recordTenancyRentRate, recordUnitRentRate, rentAmountForPeriod, monthKey as rentRateMonthKey } from '../services/propertyRentRateService.js'
+import { correctedRentChargeValues, nextRentRatePeriod, recordTenancyRentRate, recordUnitRentRate, rentAmountForPeriod, rentLateFeeAmount, monthKey as rentRateMonthKey } from '../services/propertyRentRateService.js'
 import { propertyRentPeriods } from '../utils/propertyRentPeriods.js'
 import { allocateRentPaymentToPeriods } from '../utils/rentPaymentAllocation.js'
 import { calculateRentPromiseProgress } from '../utils/rentPromiseProgress.js'
@@ -579,7 +579,7 @@ router.put('/units/:id', requirePermission('canEditPropertyUnits'), async (req, 
     const effectivePeriod = rentWasSubmitted
       ? String(req.body.rentEffectivePeriod || rentRateMonthKey(new Date())).trim()
       : null
-    if (rentWasSubmitted && (!isMonthKey(effectivePeriod) || effectivePeriod > rentRateMonthKey(new Date()))) return badRequest(res, 'Choose a valid effective rent month no later than the current month.')
+    if (rentWasSubmitted && !isMonthKey(effectivePeriod)) return badRequest(res, 'Choose a valid effective rent month.')
     const active = await prisma.propertyTenancy.count({ where: { unitId: unit.id, status: 'active' } })
     if (active && req.body.status === 'vacant') return res.status(409).json({ error: 'End the active tenancy before marking this unit vacant.' })
     const nextRentAmount = req.body.rentAmount == null ? unit.rentAmount : money(req.body.rentAmount)
@@ -612,7 +612,7 @@ router.put('/units/:id', requirePermission('canEditPropertyUnits'), async (req, 
       blockNumber: req.body.blockNumber === undefined ? unit.blockNumber : String(req.body.blockNumber).trim() || null,
       titleReference: req.body.titleReference === undefined ? unit.titleReference : String(req.body.titleReference).trim() || null,
       landTenure: req.body.landTenure === undefined ? unit.landTenure : String(req.body.landTenure).trim() || null,
-      rentAmount: nextRentAmount,
+      rentAmount: rentWasSubmitted && effectivePeriod > rentRateMonthKey(new Date()) ? unit.rentAmount : nextRentAmount,
       status: req.body.status || unit.status,
       notes: req.body.notes === undefined ? unit.notes : String(req.body.notes).trim() || null,
       } })
@@ -672,6 +672,12 @@ router.post('/tenancies', identityUpload.fields([{ name: 'profilePhoto', maxCoun
     ? Number(req.body?.depositRequired || 0)
     : money(rentAmount * depositMonthsRequired)
   const depositHeld = Number(req.body?.depositHeld || 0)
+  const lateFeeRequested = ['lateFeeType', 'lateFeeValue', 'lateFeeGraceDays'].some(field => req.body?.[field] !== undefined)
+  if (lateFeeRequested && !req.user?.permissions?.includes('*') && !req.user?.permissions?.includes('canManageRentLateFees')) return res.status(403).json({ error: 'You do not have permission to manage rent late fees.' })
+  const lateFeeType = req.body?.lateFeeType == null || req.body.lateFeeType === '' ? null : String(req.body.lateFeeType)
+  const lateFeeValue = req.body?.lateFeeValue == null || req.body.lateFeeValue === '' ? 0 : Number(req.body.lateFeeValue)
+  const lateFeeGraceDays = req.body?.lateFeeGraceDays == null || req.body.lateFeeGraceDays === '' ? 0 : Number(req.body.lateFeeGraceDays)
+  if ((lateFeeType !== null && !['percent', 'fixed'].includes(lateFeeType)) || !Number.isFinite(lateFeeValue) || lateFeeValue < 0 || lateFeeValue > 1000000 || (lateFeeType === 'percent' && lateFeeValue > 100) || !Number.isInteger(lateFeeGraceDays) || lateFeeGraceDays < 0 || lateFeeGraceDays > 90) return badRequest(res, 'Enter a valid optional late-fee rule: fixed amount or up to 100 percent, with 0 to 90 grace days.')
   const alternatePhone = req.body?.alternatePhone == null ? null : String(req.body.alternatePhone).trim() || null
   if (alternatePhone && alternatePhone.length > 40) return badRequest(res, 'The second phone number must be 40 characters or fewer.')
   if ((!requestedTenantName && !existingCustomerId) || !req.body?.unitId || !Number.isFinite(startDate.getTime()) || (req.body?.startDate && startDate.toISOString().slice(0, 10) !== String(req.body.startDate)) || (startMonth && !isMonthKey(startMonth)) || !Number.isInteger(advanceMonthsRequired) || advanceMonthsRequired < 0 || advanceMonthsRequired > 36 || !Number.isInteger(depositMonthsRequired) || depositMonthsRequired < 0 || depositMonthsRequired > 36 || !Number.isInteger(arrearsMonths) || arrearsMonths < 0 || arrearsMonths > 120 || !Number.isFinite(rentAmount) || rentAmount <= 0 || !Number.isFinite(depositRequired) || depositRequired < 0 || !Number.isFinite(depositHeld) || depositHeld < 0 || depositHeld - depositRequired > 0.01) return badRequest(res, 'Enter a tenant, valid tenancy start date, rent advance and deposit terms, unpaid rent months from 0 to 120, positive monthly rent, and valid deposit amounts.')
@@ -690,7 +696,7 @@ router.post('/tenancies', identityUpload.fields([{ name: 'profilePhoto', maxCoun
         : await findOrCreateRenterCustomer(tx, tenantIdOf(req), req.body)
       if (!customer) throw Object.assign(new Error('Select a tenant from this business, or create a new tenant.'), { statusCode: 400 })
       const renterName = customer.name
-      const tenancy = await tx.propertyTenancy.create({ data: { tenantId: tenantIdOf(req), customerId: customer.id, unitId: unit.id, tenantName: renterName, email: customer.email || req.body.email?.trim() || null, phone: customer.phone || req.body.phone?.trim() || null, alternatePhone, nationalId: req.body.nationalId?.trim() || customer.nin || null, ...personalDetails, agreementRef: req.body.agreementRef?.trim() || null, startDate, endDate: null, dueDay: 1, rentAmount: money(rentAmount), advanceMonthsRequired, depositMonthsRequired, currency: req.body.currency || unit.currency || 'UGX', depositRequired: money(depositRequired), depositHeld: money(depositHeld), agreementNotes: req.body.agreementNotes?.trim() || null }, include: { customer: { select: { id: true, name: true } }, unit: { include: { property: { include: { owner: true } } } } } })
+      const tenancy = await tx.propertyTenancy.create({ data: { tenantId: tenantIdOf(req), customerId: customer.id, unitId: unit.id, tenantName: renterName, email: customer.email || req.body.email?.trim() || null, phone: customer.phone || req.body.phone?.trim() || null, alternatePhone, nationalId: req.body.nationalId?.trim() || customer.nin || null, ...personalDetails, agreementRef: req.body.agreementRef?.trim() || null, startDate, endDate: null, dueDay: 1, rentAmount: money(rentAmount), advanceMonthsRequired, depositMonthsRequired, lateFeeType: lateFeeValue > 0 ? lateFeeType || 'percent' : null, lateFeeValue: money(lateFeeValue), lateFeeGraceDays, currency: req.body.currency || unit.currency || 'UGX', depositRequired: money(depositRequired), depositHeld: money(depositHeld), agreementNotes: req.body.agreementNotes?.trim() || null }, include: { customer: { select: { id: true, name: true } }, unit: { include: { property: { include: { owner: true } } } } } })
       await recordTenancyRentRate(tx, { tenancy, newAmount: rentAmount, changedById: req.user.id, effectivePeriod: monthKey(startDate), changeSource: 'tenancy_start', note: 'Initial rent rate from the tenancy agreement.' })
       if (Object.values(identity).some(Boolean)) await tx.propertyTenantIdentity.create({ data: { tenantId: tenantIdOf(req), tenancyId: tenancy.id, profilePhotoUrl: identity.profilePhoto, nationalIdFrontUrl: identity.nationalIdFront, nationalIdBackUrl: identity.nationalIdBack } })
       if (depositHeld > 0) {
@@ -761,7 +767,7 @@ router.put('/tenancies/:id', requireAnyPermission(['canEditTenancies', 'canEditT
     if (startMonth !== undefined && !isMonthKey(startMonth)) return badRequest(res, 'Choose a valid starting rent month.')
     const submittedDate = startDateInput ? new Date(`${startDateInput}T12:00:00Z`) : null
     if (submittedDate && (!Number.isFinite(submittedDate.getTime()) || submittedDate.toISOString().slice(0, 10) !== startDateInput)) return badRequest(res, 'Choose a valid tenancy start date.')
-    if (rentWasSubmitted && (!isMonthKey(rentEffectivePeriod) || rentEffectivePeriod < (startDateInput ? monthKey(submittedDate) : startMonth || monthKey(tenancy.startDate)) || rentEffectivePeriod > rentRateMonthKey(new Date()))) return badRequest(res, 'Choose an effective rent month between the tenancy start and current month.')
+    if (rentWasSubmitted && (!isMonthKey(rentEffectivePeriod) || rentEffectivePeriod < (startDateInput ? monthKey(submittedDate) : startMonth || monthKey(tenancy.startDate)))) return badRequest(res, 'Choose an effective rent month on or after the tenancy start month.')
     if (paidThroughMonth && !isMonthKey(paidThroughMonth)) return badRequest(res, 'Choose a valid rent paid-through month.')
     if (!Number.isInteger(arrearsMonths) || arrearsMonths < 0 || arrearsMonths > 120) return badRequest(res, 'Enter the total unpaid rent months, including the current month, as a whole number from 0 to 120.')
     if (rentAmount !== undefined && (!Number.isFinite(rentAmount) || rentAmount <= 0)) return badRequest(res, 'Monthly rent must be greater than zero.')
@@ -2033,7 +2039,7 @@ export async function runPropertyRentAutomation(now = new Date()) {
     }
   }
   const candidates = enabledTenants.size
-    ? await prisma.rentCharge.findMany({ where: { tenantId: { in: [...enabledTenants] }, status: { in: ['unpaid', 'partial', 'overdue'] }, dueDate: { lte: new Date(now.getTime() + 3 * 86400000) }, tenancy: { status: 'active' } }, include: { tenancy: { include: { unit: { include: { property: true } } } } } })
+    ? await prisma.rentCharge.findMany({ where: { tenantId: { in: [...enabledTenants] }, status: { in: ['unpaid', 'partial', 'overdue'] }, NOT: { period: { startsWith: 'LF-' } }, dueDate: { lte: new Date(now.getTime() + 3 * 86400000) }, tenancy: { status: 'active' } }, include: { tenancy: { include: { unit: { include: { property: true } } } } } })
     : []
   for (const charge of candidates) {
     const remaining = money(Math.max(0, charge.amount - charge.amountPaid))
@@ -2047,7 +2053,7 @@ export async function runPropertyRentAutomation(now = new Date()) {
     if (lateFeeValue > 0 && charge.tenancy?.lateFeeType && charge.status === 'overdue') {
       const daysOverdue = Math.floor((now.getTime() - new Date(charge.dueDate).getTime()) / 86400000)
       if (daysOverdue > Number(charge.tenancy.lateFeeGraceDays || 0)) {
-        const feeAmount = charge.tenancy.lateFeeType === 'percent' ? money(charge.amount * lateFeeValue / 100) : money(lateFeeValue)
+        const feeAmount = rentLateFeeAmount({ type: charge.tenancy.lateFeeType, value: lateFeeValue, overdueAmount: remaining })
         if (feeAmount > 0) {
           const feePeriod = `LF-${charge.period}`
           const feeCharge = await prisma.rentCharge.upsert({

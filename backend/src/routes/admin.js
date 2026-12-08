@@ -8,8 +8,8 @@ import { getTenantFeatures, invalidateFeatureCache } from "../../middleware/feat
 import { sendMail } from "../../mailer.js";
 import { auditLog } from "../utils/audit.js";
 import { resolveSubscriptionCharge, calculateBillingReminder, calculateDefaultSubscriptionEndDate } from "../utils/subscriptionPricing.js";
-import { getPesapalCallbackUrl, getPesapalIpnUrl, getPesapalTransactionStatus, registerPesapalIpn, submitPesapalOrder } from "../services/pesapal.js";
-import { cancelManualSubscriptionPayment, extendSettledSubscriptionTerm, getRefundableSubscriptionPaymentAmount, getSubscriptionPaymentProgress, normalizeSubscriptionPaymentAmount, recordSubscriptionPaymentRefund, refreshSubscriptionPaymentStatus, syncBillingWithdrawalStatus, syncPesapalSubscriptionPayment } from "../utils/subscriptionPayments.js";
+import { getPesapalCallbackUrl, getPesapalIpnUrl, registerPesapalIpn, submitPesapalOrder } from "../services/pesapal.js";
+import { cancelManualSubscriptionPayment, extendSettledSubscriptionTerm, getRefundableSubscriptionPaymentAmount, getSubscriptionPaymentProgress, normalizeSubscriptionPaymentAmount, recordSubscriptionPaymentRefund, refreshSubscriptionPaymentStatus, syncBillingWithdrawalStatus, syncPendingGatewayPayments } from "../utils/subscriptionPayments.js";
 import { getBillingGatewaySummary, getMobileMoneyWalletBalance, normalizeMsisdn, sendMobileMoneyPayment } from "../services/paymentGateway.js";
 import { ensureTenantAccountingSetup } from "../services/tenantAccountingSetupService.js";
 import { buildOwnerWelcomeEmail } from "../services/ownerWelcomeEmail.js";
@@ -914,17 +914,7 @@ router.get("/subscription-payments", authenticateToken, requirePlatformAdmin, as
       skip: (page - 1) * limit,
       take: limit,
     });
-    for (const payment of pageRows) {
-      if (payment.provider === "pesapal" && payment.gatewayTrackingId && payment.status === "pending") {
-        try {
-          const gatewayStatus = await getPesapalTransactionStatus(payment.gatewayTrackingId);
-          const fullPayment = await prisma.subscriptionPayment.findUnique({ where: { id: payment.id } });
-          if (fullPayment) await syncPesapalSubscriptionPayment(prisma, fullPayment, gatewayStatus);
-        } catch (error) {
-          console.warn("Pesapal ledger refresh failed:", error.message);
-        }
-      }
-    }
+    await syncPendingGatewayPayments(prisma, { paymentIds: pageRows.map(payment => payment.id) });
     const [payments, total] = await Promise.all([
       prisma.subscriptionPayment.findMany({
         where,
@@ -1036,14 +1026,10 @@ router.get("/subscription-payments/:reference", authenticateToken, requirePlatfo
   try {
     const payment = await prisma.subscriptionPayment.findUnique({ where: { merchantReference: req.params.reference }, include: { tenant: { include: { plan: true } } } });
     if (!payment) return res.status(404).json({ error: "Subscription payment not found" });
-    if (payment.provider === "pesapal" && payment.gatewayTrackingId && payment.status === "pending") {
-      try {
-        const gatewayStatus = await getPesapalTransactionStatus(payment.gatewayTrackingId);
-        await syncPesapalSubscriptionPayment(prisma, payment, gatewayStatus);
-      } catch (error) {
-        console.warn("Pesapal subscription status refresh failed:", error.message);
-      }
+    if (payment.status === "pending" && ["pesapal", "relworx"].includes(payment.provider) && payment.gatewayTrackingId) {
+      await syncPendingGatewayPayments(prisma, { paymentIds: [payment.id] });
     }
+    const refreshedPayment = await prisma.subscriptionPayment.findUnique({ where: { id: payment.id } });
     const tenant = await prisma.tenant.findUnique({ where: { id: payment.tenantId }, include: { plan: true } });
     if (!tenant) return res.status(404).json({ error: "Business not found" });
     res.json({ subscription: subscriptionPayload({ ...tenant, createdAt: tenant.createdAt }) });
@@ -1057,21 +1043,7 @@ router.get("/subscriptions/:id/payments", authenticateToken, requirePlatformAdmi
   try {
     const tenant = await prisma.tenant.findUnique({ where: { id: req.params.id }, select: { id: true } });
     if (!tenant) return res.status(404).json({ error: "Business not found" });
-    const payments = await prisma.subscriptionPayment.findMany({
-      where: { tenantId: tenant.id },
-      include: { refunds: true },
-      orderBy: [{ paidAt: "desc" }, { createdAt: "desc" }],
-    });
-    for (const payment of payments) {
-      if (payment.provider === "pesapal" && payment.gatewayTrackingId && payment.status === "pending") {
-        try {
-          const gatewayStatus = await getPesapalTransactionStatus(payment.gatewayTrackingId);
-          await syncPesapalSubscriptionPayment(prisma, payment, gatewayStatus);
-        } catch (error) {
-          console.warn("Pesapal subscription status refresh failed:", error.message);
-        }
-      }
-    }
+    await syncPendingGatewayPayments(prisma, { tenantId: tenant.id });
     const refreshedPayments = await prisma.subscriptionPayment.findMany({
       where: { tenantId: tenant.id },
       include: { refunds: true },
@@ -1263,6 +1235,7 @@ router.get("/subscriptions/:id/payment-requests", authenticateToken, requirePlat
   try {
     const tenant = await prisma.tenant.findUnique({ where: { id: req.params.id }, select: { id: true } });
     if (!tenant) return res.status(404).json({ error: "Business not found" });
+    await syncPendingGatewayPayments(prisma, { tenantId: tenant.id });
     const requests = await prisma.subscriptionPaymentRequest.findMany({
       where: { tenantId: tenant.id },
       orderBy: [{ createdAt: "desc" }],

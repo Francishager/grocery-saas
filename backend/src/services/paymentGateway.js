@@ -247,7 +247,7 @@ export async function sendMobileMoneyPayment({ amount, msisdn, currency = 'UGX',
 }
 
 export async function getRelworxRequestStatus(internalReference) {
-  if (!getBillingGatewaySummary().configured) throw new Error('Mobile money payments are not configured');
+  if (!process.env.RELWORX_API_KEY || !process.env.RELWORX_ACCOUNT_NO) throw new Error('Mobile money payments are not configured');
   const url = new URL(relworxApiUrl('/mobile-money/check-request-status'));
   url.searchParams.set('internal_reference', String(internalReference));
   url.searchParams.set('account_no', String(process.env.RELWORX_ACCOUNT_NO));

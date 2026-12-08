@@ -50,6 +50,7 @@ async function hasRentalFeature(tenantId) {
 }
 
 // Check the correct permission based on itemType in the request body
+const ITEM_TYPE_FEATURES = { product: 'inventory.products', service: 'inventory.services', rental: 'rentals' };
 function requireItemTypePermission(action) {
   const permMap = {
     create: { product: 'canCreateProduct', service: 'canCreateService', rental: 'canCreateRental' },
@@ -65,9 +66,22 @@ function requireItemTypePermission(action) {
     if (!userPerms.includes(perm) && !userPerms.includes('*')) {
       return res.status(403).json({ error: `Permission denied: ${perm} required` });
     }
-    if (itemType === 'rental') return requireFeature('rentals')(req, res, next);
+    const feature = ITEM_TYPE_FEATURES[itemType];
+    if (feature) return requireFeature(feature)(req, res, next);
     next();
   };
+}
+
+// Drop catalog fields whose inventory feature is not enabled for the tenant,
+// so toggling a plan feature off also blocks writes through the API.
+async function stripDisabledItemFields(tenantId, data) {
+  const features = await getTenantFeatures(tenantId);
+  const enabled = (name) => hasFeatureAccess(features, name);
+  if (!enabled('inventory.size_field')) delete data.size;
+  if (!enabled('inventory.brand_field')) delete data.brand;
+  if (!enabled('inventory.design_field')) delete data.design;
+  if (!(enabled('inventory.batch_numbers') || enabled('inventory.batch_number_field'))) delete data.batchNumber;
+  if (!(enabled('inventory.expiry_tracking') || enabled('inventory.expiry_date_field'))) delete data.expiryDate;
 }
 
 const slugify = (value = "") =>
@@ -756,7 +770,8 @@ router.get("/", authenticateToken, blockPlatformStaffFromTenantData, async (req,
     const { search, category, page = 1, limit = 100, lowStock, barcode, itemType } = req.query;
     const where = scopedWhere(scope, { isActive: { not: false } });
     const includeDailyMovements = String(req.query.includeDailyMovements || "").toLowerCase() === "true";
-    const multiUnitEnabled = await hasFeatureAccess(await getTenantFeatures(tenantId), 'inventory.multi_unit');
+    const tenantFeatures = await getTenantFeatures(tenantId);
+    const multiUnitEnabled = hasFeatureAccess(tenantFeatures, 'inventory.multi_unit');
     const hideSellingUnits = (rows) => multiUnitEnabled ? rows : rows.map((product) => ({ ...product, units: [] }));
     const buildListResponse = async (products, total, responsePage = Number(page), responseLimit = Number(limit)) => {
       products = hideSellingUnits(products);
@@ -813,13 +828,17 @@ router.get("/", authenticateToken, blockPlatformStaffFromTenantData, async (req,
       };
     };
 
-    // Keep rental assets out of the ordinary catalog unless this tenant has Rentals enabled.
-    if (itemType === 'rental') {
-      if (!(await hasRentalFeature(tenantId))) return res.status(403).json({ error: 'Rental Items are not enabled for this business.', code: 'FEATURE_NOT_ENABLED' });
-      where.itemType = 'rental';
-    } else if (!(await hasRentalFeature(tenantId))) {
-      where.itemType = itemType ? String(itemType) : { not: 'rental' };
-    } else if (itemType) where.itemType = String(itemType);
+    // Keep item types the tenant's plan/overrides do not include out of the catalog.
+    const allowedItemTypes = ['product', 'service'].filter((type) =>
+      hasFeatureAccess(tenantFeatures, ITEM_TYPE_FEATURES[type]));
+    const rentalsEnabled = await hasRentalFeature(tenantId);
+    if (rentalsEnabled) allowedItemTypes.push('rental');
+    if (itemType && !allowedItemTypes.includes(String(itemType))) {
+      return res.status(403).json({ error: 'This item type is not enabled for this business.', code: 'FEATURE_NOT_ENABLED' });
+    }
+    if (allowedItemTypes.length === 0) where.itemType = { in: [] };
+    else if (allowedItemTypes.length < 3) where.itemType = { in: allowedItemTypes };
+    else if (itemType) where.itemType = String(itemType);
     if (category) where.categoryId = category;
     if (lowStock === "true") where.quantity = { lte: 10 };
 
@@ -936,7 +955,10 @@ router.post("/categories", authenticateToken, blockPlatformStaffFromTenantData, 
   const permissionGate = categoryType === 'product'
     ? requireAnyPermission(['canCreateProduct', 'canCreateRestaurant', 'canCreateBarMenu'])
     : requirePermission(permissions[categoryType]);
-  return permissionGate(req, res, () => categoryType === 'rental' ? requireFeature('rentals')(req, res, next) : next());
+  return permissionGate(req, res, () => {
+    const featureGate = categoryType === 'rental' ? requireFeature('rentals') : requireFeature('inventory.categories');
+    return featureGate(req, res, next);
+  });
 }, async (req, res) => {
   try {
     const tenantId = tenantIdFromUser(req.user);
@@ -1079,6 +1101,7 @@ router.post("/", authenticateToken, blockPlatformStaffFromTenantData, requireIte
     } else {
       body.expiryDate = null;
     }
+    await stripDisabledItemFields(scope.tenantId, body);
 
     if (!categoryId) {
       return res.status(400).json({ error: "Category is required" });
@@ -1225,6 +1248,10 @@ router.put("/:id", authenticateToken, blockPlatformStaffFromTenantData, async (r
     // Check permission based on the existing item's type
     await assertOutsideTrash('product', scope.tenantId, existing.id);
     const existingType = existing.itemType || 'product';
+    const existingTypeFeature = ITEM_TYPE_FEATURES[existingType];
+    if (existingTypeFeature && !(await hasFeatureAccess(await getTenantFeatures(scope.tenantId), existingTypeFeature))) {
+      return res.status(403).json({ error: 'This item type is not enabled for this business.', code: 'FEATURE_NOT_ENABLED' });
+    }
     if (existingType === 'rental' && !(await hasRentalFeature(scope.tenantId))) return res.status(403).json({ error: 'Rental Items are not enabled for this business.', code: 'FEATURE_NOT_ENABLED' });
     const editPermMap = { product: 'canEditProduct', service: 'canEditService', rental: 'canEditRental' };
     const requiredPerm = editPermMap[existingType] || 'canEditProduct';
@@ -1249,6 +1276,7 @@ router.put("/:id", authenticateToken, blockPlatformStaffFromTenantData, async (r
     } else if (data.expiryDate === '') {
       data.expiryDate = null;
     }
+    await stripDisabledItemFields(scope.tenantId, data);
 
     // For updates, allow categoryId to be undefined (don't change it). But if provided, it must be valid.
     if (categoryId !== undefined && (categoryId === null || categoryId === "")) {
@@ -1431,7 +1459,7 @@ router.put("/:id", authenticateToken, blockPlatformStaffFromTenantData, async (r
 });
 
 // Adjust product stock separately from product detail updates
-router.post("/:id/stock-adjust", authenticateToken, blockPlatformStaffFromTenantData, async (req, res) => {
+router.post("/:id/stock-adjust", authenticateToken, blockPlatformStaffFromTenantData, requireFeature('inventory.adjustments'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "body", allowOwnerAll: true });
     const product = await prisma.product.findFirst({
@@ -1575,6 +1603,10 @@ router.delete("/:id", authenticateToken, blockPlatformStaffFromTenantData, async
 
     // Check permission based on the item's type
     const itemType = product.itemType || 'product';
+    const deleteTypeFeature = ITEM_TYPE_FEATURES[itemType];
+    if (deleteTypeFeature && !(await hasFeatureAccess(await getTenantFeatures(scope.tenantId), deleteTypeFeature))) {
+      return res.status(403).json({ error: 'This item type is not enabled for this business.', code: 'FEATURE_NOT_ENABLED' });
+    }
     const deletePermMap = { product: 'canDeleteProduct', service: 'canDeleteService', rental: 'canDeleteRental' };
     const requiredPerm = deletePermMap[itemType] || 'canDeleteProduct';
     const userPerms = req.user?.permissions || [];
@@ -1706,6 +1738,8 @@ router.post("/import", authenticateToken, blockPlatformStaffFromTenantData, requ
       select: { id: true, name: true, categoryType: true },
     });
     const categoryMap = new Map(existingCategories.map(c => [`${c.categoryType}:${categoryNameKey(c.name)}`, c.id]));
+    const importFeatures = await getTenantFeatures(scope.tenantId);
+    const importAllowedTypes = ['product', 'service', 'rental'].filter((t) => hasFeatureAccess(importFeatures, ITEM_TYPE_FEATURES[t]));
 
     // Fetch existing names and barcodes for duplicate check
     const existingProducts = await prisma.product.findMany({
@@ -1804,6 +1838,8 @@ router.post("/import", authenticateToken, blockPlatformStaffFromTenantData, requ
         rowErrors.push("Item Type is required");
       } else if (!["product", "service", "rental"].includes(itemType)) {
         rowErrors.push(`Item Type must be "product", "service", or "rental" (got "${itemType}")`);
+      } else if (!importAllowedTypes.includes(itemType)) {
+        rowErrors.push(`Item Type "${itemType}" is not enabled for this business`);
       }
 
       if (rowErrors.length > 0) {

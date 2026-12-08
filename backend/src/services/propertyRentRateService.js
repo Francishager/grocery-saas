@@ -76,6 +76,15 @@ export function correctedRentChargeValues(charge, periodAmount, now = new Date()
   return { amount: nextAmount, status }
 }
 
+export function rentLateFeeAmount({ type, value, overdueAmount }) {
+  const feeValue = Number(value)
+  const unpaid = amount(overdueAmount)
+  if (!Number.isFinite(feeValue) || feeValue <= 0 || unpaid <= 0) return 0
+  if (type === 'fixed') return amount(feeValue)
+  if (type === 'percent') return amount(unpaid * Math.min(feeValue, 100) / 100)
+  return 0
+}
+
 export async function recordUnitRentRate(tx, { tenantId, unitId, previousAmount, newAmount, changedById, effectivePeriod }) {
   const before = amount(previousAmount)
   const after = amount(newAmount)

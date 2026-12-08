@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { correctedRentChargeValues, nextRentRatePeriod, recordTenancyRentRate, rentAmountForPeriod } from '../src/services/propertyRentRateService.js'
+import { correctedRentChargeValues, nextRentRatePeriod, recordTenancyRentRate, rentAmountForPeriod, rentLateFeeAmount } from '../src/services/propertyRentRateService.js'
 
 function mockTx({ histories = [], charges = [], startDate = new Date('2026-02-01T12:00:00.000Z') } = {}) {
   return {
@@ -48,6 +48,21 @@ test('backdated rate correction preserves the later saved rate period', async ()
   assert.equal(await rentAmountForPeriod(tx, tenancy, '2026-10'), 110000)
   assert.equal(await rentAmountForPeriod(tx, tenancy, '2026-11'), 125000)
   assert.equal(await nextRentRatePeriod(tx, tenancy.id, '2026-08'), '2026-11')
+})
+
+test('scheduled future rent rate leaves current months unchanged and activates on the selected month', async () => {
+  const tx = mockTx()
+  await recordTenancyRentRate(tx, { tenancy, newAmount: 100000, changedById: 'user-1', effectivePeriod: '2026-02', changeSource: 'tenancy_start' })
+  await recordTenancyRentRate(tx, { tenancy, newAmount: 125000, changedById: 'user-1', effectivePeriod: '2027-03', changeSource: 'tenancy_edit' })
+
+  assert.equal(await rentAmountForPeriod(tx, tenancy, '2027-02'), 100000)
+  assert.equal(await rentAmountForPeriod(tx, tenancy, '2027-03'), 125000)
+})
+
+test('percentage late fees are calculated on the unpaid amount and fixed fees stay fixed', () => {
+  assert.equal(rentLateFeeAmount({ type: 'percent', value: 10, overdueAmount: 50000 }), 5000)
+  assert.equal(rentLateFeeAmount({ type: 'fixed', value: 7500, overdueAmount: 50000 }), 7500)
+  assert.equal(rentLateFeeAmount({ type: 'percent', value: 10, overdueAmount: 0 }), 0)
 })
 
 test('existing tenancies without history fall back to their stored rate', async () => {

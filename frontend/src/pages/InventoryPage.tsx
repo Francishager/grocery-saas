@@ -231,6 +231,12 @@ export default function InventoryPage() {
   const { hasFeature, usageLimits } = useFeatureAccess()
   const restaurantFeatureEnabled = hasFeature('restaurant')
   const multiUnitEnabled = hasFeature('inventory.multi_unit')
+  const productsFeatureEnabled = hasFeature('inventory.products')
+  const servicesFeatureEnabled = hasFeature('inventory.services')
+  const adjustmentsFeatureEnabled = hasFeature('inventory.adjustments')
+  const categoriesFeatureEnabled = hasFeature('inventory.categories')
+  const batchNumbersEnabled = hasFeature('inventory.batch_number_field') || hasFeature('inventory.batch_numbers')
+  const expiryTrackingEnabled = hasFeature('inventory.expiry_date_field') || hasFeature('inventory.expiry_tracking')
   const [categoryOpen, setCategoryOpen] = useState(false)
   const [categoryQuery, setCategoryQuery] = useState('')
   const [categorySaving, setCategorySaving] = useState(false)
@@ -279,6 +285,7 @@ export default function InventoryPage() {
   const handledStockLink = useRef<string | null>(null)
   const lockedType = urlTab === 'products' ? 'product' : urlTab === 'services' ? 'service' : null
   const isServicesPage = lockedType === 'service'
+  const typeFeatureEnabled = lockedType === 'product' ? productsFeatureEnabled : lockedType === 'service' ? servicesFeatureEnabled : (productsFeatureEnabled || servicesFeatureEnabled)
   const categoryPickerRef = useRef<HTMLDivElement | null>(null)
   const formRef = useRef<HTMLDivElement | null>(null)
   const { toast } = useToast()
@@ -290,7 +297,7 @@ export default function InventoryPage() {
   const canEditProduct = hasPermission('canEditProduct')
   const canDeleteProduct = hasPermission('canDeleteProduct')
   const canAdjustStockOut = hasPermission('canAdjustStock')
-  const canAdjustStock = canAdjustStockOut || hasPermission('canRecordStockIn')
+  const canAdjustStock = (canAdjustStockOut || hasPermission('canRecordStockIn')) && adjustmentsFeatureEnabled
   const openingStockUnit = sellingUnits.find(unit => unit.unitName === openingStockUnitName)
   const inferredOpeningFactor = openingStockUnitName
     ? unitFactorFromPackageContents(openingStockUnitName, formData.contentsUnit, Number(formData.contentsPerBaseUnit || 0))
@@ -346,7 +353,7 @@ export default function InventoryPage() {
   const canDeleteCurrent = isServicesPage ? hasPermission('canDeleteService') : canDeleteProduct
   const canManageInventory = canCreateCurrent || canEditCurrent
   const categoryType = lockedType || formData.itemType
-  const canCreateCategory = hasPermission(categoryType === 'service' ? 'canCreateService' : categoryType === 'rental' ? 'canCreateRental' : 'canCreateProduct')
+  const canCreateCategory = categoriesFeatureEnabled && hasPermission(categoryType === 'service' ? 'canCreateService' : categoryType === 'rental' ? 'canCreateRental' : 'canCreateProduct')
   const effectiveProductLimit = tenantProductLimit ?? usageLimits?.maxProducts ?? null
   const productLimitReached = tenantProductCount !== null && effectiveProductLimit !== null && tenantProductCount >= effectiveProductLimit
 
@@ -674,8 +681,8 @@ export default function InventoryPage() {
       size: hasFeature('inventory.size_field') ? (formData.size || null) : undefined,
       brand: hasFeature('inventory.brand_field') ? (formData.brand || null) : undefined,
       design: hasFeature('inventory.design_field') ? (formData.design || null) : undefined,
-      batchNumber: hasFeature('inventory.batch_number_field') ? (formData.batchNumber || null) : undefined,
-      expiryDate: hasFeature('inventory.expiry_date_field') ? (formData.expiryDate || null) : undefined,
+      batchNumber: batchNumbersEnabled ? (formData.batchNumber || null) : undefined,
+      expiryDate: expiryTrackingEnabled ? (formData.expiryDate || null) : undefined,
       categoryId: formData.categoryId || null,
       branchId: formData.branchId || null,
       baseUnit: formData.baseUnit || 'Piece',
@@ -711,8 +718,8 @@ export default function InventoryPage() {
             size: hasFeature('inventory.size_field') ? (formData.size || undefined) : undefined,
             brand: hasFeature('inventory.brand_field') ? (formData.brand || undefined) : undefined,
             design: hasFeature('inventory.design_field') ? (formData.design || undefined) : undefined,
-            batchNumber: hasFeature('inventory.batch_number_field') ? (formData.batchNumber || undefined) : undefined,
-            expiryDate: hasFeature('inventory.expiry_date_field') ? (formData.expiryDate || undefined) : undefined,
+            batchNumber: batchNumbersEnabled ? (formData.batchNumber || undefined) : undefined,
+            expiryDate: expiryTrackingEnabled ? (formData.expiryDate || undefined) : undefined,
             price: formData.unit_price,
             cost: formData.cost_price,
             quantity: editingItem.quantity,
@@ -765,8 +772,8 @@ export default function InventoryPage() {
             size: hasFeature('inventory.size_field') ? (formData.size || undefined) : undefined,
             brand: hasFeature('inventory.brand_field') ? (formData.brand || undefined) : undefined,
             design: hasFeature('inventory.design_field') ? (formData.design || undefined) : undefined,
-            batchNumber: hasFeature('inventory.batch_number_field') ? (formData.batchNumber || undefined) : undefined,
-            expiryDate: hasFeature('inventory.expiry_date_field') ? (formData.expiryDate || undefined) : undefined,
+            batchNumber: batchNumbersEnabled ? (formData.batchNumber || undefined) : undefined,
+            expiryDate: expiryTrackingEnabled ? (formData.expiryDate || undefined) : undefined,
             price: formData.unit_price,
             cost: formData.cost_price,
             quantity: openingStockBaseQuantity,
@@ -1303,6 +1310,20 @@ export default function InventoryPage() {
     </div>
   )
 
+  if (!typeFeatureEnabled) {
+    return (
+      <div className="min-w-0 space-y-6 p-4 md:p-6">
+        <Card>
+          <CardContent className="py-12 text-center">
+            <Package className="mx-auto mb-3 h-10 w-10 text-muted-foreground" />
+            <h2 className="text-lg font-semibold">{isServicesPage ? 'Services' : lockedType === 'product' ? 'Products' : 'Products & Services'} is not enabled</h2>
+            <p className="mt-1 text-sm text-muted-foreground">This inventory feature is not included in your current subscription. Contact JibuSales to enable it.</p>
+          </CardContent>
+        </Card>
+      </div>
+    )
+  }
+
   return (
     <div className="min-w-0 space-y-6 p-4 md:p-6">
       {/* Header */}
@@ -1620,7 +1641,7 @@ export default function InventoryPage() {
 
               {formData.itemType === 'product' && (
                 <>
-                  {hasFeature('inventory.batch_number_field') && (
+                  {batchNumbersEnabled && (
                     <div className="space-y-2">
                       <Label htmlFor="batchNumber">Batch Number</Label>
                       <Input
@@ -1631,7 +1652,7 @@ export default function InventoryPage() {
                       />
                     </div>
                   )}
-                  {hasFeature('inventory.expiry_date_field') && (
+                  {expiryTrackingEnabled && (
                     <div className="space-y-2">
                       <Label htmlFor="expiryDate">Expiry Date</Label>
                       <Input
@@ -2016,8 +2037,8 @@ export default function InventoryPage() {
                     <th className="pb-3 pr-4 font-medium text-right whitespace-nowrap">Other Stock Out</th>
                     <th className="pb-3 pr-4 font-medium text-right whitespace-nowrap">Returns</th>
                     <th className="pb-3 pr-4 font-medium text-right whitespace-nowrap">{movementPreset === 'today' ? 'Current Stock' : 'Closing Stock'}</th>
-                    {hasFeature('inventory.batch_number_field') && <th className="pb-3 pr-4 font-medium whitespace-nowrap">Batch</th>}
-                    {hasFeature('inventory.expiry_date_field') && <th className="pb-3 pr-4 font-medium whitespace-nowrap">Expiry</th>}
+                    {batchNumbersEnabled && <th className="pb-3 pr-4 font-medium whitespace-nowrap">Batch</th>}
+                    {expiryTrackingEnabled && <th className="pb-3 pr-4 font-medium whitespace-nowrap">Expiry</th>}
                     <th className="pb-3 pr-4 font-medium text-right whitespace-nowrap">Cost</th>
                     <th className="pb-3 pr-4 font-medium text-right whitespace-nowrap">Price</th>
                     <th className="pb-3 pr-4 font-medium whitespace-nowrap">Status</th>
@@ -2117,8 +2138,8 @@ export default function InventoryPage() {
                           </p>
                         )}
                       </td>
-                      {hasFeature('inventory.batch_number_field') && <td className="py-3 pr-4 whitespace-nowrap">{(item as any).batchNumber || '-'}</td>}
-                      {hasFeature('inventory.expiry_date_field') && <td className="py-3 pr-4 whitespace-nowrap">{(item as any).expiryDate ? new Date((item as any).expiryDate).toLocaleDateString() : '-'}</td>}
+                      {batchNumbersEnabled && <td className="py-3 pr-4 whitespace-nowrap">{(item as any).batchNumber || '-'}</td>}
+                      {expiryTrackingEnabled && <td className="py-3 pr-4 whitespace-nowrap">{(item as any).expiryDate ? new Date((item as any).expiryDate).toLocaleDateString() : '-'}</td>}
                       <td className="py-3 pr-4 text-right whitespace-nowrap">
                         {formatCurrency(item.cost_price)}
                       </td>

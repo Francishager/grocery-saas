@@ -9,7 +9,7 @@ import { buildBillingPaymentRequest, getBillingGatewaySummary, processTenantBill
 import { invalidateFeatureCache } from "../../middleware/featureCheck.js";
 import { getTenantLimits } from "../utils/usageLimits.js";
 import { getPesapalCallbackUrl, getPesapalTransactionStatus, normalizePesapalStatus, submitPesapalOrder } from "../services/pesapal.js";
-import { extendSettledSubscriptionTerm, getSubscriptionPaymentProgress, normalizeSubscriptionPaymentAmount, PAYMENT_REQUEST_NOTE_PREFIX, refreshSubscriptionPaymentStatus, settleSubscriptionPaymentRequest, syncBillingWithdrawalStatus, syncPesapalSubscriptionPayment, syncRelworxSubscriptionPayment } from "../utils/subscriptionPayments.js";
+import { extendSettledSubscriptionTerm, getSubscriptionPaymentProgress, normalizeSubscriptionPaymentAmount, PAYMENT_REQUEST_NOTE_PREFIX, refreshSubscriptionPaymentStatus, settleSubscriptionPaymentRequest, syncBillingWithdrawalStatus, syncPendingGatewayPayments, syncPesapalSubscriptionPayment, syncRelworxSubscriptionPayment } from "../utils/subscriptionPayments.js";
 
 const router = Router();
 const VALID_TENANT_STATUSES = new Set(["active", "suspended", "cancelled", "trial"]);
@@ -145,6 +145,8 @@ router.get("/me/billing-reminder", authenticateToken, async (req, res) => {
     });
 
     if (!tenant) return res.status(404).json({ error: "Tenant not found" });
+
+    await syncPendingGatewayPayments(prisma, { tenantId: tenant.id });
 
     const reminder = calculateBillingReminder({
       status: tenant.status,

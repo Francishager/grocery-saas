@@ -46,6 +46,14 @@ export default function BusinessSettingsPage() {
   useEffect(() => { loadSettings() }, [online, canViewBusinessSettings])
   useEffect(() => { if (online) void loadBilling() }, [online])
   useEffect(() => {
+    if (!online) return
+    const hasPending = (billing?.paymentRequests || []).some((request: any) => request.status === 'pending')
+      || (billing?.payments || []).some((payment: any) => payment.status === 'pending')
+    if (!hasPending) return
+    const timer = window.setInterval(() => { void loadBilling() }, 30000)
+    return () => window.clearInterval(timer)
+  }, [online, billing])
+  useEffect(() => {
     setBillingPhone(user?.phone || '')
     setBillingEmail(user?.email || '')
   }, [user?.phone, user?.email])
