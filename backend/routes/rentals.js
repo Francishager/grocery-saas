@@ -77,7 +77,7 @@ async function mutateCrmWorkspace(tenantId, mutate) {
     await tx.tenantCRMWorkspace.upsert({ where: { tenantId }, create: { tenantId, data: {} }, update: {} });
     const [row] = await tx.$queryRaw`SELECT data FROM tenant_crm_workspaces WHERE "tenantId" = ${tenantId} FOR UPDATE`;
     const workspace = row?.data && typeof row.data === "object" && !Array.isArray(row.data) ? row.data : {};
-    const next = await mutate(workspace);
+    const next = await mutate(workspace, tx);
     await tx.tenantCRMWorkspace.update({ where: { tenantId }, data: { data: next } });
     return next;
   }, { isolationLevel: "Serializable" });
@@ -441,7 +441,13 @@ router.post("/crm/workspace/:collection", authenticateToken, requireTenant, requ
       if (!prospectName) return res.status(400).json({ error: "Enter the prospect or business name." });
       const stage = crmStages.has(body.stage) && body.stage !== "won" ? body.stage : "new";
       const estimatedValue = Math.max(0, Number(body.estimatedValue) || 0);
-      record = { id, customerId, title, prospectName: prospectName.slice(0, 180), contactName: String(body.contactName || "").trim().slice(0, 180), contactPhone: crmCanView(req, "canViewCustomerPhone") ? String(body.contactPhone || "").trim().slice(0, 80) || null : null, contactEmail: crmCanView(req, "canViewCustomerEmail") ? String(body.contactEmail || "").trim().slice(0, 180) || null : null, stage, stageHistory: [{ stage, at: now, userId: req.user.id }], source: String(body.source || "manual").slice(0, 80), estimatedValue, notes: String(body.notes || "").slice(0, 5000), assignedTo: String(body.assignedTo || req.user.id).slice(0, 120), nextAction: String(body.nextAction || "").slice(0, 180), nextActionAt: body.nextActionAt ? new Date(body.nextActionAt).toISOString() : null, createdAt: now, updatedAt: now, branchId: scope.branchId || null };
+      const assignedTo = String(body.assignedTo || req.user.id).trim().slice(0, 120);
+      const assignee = await prisma.user.findFirst({
+        where: { id: assignedTo, tenantId: scope.tenantId, isActive: true, ...(scope.branchId ? { OR: [{ role: "owner" }, { branches: { some: { branchId: scope.branchId } } }] } : {}) },
+        select: { id: true },
+      });
+      if (!assignee) return res.status(400).json({ error: "Choose an active team member assigned to this branch." });
+      record = { id, customerId, title, prospectName: prospectName.slice(0, 180), contactName: String(body.contactName || "").trim().slice(0, 180), contactPhone: crmCanView(req, "canViewCustomerPhone") ? String(body.contactPhone || "").trim().slice(0, 80) || null : null, contactEmail: crmCanView(req, "canViewCustomerEmail") ? String(body.contactEmail || "").trim().slice(0, 180) || null : null, stage, stageHistory: [{ stage, at: now, userId: req.user.id }], source: String(body.source || "manual").slice(0, 80), estimatedValue, notes: String(body.notes || "").slice(0, 5000), assignedTo, nextAction: String(body.nextAction || "").slice(0, 180), nextActionAt: body.nextActionAt ? new Date(body.nextActionAt).toISOString() : null, createdAt: now, updatedAt: now, branchId: scope.branchId || null };
     } else if (collection === "activities") {
       const occurredAt = body.occurredAt ? new Date(body.occurredAt) : new Date();
       if (Number.isNaN(occurredAt.getTime())) return res.status(400).json({ error: "Choose a valid activity date." });
@@ -466,8 +472,8 @@ router.post("/crm/workspace/:collection", authenticateToken, requireTenant, requ
 
 router.get("/crm/share-users", authenticateToken, requireTenant, requireAnyFeature(["crm", "rentals"]), requireCrmPermission("canEditCRM", "canEditRental"), async (req, res) => {
   try {
-    const tenantId = req.user.tenantId || req.user.tenant_id;
-    const users = await prisma.user.findMany({ where: { tenantId, isActive: true, id: { not: req.user.id } }, select: { id: true, fname: true, lname: true }, orderBy: [{ fname: "asc" }, { lname: "asc" }] });
+    const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
+    const users = await prisma.user.findMany({ where: { tenantId: scope.tenantId, isActive: true, ...(scope.branchId ? { OR: [{ role: "owner" }, { branches: { some: { branchId: scope.branchId } } }] } : {}) }, select: { id: true, fname: true, lname: true }, orderBy: [{ fname: "asc" }, { lname: "asc" }] });
     res.json({ users: users.map(user => ({ id: user.id, name: [user.fname, user.lname].filter(Boolean).join(" ") || "Team member" })) });
   } catch (err) {
     console.error("CRM sharing users error:", err);
@@ -521,7 +527,7 @@ router.patch("/crm/workspace/:collection/:id", authenticateToken, requireTenant,
       if (!customer) return res.status(404).json({ error: "CRM contact not found in your permitted business scope." });
     }
     let updatedRecord = null;
-    const workspace = await mutateCrmWorkspace(scope.tenantId, (current) => {
+    const workspace = await mutateCrmWorkspace(scope.tenantId, async (current, tx) => {
       const records = Array.isArray(current[collection]) ? current[collection] : [];
       const index = records.findIndex((record) => record.id === id && (!scope.branchId || record.branchId === scope.branchId));
       if (index < 0) return current;
@@ -542,6 +548,16 @@ router.patch("/crm/workspace/:collection/:id", authenticateToken, requireTenant,
       if (!crmCanView(req, "canViewCustomerEmail")) delete changes.contactEmail;
       if (collection === "leads" && changes.stage && !crmStages.has(changes.stage)) throw Object.assign(new Error("Choose a valid pipeline stage."), { statusCode: 400 });
       if (collection === "leads" && changes.stage === "won" && old.stage !== "won") throw Object.assign(new Error("Convert the prospect to a customer to mark this opportunity won."), { statusCode: 400 });
+      if (collection === "leads" && changes.assignedTo !== undefined) {
+        changes.assignedTo = String(changes.assignedTo || "").trim().slice(0, 120) || null;
+        if (changes.assignedTo) {
+          const assignee = await tx.user.findFirst({
+            where: { id: changes.assignedTo, tenantId: scope.tenantId, isActive: true, ...(scope.branchId ? { OR: [{ role: "owner" }, { branches: { some: { branchId: scope.branchId } } }] } : {}) },
+            select: { id: true },
+          });
+          if (!assignee) throw Object.assign(new Error("Choose an active team member assigned to this branch."), { statusCode: 400 });
+        }
+      }
       if (collection === "cases" && changes.priority && !crmPriorities.has(changes.priority)) throw Object.assign(new Error("Choose a valid case priority."), { statusCode: 400 });
       if (["activities", "cases"].includes(collection) && changes.color && !crmColors.has(changes.color)) throw Object.assign(new Error("Choose a valid calendar color."), { statusCode: 400 });
       if (collection === "cases" && changes.status && !["open", "in_progress", "waiting", "resolved", "closed"].includes(changes.status)) throw Object.assign(new Error("Choose a valid case status."), { statusCode: 400 });
