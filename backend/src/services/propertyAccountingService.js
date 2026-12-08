@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { cashAccountMarker, linkedCashAccountId } from '../utils/accountingSync.js'
 
 const money = value => Math.round((Number(value) || 0) * 100) / 100
@@ -19,6 +20,7 @@ const roles = [
 ]
 const markerFor = role => `JibuSales property accounting role: ${role}`
 const sourceName = (type, id) => `${type}-${id}`.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64)
+export const newPropertyJournalEntryNo = () => sourceName('PM', `${Date.now()}-${randomUUID()}`)
 const debitNormal = type => ['asset', 'expense', 'expenses'].includes(String(type || '').toLowerCase())
 
 async function ensureAccount(tx, tenantId, role, name, baseCode, type, subType, allAccounts) {
@@ -103,7 +105,7 @@ export async function postPropertyJournal(tx, { tenantId, branchId = null, userI
   const entry = await tx.journalEntry.create({
     data: {
       tenantId, branchId, userId, sourceType, sourceId,
-      entryNo: sourceName('PM', `${sourceType}-${sourceId}-${Date.now()}`),
+      entryNo: newPropertyJournalEntryNo(),
       date, reference: reference || sourceId, description, status: 'posted',
       lines: { create: normalized },
     }, include: { lines: true },

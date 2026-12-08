@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  newPropertyJournalEntryNo,
   propertyDepositReceiptLines,
   propertyDepositRefundLines,
   propertyDepositRentApplicationLines,
@@ -44,6 +45,12 @@ function balanced(lines) {
   const credit = lines.reduce((sum, line) => sum + line.credit, 0)
   assert.equal(debit, credit)
 }
+
+test('property journal entry numbers preserve a unique suffix within the database limit', () => {
+  const numbers = Array.from({ length: 20 }, newPropertyJournalEntryNo)
+  assert.equal(new Set(numbers).size, numbers.length)
+  assert.ok(numbers.every(number => number.length <= 64))
+})
 
 test('rent charges recognize landlord income for a direct landlord and funds payable for a manager', () => {
   const landlord = propertyRentChargeLines(config, { amount: 125000, managed: false, description: 'June rent' })
