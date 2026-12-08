@@ -1096,6 +1096,7 @@ router.post("/subscriptions/:id/payments", authenticateToken, requirePlatformAdm
       const invoice = {
         ...(invoiceSnapshot || {}),
         planName: invoiceSnapshot?.planName || tenant.plan?.name || "Subscription",
+        periodCount: continueOutstandingInvoice ? progressBeforePayment.periodCount : Number(invoiceSnapshot?.periodCount) || 1,
         currency,
         invoiceKey: continueOutstandingInvoice
           ? progressBeforePayment.invoiceKey || `subscription-${tenant.id}-${progressBeforePayment.periodStart.toISOString()}`
@@ -1164,7 +1165,7 @@ router.post("/subscriptions/:id/payments", authenticateToken, requirePlatformAdm
       const invoice = {
         ...(invoiceSnapshot || {}),
         planName: invoiceSnapshot?.planName || tenant.plan?.name || "Subscription",
-        periodCount: invoiceSnapshot?.periodCount || 1,
+        periodCount: continueOutstandingInvoice ? progressBeforePayment.periodCount : invoiceSnapshot?.periodCount || 1,
         periodUnit: invoiceSnapshot?.periodUnit || charge.billingCycle,
         currency,
         invoiceKey: continueOutstandingInvoice

@@ -383,7 +383,7 @@ router.post("/me/billing-reminder", authenticateToken, requirePermission("canPay
       const billedTotal = isBalanceOnlyPayment ? paymentProgress.periodTotal : amountDue;
       const invoice = paymentRequestPayload ? null : {
         planName: tenant.plan?.name || 'Subscription',
-        periodCount,
+        periodCount: paymentProgress?.hasOutstandingBalance ? paymentProgress.periodCount : periodCount,
         periodUnit: charge.billingCycle,
         currency: charge.currency,
         invoiceKey: isBalanceOnlyPayment
@@ -440,7 +440,7 @@ router.post("/me/billing-reminder", authenticateToken, requirePermission("canPay
 
     const invoice = paymentRequestPayload ? null : {
       planName: tenant.plan?.name || 'Subscription',
-      periodCount,
+      periodCount: paymentProgress?.hasOutstandingBalance ? paymentProgress.periodCount : periodCount,
       periodUnit: charge.billingCycle,
       currency: charge.currency,
       invoiceKey: paymentProgress?.hasOutstandingBalance

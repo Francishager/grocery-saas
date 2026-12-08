@@ -194,6 +194,71 @@ test('tenant override is not assumed paid from active dates or a legacy paid fla
   assert.equal(result.hasOutstandingBalance, true);
 });
 
+test('expired legacy subscription is not treated as paid from a stale paid flag with no ledger rows', async () => {
+  const tenant = {
+    id: 'tenant-expired-legacy',
+    status: 'active',
+    plan: { price: 125000, billingCycle: 'monthly', currency: 'UGX' },
+    billingChargeMode: 'both',
+    monthlyServiceFee: 10000,
+    staticIpFee: 5000,
+    createdAt: new Date('2026-10-01T00:00:00.000Z'),
+    subscriptionStart: new Date('2026-10-19T00:00:00.000Z'),
+    subscriptionEnd: new Date('2026-11-19T00:00:00.000Z'),
+    paymentReminderStatus: 'paid',
+  };
+  const tx = {
+    tenant: { findUnique: async () => tenant },
+    subscriptionPayment: {
+      count: async () => 0,
+      findMany: async () => [],
+    },
+  };
+
+  const result = await getSubscriptionPaymentProgress(tx, tenant.id, new Date('2026-12-08T00:00:00.000Z'));
+  assert.equal(result.periodTotal, 140000);
+  assert.equal(result.progress.remainingAmount, 140000);
+  assert.equal(result.hasOutstandingBalance, true);
+});
+
+test('a paid prior-term invoice does not cover the new monthly term after subscription end', async () => {
+  const previousInvoice = { invoiceKey: 'covered-oct-nov', billedTotal: 140000, total: 140000, periodCount: 1, periodUnit: 'monthly' };
+  const tenant = {
+    id: 'tenant-hm-hardware',
+    status: 'active',
+    plan: { price: 125000, billingCycle: 'monthly', currency: 'UGX' },
+    billingChargeMode: 'both',
+    monthlyServiceFee: 10000,
+    staticIpFee: 5000,
+    createdAt: new Date('2026-10-01T00:00:00.000Z'),
+    subscriptionStart: new Date('2026-10-19T00:00:00.000Z'),
+    subscriptionEnd: new Date('2026-11-19T00:00:00.000Z'),
+    paymentReminderStatus: 'paid',
+  };
+  const tx = {
+    tenant: { findUnique: async () => tenant },
+    subscriptionPayment: {
+      count: async () => 1,
+      findMany: async () => [{
+        id: 'previous-term-payment',
+        amount: 140000,
+        notes: `JIBUSALES_INVOICE:${JSON.stringify(previousInvoice)}`,
+        paidAt: new Date('2026-10-19T00:00:00.000Z'),
+        createdAt: new Date('2026-10-19T00:00:00.000Z'),
+        refunds: [],
+      }],
+    },
+  };
+
+  const result = await getSubscriptionPaymentProgress(tx, tenant.id, new Date('2026-12-08T00:00:00.000Z'));
+  assert.equal(result.periodCount, 1);
+  assert.equal(result.periodTotal, 140000);
+  assert.equal(result.progress.paidAmount, 0);
+  assert.equal(result.progress.remainingAmount, 140000);
+  assert.equal(result.hasOutstandingBalance, true);
+  assert.equal(result.invoiceKey, 'subscription-tenant-hm-hardware-renewal-2026-11-19T00:00:00.000Z');
+});
+
 test('a fully settled invoice extends an expired subscription once and clears payment suspension', async () => {
   const invoice = { invoiceKey: 'invoice-settled', billedTotal: 100, total: 100, periodCount: 1, periodUnit: 'monthly' };
   const receipt = { id: 'receipt-1', amount: 100, notes: `JIBUSALES_INVOICE:${JSON.stringify(invoice)}`, paidAt: new Date('2026-10-19T12:00:00.000Z'), createdAt: new Date('2026-10-19T12:00:00.000Z') };

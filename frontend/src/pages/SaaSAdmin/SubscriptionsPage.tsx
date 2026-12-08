@@ -8,6 +8,9 @@ import { CreditCard, Search, Loader2, RefreshCw, X, ArrowRightLeft, Calendar, Ba
 interface Subscription {
   id: string; status: string; startDate: string; endDate: string | null; trialEndsAt: string | null
   tenant: { id: string; name: string; status: string }
+  price?: number
+  currency?: string
+  billingCycle?: string
   customPrice?: number | null
   customCurrency?: string | null
   customBillingCycle?: string | null
@@ -63,6 +66,39 @@ function formatSubscriptionCurrency(value: number, currency: string) {
     return new Intl.NumberFormat('en-UG', { style: 'currency', currency, maximumFractionDigits: 2 }).format(value)
   } catch {
     return `${currency} ${value.toLocaleString('en-UG', { maximumFractionDigits: 2 })}`
+  }
+}
+
+function getSubscriptionArrearsEstimate(subscription: Subscription, now = new Date()) {
+  const status = String(subscription.tenant?.status || subscription.status || '').toLowerCase()
+  if (status === 'trial' || status === 'cancelled') return null
+  const cycle = String(subscription.customBillingCycle || subscription.billingCycle || subscription.plan?.billingCycle || 'monthly').toLowerCase() === 'yearly' ? 'yearly' : 'monthly'
+  const start = subscriptionDate(subscription.startDate)
+  const end = subscriptionDate(subscription.endDate || '') || (start ? addBillingCycle(start, cycle) : null)
+  if (!end) return null
+
+  const planCharge = subscription.billingChargeMode === 'service'
+    ? 0
+    : Math.max(0, Number(subscription.customPrice ?? subscription.price ?? subscription.plan?.price ?? 0) || 0)
+  const monthlyFee = Math.max(0, Number(subscription.monthlyServiceFee) || 0)
+  const annualFee = Math.max(0, Number(subscription.annualServiceFee) || 0)
+  const serviceFee = cycle === 'yearly' ? annualFee || monthlyFee : monthlyFee
+  const staticFee = subscription.billingChargeMode === 'plan' ? 0 : Math.max(0, Number(subscription.staticIpFee) || 0)
+  const perTerm = subscription.billingChargeMode === 'plan' ? planCharge : planCharge + serviceFee + staticFee
+  const today = new Date(now)
+  today.setUTCHours(0, 0, 0, 0)
+  let dueTerm = end
+  let terms = 0
+  while (dueTerm <= today && terms < 1200) {
+    terms += 1
+    dueTerm = addBillingCycle(dueTerm, cycle)
+  }
+  return {
+    cycle,
+    terms,
+    perTerm,
+    amount: Math.round(terms * perTerm * 100) / 100,
+    currency: subscription.customCurrency || subscription.currency || subscription.plan?.currency || 'UGX',
   }
 }
 
@@ -641,6 +677,7 @@ export const SubscriptionsPage: React.FC = () => {
                 <th className="text-left px-4 py-3 text-sm font-medium text-gray-500">Status</th>
                 <th className="text-left px-4 py-3 text-sm font-medium text-gray-500">Start</th>
                 <th className="text-left px-4 py-3 text-sm font-medium text-gray-500">End</th>
+                <th className="text-left px-4 py-3 text-sm font-medium text-gray-500">Potential unpaid</th>
                 <th className="text-left px-4 py-3 text-sm font-medium text-gray-500">Trial Ends</th>
                 <th className="text-right px-4 py-3 text-sm font-medium text-gray-500">Actions</th>
               </tr>
@@ -648,6 +685,7 @@ export const SubscriptionsPage: React.FC = () => {
             <tbody className="divide-y">
               {paginatedSubs.map(s => {
                 const effStatus = effectiveStatus(s)
+                const arrears = getSubscriptionArrearsEstimate(s)
                 return (
                   <tr key={s.id} className="hover:bg-gray-50">
                     <td className="px-4 py-3"><div className="text-sm font-medium">{s.tenant?.name || '-'}</div>{statusBadge(s.tenant?.status || s.status || '-')}</td>
@@ -657,6 +695,12 @@ export const SubscriptionsPage: React.FC = () => {
                     <td className="px-4 py-3 text-sm text-gray-500">
                       {fmtDate(s.endDate)}
                       {isExpired(s.endDate) && <span className="ml-1 text-xs text-red-600">expired</span>}
+                    </td>
+                    <td className="px-4 py-3 text-sm">
+                      {arrears && arrears.terms > 0 ? <>
+                        <div className="font-semibold text-amber-800">{fmt(arrears.amount, arrears.currency)}</div>
+                        <div className="text-xs text-gray-500">{arrears.terms} elapsed {arrears.cycle} term{arrears.terms === 1 ? '' : 's'} · {fmt(arrears.perTerm, arrears.currency)}/term</div>
+                      </> : <span className="text-gray-400">-</span>}
                     </td>
                     <td className="px-4 py-3 text-sm text-gray-500">
                       {fmtDate(s.trialEndsAt)}

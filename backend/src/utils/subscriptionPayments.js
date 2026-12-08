@@ -141,7 +141,7 @@ export async function getSubscriptionPaymentProgress(tx, tenantId, asOf = new Da
   const trackedInvoice = openPlanInvoice || (isServiceOnlyOverride ? latestCurrentPlanInvoice : openInvoice || latestCurrentInvoice);
   const invoiceSnapshot = trackedInvoice?.invoice || null;
   const legacyBalanceTotal = charge.chargeMode === 'service' ? charge.price : charge.total;
-  const periodTotal = trackedInvoice?.billedTotal || legacyBalanceTotal;
+  let periodTotal = trackedInvoice?.billedTotal || legacyBalanceTotal;
   const coveredByActiveTerm = tenant.subscriptionEnd && new Date(tenant.subscriptionEnd) > asOf;
   const recordedThisPeriod = subscriptionReceipts.some(receipt => new Date(receipt.paidAt) >= periodStart && Number(receipt.amount || 0) > 0);
   const legacyReceiptsThisPeriod = subscriptionReceipts
@@ -150,14 +150,44 @@ export async function getSubscriptionPaymentProgress(tx, tenantId, asOf = new Da
   const netReceiptsThisPeriod = subscriptionReceipts
     .filter(receipt => new Date(receipt.paidAt) >= periodStart)
     .reduce((sum, receipt) => sum + Math.max(0, Number(receipt.amount || 0) - (receipt.refunds || []).reduce((refundSum, refund) => refundSum + Number(refund.amount || 0), 0)), 0);
-  const trackedPaidAmount = trackedInvoice?.paidAmount ?? (isServiceOnlyOverride ? legacyReceiptsThisPeriod : netReceiptsThisPeriod);
   const hasOpenHistoricalInvoice = openInvoices.length > 0;
+  let renewalPeriodsDue = 0;
+  if (!hasOpenHistoricalInvoice && !['trial', 'cancelled'].includes(String(tenant.status || '').toLowerCase()) && tenant.subscriptionEnd && !coveredByActiveTerm) {
+    const boundary = new Date(tenant.subscriptionEnd);
+    if (!Number.isNaN(boundary.getTime())) {
+      let nextDueAt = boundary;
+      while (nextDueAt <= asOf && renewalPeriodsDue < 1200) {
+        renewalPeriodsDue += 1;
+        nextDueAt = addSubscriptionPeriods(nextDueAt, 1, charge.billingCycle);
+      }
+    }
+  }
+  if (renewalPeriodsDue > 0) {
+    const boundary = new Date(tenant.subscriptionEnd);
+    const renewalInvoicePaid = groups.some(group => group.paidAmount >= group.billedTotal - 0.01 && new Date(group.firstPaidAt) >= boundary);
+    if (renewalInvoicePaid) renewalPeriodsDue = 0;
+    periodTotal = renewalPeriodsDue > 0 ? legacyBalanceTotal * renewalPeriodsDue : trackedInvoice?.billedTotal || legacyBalanceTotal;
+  }
+  const trackedPaidAmount = renewalPeriodsDue > 0
+    ? 0
+    : trackedInvoice?.paidAmount ?? (isServiceOnlyOverride ? legacyReceiptsThisPeriod : netReceiptsThisPeriod);
   const canAssumeOverridePaid = !charge.hasCustomPricing;
-  const progress = (!hasOpenHistoricalInvoice && coveredByActiveTerm && !recordedThisPeriod && canAssumeOverridePaid) || (ledgerCount === 0 && tenant.paymentReminderStatus === 'paid' && canAssumeOverridePaid)
+  const progress = renewalPeriodsDue > 0
+    ? calculateSubscriptionPaymentProgress(periodTotal, trackedPaidAmount)
+    : (!hasOpenHistoricalInvoice && coveredByActiveTerm && !recordedThisPeriod && canAssumeOverridePaid) || (ledgerCount === 0 && tenant.paymentReminderStatus === 'paid' && coveredByActiveTerm && canAssumeOverridePaid)
     ? calculateSubscriptionPaymentProgress(periodTotal, periodTotal)
     : calculateSubscriptionPaymentProgress(periodTotal, trackedPaidAmount);
   const hasOutstandingBalance = !progress.isPaid && progress.remainingAmount > 0.01;
-  return { tenant, progress, hasOutstandingBalance, invoiceSnapshot, periodStart, periodTotal, invoiceKey: trackedInvoice?.invoiceKey || null };
+  return {
+    tenant,
+    progress,
+    hasOutstandingBalance,
+    invoiceSnapshot: renewalPeriodsDue > 0 ? null : invoiceSnapshot,
+    periodStart: renewalPeriodsDue > 0 ? new Date(tenant.subscriptionEnd) : periodStart,
+    periodTotal,
+    periodCount: renewalPeriodsDue || Number(invoiceSnapshot?.periodCount) || 1,
+    invoiceKey: renewalPeriodsDue > 0 ? `subscription-${tenantId}-renewal-${new Date(tenant.subscriptionEnd).toISOString()}` : trackedInvoice?.invoiceKey || null,
+  };
 }
 
 export async function getRefundableSubscriptionPaymentAmount(tx, paymentId) {
