@@ -17,6 +17,7 @@ export default function EmailCampaignPage() {
   const canEdit = hasPermission('canEditEmailCampaign')
   const [loading, setLoading] = useState(false)
   const [sending, setSending] = useState(false)
+  const [testing, setTesting] = useState(false)
   const [previewing, setPreviewing] = useState(false)
   const [campaign, setCampaign] = useState<any>(null)
   const [analytics, setAnalytics] = useState<any>(null)
@@ -50,7 +51,7 @@ export default function EmailCampaignPage() {
     setSending(true)
     try {
       await emailMarketingApi.sendCampaign(campaign.id)
-      toast({ title: 'Campaign sent', description: 'Email campaign has been sent successfully.' })
+      toast({ title: 'Campaign sending', description: 'The campaign is being delivered. Refresh in a moment to see progress.' })
       await loadCampaign(campaign.id)
     } catch (error: any) {
       toast({ title: 'Send failed', description: error?.message || 'Could not send campaign.', variant: 'destructive' })
@@ -59,12 +60,25 @@ export default function EmailCampaignPage() {
     }
   }
 
+  const handleTestSend = async () => {
+    if (!campaign) return
+    setTesting(true)
+    try {
+      const result = await emailMarketingApi.testSendCampaign(campaign.id)
+      toast({ title: 'Test sent', description: result?.message || 'Check your inbox (and spam folder).' })
+    } catch (error: any) {
+      toast({ title: 'Test send failed', description: error?.message || 'Could not send test email.', variant: 'destructive' })
+    } finally {
+      setTesting(false)
+    }
+  }
+
   const handlePreview = async () => {
     if (!campaign) return
     setPreviewing(true)
     try {
       const preview = await emailMarketingApi.previewRecipients(campaign.id)
-      toast({ title: 'Preview', description: `This campaign will be sent to ${preview.recipientCount} recipients.` })
+      toast({ title: 'Preview', description: `This campaign will be sent to ${preview.totalRecipients ?? preview.recipientCount ?? 0} recipients.` })
     } catch (error: any) {
       toast({ title: 'Preview failed', description: error?.message || 'Could not preview recipients.', variant: 'destructive' })
     } finally {
@@ -97,12 +111,18 @@ export default function EmailCampaignPage() {
             </p>
           </div>
         </div>
-        {!isNew && campaign?.status === 'draft' && (
+        {!isNew && ['draft', 'failed', 'scheduled'].includes(campaign?.status) && (
           <div className="flex items-center gap-2">
             <Button variant="outline" onClick={handlePreview} disabled={previewing}>
               {previewing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Eye className="mr-2 h-4 w-4" />}
               Preview
             </Button>
+            {canEdit && (
+              <Button variant="outline" onClick={handleTestSend} disabled={testing}>
+                {testing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Mail className="mr-2 h-4 w-4" />}
+                Send test
+              </Button>
+            )}
             {canEdit && (
               <Button onClick={handleSend} disabled={sending}>
                 {sending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Send className="mr-2 h-4 w-4" />}

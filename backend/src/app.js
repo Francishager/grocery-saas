@@ -63,7 +63,7 @@ import widgetsRouter from "../routes/widgets.js";
 import creditDebitNotesRouter from "../routes/credit-debit-notes.js";
 import procurementRouter from "./routes/procurement.js";
 import currenciesRouter from "./routes/currencies.js";
-import emailMarketingRouter from "./routes/emailMarketing.js";
+import emailMarketingRouter, { processDueEmailCampaigns } from "./routes/emailMarketing.js";
 import emailSenderRouter from "./routes/emailSender.js";
 
 // Phase 1 HR Core Routes
@@ -266,6 +266,13 @@ plannerReminderTimer.unref();
 const plannerReminderInitialTimeout = setTimeout(() => {
   void runSingletonScheduledTask('Initial planner reminder check', 73110405, deliverDuePlannerReminders);
 }, 20_000).unref();
+const emailCampaignTimer = setInterval(() => {
+  void runSingletonScheduledTask('Email campaign scheduler', 73110406, processDueEmailCampaigns);
+}, 60 * 1000);
+emailCampaignTimer.unref();
+const emailCampaignInitialTimeout = setTimeout(() => {
+  void runSingletonScheduledTask('Initial email campaign check', 73110406, processDueEmailCampaigns);
+}, 45_000).unref();
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/ai", businessAdvisorRoutes);
 app.use("/api/ai-writing", aiWritingAssistRoutes);
@@ -367,8 +374,10 @@ async function shutdown(signal) {
   clearInterval(trashExpiryTimer);
   clearInterval(propertyRentAutomationTimer);
   clearInterval(plannerReminderTimer);
+  clearInterval(emailCampaignTimer);
   clearTimeout(propertyRentAutomationInitialTimeout);
   clearTimeout(plannerReminderInitialTimeout);
+  clearTimeout(emailCampaignInitialTimeout);
 
   const forceExit = setTimeout(() => {
     console.error('Graceful shutdown timed out.');

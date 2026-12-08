@@ -801,7 +801,9 @@ export function TenantLayout() {
       { to: '/tenant/property-management/sales', label: 'Plot Sales & Installments', icon: Receipt, permission: 'canViewPropertySales' },
       { to: '/tenant/property-management/purchases', label: 'Plot Purchases & Supplier Payments', icon: Receipt, permission: ['canViewPropertyLandPurchases', 'canCreatePropertyLandPurchase', 'canRecordPropertyLandPurchasePayment'] },
     ] : []),
-    { to: '/tenant/property-management/maintenance', label: 'Maintenance', icon: Wrench, permission: ['canViewMaintenanceRequests', 'canManageMaintenanceRequests'] },
+    ...(canAccessFeature('property_management.landlord') || canAccessFeature('property_management.agent') ? [
+      { to: '/tenant/property-management/maintenance', label: 'Maintenance', icon: Wrench, permission: ['canViewMaintenanceRequests', 'canManageMaintenanceRequests'] },
+    ] : []),
   ].filter(subItemVisible)
   const visiblePropertyManagementSubItems = propertyManagementSubItems
   const visibleProcurementBuyerItems = procurementBuyerItems.filter(subItemVisible)

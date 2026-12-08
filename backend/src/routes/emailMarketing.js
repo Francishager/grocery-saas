@@ -693,159 +693,195 @@ router.get('/campaigns/:id/preview-recipients', ...access, requirePermission('ca
   }
 });
 
-// Send campaign immediately
-router.post('/campaigns/:id/send', ...access, requirePermission('canEditEmailCampaign'), async (req, res) => {
-  try {
-    const tenantId = req.user.tenantId || req.user.tenant_id;
-
-    const campaign = await prisma.emailCampaign.findFirst({
-      where: { id: req.params.id, tenantId },
+// Resolve the customers a campaign would email (specific IDs or segment).
+async function resolveCampaignRecipients(tenantId, campaign) {
+  let customers = [];
+  if (campaign.recipientIds && Array.isArray(campaign.recipientIds) && campaign.recipientIds.length > 0) {
+    customers = await prisma.customer.findMany({
+      where: { tenantId, id: { in: campaign.recipientIds } },
+      select: { id: true, name: true, email: true },
     });
+  } else {
+    const segment = campaign.segmentCriteria?.segment || 'all';
+    const customerWhere = { tenantId };
 
-    if (!campaign) {
-      return res.status(404).json({ error: 'Campaign not found.' });
+    if (segment === 'active') {
+      const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      customerWhere.updatedAt = { gte: thirtyDaysAgo };
+    } else if (segment === 'overdue') {
+      customerWhere.outstandingBalance = { gt: 0 };
+    } else if (segment === 'loyal') {
+      customerWhere.lifetimeValue = { gt: 0 };
+    } else if (segment === 'inactive') {
+      const ninetyDaysAgo = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
+      customerWhere.updatedAt = { lt: ninetyDaysAgo };
     }
 
-    if (campaign.status === 'sent' || campaign.status === 'sending') {
-      return res.status(400).json({ error: 'Campaign has already been sent.' });
-    }
-
-    // Check quota
-    let quota = await prisma.emailQuota.findUnique({
-      where: { tenantId },
+    customers = await prisma.customer.findMany({
+      where: customerWhere,
+      select: { id: true, name: true, email: true },
     });
+  }
 
-    if (!quota) {
-      quota = await prisma.emailQuota.create({
-        data: {
-          id: randomUUID(),
-          tenantId,
-          emailsIncluded: DEFAULT_EMAIL_PRICING.freeQuotaDefault,
-          emailsSent: 0,
-          emailsBilled: 0,
-          isFree: true,
-          quotaRenewalDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-          updatedAt: new Date(),
-        },
-      });
-    }
+  const customersWithEmail = customers.filter(c => c.email && c.email.trim());
+  return { customers, customersWithEmail, recipientCount: customersWithEmail.length };
+}
 
-    // Get tenant's custom sender email if verified
-    const tenant = await prisma.tenant.findUnique({
-      where: { id: tenantId },
-      select: {
-        emailSender: true,
-        emailSenderVerified: true,
+async function getOrCreateEmailQuota(tenantId) {
+  let quota = await prisma.emailQuota.findUnique({ where: { tenantId } });
+  if (!quota) {
+    quota = await prisma.emailQuota.create({
+      data: {
+        id: randomUUID(),
+        tenantId,
+        emailsIncluded: DEFAULT_EMAIL_PRICING.freeQuotaDefault,
+        emailsSent: 0,
+        emailsBilled: 0,
+        isFree: true,
+        quotaRenewalDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        updatedAt: new Date(),
       },
     });
+  }
+  return quota;
+}
 
-    const customSender = (tenant?.emailSenderVerified && tenant?.emailSender) ? tenant.emailSender : null;
+function quotaChargeInfo(quota, recipientCount) {
+  const remaining = Math.max(0, quota.emailsIncluded - quota.emailsSent);
+  const willCharge = recipientCount > remaining && !quota.isFree;
+  const costPerEmail = DEFAULT_EMAIL_PRICING.ratePerEmail;
+  const totalCost = willCharge ? (recipientCount - remaining) * costPerEmail : 0;
+  return { remaining, willCharge, costPerEmail, totalCost };
+}
 
-    // Get recipients - handle specific IDs or segment-based
-    let customers = [];
-    if (campaign.recipientIds && Array.isArray(campaign.recipientIds) && campaign.recipientIds.length > 0) {
-      // Specific recipients
-      customers = await prisma.customer.findMany({
-        where: {
-          tenantId,
-          id: { in: campaign.recipientIds },
-        },
-        select: { id: true, name: true, email: true },
-      });
-    } else {
-      // Segment-based recipients
-      const segment = campaign.segmentCriteria?.segment || 'all';
-      const customerWhere = { tenantId };
-      
-      if (segment === 'active') {
-        const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-        customerWhere.updatedAt = { gte: thirtyDaysAgo };
-      } else if (segment === 'overdue') {
-        customerWhere.outstandingBalance = { gt: 0 };
-      } else if (segment === 'loyal') {
-        customerWhere.lifetimeValue = { gt: 0 };
-      } else if (segment === 'inactive') {
-        const ninetyDaysAgo = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
-        customerWhere.updatedAt = { lt: ninetyDaysAgo };
-      }
-
-      customers = await prisma.customer.findMany({
-        where: customerWhere,
-        select: { id: true, name: true, email: true },
-      });
-    }
-
-    const customersWithEmail = customers.filter(c => c.email && c.email.trim());
-    const recipientCount = customersWithEmail.length;
-
-    if (recipientCount === 0) {
-      return res.status(400).json({ error: 'No recipients found with email addresses.' });
-    }
-
-    // Check if user has enough quota or can pay
-    const remaining = Math.max(0, quota.emailsIncluded - quota.emailsSent);
-    const willCharge = recipientCount > remaining && !quota.isFree;
-    const costPerEmail = DEFAULT_EMAIL_PRICING.ratePerEmail;
-    const totalCost = willCharge ? (recipientCount - remaining) * costPerEmail : 0;
-
-    if (willCharge && totalCost > 0) {
-      // For now, we'll require payment before sending
-      // In a full implementation, this would integrate with the payment gateway
-      return res.status(402).json({
+// Synchronous checks that can reject a send before it is queued (402/400).
+async function preflightEmailCampaign(campaign) {
+  const tenantId = campaign.tenantId;
+  const { recipientCount } = await resolveCampaignRecipients(tenantId, campaign);
+  if (recipientCount === 0) {
+    return { ok: false, status: 400, body: { error: 'No recipients found with email addresses.' } };
+  }
+  const quota = await getOrCreateEmailQuota(tenantId);
+  const charge = quotaChargeInfo(quota, recipientCount);
+  if (charge.willCharge && charge.totalCost > 0) {
+    return {
+      ok: false,
+      status: 402,
+      body: {
         error: 'Insufficient email quota.',
         quota: {
-          remaining,
+          remaining: charge.remaining,
           needed: recipientCount,
-          costPerEmail,
-          totalCost,
+          costPerEmail: charge.costPerEmail,
+          totalCost: charge.totalCost,
           currency: DEFAULT_EMAIL_PRICING.currency,
         },
-      });
+      },
+    };
+  }
+  return { ok: true, recipientCount, ...charge };
+}
+
+// Build branded email HTML if branding is enabled
+function buildCampaignEmailHtml(campaign, customerName) {
+  const branding = campaign.branding || {};
+  const content = campaign.body || '';
+  if (!branding.useCustomBranding) {
+    return content.replace(/\{\{name\}\}/g, customerName || 'Customer');
+  }
+
+  const businessName = escapeHtml(branding.businessName || 'Our Business');
+  const logoHtml = branding.logoUrl
+    ? `<img src="${escapeHtml(branding.logoUrl)}" alt="${businessName}" style="max-width: 200px; max-height: 80px; margin-bottom: 16px;">`
+    : '';
+
+  const contactInfo = [];
+  if (branding.contactEmail) contactInfo.push(`<a href="mailto:${escapeHtml(branding.contactEmail)}" style="color: #666; text-decoration: none;">${escapeHtml(branding.contactEmail)}</a>`);
+  if (branding.contactPhone) contactInfo.push(escapeHtml(branding.contactPhone));
+  if (branding.website && isPublicHttpsUrl(branding.website)) contactInfo.push(`<a href="${escapeHtml(branding.website)}" style="color: #666; text-decoration: none;">${escapeHtml(branding.website)}</a>`);
+  if (branding.address) contactInfo.push(escapeHtml(branding.address));
+
+  const footerHtml = contactInfo.length > 0
+    ? `<div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #e5e7eb; color: #666; font-size: 12px; line-height: 1.5;">
+        ${contactInfo.join(' · ')}
+       </div>`
+    : '';
+
+  return `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; background-color: #ffffff;">
+      ${logoHtml}
+      <div style="padding: 24px 0;">
+      ${content.replace(/\{\{name\}\}/g, escapeHtml(customerName || 'Customer'))}
+      </div>
+      ${footerHtml}
+    </div>
+  `;
+}
+
+async function markCampaignFailed(campaignId, errorMessage, extraStats = {}) {
+  const campaign = await prisma.emailCampaign.findUnique({ where: { id: campaignId }, select: { stats: true } });
+  await prisma.emailCampaign.update({
+    where: { id: campaignId },
+    data: {
+      status: 'failed',
+      stats: { ...(campaign?.stats || {}), ...extraStats, lastError: String(errorMessage || 'Send failed').slice(0, 500) },
+      updatedAt: new Date(),
+    },
+  });
+}
+
+// Deliver a campaign end-to-end. Safe to call from the HTTP route (background),
+// the scheduled-campaign processor, or retries — the status claim makes it
+// idempotent (only draft/scheduled/failed campaigns are picked up).
+export async function sendEmailCampaign(campaignId) {
+  const claimed = await prisma.emailCampaign.updateMany({
+    where: { id: campaignId, status: { in: ['draft', 'scheduled', 'failed'] } },
+    data: { status: 'sending' },
+  });
+  if (!claimed.count) return { ok: false, reason: 'already_processed' };
+
+  const campaign = await prisma.emailCampaign.findUnique({ where: { id: campaignId } });
+  if (!campaign) return { ok: false, reason: 'missing' };
+  const tenantId = campaign.tenantId;
+
+  try {
+    const { customersWithEmail, recipientCount } = await resolveCampaignRecipients(tenantId, campaign);
+    if (recipientCount === 0) {
+      await markCampaignFailed(campaign.id, 'No recipients found with email addresses.', { totalRecipients: 0, sent: 0, bounced: 0 });
+      return { ok: false, reason: 'no_recipients' };
     }
 
-    // Update campaign status
+    const quota = await getOrCreateEmailQuota(tenantId);
+    const charge = quotaChargeInfo(quota, recipientCount);
+    if (charge.willCharge && charge.totalCost > 0) {
+      await markCampaignFailed(campaign.id, 'Insufficient email quota for this campaign.', { totalRecipients: recipientCount, sent: 0, bounced: 0 });
+      return { ok: false, reason: 'quota', quota: { remaining: charge.remaining, needed: recipientCount, costPerEmail: charge.costPerEmail, totalCost: charge.totalCost, currency: DEFAULT_EMAIL_PRICING.currency } };
+    }
+
     await prisma.emailCampaign.update({
       where: { id: campaign.id },
-      data: {
-        status: 'sending',
-        stats: { ...campaign.stats, totalRecipients: recipientCount },
-      },
+      data: { stats: { ...campaign.stats, totalRecipients: recipientCount } },
     });
 
-    // Build branded email HTML if branding is enabled
-    const branding = campaign.branding || {};
-    const buildBrandedEmail = (content, customerName) => {
-      if (!branding.useCustomBranding) {
-        return content.replace(/\{\{name\}\}/g, customerName || 'Customer');
-      }
-
-      const businessName = escapeHtml(branding.businessName || 'Our Business');
-      const logoHtml = branding.logoUrl 
-        ? `<img src="${escapeHtml(branding.logoUrl)}" alt="${businessName}" style="max-width: 200px; max-height: 80px; margin-bottom: 16px;">`
-        : '';
-      
-      const contactInfo = [];
-      if (branding.contactEmail) contactInfo.push(`<a href="mailto:${escapeHtml(branding.contactEmail)}" style="color: #666; text-decoration: none;">${escapeHtml(branding.contactEmail)}</a>`);
-      if (branding.contactPhone) contactInfo.push(escapeHtml(branding.contactPhone));
-      if (branding.website && isPublicHttpsUrl(branding.website)) contactInfo.push(`<a href="${escapeHtml(branding.website)}" style="color: #666; text-decoration: none;">${escapeHtml(branding.website)}</a>`);
-      if (branding.address) contactInfo.push(escapeHtml(branding.address));
-
-      const footerHtml = contactInfo.length > 0 
-        ? `<div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #e5e7eb; color: #666; font-size: 12px; line-height: 1.5;">
-            ${contactInfo.join(' · ')}
-           </div>` 
-        : '';
-
-      return `
-        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; background-color: #ffffff;">
-          ${logoHtml}
-          <div style="padding: 24px 0;">
-          ${content.replace(/\{\{name\}\}/g, escapeHtml(customerName || 'Customer'))}
-          </div>
-          ${footerHtml}
-        </div>
-      `;
-    };
+    // Resolve the tenant's verified sender once — used as Reply-To. The FROM
+    // address stays on the platform's verified sender domain (SMTP2GO only
+    // delivers from verified senders), but the display name shows the
+    // business name so recipients see "Business Name" instead of a bare
+    // platform address.
+    const tenant = await prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: { name: true, emailSender: true, emailSenderVerified: true },
+    });
+    const replyTo = (tenant?.emailSenderVerified && tenant?.emailSender) ? tenant.emailSender : undefined;
+    const platformSender = process.env.SMTP2GO_FROM || process.env.EMAIL_FROM || null;
+    const tenantName = String(tenant?.name || '').replace(/["<>\r\n]/g, '').trim().slice(0, 80);
+    // Optional: send From the tenant's own verified sender address. Only enable
+    // (EMAIL_TENANT_SENDER_FROM=true) once those addresses/domains are verified
+    // inside the SMTP2GO account — otherwise the provider rejects the send.
+    const tenantSenderFrom = String(process.env.EMAIL_TENANT_SENDER_FROM || '').toLowerCase() === 'true'
+      && tenant?.emailSenderVerified && tenant?.emailSender ? tenant.emailSender : null;
+    const from = tenantSenderFrom
+      || (platformSender && tenantName ? `"${tenantName}" <${platformSender}>` : null);
 
     // Create recipient records
     const recipientData = customersWithEmail.map(customer => ({
@@ -857,44 +893,40 @@ router.post('/campaigns/:id/send', ...access, requirePermission('canEditEmailCam
     }));
     const recipientIdByCustomerId = new Map(recipientData.map(recipient => [recipient.customerId, recipient.id]));
 
-    await prisma.emailCampaignRecipient.createMany({
-      data: recipientData,
-    });
+    await prisma.emailCampaignRecipient.createMany({ data: recipientData });
 
-    // Send emails (in production, this should be a background job)
+    // Send emails sequentially — SMTP2GO fastaccept keeps each call fast, but
+    // large lists still take a while, so this runs off the request path.
     let sentCount = 0;
     let bouncedCount = 0;
 
     for (const customer of customersWithEmail) {
       try {
         const recipientId = recipientIdByCustomerId.get(customer.id);
-        const brandedBody = addEmailTracking(buildBrandedEmail(campaign.body, customer.name || 'Customer'), recipientId);
+        const brandedBody = addEmailTracking(buildCampaignEmailHtml(campaign, customer.name || 'Customer'), recipientId);
 
         await sendMail(
           customer.email,
           campaign.subject,
           brandedBody,
-          null,
-          { replyTo: customSender },
+          from,
+          { replyTo },
         );
 
         await prisma.emailCampaignRecipient.updateMany({
           where: { campaignId: campaign.id, customerId: customer.id },
-          data: {
-            status: 'sent',
-            sentAt: new Date(),
-          },
+          data: { status: 'sent', sentAt: new Date() },
         });
 
         sentCount++;
       } catch (emailError) {
-        console.error(`Failed to send email to ${customer.email}:`, emailError);
+        console.error(`Failed to send email to ${customer.email}:`, emailError?.message || emailError);
         await prisma.emailCampaignRecipient.updateMany({
           where: { campaignId: campaign.id, customerId: customer.id },
           data: {
             status: 'bounced',
             bouncedAt: new Date(),
-            bounceReason: 'Delivery failed',
+            bounceReason: String(emailError?.message || 'Delivery failed').slice(0, 500),
           },
         });
         bouncedCount++;
@@ -902,47 +934,35 @@ router.post('/campaigns/:id/send', ...access, requirePermission('canEditEmailCam
     }
 
     if (sentCount === 0) {
-      await prisma.emailCampaign.update({
-        where: { id: campaign.id },
-        data: {
-          status: 'failed',
-          stats: { totalRecipients: recipientCount, sent: 0, delivered: 0, opened: 0, clicked: 0, bounced: bouncedCount },
-          updatedAt: new Date(),
-        },
-      });
-      return res.status(502).json({ error: 'The email provider rejected every recipient. Check the backend email-provider logs and verified sender configuration before retrying.' });
+      await markCampaignFailed(campaign.id, 'The email provider rejected every recipient. Check the backend email-provider logs and verified sender configuration before retrying.', { totalRecipients: recipientCount, sent: 0, bounced: bouncedCount });
+      return { ok: false, reason: 'provider_rejected', bounced: bouncedCount };
     }
 
     // Update quota
     const newEmailsSent = quota.emailsSent + sentCount;
-    const newEmailsBilled = quota.emailsBilled + (willCharge ? (sentCount - remaining) : 0);
+    const newEmailsBilled = quota.emailsBilled + (charge.willCharge ? (sentCount - charge.remaining) : 0);
 
     await prisma.emailQuota.update({
       where: { tenantId },
-      data: {
-        emailsSent: newEmailsSent,
-        emailsBilled: newEmailsBilled,
-        updatedAt: new Date(),
-      },
+      data: { emailsSent: newEmailsSent, emailsBilled: newEmailsBilled, updatedAt: new Date() },
     });
 
     // Create billing record if charged
-    if (willCharge && totalCost > 0) {
+    if (charge.willCharge && charge.totalCost > 0) {
       await prisma.emailBillingRecord.create({
         data: {
           id: randomUUID(),
           tenantId,
           campaignId: campaign.id,
-          emailsSent: sentCount - remaining,
-          ratePerEmail: costPerEmail,
-          totalAmount: totalCost,
+          emailsSent: sentCount - charge.remaining,
+          ratePerEmail: charge.costPerEmail,
+          totalAmount: charge.totalCost,
           currency: DEFAULT_EMAIL_PRICING.currency,
           billingDate: new Date(),
         },
       });
     }
 
-    // Update campaign
     await prisma.emailCampaign.update({
       where: { id: campaign.id },
       data: {
@@ -960,17 +980,90 @@ router.post('/campaigns/:id/send', ...access, requirePermission('canEditEmailCam
       },
     });
 
-    res.json({
-      message: 'Campaign sent successfully.',
-      stats: {
-        totalRecipients: recipientCount,
-        sent: sentCount,
-        bounced: bouncedCount,
-      },
+    return { ok: true, sent: sentCount, bounced: bouncedCount, totalRecipients: recipientCount };
+  } catch (error) {
+    console.error('Campaign send error:', error);
+    await markCampaignFailed(campaign.id, error?.message || 'Could not send email campaign.').catch(() => {});
+    throw error;
+  }
+}
+
+// Pick up campaigns whose scheduledFor has passed. Called by the app.js timer.
+export async function processDueEmailCampaigns() {
+  const due = await prisma.emailCampaign.findMany({
+    where: { status: 'scheduled', scheduledFor: { lte: new Date() } },
+    select: { id: true },
+    orderBy: { scheduledFor: 'asc' },
+    take: 20,
+  });
+  const results = [];
+  for (const campaign of due) {
+    try {
+      results.push({ id: campaign.id, ...(await sendEmailCampaign(campaign.id)) });
+    } catch (error) {
+      console.error('Scheduled email campaign failed:', campaign.id, error?.message || error);
+      results.push({ id: campaign.id, ok: false });
+    }
+  }
+  return results;
+}
+
+// Send campaign immediately
+router.post('/campaigns/:id/send', ...access, requirePermission('canEditEmailCampaign'), async (req, res) => {
+  try {
+    const tenantId = req.user.tenantId || req.user.tenant_id;
+
+    const campaign = await prisma.emailCampaign.findFirst({
+      where: { id: req.params.id, tenantId },
+    });
+
+    if (!campaign) {
+      return res.status(404).json({ error: 'Campaign not found.' });
+    }
+
+    if (campaign.status === 'sent' || campaign.status === 'sending') {
+      return res.status(400).json({ error: 'Campaign has already been sent.' });
+    }
+
+    const preflight = await preflightEmailCampaign(campaign);
+    if (!preflight.ok) {
+      return res.status(preflight.status).json(preflight.body);
+    }
+
+    // Delivery runs in the background — large recipient lists can take longer
+    // than the HTTP timeout. The campaign flips to 'sending' then 'sent'/'failed'.
+    res.status(202).json({
+      message: 'Campaign is being sent.',
+      stats: { totalRecipients: preflight.recipientCount, sent: 0, bounced: 0 },
+    });
+    sendEmailCampaign(campaign.id).catch((error) => {
+      console.error('Background campaign send failed:', campaign.id, error?.message || error);
     });
   } catch (error) {
     console.error('Campaign send error:', error);
     res.status(500).json({ error: 'Could not send email campaign.' });
+  }
+});
+
+// Send a test copy of the campaign to the requesting user (or a given address).
+router.post('/campaigns/:id/test-send', ...access, requirePermission('canEditEmailCampaign'), async (req, res) => {
+  try {
+    const tenantId = req.user.tenantId || req.user.tenant_id;
+    const campaign = await prisma.emailCampaign.findFirst({
+      where: { id: req.params.id, tenantId },
+      select: { id: true, subject: true, body: true, branding: true },
+    });
+    if (!campaign) return res.status(404).json({ error: 'Campaign not found.' });
+
+    const to = String(req.body?.email || req.user.email || '').trim();
+    if (!to) return res.status(400).json({ error: 'No test recipient email available.' });
+
+    const html = addEmailTracking(buildCampaignEmailHtml(campaign, req.user.fname || req.user.name || 'there'), randomUUID());
+    await sendMail(to, `[TEST] ${campaign.subject}`, html, null, {});
+    res.json({ message: `Test email sent to ${to}.` });
+  } catch (error) {
+    console.error('Campaign test send error:', error);
+    res.status(502).json({ error: error?.message || 'Test email could not be sent.' });
   }
 });
 

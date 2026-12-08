@@ -685,6 +685,8 @@ export const emailMarketingApi = {
   
   sendCampaign: (id: string) =>
     api.post<any>(`/api/email-marketing/campaigns/${id}/send`),
+  testSendCampaign: (id: string, email?: string) =>
+    api.post<any>(`/api/email-marketing/campaigns/${id}/test-send`, { body: { email } }),
   
   listTemplates: () =>
     api.get<any>('/api/email-marketing/templates'),
