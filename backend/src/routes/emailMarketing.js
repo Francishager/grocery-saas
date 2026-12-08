@@ -48,6 +48,10 @@ const validTrackingSignature = (value, signature) => {
   const supplied = Buffer.from(String(signature), 'hex');
   return expected.length === supplied.length && timingSafeEqual(expected, supplied);
 };
+const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+const isPublicHttpsUrl = (value) => {
+  try { return new URL(String(value)).protocol === 'https:'; } catch { return false; }
+};
 
 async function refreshCampaignStats(campaignId) {
   const [totalRecipients, sent, opened, clicked, bounced] = await Promise.all([
@@ -389,6 +393,9 @@ router.post('/campaigns', ...access, requirePermission('canCreateEmailCampaign')
       if (branding.logoUrl && branding.logoUrl.length > 500) {
         return res.status(400).json({ error: 'Logo URL must be 500 characters or less.' });
       }
+      if (branding.logoUrl && !isPublicHttpsUrl(branding.logoUrl)) {
+        return res.status(400).json({ error: 'Logo URL must be a public HTTPS image link.' });
+      }
       if (branding.businessName && branding.businessName.length > 180) {
         return res.status(400).json({ error: 'Business name must be 180 characters or less.' });
       }
@@ -536,6 +543,9 @@ router.put('/campaigns/:id', ...access, requirePermission('canEditEmailCampaign'
       let brandingData = {};
       if (branding.logoUrl && branding.logoUrl.length > 500) {
         return res.status(400).json({ error: 'Logo URL must be 500 characters or less.' });
+      }
+      if (branding.logoUrl && !isPublicHttpsUrl(branding.logoUrl)) {
+        return res.status(400).json({ error: 'Logo URL must be a public HTTPS image link.' });
       }
       if (branding.businessName && branding.businessName.length > 180) {
         return res.status(400).json({ error: 'Business name must be 180 characters or less.' });
@@ -809,16 +819,16 @@ router.post('/campaigns/:id/send', ...access, requirePermission('canEditEmailCam
         return content.replace(/\{\{name\}\}/g, customerName || 'Customer');
       }
 
-      const businessName = branding.businessName || 'Our Business';
+      const businessName = escapeHtml(branding.businessName || 'Our Business');
       const logoHtml = branding.logoUrl 
-        ? `<img src="${branding.logoUrl}" alt="${businessName}" style="max-width: 200px; max-height: 80px; margin-bottom: 16px;">` 
+        ? `<img src="${escapeHtml(branding.logoUrl)}" alt="${businessName}" style="max-width: 200px; max-height: 80px; margin-bottom: 16px;">`
         : '';
       
       const contactInfo = [];
-      if (branding.contactEmail) contactInfo.push(`<a href="mailto:${branding.contactEmail}" style="color: #666; text-decoration: none;">${branding.contactEmail}</a>`);
-      if (branding.contactPhone) contactInfo.push(branding.contactPhone);
-      if (branding.website) contactInfo.push(`<a href="${branding.website}" style="color: #666; text-decoration: none;">${branding.website}</a>`);
-      if (branding.address) contactInfo.push(branding.address);
+      if (branding.contactEmail) contactInfo.push(`<a href="mailto:${escapeHtml(branding.contactEmail)}" style="color: #666; text-decoration: none;">${escapeHtml(branding.contactEmail)}</a>`);
+      if (branding.contactPhone) contactInfo.push(escapeHtml(branding.contactPhone));
+      if (branding.website && isPublicHttpsUrl(branding.website)) contactInfo.push(`<a href="${escapeHtml(branding.website)}" style="color: #666; text-decoration: none;">${escapeHtml(branding.website)}</a>`);
+      if (branding.address) contactInfo.push(escapeHtml(branding.address));
 
       const footerHtml = contactInfo.length > 0 
         ? `<div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #e5e7eb; color: #666; font-size: 12px; line-height: 1.5;">
@@ -830,7 +840,7 @@ router.post('/campaigns/:id/send', ...access, requirePermission('canEditEmailCam
         <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; background-color: #ffffff;">
           ${logoHtml}
           <div style="padding: 24px 0;">
-            ${content.replace(/\{\{name\}\}/g, customerName || 'Customer')}
+          ${content.replace(/\{\{name\}\}/g, escapeHtml(customerName || 'Customer'))}
           </div>
           ${footerHtml}
         </div>
@@ -964,27 +974,7 @@ router.post('/images', ...access, requirePermission('canCreateEmailCampaign'), u
       return res.status(400).json({ error: 'No image file provided.' });
     }
 
-    // Upload to Cloudinary
-    const result = await cloudinary.uploader.upload_stream(
-      {
-        resource_type: 'image',
-        folder: `email-marketing/${tenantId}`,
-        public_id: `${randomUUID()}`,
-        transformation: [
-          { quality: 'auto', fetch_format: 'auto' },
-          { width: 1200, crop: 'limit' },
-        ],
-      },
-      (error, result) => {
-        if (error) {
-          console.error('Cloudinary upload error:', error);
-          return res.status(500).json({ error: 'Failed to upload image.' });
-        }
-        return result;
-      }
-    );
-
-    // Since cloudinary.uploader.upload_stream is callback-based, use the promise version
+    // Cloudinary's upload stream must be ended exactly once with the uploaded buffer.
     const uploadResult = await new Promise((resolve, reject) => {
       cloudinary.uploader.upload_stream(
         {

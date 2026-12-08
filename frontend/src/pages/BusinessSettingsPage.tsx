@@ -16,6 +16,7 @@ import { SupportContactLinks } from '@/components/SupportContactLinks'
 import { FeatureGate } from '@/components/FeatureGuard'
 import { CurrencyRatesPanel } from '@/components/CurrencyRatesPanel'
 import EmailSenderSettings from '@/components/EmailSenderSettings'
+import { useFeatureAccess } from '@/services/featureAccessService'
 
 export default function BusinessSettingsPage() {
   const [settings, setSettings] = useState<any>(null)
@@ -39,6 +40,7 @@ export default function BusinessSettingsPage() {
   const { toast } = useToast()
   const online = useOnlineStatus()
   const { user, hasPermission } = useJWTAuth()
+  const { hasFeature } = useFeatureAccess()
   const canViewBusinessSettings = user?.role === 'owner' || hasPermission('canViewSettings')
   const canPaySubscriptionInvoice = user?.role === 'owner' || hasPermission('canPaySubscriptionInvoice')
   const canManageHours = user?.role === 'owner' || user?.role === 'saas_admin' || hasPermission('canManageWorkingHours')
@@ -371,7 +373,7 @@ export default function BusinessSettingsPage() {
         </Card>
       )}
 
-      <EmailSenderSettings />
+      {hasFeature('crm') && (user?.role === 'owner' || hasPermission('canViewSettings')) && <EmailSenderSettings />}
 
       {settings && !canViewBusinessSettings && canPaySubscriptionInvoice && (
         <Card>

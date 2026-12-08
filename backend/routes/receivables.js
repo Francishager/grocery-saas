@@ -266,6 +266,147 @@ const sortLedgerRows = (rows) => rows.sort((a, b) => {
 // === CUSTOMERS ===
 
 // Get all customers for tenant
+// === CUSTOMER GROUPS (gated by customers.groups feature) ===
+
+async function resolveTenantCustomerGroup(scope, groupId) {
+  const group = await prisma.customerGroup.findFirst({
+    where: { id: String(groupId), tenantId: scope.tenantId },
+    select: { id: true, name: true, isActive: true },
+  })
+  return group || null
+}
+
+router.get('/customer-groups', authenticateToken, requirePermission('canViewCustomer'), requireFeature('customers.groups'), requireTenant, async (req, res) => {
+  try {
+    const scope = await resolveBranchScope(prisma, req, { source: 'query', allowOwnerAll: true })
+    const groups = await prisma.customerGroup.findMany({
+      where: { tenantId: scope.tenantId },
+      orderBy: { name: 'asc' },
+      include: { _count: { select: { customers: true, prices: true } } },
+    })
+    res.json({ groups })
+  } catch (error) {
+    handleBranchError(res, error, 'Failed to fetch customer groups')
+  }
+})
+
+router.post('/customer-groups', authenticateToken, requirePermission('canCreateCustomer'), requireFeature('customers.groups'), requireTenant, async (req, res) => {
+  try {
+    const scope = await resolveBranchScope(prisma, req, { source: 'body', requireBranch: false, allowOwnerAll: true })
+    const name = String(req.body?.name || '').trim()
+    if (!name) return res.status(400).json({ error: 'Group name is required' })
+    const description = req.body?.description != null ? String(req.body.description).trim() || null : null
+    const group = await prisma.customerGroup.create({
+      data: { tenantId: scope.tenantId, name, description },
+    })
+    res.status(201).json({ group })
+  } catch (error) {
+    if (error?.code === 'P2002') return res.status(409).json({ error: 'A customer group with this name already exists' })
+    handleBranchError(res, error, 'Failed to create customer group')
+  }
+})
+
+router.put('/customer-groups/:id', authenticateToken, requirePermission('canEditCustomer'), requireFeature('customers.groups'), requireTenant, async (req, res) => {
+  try {
+    const scope = await resolveBranchScope(prisma, req, { source: 'query', allowOwnerAll: true })
+    const existing = await prisma.customerGroup.findFirst({ where: { id: req.params.id, tenantId: scope.tenantId } })
+    if (!existing) return res.status(404).json({ error: 'Customer group not found' })
+    const data = {}
+    if (req.body?.name !== undefined) {
+      const name = String(req.body.name || '').trim()
+      if (!name) return res.status(400).json({ error: 'Group name is required' })
+      data.name = name
+    }
+    if (req.body?.description !== undefined) data.description = String(req.body.description || '').trim() || null
+    if (req.body?.isActive !== undefined) data.isActive = Boolean(req.body.isActive)
+    const group = await prisma.customerGroup.update({ where: { id: existing.id }, data })
+    res.json({ group })
+  } catch (error) {
+    if (error?.code === 'P2002') return res.status(409).json({ error: 'A customer group with this name already exists' })
+    handleBranchError(res, error, 'Failed to update customer group')
+  }
+})
+
+router.delete('/customer-groups/:id', authenticateToken, requirePermission('canDeleteCustomer'), requireFeature('customers.groups'), requireTenant, async (req, res) => {
+  try {
+    const scope = await resolveBranchScope(prisma, req, { source: 'query', allowOwnerAll: true })
+    const existing = await prisma.customerGroup.findFirst({ where: { id: req.params.id, tenantId: scope.tenantId } })
+    if (!existing) return res.status(404).json({ error: 'Customer group not found' })
+    // Customers keep their record; groupId is cleared by the SetNull relation.
+    await prisma.customerGroup.delete({ where: { id: existing.id } })
+    res.json({ message: 'Customer group deleted' })
+  } catch (error) {
+    handleBranchError(res, error, 'Failed to delete customer group')
+  }
+})
+
+router.get('/customer-groups/:id/prices', authenticateToken, requirePermission('canViewCustomer'), requireFeature('customers.groups'), requireTenant, async (req, res) => {
+  try {
+    const scope = await resolveBranchScope(prisma, req, { source: 'query', allowOwnerAll: true })
+    const group = await resolveTenantCustomerGroup(scope, req.params.id)
+    if (!group) return res.status(404).json({ error: 'Customer group not found' })
+    const prices = await prisma.customerGroupPrice.findMany({
+      where: { tenantId: scope.tenantId, groupId: group.id },
+      include: { product: { select: { id: true, name: true, sku: true, price: true, itemType: true, isActive: true } } },
+      orderBy: { product: { name: 'asc' } },
+    })
+    res.json({ prices })
+  } catch (error) {
+    handleBranchError(res, error, 'Failed to fetch customer group prices')
+  }
+})
+
+router.put('/customer-groups/:id/prices', authenticateToken, requirePermission('canEditCustomer'), requireFeature('customers.groups'), requireTenant, async (req, res) => {
+  try {
+    const scope = await resolveBranchScope(prisma, req, { source: 'body', requireBranch: false, allowOwnerAll: true })
+    const group = await resolveTenantCustomerGroup(scope, req.params.id)
+    if (!group) return res.status(404).json({ error: 'Customer group not found' })
+    const prices = Array.isArray(req.body?.prices) ? req.body.prices : null
+    if (!prices) return res.status(400).json({ error: 'prices must be an array of { productId, price }' })
+
+    const normalized = []
+    const seen = new Set()
+    for (const entry of prices) {
+      const productId = String(entry?.productId || '').trim()
+      const price = Number(entry?.price)
+      if (!productId || !Number.isFinite(price) || price < 0) {
+        return res.status(400).json({ error: 'Each price needs a productId and a non-negative price' })
+      }
+      if (seen.has(productId)) return res.status(400).json({ error: 'Duplicate product in price list' })
+      seen.add(productId)
+      normalized.push({ productId, price: Math.round(price * 100) / 100 })
+    }
+
+    if (normalized.length) {
+      const productIds = normalized.map((entry) => entry.productId)
+      const found = await prisma.product.findMany({
+        where: scopedWhere(scope, { id: { in: productIds } }),
+        select: { id: true },
+      })
+      if (found.length !== productIds.length) {
+        return res.status(400).json({ error: 'One or more products were not found in this business' })
+      }
+    }
+
+    const keepIds = normalized.map((entry) => entry.productId)
+    await prisma.$transaction(async (tx) => {
+      await tx.customerGroupPrice.deleteMany({
+        where: { tenantId: scope.tenantId, groupId: group.id, ...(keepIds.length ? { productId: { notIn: keepIds } } : {}) },
+      })
+      for (const entry of normalized) {
+        await tx.customerGroupPrice.upsert({
+          where: { groupId_productId: { groupId: group.id, productId: entry.productId } },
+          create: { tenantId: scope.tenantId, groupId: group.id, productId: entry.productId, price: entry.price },
+          update: { price: entry.price },
+        })
+      }
+    })
+    res.json({ message: 'Customer group prices saved', count: normalized.length })
+  } catch (error) {
+    handleBranchError(res, error, 'Failed to save customer group prices')
+  }
+})
+
 router.get('/customers', authenticateToken, requirePermission('canViewCustomer'), requireTenant, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: 'query', allowOwnerAll: true })
@@ -299,6 +440,7 @@ router.get('/customers', authenticateToken, requirePermission('canViewCustomer')
         include: {
           _count: { select: customerHistoryCounts },
           procurementCounterpartyLink: { select: { id: true } },
+          group: { select: { id: true, name: true } },
         },
       }),
       prisma.customer.count({ where })
@@ -358,11 +500,17 @@ router.get('/customers', authenticateToken, requirePermission('canViewCustomer')
         enrichmentWarnings.push('Rental balances could not be refreshed.')
       }
     }
+    const groupsEnabled = hasFeatureAccess(tenantFeatures, 'customers.groups')
     const customers = scoredCustomers.map((customer) => {
       const canDelete = customerHasNoBalanceOrHistory(customer)
-      const { _count, procurementCounterpartyLink, ...publicCustomer } = customer
+      const { _count, procurementCounterpartyLink, group, ...publicCustomer } = customer
       const propertyAddress = propertyAddresses.get(customer.id)?.join('; ')
-      return { ...customerProfilePayload({ ...publicCustomer, ...(propertyAddress ? { address: propertyAddress } : {}), ...(rentalIntegrationEnabled ? { rentalBalance: rentalBalances.get(customer.id) || 0 } : {}) }, profileAccess), canDelete }
+      const payload = customerProfilePayload({ ...publicCustomer, ...(propertyAddress ? { address: propertyAddress } : {}), ...(rentalIntegrationEnabled ? { rentalBalance: rentalBalances.get(customer.id) || 0 } : {}) }, profileAccess)
+      if (groupsEnabled) {
+        payload.groupId = customer.groupId || null
+        payload.groupName = group?.name || null
+      }
+      return { ...payload, canDelete }
     })
 
     res.json({
@@ -1867,6 +2015,16 @@ router.post('/customers', authenticateToken, requireAnyPermission(['canCreateCus
 
     const customerFeatures = await getTenantFeatures(scope.tenantId)
     const walletFeatureEnabled = hasFeatureAccess(customerFeatures, 'customers.wallet')
+    const groupsFeatureEnabled = hasFeatureAccess(customerFeatures, 'customers.groups')
+    let customerGroupId = null
+    if (req.body.groupId !== undefined && req.body.groupId !== null && String(req.body.groupId).trim() !== '') {
+      if (!groupsFeatureEnabled) {
+        return res.status(403).json({ error: 'Customer Groups are not enabled for this business plan.', code: 'CUSTOMER_GROUPS_FEATURE_REQUIRED' })
+      }
+      const group = await resolveTenantCustomerGroup(scope, req.body.groupId)
+      if (!group || !group.isActive) return res.status(400).json({ error: 'Customer group not found or inactive' })
+      customerGroupId = group.id
+    }
     const canActivateWallet = req.user?.permissions?.includes('*')
       || req.user?.permissions?.includes('canActivateCustomerWallet')
       || req.userPermissions?.canActivateCustomerWallet === true
@@ -1945,6 +2103,7 @@ router.post('/customers', authenticateToken, requireAnyPermission(['canCreateCus
             openingBalanceNote,
             notes,
             trustScore: 0,
+            groupId: customerGroupId,
             tenantId: scope.tenantId,
             branchId: scope.branchId || req.body.branchId || null
           }
@@ -2000,7 +2159,7 @@ router.put('/customers/:id', authenticateToken, requireAnyPermission(['canEditCu
   try {
     const scope = await resolveBranchScope(prisma, req, { source: 'query', allowOwnerAll: true })
     const { id } = req.params
-    const { name, email, phone, alternatePhone, address, creditLimit, status, notes, branchId, openingBalanceNote } = req.body
+    const { name, email, phone, alternatePhone, address, creditLimit, status, notes, branchId, openingBalanceNote, groupId } = req.body
 
     // Check if customer belongs to tenant
     const existingCustomer = await prisma.customer.findFirst({
@@ -2098,6 +2257,20 @@ router.put('/customers/:id', authenticateToken, requireAnyPermission(['canEditCu
       status,
       notes,
       ...openingBalanceData
+    }
+
+    if (groupId !== undefined) {
+      const groupsEnabled = hasFeatureAccess(await getTenantFeatures(scope.tenantId), 'customers.groups')
+      if (!groupsEnabled) {
+        return res.status(403).json({ error: 'Customer Groups are not enabled for this business plan.', code: 'CUSTOMER_GROUPS_FEATURE_REQUIRED' })
+      }
+      if (groupId === null || String(groupId).trim() === '') {
+        data.groupId = null
+      } else {
+        const group = await resolveTenantCustomerGroup(scope, groupId)
+        if (!group || !group.isActive) return res.status(400).json({ error: 'Customer group not found or inactive' })
+        data.groupId = group.id
+      }
     }
 
     if (branchId !== undefined) {
@@ -2309,7 +2482,16 @@ router.post('/sales', authenticateToken, requirePermission('canCreateReceivable'
 
     if (!customer) return res.status(404).json({ error: 'Customer not found' })
     if (customer.status !== 'active') return res.status(400).json({ error: 'Customer is not active' })
-    const walletFeatureEnabledForTenant = hasFeatureAccess(await getTenantFeatures(scope.tenantId), 'customers.wallet')
+    const receivableTenantFeatures = await getTenantFeatures(scope.tenantId)
+    const walletFeatureEnabledForTenant = hasFeatureAccess(receivableTenantFeatures, 'customers.wallet')
+    let customerGroupPrices = null
+    if (customer.groupId && hasFeatureAccess(receivableTenantFeatures, 'customers.groups')) {
+      const groupPriceRows = await prisma.customerGroupPrice.findMany({
+        where: { tenantId: scope.tenantId, groupId: customer.groupId },
+        select: { productId: true, price: true },
+      })
+      if (groupPriceRows.length) customerGroupPrices = new Map(groupPriceRows.map((row) => [row.productId, Number(row.price)]))
+    }
 
     const productIds = [...new Set(items.map((item) => item.productId).filter(Boolean))]
     const products = await prisma.product.findMany({
@@ -2353,6 +2535,11 @@ router.post('/sales', authenticateToken, requirePermission('canCreateReceivable'
         conversionFactor = Number(unit.conversionFactor)
       } else {
         conversionFactor = 1
+      }
+      // Customer-group price override (base-unit sales flagged by the client).
+      // Group prices are stored in the tenant base currency, same as item prices here.
+      if (!unitName && item.useGroupPrice && customerGroupPrices?.has(product.id)) {
+        price = toMoney(customerGroupPrices.get(product.id))
       }
       const normalizedConversionFactor = Number.isFinite(conversionFactor) && conversionFactor > 0 ? conversionFactor : 1
       const baseQty = quantity * normalizedConversionFactor

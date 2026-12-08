@@ -17,6 +17,7 @@ import { formatCurrency, cn, formatDisplayDate, getTenantCurrency } from '@/lib/
 import { displayReference } from '@/lib/displayReference'
 import { sellingUnitConversionLabel } from '@/lib/unitDisplay'
 import CreateCustomerModal from '@/components/modals/CreateCustomerModal'
+import CustomerGroupsDialog from '@/components/customer/CustomerGroupsDialog'
 import TransactionReceiptButton from '@/components/TransactionReceiptButton'
 import CustomerTransactionHistoryDialog, { type CustomerHistoryTarget } from '@/components/customer/CustomerTransactionHistoryDialog'
 import { FormSelectSearch } from '@/components/forms/FormSelectSearch'
@@ -75,6 +76,8 @@ interface Customer {
   trustScore?: number
   notes?: string
   canDelete?: boolean
+  groupId?: string | null
+  groupName?: string | null
 }
 
 interface FuelCard {
@@ -220,6 +223,7 @@ export default function ReceivablesPage() {
   const { hasFeature } = useFeatureAccess()
   const multiUnitEnabled = hasFeature('inventory.multi_unit')
   const propertyManagementBusiness = hasFeature('property_management.landlord') || hasFeature('property_management.agent')
+  const customerGroupsEnabled = hasFeature('customers.groups')
   const nouns = getBusinessNouns(user?.businessType, hasFeature)
   const baseCurrency = getTenantCurrency()
   const { toast } = useToast()
@@ -252,6 +256,7 @@ export default function ReceivablesPage() {
   const activeTab = (urlTab === 'sales' || urlTab === 'payments' || urlTab === 'fuel-cards' || urlTab === 'credit-accounts') ? urlTab : 'customers'
   const [summary, setSummary] = useState<any>(null)
   const [showCustomerModal, setShowCustomerModal] = useState(false)
+  const [showCustomerGroups, setShowCustomerGroups] = useState(false)
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null)
   const [showSaleModal, setShowSaleModal] = useState(false)
   const [savingSale, setSavingSale] = useState(false)
@@ -1753,6 +1758,12 @@ export default function ReceivablesPage() {
           <p className="text-muted-foreground">{pageSubtitle}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {tab === 'customers' && customerGroupsEnabled && hasPermission('canViewCustomer') && (
+            <Button variant="outline" onClick={() => setShowCustomerGroups(true)}>
+              <Users className="h-4 w-4 mr-2" />
+              Groups
+            </Button>
+          )}
           {tab === 'customers' && !propertyManagementBusiness && (
             <Button variant="outline" onClick={() => {
               setEditingCustomer(null)
@@ -1875,6 +1886,7 @@ export default function ReceivablesPage() {
                     >
                       <td className="px-3 py-3" title={customer.name}>
                         <span className="block truncate font-medium">{renderCustomerNameButton(customer, customer.name)}</span>
+                        {customerGroupsEnabled && customer.groupName && <span className="mt-0.5 inline-block rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">{customer.groupName}</span>}
                         {!canViewCustomerPhone && <span className="mt-1 block text-xs text-muted-foreground">{customer.maskedPhone || '07xxxxxx'}</span>}
                         {!canViewCustomerEmail && customer.maskedEmail && <span className="block break-all text-xs text-muted-foreground">{customer.maskedEmail}</span>}
                       </td>
@@ -2262,6 +2274,12 @@ export default function ReceivablesPage() {
         onOpenChange={(open) => {
           if (!open) setCustomerDetails(null)
         }}
+      />
+
+      <CustomerGroupsDialog
+        open={showCustomerGroups}
+        onOpenChange={setShowCustomerGroups}
+        canManage={hasPermission('canCreateCustomer') || hasPermission('canEditCustomer') || hasPermission('canDeleteCustomer')}
       />
 
       <CreateCustomerModal

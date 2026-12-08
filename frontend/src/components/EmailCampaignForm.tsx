@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { RichTextArea } from '@/components/RichTextArea'
 import EmailBuilder from '@/components/EmailBuilder'
 import { useToast } from '@/hooks/use-toast'
-import { emailMarketingApi } from '@/lib/api'
+import { emailMarketingApi, settingsApi } from '@/lib/api'
 import { Megaphone, Users, Mail, Calendar, Building2, Phone, Globe, MapPin, Image as ImageIcon, Send, Eye, X, ChevronDown, ChevronUp, Sparkles } from 'lucide-react'
 import { Switch } from '@/components/ui/switch'
 import { Label } from '@/components/ui/label'
@@ -54,6 +54,8 @@ export default function EmailCampaignForm({ open, onClose, onSuccess, editingCam
   const [useVisualBuilder, setUseVisualBuilder] = useState(false)
   const [emailBuilderData, setEmailBuilderData] = useState<any>(null)
   const [logoUrl, setLogoUrl] = useState('')
+  const [logoUploading, setLogoUploading] = useState(false)
+  const logoInputRef = useRef<HTMLInputElement>(null)
   const [businessName, setBusinessName] = useState('')
   const [contactEmail, setContactEmail] = useState('')
   const [contactPhone, setContactPhone] = useState('')
@@ -126,6 +128,48 @@ export default function EmailCampaignForm({ open, onClose, onSuccess, editingCam
       setAddress('')
     }
   }, [editingCampaign, open, inline])
+
+  useEffect(() => {
+    if (!(open || inline) || editingCampaign) return
+    let active = true
+    settingsApi.getBusinessProfile().then((profile: any) => {
+      if (!active) return
+      setLogoUrl(profile.logo || '')
+      setBusinessName(profile.name || '')
+      setContactEmail(profile.email || '')
+      setContactPhone(profile.phone || '')
+      setAddress(profile.address || '')
+      setUseBranding(true)
+    }).catch(() => {
+      // Branding remains editable when profile details are unavailable.
+    })
+    return () => { active = false }
+  }, [open, inline, editingCampaign])
+
+  const uploadLogo = async (file?: File) => {
+    if (!file) return
+    if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(file.type)) {
+      toast({ title: 'Unsupported image', description: 'Choose a JPG, PNG, GIF, or WebP logo.', variant: 'destructive' })
+      return
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast({ title: 'Logo is too large', description: 'Choose an image under 5 MB.', variant: 'destructive' })
+      return
+    }
+    setLogoUploading(true)
+    try {
+      const result = await emailMarketingApi.uploadImage(file, editingCampaign?.id, undefined, 'Business logo')
+      const uploadedUrl = result?.image?.url
+      if (!uploadedUrl) throw new Error(result?.error || 'The upload did not return an image URL.')
+      setLogoUrl(uploadedUrl)
+      toast({ title: 'Logo uploaded', description: 'It will appear in the campaign email.' })
+    } catch (error: any) {
+      toast({ title: 'Logo upload failed', description: error?.message || 'Please try again.', variant: 'destructive' })
+    } finally {
+      setLogoUploading(false)
+      if (logoInputRef.current) logoInputRef.current.value = ''
+    }
+  }
 
   const handlePreview = async () => {
     if (!name || !subject || !body) {
@@ -493,21 +537,27 @@ export default function EmailCampaignForm({ open, onClose, onSuccess, editingCam
                 {useBranding && (
                   <div className="space-y-4 pt-4 border-t">
                     <div>
-                      <Label htmlFor="logo">Logo URL</Label>
-                      <div className="flex gap-2 mt-1.5">
+                      <Label htmlFor="logo">Business logo</Label>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-3">
+                        {logoUrl && <img src={logoUrl} alt="Campaign logo preview" className="h-14 w-14 rounded-md border bg-white object-contain p-1" />}
+                        <input ref={logoInputRef} type="file" accept="image/jpeg,image/png,image/gif,image/webp" className="sr-only" onChange={event => void uploadLogo(event.target.files?.[0])} />
+                        <Button type="button" variant="outline" onClick={() => logoInputRef.current?.click()} disabled={logoUploading}>
+                          <ImageIcon className="mr-2 h-4 w-4" />{logoUploading ? 'Uploading…' : logoUrl ? 'Replace logo' : 'Upload logo'}
+                        </Button>
+                        {logoUrl && <Button type="button" variant="ghost" onClick={() => setLogoUrl('')}>Remove</Button>}
+                      </div>
+                      <div className="mt-3">
                         <Input
                           id="logo"
-                          placeholder="https://example.com/logo.png"
+                          type="url"
+                          placeholder="Or paste a public HTTPS image link"
                           value={logoUrl}
                           onChange={e => setLogoUrl(e.target.value)}
-                          className="flex-1"
+                          className="w-full"
                         />
-                        <Button type="button" variant="outline" size="icon">
-                          <ImageIcon className="h-4 w-4" />
-                        </Button>
                       </div>
-                      <p className="text-xs text-muted-foreground mt-1">
-                        Enter your logo URL or upload from your files
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Your saved business logo is prefilled. Upload a replacement or use a public HTTPS image link.
                       </p>
                     </div>
 

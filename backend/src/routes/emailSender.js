@@ -2,10 +2,11 @@ import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import prisma from '../db.js';
 import { authenticateToken, requireTenant } from '../../middleware/auth.js';
+import { requireAnyFeature } from '../../middleware/featureCheck.js';
 import { sendMail } from '../../mailer.js';
 
 const router = Router();
-const access = [authenticateToken, requireTenant];
+const access = [authenticateToken, requireTenant, requireAnyFeature(['crm'])];
 
 // Get tenant's current sender email configuration
 router.get('/config', ...access, async (req, res) => {

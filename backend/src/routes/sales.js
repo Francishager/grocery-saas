@@ -41,7 +41,42 @@ function normalizeItems(items, idKey = "productId") {
     cashDiscount: Number(item.cashDiscount || 0),
     unitName: item.unitName || null,
     conversionFactor: item.conversionFactor != null ? Number(item.conversionFactor) : null,
+    useGroupPrice: Boolean(item.useGroupPrice),
   }));
+}
+
+// Customer-group price overrides (customers.groups feature). Returns a
+// productId -> price map in base currency, or null when not applicable.
+async function resolveGroupPriceMap(tenantId, groupId) {
+  const rows = await prisma.customerGroupPrice.findMany({
+    where: { tenantId, groupId },
+    select: { productId: true, price: true },
+  });
+  return rows.length ? new Map(rows.map((row) => [row.productId, Number(row.price)])) : null;
+}
+
+async function resolveExplicitGroupPriceMap(tenantId, groupId) {
+  if (!groupId) return { resolved: false, prices: null };
+  const features = await getTenantFeatures(tenantId);
+  if (!hasFeatureAccess(features, 'customers.groups')) return { resolved: false, prices: null };
+  const group = await prisma.customerGroup.findFirst({
+    where: { id: String(groupId), tenantId, isActive: true },
+    select: { id: true },
+  });
+  if (!group) return { resolved: false, prices: null };
+  return { resolved: true, prices: await resolveGroupPriceMap(tenantId, group.id) };
+}
+
+async function resolveCustomerGroupPriceMap(tenantId, customerId) {
+  if (!customerId) return null;
+  const features = await getTenantFeatures(tenantId);
+  if (!hasFeatureAccess(features, 'customers.groups')) return null;
+  const customer = await prisma.customer.findFirst({
+    where: { id: customerId, tenantId },
+    select: { groupId: true },
+  });
+  if (!customer?.groupId) return null;
+  return resolveGroupPriceMap(tenantId, customer.groupId);
 }
 
 async function resolvePosCustomerId(client, tenantId, branchId, customerId, customerName) {
@@ -141,7 +176,7 @@ async function checkDiscountPermission(req, userId, saleItems, cashDiscount = 0)
   return { allowed: true, invoiceCashDiscount };
 }
 
-async function checkedSaleItems(items, scope) {
+async function checkedSaleItems(items, scope, groupPrices = null) {
   const normalized = normalizeItems(items);
   const usesSellingUnits = normalized.some((item) => Boolean(item.unitName));
   if (usesSellingUnits && !hasFeatureAccess(await getTenantFeatures(scope.tenantId), 'inventory.multi_unit')) {
@@ -204,6 +239,12 @@ async function checkedSaleItems(items, scope) {
       baseQty = item.quantity * unit.conversionFactor; // convert to base units
     } else {
       conversionFactor = 1;
+    }
+
+    // Customer-group price override: only for base-unit sales flagged by the
+    // client as group-priced; manual price edits send no flag and win.
+    if (!unitName && item.useGroupPrice && groupPrices?.has(item.productId)) {
+      effectivePrice = groupPrices.get(item.productId);
     }
 
     if (!Number.isFinite(Number(conversionFactor)) || Number(conversionFactor) <= 0) {
@@ -395,14 +436,18 @@ router.get("/customers/credit-options", authenticateToken, blockPlatformStaffFro
         openingBalance: true,
         openingBalanceDate: true,
         openingBalanceNote: true,
+        groupId: true,
+        group: { select: { id: true, name: true } },
       },
       orderBy: { name: "asc" },
       take: limit,
     });
     const balancedCustomers = await attachCustomerReceivableBalances(prisma, scope, customersRaw);
     const access = customerProfileAccess(req.user?.permissions);
+    const groupsEnabled = hasFeatureAccess(await getTenantFeatures(scope.tenantId), 'customers.groups');
     const customers = balancedCustomers.map((customer) => ({
       ...customerProfilePayload(customer, access),
+      ...(groupsEnabled ? { groupId: customer.groupId || null, groupName: customer.group?.name || null } : {}),
     }));
     res.json({ customers });
   } catch (err) {
@@ -424,6 +469,42 @@ router.get("/customers/:id/credit-info", authenticateToken, blockPlatformStaffFr
 });
 
 // Create single sale
+// Lightweight group list for the POS price-group selector (walk-in B2B sales).
+// Sellers may not have canViewCustomer, so this only needs canCreateSale.
+router.get('/price-groups', authenticateToken, blockPlatformStaffFromTenantData, requirePermission('canCreateSale'), async (req, res) => {
+  try {
+    const scope = await resolveBranchScope(prisma, req, { source: 'query', allowOwnerAll: true });
+    const features = await getTenantFeatures(scope.tenantId);
+    if (!hasFeatureAccess(features, 'customers.groups')) return res.json({ groups: [] });
+    const groups = await prisma.customerGroup.findMany({
+      where: { tenantId: scope.tenantId, isActive: true },
+      select: { id: true, name: true },
+      orderBy: { name: 'asc' },
+    });
+    res.json({ groups });
+  } catch (err) { handleBranchError(res, err); }
+});
+
+// Price list for one group, for the POS selector. Returns only productId+price
+// (base currency) — no catalog details — so canCreateSale is sufficient.
+router.get('/price-groups/:id/prices', authenticateToken, blockPlatformStaffFromTenantData, requirePermission('canCreateSale'), async (req, res) => {
+  try {
+    const scope = await resolveBranchScope(prisma, req, { source: 'query', allowOwnerAll: true });
+    const features = await getTenantFeatures(scope.tenantId);
+    if (!hasFeatureAccess(features, 'customers.groups')) return res.status(403).json({ error: 'Customer Groups are not enabled for this business.', code: 'FEATURE_NOT_ENABLED' });
+    const group = await prisma.customerGroup.findFirst({
+      where: { id: req.params.id, tenantId: scope.tenantId, isActive: true },
+      select: { id: true },
+    });
+    if (!group) return res.status(404).json({ error: 'Customer group not found' });
+    const prices = await prisma.customerGroupPrice.findMany({
+      where: { tenantId: scope.tenantId, groupId: group.id },
+      select: { productId: true, price: true },
+    });
+    res.json({ prices });
+  } catch (err) { handleBranchError(res, err); }
+});
+
 router.get('/service-options', authenticateToken, blockPlatformStaffFromTenantData, requirePermission('canCreateSale'), requirePermission('canCreateServiceJobCard'), requireFeature('service.job_cards'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: 'query', allowOwnerAll: false });
@@ -463,7 +544,10 @@ router.post("/", authenticateToken, blockPlatformStaffFromTenantData, requirePer
     await ensureSaleCashAccountBaseCurrency(req.userCashAccountId, fx);
     const invoiceCashDiscount = discountCheck.invoiceCashDiscount * fx.rateToBase;
 
-    const saleItems = await checkedSaleItems(items.map(item => toBaseSaleItem(item, fx.rateToBase)), scope);
+    const posCustomerId = await resolvePosCustomerId(prisma, scope.tenantId, scope.branchId, customerId, customerName);
+    const explicitGroup = await resolveExplicitGroupPriceMap(scope.tenantId, req.body.priceGroupId);
+    const groupPrices = explicitGroup.resolved ? explicitGroup.prices : await resolveCustomerGroupPriceMap(scope.tenantId, posCustomerId);
+    const saleItems = await checkedSaleItems(items.map(item => toBaseSaleItem(item, fx.rateToBase)), scope, groupPrices);
     await validateServiceCheckout(req, scope, saleItems, customerName);
     applySaleServiceRevenueSplit(saleItems);
     // Automatic promotions (basket/night deals) — applied as line discounts so
@@ -618,7 +702,10 @@ router.post("/checkout", authenticateToken, blockPlatformStaffFromTenantData, re
     await ensureSaleCashAccountBaseCurrency(req.userCashAccountId, fx);
     const baseInvoiceCashDiscount = discountCheck.invoiceCashDiscount * fx.rateToBase;
 
-    const saleItems = await checkedSaleItems(cart.map(item => toBaseSaleItem(item, fx.rateToBase)), scope);
+    const posCustomerId = await resolvePosCustomerId(prisma, scope.tenantId, scope.branchId, customerId, customerName);
+    const explicitGroup = await resolveExplicitGroupPriceMap(scope.tenantId, req.body.priceGroupId);
+    const groupPrices = explicitGroup.resolved ? explicitGroup.prices : await resolveCustomerGroupPriceMap(scope.tenantId, posCustomerId);
+    const saleItems = await checkedSaleItems(cart.map(item => toBaseSaleItem(item, fx.rateToBase)), scope, groupPrices);
     await validateServiceCheckout(req, scope, saleItems, customerName);
     applySaleServiceRevenueSplit(saleItems);
     // Automatic promotions (basket/night deals) — applied as line discounts so

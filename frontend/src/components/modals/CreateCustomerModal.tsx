@@ -16,7 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Badge } from '@/components/ui/badge'
 import { useToast } from '@/hooks/use-toast'
 import { useFeatureAccess } from '@/services/featureAccessService'
-import { apiFetch, branchesApi, type BranchOption } from '@/lib/api'
+import { apiFetch, branchesApi, customerGroupsApi, type BranchOption, type CustomerGroup } from '@/lib/api'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { defaultBranchId } from '@/lib/branchSelection'
 
@@ -42,6 +42,8 @@ interface Customer {
   notes?: string
   branchId?: string | null
   branch?: BranchOption | null
+  groupId?: string | null
+  groupName?: string | null
 }
 
 interface CreateCustomerModalProps {
@@ -69,6 +71,7 @@ export default function CreateCustomerModal({ isOpen, onClose, onSuccess, initia
     initialData?.id ? hasPermission('canEditCustomerCreditLimit') : hasPermission('canCreateCustomerCreditLimit')
   )
   const canViewCustomerNotes = hasPermission('canViewCustomerNotes')
+  const groupsEnabled = isFeatureEnabled('customers.groups')
   
   const [formData, setFormData] = useState({
     name: '',
@@ -84,10 +87,12 @@ export default function CreateCustomerModal({ isOpen, onClose, onSuccess, initia
     walletEnabled: false,
     notes: '',
     branchId: '',
+    groupId: '',
     ...initialData
   })
   
   const [branches, setBranches] = useState<BranchOption[]>([])
+  const [groups, setGroups] = useState<CustomerGroup[]>([])
   const [loading, setLoading] = useState(false)
 
   useEffect(() => {
@@ -108,6 +113,7 @@ export default function CreateCustomerModal({ isOpen, onClose, onSuccess, initia
       openingBalanceNote: initialData?.openingBalanceNote || '',
       walletEnabled: false,
       branchId: initialData?.branchId || initialData?.branch?.id || defaultBranchId(user, branches),
+      groupId: initialData?.groupId || '',
     })
   }, [isOpen, initialData])
 
@@ -131,6 +137,16 @@ export default function CreateCustomerModal({ isOpen, onClose, onSuccess, initia
         })
       })
   }, [isOpen, canManageCustomers, toast])
+
+  useEffect(() => {
+    if (!isOpen || !groupsEnabled || !canManageCustomers) {
+      setGroups([])
+      return
+    }
+    customerGroupsApi.list()
+      .then((data) => setGroups((data?.groups || []).filter((group) => group.isActive !== false)))
+      .catch(() => setGroups([]))
+  }, [isOpen, groupsEnabled, canManageCustomers])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -185,6 +201,7 @@ export default function CreateCustomerModal({ isOpen, onClose, onSuccess, initia
         walletEnabled: !initialData?.id && isFeatureEnabled('customers.wallet') && hasPermission('canActivateCustomerWallet')
           ? Boolean(formData.walletEnabled || (formData.openingBalanceType === 'credit' && Number(formData.openingBalance || 0) > 0))
           : undefined,
+        groupId: groupsEnabled ? (formData.groupId || null) : undefined,
       }
       
       const response = await apiFetch(url, {
@@ -221,6 +238,7 @@ export default function CreateCustomerModal({ isOpen, onClose, onSuccess, initia
         walletEnabled: false,
         notes: '',
         branchId: defaultBranchId(user, branches),
+        groupId: '',
       })
     } catch (error) {
       toast({
@@ -420,6 +438,27 @@ export default function CreateCustomerModal({ isOpen, onClose, onSuccess, initia
                 <span className="mt-1 block text-xs text-muted-foreground">Accept deposits separately from invoice payments and track the customer’s available funds.</span>
               </span>
             </label>
+          )}
+
+          {groupsEnabled && canManageCustomers && (
+            <div className="space-y-2">
+              <Label htmlFor="customerGroup">Customer group</Label>
+              <Select
+                value={formData.groupId || 'none'}
+                onValueChange={(value) => handleInputChange('groupId', value === 'none' ? '' : value)}
+              >
+                <SelectTrigger id="customerGroup">
+                  <SelectValue placeholder="No group (standard pricing)" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">No group (standard pricing)</SelectItem>
+                  {groups.map((group) => (
+                    <SelectItem key={group.id} value={group.id}>{group.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">Group members can receive group-specific prices at sale time.</p>
+            </div>
           )}
 
           {canManageCustomers && (

@@ -160,6 +160,8 @@ model Tenant {
   // BUSINESS DATA
   // =====================
   customers                       Customer[]
+  customerGroups                  CustomerGroup[]
+  customerGroupPrices             CustomerGroupPrice[]
   customerWallets                 CustomerWallet[]
   customerWalletTransactions      CustomerWalletTransaction[]
   customerWithdrawals             CustomerWithdrawal[]
@@ -1554,6 +1556,7 @@ model Product {
   restaurantMenuEntry           RestaurantMenuEntry?
   recipes                       Recipe[]
   promotions                    Promotion[]
+  customerGroupPrices           CustomerGroupPrice[]
   productionOrders              ProductionOrder[]
   productionWaste               ProductionWaste[]
   productionBatches             ProductionBatch[]
@@ -1857,6 +1860,8 @@ model Customer {
   openingBalanceDate DateTime?
   openingBalanceNote String?
   status             CustomerStatus @default(active)
+  groupId            String?
+  group              CustomerGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
   trustScore         Int            @default(0) // Calculated from repayment history
   notes              String?
   createdAt          DateTime       @default(now())
@@ -1902,6 +1907,43 @@ enum CustomerStatus {
   active
   inactive
   blocked
+}
+
+// Customer Groups (B2B pricing tiers etc.) — gated by the customers.groups feature
+model CustomerGroup {
+  id          String                @id @default(cuid())
+  tenantId    String
+  tenant      Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  isActive    Boolean               @default(true)
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+
+  customers Customer[]
+  prices    CustomerGroupPrice[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+  @@map("customer_groups")
+}
+
+// Per-group selling price override for a catalog item (product or service)
+model CustomerGroupPrice {
+  id        String         @id @default(cuid())
+  tenantId  String
+  tenant    Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  groupId   String
+  group     CustomerGroup  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product        @relation(fields: [productId], references: [id], onDelete: Cascade)
+  price     Float
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  @@unique([groupId, productId])
+  @@index([tenantId])
+  @@map("customer_group_prices")
 }
 
 // Sales Records (includes credit sales)

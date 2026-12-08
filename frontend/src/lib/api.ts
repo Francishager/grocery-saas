@@ -706,7 +706,11 @@ export const emailMarketingApi = {
         'Authorization': `Bearer ${localStorage.getItem('token')}`
       },
       body: formData
-    }).then(res => res.json())
+    }).then(async res => {
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.error || `Image upload failed (${res.status}).`)
+      return data
+    })
   },
 
   listImages: (params?: { campaignId?: string; templateId?: string }) =>
@@ -761,7 +765,7 @@ export const salesApi = {
   create: (data: Partial<Sale>) =>
     api.post<Sale>('/api/sales', { body: data }),
 
-  checkout: (cart: CartItem[], payment_mode: string, cashDiscount?: number, paymentDetails?: { mobileProvider?: string; phoneNumber?: string; transactionId?: string; customerName?: string; customerId?: string; amountPaid?: number; changeGiven?: number; currency?: string; unitsPerBase?: number }) =>
+  checkout: (cart: CartItem[], payment_mode: string, cashDiscount?: number, paymentDetails?: { mobileProvider?: string; phoneNumber?: string; transactionId?: string; customerName?: string; customerId?: string; amountPaid?: number; changeGiven?: number; currency?: string; unitsPerBase?: number; priceGroupId?: string }) =>
     api.post<{ message: string; count: number; total: number; foreignTotal?: number; baseCurrency?: string; exchangeRateToBase?: number; sale: any }>('/api/sales/checkout', {
       body: {
         cart: cart.map(c => c.isCustom ? {
@@ -779,6 +783,7 @@ export const salesApi = {
           cashDiscount: (c.cashDiscount || 0) * (paymentDetails?.unitsPerBase || 1),
           unitName: c.unitName || null,
           conversionFactor: c.conversionFactor ?? null,
+          useGroupPrice: c.groupPriced === true,
         }),
         paymentMethod: payment_mode,
         cashDiscount: (cashDiscount || 0) * (paymentDetails?.unitsPerBase || 1),
@@ -791,6 +796,7 @@ export const salesApi = {
         changeGiven: paymentDetails?.changeGiven,
         currency: paymentDetails?.currency,
         unitsPerBase: paymentDetails?.unitsPerBase,
+        priceGroupId: paymentDetails?.priceGroupId || undefined,
       },
     }),
 }
@@ -1643,6 +1649,8 @@ export interface CartItem {
   cashDiscount?: number
   unitName?: string | null
   conversionFactor?: number | null
+  groupPriced?: boolean
+  manualPrice?: boolean
 }
 
 export interface PurchaseItem {
@@ -1923,6 +1931,34 @@ export const userGuideApi = {
 }
 
 // Credit & Debit Notes endpoints
+export const customerGroupsApi = {
+  list: () => api.get<{ groups: CustomerGroup[] }>('/api/receivables/customer-groups'),
+  create: (data: { name: string; description?: string }) =>
+    api.post<{ group: CustomerGroup }>('/api/receivables/customer-groups', { body: data }),
+  update: (id: string, data: { name?: string; description?: string; isActive?: boolean }) =>
+    api.put<{ group: CustomerGroup }>(`/api/receivables/customer-groups/${id}`, { body: data }),
+  remove: (id: string) => api.delete<{ message: string }>(`/api/receivables/customer-groups/${id}`),
+  prices: (id: string) =>
+    api.get<{ prices: CustomerGroupPrice[] }>(`/api/receivables/customer-groups/${id}/prices`),
+  savePrices: (id: string, prices: Array<{ productId: string; price: number }>) =>
+    api.put<{ message: string; count: number }>(`/api/receivables/customer-groups/${id}/prices`, { body: { prices } }),
+}
+
+export interface CustomerGroup {
+  id: string
+  name: string
+  description?: string | null
+  isActive: boolean
+  _count?: { customers: number; prices: number }
+}
+
+export interface CustomerGroupPrice {
+  id: string
+  productId: string
+  price: number
+  product?: { id: string; name: string; sku?: string | null; price: number; itemType?: string; isActive?: boolean }
+}
+
 export const creditNotesApi = {
   list: (params?: { page?: number; limit?: number; customerId?: string; status?: string; search?: string; from?: string; to?: string }) =>
     api.get<{ data: any[]; pagination: any }>('/api/credit-debit-notes/credit-notes', { params }),

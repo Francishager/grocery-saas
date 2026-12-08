@@ -47,6 +47,8 @@ interface CustomerOption {
   phone?: string | null
   balance?: number
   creditLimit?: number
+  groupId?: string | null
+  groupName?: string | null
 }
 
 interface CustomerCreditInfo {
@@ -109,6 +111,7 @@ export default function SalesPage() {
   const [prescriptionContext, setPrescriptionContext] = useState<any>(null)
   const [prescriptionContextError, setPrescriptionContextError] = useState('')
   const multiUnitEnabled = hasFeature('inventory.multi_unit')
+  const customerGroupsEnabled = hasFeature('customers.groups')
   const canCreateSaleJobs = hasFeature('service.job_cards') && hasPermission('canCreateServiceJobCard')
   const canViewCustomerCreditLimit = hasFeature('customers.credit_limits') && (hasPermission('canViewCustomerCreditLimit') || hasPermission('canCreateCustomerCreditLimit') || hasPermission('canEditCustomerCreditLimit'))
   const [saleTechnicians, setSaleTechnicians] = useState<SaleTechnician[]>([])
@@ -419,6 +422,8 @@ export default function SalesPage() {
           phone: customer.phone,
           balance: Number(customer.balance || 0),
           creditLimit: Number(customer.creditLimit || 0),
+          groupId: customer.groupId || null,
+          groupName: customer.groupName || null,
         })))
         return
       }
@@ -540,6 +545,69 @@ export default function SalesPage() {
     if (!normalized) return null
     return customers.find((customer) => customer.name.trim().toLowerCase() === normalized) || null
   }
+
+  const [groupPriceMap, setGroupPriceMap] = useState<Map<string, number>>(new Map())
+  const [priceGroups, setPriceGroups] = useState<Array<{ id: string; name: string }>>([])
+  const [priceGroupId, setPriceGroupId] = useState('') // '' = auto (follow the selected customer's group)
+
+  useEffect(() => {
+    if (!customerGroupsEnabled) { setPriceGroups([]); return }
+    let active = true
+    apiFetch('/api/sales/price-groups')
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data.error || 'Unable to load price groups')
+        return data
+      })
+      .then((data) => { if (active) setPriceGroups(data.groups || []) })
+      .catch(() => { if (active) setPriceGroups([]) })
+    return () => { active = false }
+  }, [customerGroupsEnabled])
+
+  useEffect(() => {
+    const groupId = customerGroupsEnabled ? (priceGroupId || exactMatchedCustomer?.groupId || null) : null
+    if (!groupId) { setGroupPriceMap(new Map()); return }
+    let active = true
+    apiFetch(`/api/sales/price-groups/${groupId}/prices`)
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data.error || 'Unable to load group prices')
+        return data
+      })
+      .then((data) => {
+        if (!active) return
+        const map = new Map<string, number>()
+        for (const row of data.prices || []) map.set(String(row.productId), Number(row.price))
+        setGroupPriceMap(map)
+      })
+      .catch(() => { if (active) setGroupPriceMap(new Map()) })
+    return () => { active = false }
+  }, [customerGroupsEnabled, priceGroupId, exactMatchedCustomer?.groupId])
+
+  useEffect(() => {
+    setCart((prev) => {
+      let changed = false
+      const next = prev.map((item) => {
+        if (item.isCustom || item.unitName || item.productId == null) return item
+        const groupPrice = groupPriceMap.get(String(item.productId))
+        const product = inventory.find((p) => String(p.id) === String(item.productId))
+        const basePrice = product ? Number(product.unit_price) : item.selling_price
+        if (groupPrice != null) {
+          if (item.selling_price !== groupPrice || !item.groupPriced) {
+            changed = true
+            return { ...item, selling_price: groupPrice, groupPriced: true }
+          }
+          return item
+        }
+        if (item.groupPriced) {
+          changed = true
+          return { ...item, selling_price: basePrice, groupPriced: false }
+        }
+        return item
+      })
+      return changed ? next : prev
+    })
+  }, [groupPriceMap, inventory, cart])
 
   useEffect(() => {
     const balance = Number(matchedCustomer?.balance || 0)
@@ -746,6 +814,7 @@ export default function SalesPage() {
           paymentMethod: paymentMode,
           customerName: customerName?.trim() || undefined,
           customerId: exactMatchedCustomer?.id,
+          priceGroupId: priceGroupId || undefined,
           cashDiscount: invoiceCashDiscount,
           amountPaid: amountPaid !== '' ? amountPaid : undefined,
           changeGiven: amountPaid !== '' && changeDue > 0 ? changeDue : undefined,
@@ -784,6 +853,7 @@ export default function SalesPage() {
         transactionId: ['mobile_money', 'card'].includes(paymentMode) ? transactionId : undefined,
         customerName: customerName?.trim() || undefined,
         customerId: exactMatchedCustomer?.id,
+        priceGroupId: priceGroupId || undefined,
         amountPaid: amountPaid !== '' ? amountPaid : undefined,
         changeGiven: amountPaid !== '' && changeDue > 0 ? changeDue : undefined,
         currency: transactionCurrency,
@@ -1349,6 +1419,7 @@ export default function SalesPage() {
                               <p className="text-sm text-muted-foreground">
                                 {formatCurrency(item.selling_price)} each
                                 {item.unitName && <span className="ml-1 text-xs">({item.unitName})</span>}
+                                {item.groupPriced && <span className="ml-1 text-xs font-medium text-blue-600">(group price)</span>}
                               </p>
                               {promoByItemId.get(item.id)!.saving > 0 && (
                                 <p className="text-xs font-medium text-green-600">
@@ -1490,6 +1561,22 @@ export default function SalesPage() {
                             <p className="mt-1 text-xs text-muted-foreground">Credit limit: {formatCurrency(matchedCustomer.creditLimit || 0)}</p>
                           )}
                         </button>
+                      )}
+                      {customerGroupsEnabled && priceGroups.length > 0 && (
+                        <div className="mt-2">
+                          <label className="text-xs font-medium text-muted-foreground">Price group</label>
+                          <select
+                            value={priceGroupId}
+                            onChange={(e) => setPriceGroupId(e.target.value)}
+                            className="w-full mt-1 rounded-md border border-input bg-background px-3 py-2 text-sm"
+                          >
+                            <option value="">Auto (customer's group)</option>
+                            {priceGroups.map((group) => (
+                              <option key={group.id} value={group.id}>{group.name}</option>
+                            ))}
+                          </select>
+                          {priceGroupId && <p className="mt-1 text-xs text-muted-foreground">Cart prices use this group's price list.</p>}
+                        </div>
                       )}
                     </div>
                     {cartPromoSavings > 0 && (
