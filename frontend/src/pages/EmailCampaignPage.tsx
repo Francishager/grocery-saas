@@ -111,7 +111,7 @@ export default function EmailCampaignPage() {
             </p>
           </div>
         </div>
-        {!isNew && ['draft', 'failed', 'scheduled'].includes(campaign?.status) && (
+        {!isNew && ['draft', 'failed', 'scheduled', 'sending'].includes(campaign?.status) && (
           <div className="flex items-center gap-2">
             <Button variant="outline" onClick={handlePreview} disabled={previewing}>
               {previewing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Eye className="mr-2 h-4 w-4" />}

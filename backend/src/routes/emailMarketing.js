@@ -830,12 +830,30 @@ async function markCampaignFailed(campaignId, errorMessage, extraStats = {}) {
   });
 }
 
+// A 'sending' campaign older than this is treated as abandoned (the process
+// died mid-send) and may be retried.
+const SENDING_STALE_MS = 15 * 60 * 1000;
+
+function isCampaignSendingStale(campaign) {
+  if (campaign.status !== 'sending') return false;
+  const updatedAt = campaign.updatedAt ? new Date(campaign.updatedAt).getTime() : 0;
+  return Date.now() - updatedAt > SENDING_STALE_MS;
+}
+
 // Deliver a campaign end-to-end. Safe to call from the HTTP route (background),
 // the scheduled-campaign processor, or retries — the status claim makes it
-// idempotent (only draft/scheduled/failed campaigns are picked up).
+// idempotent (only draft/scheduled/failed campaigns, or stale 'sending' ones,
+// are picked up).
 export async function sendEmailCampaign(campaignId) {
+  const staleBefore = new Date(Date.now() - SENDING_STALE_MS);
   const claimed = await prisma.emailCampaign.updateMany({
-    where: { id: campaignId, status: { in: ['draft', 'scheduled', 'failed'] } },
+    where: {
+      id: campaignId,
+      OR: [
+        { status: { in: ['draft', 'scheduled', 'failed'] } },
+        { status: 'sending', updatedAt: { lt: staleBefore } },
+      ],
+    },
     data: { status: 'sending' },
   });
   if (!claimed.count) return { ok: false, reason: 'already_processed' };
@@ -851,11 +869,34 @@ export async function sendEmailCampaign(campaignId) {
       return { ok: false, reason: 'no_recipients' };
     }
 
+    // Resume-safe recipients: a retried campaign keeps its existing rows.
+    // Only missing/'pending' recipients are (re)sent — 'sent' and 'bounced'
+    // rows are left alone so nobody is emailed twice.
+    const existingRecipients = await prisma.emailCampaignRecipient.findMany({
+      where: { campaignId: campaign.id },
+      select: { id: true, customerId: true, status: true },
+    });
+    const recipientStateByCustomerId = new Map(existingRecipients.map(r => [r.customerId, { id: r.id, status: r.status }]));
+    const pendingCustomers = customersWithEmail.filter(c => {
+      const state = recipientStateByCustomerId.get(c.id);
+      return !state || state.status === 'pending';
+    });
+    const recipientIdByCustomerId = new Map(existingRecipients.map(r => [r.customerId, r.id]));
+
+    if (pendingCustomers.length === 0) {
+      const stats = await refreshCampaignStats(campaign.id);
+      await prisma.emailCampaign.update({
+        where: { id: campaign.id },
+        data: { status: 'sent', sentAt: campaign.sentAt || new Date(), stats, updatedAt: new Date() },
+      });
+      return { ok: true, sent: stats.sent, bounced: stats.bounced, totalRecipients: recipientCount, resumed: true };
+    }
+
     const quota = await getOrCreateEmailQuota(tenantId);
-    const charge = quotaChargeInfo(quota, recipientCount);
+    const charge = quotaChargeInfo(quota, pendingCustomers.length);
     if (charge.willCharge && charge.totalCost > 0) {
       await markCampaignFailed(campaign.id, 'Insufficient email quota for this campaign.', { totalRecipients: recipientCount, sent: 0, bounced: 0 });
-      return { ok: false, reason: 'quota', quota: { remaining: charge.remaining, needed: recipientCount, costPerEmail: charge.costPerEmail, totalCost: charge.totalCost, currency: DEFAULT_EMAIL_PRICING.currency } };
+      return { ok: false, reason: 'quota', quota: { remaining: charge.remaining, needed: pendingCustomers.length, costPerEmail: charge.costPerEmail, totalCost: charge.totalCost, currency: DEFAULT_EMAIL_PRICING.currency } };
     }
 
     await prisma.emailCampaign.update({
@@ -883,24 +924,27 @@ export async function sendEmailCampaign(campaignId) {
     const from = tenantSenderFrom
       || (platformSender && tenantName ? `"${tenantName}" <${platformSender}>` : null);
 
-    // Create recipient records
-    const recipientData = customersWithEmail.map(customer => ({
-      id: randomUUID(),
-      campaignId: campaign.id,
-      customerId: customer.id,
-      email: customer.email,
-      status: 'pending',
-    }));
-    const recipientIdByCustomerId = new Map(recipientData.map(recipient => [recipient.customerId, recipient.id]));
-
-    await prisma.emailCampaignRecipient.createMany({ data: recipientData });
+    // Create recipient rows only for customers who don't have one yet.
+    const missingRecipientData = pendingCustomers
+      .filter(customer => !recipientIdByCustomerId.has(customer.id))
+      .map(customer => ({
+        id: randomUUID(),
+        campaignId: campaign.id,
+        customerId: customer.id,
+        email: customer.email,
+        status: 'pending',
+      }));
+    for (const row of missingRecipientData) recipientIdByCustomerId.set(row.customerId, row.id);
+    if (missingRecipientData.length) {
+      await prisma.emailCampaignRecipient.createMany({ data: missingRecipientData });
+    }
 
     // Send emails sequentially — SMTP2GO fastaccept keeps each call fast, but
     // large lists still take a while, so this runs off the request path.
     let sentCount = 0;
     let bouncedCount = 0;
 
-    for (const customer of customersWithEmail) {
+    for (const customer of pendingCustomers) {
       try {
         const recipientId = recipientIdByCustomerId.get(customer.id);
         const brandedBody = addEmailTracking(buildCampaignEmailHtml(campaign, customer.name || 'Customer'), recipientId);
@@ -934,7 +978,10 @@ export async function sendEmailCampaign(campaignId) {
     }
 
     if (sentCount === 0) {
-      await markCampaignFailed(campaign.id, 'The email provider rejected every recipient. Check the backend email-provider logs and verified sender configuration before retrying.', { totalRecipients: recipientCount, sent: 0, bounced: bouncedCount });
+      const partialStats = await refreshCampaignStats(campaign.id).catch(() => null);
+      await markCampaignFailed(campaign.id, 'The email provider rejected every recipient. Check the backend email-provider logs and verified sender configuration before retrying.', partialStats
+        ? { totalRecipients: partialStats.totalRecipients, sent: partialStats.sent, bounced: partialStats.bounced }
+        : { totalRecipients: recipientCount, sent: 0, bounced: bouncedCount });
       return { ok: false, reason: 'provider_rejected', bounced: bouncedCount };
     }
 
@@ -963,21 +1010,11 @@ export async function sendEmailCampaign(campaignId) {
       });
     }
 
+    // Recompute stats from recipient rows so retries report accurate totals.
+    const stats = await refreshCampaignStats(campaign.id);
     await prisma.emailCampaign.update({
       where: { id: campaign.id },
-      data: {
-        status: 'sent',
-        sentAt: new Date(),
-        stats: {
-          totalRecipients: recipientCount,
-          sent: sentCount,
-          delivered: 0,
-          opened: 0,
-          clicked: 0,
-          bounced: bouncedCount,
-        },
-        updatedAt: new Date(),
-      },
+      data: { status: 'sent', sentAt: new Date(), stats, updatedAt: new Date() },
     });
 
     return { ok: true, sent: sentCount, bounced: bouncedCount, totalRecipients: recipientCount };
@@ -1021,8 +1058,8 @@ router.post('/campaigns/:id/send', ...access, requirePermission('canEditEmailCam
       return res.status(404).json({ error: 'Campaign not found.' });
     }
 
-    if (campaign.status === 'sent' || campaign.status === 'sending') {
-      return res.status(400).json({ error: 'Campaign has already been sent.' });
+    if (campaign.status === 'sent' || (campaign.status === 'sending' && !isCampaignSendingStale(campaign))) {
+      return res.status(400).json({ error: campaign.status === 'sent' ? 'Campaign has already been sent.' : 'Campaign is currently being sent.' });
     }
 
     const preflight = await preflightEmailCampaign(campaign);
