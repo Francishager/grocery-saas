@@ -41,6 +41,31 @@ interface SubscriptionPayment {
   tenant?: { id: string; name: string; slug: string; status: string }
 }
 
+function addBillingCycle(date: Date, cycle: string) {
+  const next = new Date(date)
+  const months = cycle === 'yearly' ? 12 : 1
+  const day = next.getUTCDate()
+  next.setUTCDate(1)
+  next.setUTCMonth(next.getUTCMonth() + months)
+  const lastDay = new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0)).getUTCDate()
+  next.setUTCDate(Math.min(day, lastDay))
+  return next
+}
+
+function subscriptionDate(value: string) {
+  if (!value) return null
+  const date = new Date(`${value}T00:00:00.000Z`)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+function formatSubscriptionCurrency(value: number, currency: string) {
+  try {
+    return new Intl.NumberFormat('en-UG', { style: 'currency', currency, maximumFractionDigits: 2 }).format(value)
+  } catch {
+    return `${currency} ${value.toLocaleString('en-UG', { maximumFractionDigits: 2 })}`
+  }
+}
+
 export const SubscriptionsPage: React.FC = () => {
   const [subs, setSubs] = useState<Subscription[]>([])
   const [search, setSearch] = useState('')
@@ -111,6 +136,44 @@ export const SubscriptionsPage: React.FC = () => {
     const now = new Date()
     return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
   })
+
+  const arrearsEstimate = useMemo(() => {
+    if (!selected || tenantStatus === 'trial') return null
+    const cycle = customBillingCycle === 'yearly' ? 'yearly' : 'monthly'
+    const start = subscriptionDate(subStart)
+    const firstTermEnd = autoEnd
+      ? start ? addBillingCycle(start, cycle) : null
+      : subscriptionDate(subEnd)
+    if (!firstTermEnd) return null
+
+    const selectedPlan = plans.find(plan => plan.id === selectedPlanId) || selected.plan
+    const rawPlanCharge = Number(planPrice !== '' ? planPrice : selectedPlan?.price || 0)
+    const planCharge = Number.isFinite(rawPlanCharge) ? Math.max(0, rawPlanCharge) : 0
+    const monthlyFee = Number(monthlyServiceFee) || 0
+    const annualFee = Number(annualServiceFee) || 0
+    const serviceFee = cycle === 'yearly' ? annualFee || monthlyFee : monthlyFee
+    const staticFee = Number(staticIpFee) || 0
+    const perTerm = billingChargeMode === 'plan'
+      ? planCharge
+      : billingChargeMode === 'service'
+        ? serviceFee + staticFee
+        : planCharge + serviceFee + staticFee
+    const today = new Date()
+    today.setUTCHours(0, 0, 0, 0)
+    let nextTermStart = firstTermEnd
+    let overdueTerms = 0
+    while (nextTermStart <= today && overdueTerms < 1200) {
+      overdueTerms += 1
+      nextTermStart = addBillingCycle(nextTermStart, cycle)
+    }
+    return {
+      cycle,
+      overdueTerms,
+      perTerm,
+      estimatedAmount: Math.round(overdueTerms * perTerm * 100) / 100,
+      currency: customCurrency || selectedPlan?.currency || 'UGX',
+    }
+  }, [selected, tenantStatus, customBillingCycle, subStart, autoEnd, subEnd, plans, selectedPlanId, planPrice, monthlyServiceFee, annualServiceFee, staticIpFee, billingChargeMode, customCurrency])
 
   const fetchPaymentLedger = async () => {
     setAllPaymentsLoading(true)
@@ -926,6 +989,13 @@ export const SubscriptionsPage: React.FC = () => {
                   </select>
                   <p className="mt-1 text-xs text-gray-500">Services include the applicable service fee and static IP charge. Existing businesses keep both charges unless changed here.</p>
                 </div>
+                {arrearsEstimate && arrearsEstimate.overdueTerms > 0 && (
+                  <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950" role="status">
+                    <p className="font-semibold">Billing review: {arrearsEstimate.overdueTerms} term{arrearsEstimate.overdueTerms === 1 ? '' : 's'} elapsed after the subscription end date</p>
+                    <p className="mt-1">At the current {arrearsEstimate.cycle} invoice charge, the estimate is {formatSubscriptionCurrency(arrearsEstimate.estimatedAmount, arrearsEstimate.currency)} ({formatSubscriptionCurrency(arrearsEstimate.perTerm, arrearsEstimate.currency)} per term).</p>
+                    <p className="mt-1 text-xs">This is a review estimate based on the current plan, applicable service fee, static-IP fee, and invoice charge selection. Confirm actual unpaid amounts against invoice snapshots and receipts before requesting payment.</p>
+                  </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-gray-500 mb-1">Grace Period (days)</label>
