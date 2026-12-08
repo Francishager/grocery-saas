@@ -78,6 +78,7 @@ interface Customer {
   canDelete?: boolean
   groupId?: string | null
   groupName?: string | null
+  emailConsent?: boolean | null
 }
 
 interface FuelCard {
@@ -1887,6 +1888,7 @@ export default function ReceivablesPage() {
                       <td className="px-3 py-3" title={customer.name}>
                         <span className="block truncate font-medium">{renderCustomerNameButton(customer, customer.name)}</span>
                         {customerGroupsEnabled && customer.groupName && <span className="mt-0.5 inline-block rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">{customer.groupName}</span>}
+                        {customer.emailConsent === true && <span className="mt-0.5 ml-1 inline-block rounded bg-green-100 px-1.5 py-0.5 text-[10px] font-medium text-green-700">Email opt-in</span>}
                         {!canViewCustomerPhone && <span className="mt-1 block text-xs text-muted-foreground">{customer.maskedPhone || '07xxxxxx'}</span>}
                         {!canViewCustomerEmail && customer.maskedEmail && <span className="block break-all text-xs text-muted-foreground">{customer.maskedEmail}</span>}
                       </td>

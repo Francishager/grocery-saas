@@ -44,6 +44,8 @@ interface Customer {
   branch?: BranchOption | null
   groupId?: string | null
   groupName?: string | null
+  emailConsent?: boolean | null
+  emailConsentAt?: string | null
 }
 
 interface CreateCustomerModalProps {
@@ -88,6 +90,7 @@ export default function CreateCustomerModal({ isOpen, onClose, onSuccess, initia
     notes: '',
     branchId: '',
     groupId: '',
+    emailConsent: false,
     ...initialData
   })
   
@@ -114,6 +117,7 @@ export default function CreateCustomerModal({ isOpen, onClose, onSuccess, initia
       walletEnabled: false,
       branchId: initialData?.branchId || initialData?.branch?.id || defaultBranchId(user, branches),
       groupId: initialData?.groupId || '',
+      emailConsent: initialData?.emailConsent === true,
     })
   }, [isOpen, initialData])
 
@@ -202,6 +206,7 @@ export default function CreateCustomerModal({ isOpen, onClose, onSuccess, initia
           ? Boolean(formData.walletEnabled || (formData.openingBalanceType === 'credit' && Number(formData.openingBalance || 0) > 0))
           : undefined,
         groupId: groupsEnabled ? (formData.groupId || null) : undefined,
+        emailConsent: formData.emailConsent === true,
       }
       
       const response = await apiFetch(url, {
@@ -239,6 +244,7 @@ export default function CreateCustomerModal({ isOpen, onClose, onSuccess, initia
         notes: '',
         branchId: defaultBranchId(user, branches),
         groupId: '',
+        emailConsent: false,
       })
     } catch (error) {
       toast({
@@ -459,6 +465,21 @@ export default function CreateCustomerModal({ isOpen, onClose, onSuccess, initia
               </Select>
               <p className="text-xs text-muted-foreground">Group members can receive group-specific prices at sale time.</p>
             </div>
+          )}
+
+          {(isFeatureEnabled('customers.email_marketing') || isFeatureEnabled('crm')) && canManageCustomers && (
+            <label className="flex cursor-pointer items-start gap-3 rounded-md border p-3">
+              <input
+                type="checkbox"
+                className="mt-1 h-4 w-4 accent-primary"
+                checked={formData.emailConsent === true}
+                onChange={(event) => handleInputChange('emailConsent', event.target.checked)}
+              />
+              <span>
+                <span className="block text-sm font-medium">Email marketing consent</span>
+                <span className="mt-1 block text-xs text-muted-foreground">Customer agrees to receive marketing emails. Campaigns only go to customers who consented.</span>
+              </span>
+            </label>
           )}
 
           {canManageCustomers && (

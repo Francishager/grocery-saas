@@ -1862,6 +1862,8 @@ model Customer {
   status             CustomerStatus @default(active)
   groupId            String?
   group              CustomerGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  emailConsent       Boolean?
+  emailConsentAt     DateTime?
   trustScore         Int            @default(0) // Calculated from repayment history
   notes              String?
   createdAt          DateTime       @default(now())

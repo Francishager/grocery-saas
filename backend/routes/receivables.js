@@ -2004,7 +2004,7 @@ router.post('/customers', authenticateToken, requireAnyPermission(['canCreateCus
       requireBranch: false,
       allowOwnerAll: true
     })
-    const { name, email, phone, alternatePhone, address, creditLimit, notes, openingBalanceNote } = req.body
+    const { name, email, phone, alternatePhone, address, creditLimit, notes, openingBalanceNote, emailConsent } = req.body
     let walletEnabled = req.body.walletEnabled === true
     if (!name?.trim()) {
       return res.status(400).json({ error: 'Customer name is required' })
@@ -2104,6 +2104,8 @@ router.post('/customers', authenticateToken, requireAnyPermission(['canCreateCus
             notes,
             trustScore: 0,
             groupId: customerGroupId,
+            emailConsent: emailConsent === true ? true : emailConsent === false ? false : null,
+            emailConsentAt: emailConsent === true ? new Date() : null,
             tenantId: scope.tenantId,
             branchId: scope.branchId || req.body.branchId || null
           }
@@ -2155,11 +2157,36 @@ router.post('/customers', authenticateToken, requireAnyPermission(['canCreateCus
 })
 
 // Update customer
+// Bulk-update email marketing consent (strict opt-in for campaigns).
+// Body: { consent: boolean, customerIds?: string[] } — omit customerIds to apply to all customers in scope.
+router.post('/customers/email-consent', authenticateToken, requireAnyPermission(['canEditCustomer', 'canEditReceivable']), requireTenant, async (req, res) => {
+  try {
+    const scope = await resolveBranchScope(prisma, req, { source: 'body', requireBranch: false, allowOwnerAll: true })
+    const consent = req.body?.consent === true
+    const customerIds = Array.isArray(req.body?.customerIds)
+      ? [...new Set(req.body.customerIds.map((id) => String(id || '').trim()).filter(Boolean))].slice(0, 5000)
+      : null
+    if (customerIds && customerIds.length === 0) {
+      return res.status(400).json({ error: 'customerIds must contain at least one customer id' })
+    }
+    const result = await prisma.customer.updateMany({
+      where: scopedWhere(scope, customerIds ? { id: { in: customerIds } } : {}),
+      data: {
+        emailConsent: consent,
+        emailConsentAt: consent ? new Date() : null,
+      },
+    })
+    res.json({ message: 'Email consent updated', updated: result.count, consent })
+  } catch (error) {
+    handleBranchError(res, error, 'Failed to update email consent')
+  }
+})
+
 router.put('/customers/:id', authenticateToken, requireAnyPermission(['canEditCustomer', 'canEditReceivable']), requireTenant, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: 'query', allowOwnerAll: true })
     const { id } = req.params
-    const { name, email, phone, alternatePhone, address, creditLimit, status, notes, branchId, openingBalanceNote, groupId } = req.body
+    const { name, email, phone, alternatePhone, address, creditLimit, status, notes, branchId, openingBalanceNote, groupId, emailConsent } = req.body
 
     // Check if customer belongs to tenant
     const existingCustomer = await prisma.customer.findFirst({
@@ -2257,6 +2284,11 @@ router.put('/customers/:id', authenticateToken, requireAnyPermission(['canEditCu
       status,
       notes,
       ...openingBalanceData
+    }
+
+    if (emailConsent !== undefined) {
+      data.emailConsent = emailConsent === true ? true : emailConsent === false ? false : null
+      data.emailConsentAt = emailConsent === true ? new Date() : null
     }
 
     if (groupId !== undefined) {

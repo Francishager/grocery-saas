@@ -62,7 +62,7 @@ export function customerProfilePayload(customer, access) {
     ...(access.phone && { phone: customer.phone }),
     ...(access.phone && { alternatePhone: customer.alternatePhone }),
     ...(!access.phone && { maskedPhone: maskCustomerPhone(customer.phone) }),
-    ...(access.email && { email: customer.email }),
+    ...(access.email && { email: customer.email, emailConsent: customer.emailConsent ?? null, emailConsentAt: customer.emailConsentAt || null }),
     ...(!access.email && { maskedEmail: maskCustomerEmail(customer.email) }),
     ...(access.address && { address: customer.address }),
     ...(!access.address && { maskedAddress: maskText(customer.address) }),

@@ -5,7 +5,7 @@ import { v2 as cloudinary } from 'cloudinary';
 import prisma from '../db.js';
 import { authenticateToken, requirePermission, requireTenant } from '../../middleware/auth.js';
 import { requireAnyFeature } from '../../middleware/featureCheck.js';
-import { sendMail } from '../../mailer.js';
+import { sendMail, verifyMailTransport } from '../../mailer.js';
 
 const router = Router();
 const access = [authenticateToken, requireTenant, requireAnyFeature(['crm', 'customers.email_marketing'])];
@@ -486,8 +486,16 @@ router.put('/campaigns/:id', ...access, requirePermission('canEditEmailCampaign'
     }
 
     const updateData = { updatedAt: new Date() };
-    if (name !== undefined) updateData.name = name.trim();
-    if (subject !== undefined) updateData.subject = subject.trim();
+    if (name !== undefined) {
+      const trimmedName = String(name ?? '').trim();
+      if (!trimmedName) return res.status(400).json({ error: 'Campaign name is required.' });
+      updateData.name = trimmedName.slice(0, 180);
+    }
+    if (subject !== undefined) {
+      const trimmedSubject = String(subject ?? '').trim();
+      if (!trimmedSubject) return res.status(400).json({ error: 'Campaign subject is required.' });
+      updateData.subject = trimmedSubject.slice(0, 180);
+    }
     if (body !== undefined) updateData.body = body?.trim() || '';
     if (headerHtml !== undefined) updateData.headerHtml = headerHtml || null;
     if (footerHtml !== undefined) updateData.footerHtml = footerHtml || null;
@@ -582,6 +590,9 @@ router.put('/campaigns/:id', ...access, requirePermission('canEditEmailCampaign'
     res.json({ campaign });
   } catch (error) {
     console.error('Email campaign update error:', error);
+    if (error?.code === 'P2003' || error?.code === 'P2025') {
+      return res.status(400).json({ error: 'The selected email template was not found.' });
+    }
     res.status(500).json({ error: 'Could not update email campaign.' });
   }
 });
@@ -627,59 +638,8 @@ router.get('/campaigns/:id/preview-recipients', ...access, requirePermission('ca
       return res.status(404).json({ error: 'Campaign not found.' });
     }
 
-    let customers = [];
-    let selectionMethod = 'segment';
-
-    // Handle specific recipient IDs
-    if (campaign.recipientIds && Array.isArray(campaign.recipientIds) && campaign.recipientIds.length > 0) {
-      selectionMethod = 'specific';
-      customers = await prisma.customer.findMany({
-        where: {
-          tenantId,
-          id: { in: campaign.recipientIds },
-        },
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          phone: true,
-        },
-      });
-    } else {
-      // Build customer query based on segment
-      const segment = campaign.segmentCriteria?.segment || 'all';
-      const customerWhere = { tenantId };
-      
-      if (segment === 'active') {
-        // Customers with recent activity (last 30 days)
-        const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-        customerWhere.updatedAt = { gte: thirtyDaysAgo };
-      } else if (segment === 'overdue') {
-        // Customers with outstanding balance
-        customerWhere.outstandingBalance = { gt: 0 };
-      } else if (segment === 'loyal') {
-        // Customers with high lifetime value (top 20%)
-        customerWhere.lifetimeValue = { gt: 0 };
-      } else if (segment === 'inactive') {
-        // Customers with no recent activity (last 90 days)
-        const ninetyDaysAgo = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
-        customerWhere.updatedAt = { lt: ninetyDaysAgo };
-      }
-
-      customers = await prisma.customer.findMany({
-        where: customerWhere,
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          phone: true,
-        },
-        take: 100,
-      });
-    }
-
-    // Filter to only customers with email
-    const customersWithEmail = customers.filter(c => c.email && c.email.trim());
+    const selectionMethod = (campaign.recipientIds && Array.isArray(campaign.recipientIds) && campaign.recipientIds.length > 0) ? 'specific' : 'segment';
+    const { customersWithEmail } = await resolveCampaignRecipients(tenantId, campaign);
 
     res.json({
       selectionMethod,
@@ -698,12 +658,12 @@ async function resolveCampaignRecipients(tenantId, campaign) {
   let customers = [];
   if (campaign.recipientIds && Array.isArray(campaign.recipientIds) && campaign.recipientIds.length > 0) {
     customers = await prisma.customer.findMany({
-      where: { tenantId, id: { in: campaign.recipientIds } },
+      where: { tenantId, id: { in: campaign.recipientIds }, emailConsent: true },
       select: { id: true, name: true, email: true },
     });
   } else {
     const segment = campaign.segmentCriteria?.segment || 'all';
-    const customerWhere = { tenantId };
+    const customerWhere = { tenantId, emailConsent: true };
 
     if (segment === 'active') {
       const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
@@ -754,9 +714,14 @@ function quotaChargeInfo(quota, recipientCount) {
   return { remaining, willCharge, costPerEmail, totalCost };
 }
 
-// Synchronous checks that can reject a send before it is queued (402/400).
+// Synchronous checks that can reject a send before it is queued (402/400/503).
 async function preflightEmailCampaign(campaign) {
   const tenantId = campaign.tenantId;
+  try {
+    await verifyMailTransport();
+  } catch (error) {
+    return { ok: false, status: 503, body: { error: `Email delivery is not configured: ${error?.message || 'provider unavailable'}` } };
+  }
   const { recipientCount } = await resolveCampaignRecipients(tenantId, campaign);
   if (recipientCount === 0) {
     return { ok: false, status: 400, body: { error: 'No recipients found with email addresses.' } };
@@ -1353,8 +1318,8 @@ router.put('/templates/:id', ...access, requirePermission('canEditEmailCampaign'
     } = req.body;
 
     const updateData = { updatedAt: new Date() };
-    if (name !== undefined) updateData.name = name.trim();
-    if (subject !== undefined) updateData.subject = subject.trim();
+    if (name !== undefined) updateData.name = String(name ?? '').trim();
+    if (subject !== undefined) updateData.subject = String(subject ?? '').trim();
     if (body !== undefined) updateData.body = body?.trim() || '';
     if (headerHtml !== undefined) updateData.headerHtml = headerHtml || null;
     if (bodyHtml !== undefined) updateData.bodyHtml = bodyHtml || null;
