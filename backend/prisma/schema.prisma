@@ -4136,11 +4136,17 @@ model PropertyMaintenanceRequest {
   title            String
   description      String?          @db.Text
   category         String           @default("general")
+  requestType      String           @default("corrective")
   priority         String           @default("normal")
   status           String           @default("open")
+  scheduledFor     DateTime?
+  dueAt            DateTime?
   reportedByName   String?
   contactPhone     String?
   assignedTo       String?
+  vendorName       String?
+  estimatedCost    Float?
+  actualCost       Float?
   cost             Float?
   resolutionNotes  String?          @db.Text
   completedAt      DateTime?
@@ -4150,6 +4156,7 @@ model PropertyMaintenanceRequest {
   updatedAt        DateTime         @updatedAt
 
   @@index([tenantId, status, priority])
+  @@index([tenantId, status, dueAt])
   @@index([tenantId, propertyId, unitId])
   @@index([tenantId, tenancyId])
   @@map("property_maintenance_requests")

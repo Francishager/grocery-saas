@@ -11,11 +11,17 @@ try {
       "title" TEXT NOT NULL,
       "description" TEXT,
       "category" TEXT NOT NULL DEFAULT 'general',
+      "requestType" TEXT NOT NULL DEFAULT 'corrective',
       "priority" TEXT NOT NULL DEFAULT 'normal',
       "status" TEXT NOT NULL DEFAULT 'open',
+      "scheduledFor" TIMESTAMP(3),
+      "dueAt" TIMESTAMP(3),
       "reportedByName" TEXT,
       "contactPhone" TEXT,
       "assignedTo" TEXT,
+      "vendorName" TEXT,
+      "estimatedCost" DOUBLE PRECISION,
+      "actualCost" DOUBLE PRECISION,
       "cost" DOUBLE PRECISION,
       "resolutionNotes" TEXT,
       "completedAt" TIMESTAMP(3),
@@ -25,7 +31,14 @@ try {
       CONSTRAINT "property_maintenance_requests_pkey" PRIMARY KEY ("id")
     )
   `)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "property_maintenance_requests" ADD COLUMN IF NOT EXISTS "requestType" TEXT NOT NULL DEFAULT 'corrective'`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "property_maintenance_requests" ADD COLUMN IF NOT EXISTS "scheduledFor" TIMESTAMP(3)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "property_maintenance_requests" ADD COLUMN IF NOT EXISTS "dueAt" TIMESTAMP(3)`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "property_maintenance_requests" ADD COLUMN IF NOT EXISTS "vendorName" TEXT`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "property_maintenance_requests" ADD COLUMN IF NOT EXISTS "estimatedCost" DOUBLE PRECISION`)
+  await prisma.$executeRawUnsafe(`ALTER TABLE "property_maintenance_requests" ADD COLUMN IF NOT EXISTS "actualCost" DOUBLE PRECISION`)
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "property_maintenance_requests_tenantId_status_priority_idx" ON "property_maintenance_requests"("tenantId", "status", "priority")`)
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "property_maintenance_requests_tenantId_status_dueAt_idx" ON "property_maintenance_requests"("tenantId", "status", "dueAt")`)
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "property_maintenance_requests_tenantId_propertyId_unitId_idx" ON "property_maintenance_requests"("tenantId", "propertyId", "unitId")`)
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS "property_maintenance_requests_tenantId_tenancyId_idx" ON "property_maintenance_requests"("tenantId", "tenancyId")`)
 

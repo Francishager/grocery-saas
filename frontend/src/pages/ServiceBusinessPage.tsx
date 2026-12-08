@@ -519,7 +519,7 @@ export default function ServiceBusinessPage({ initialTab }: { initialTab?: strin
   const currentSectionLabel = sectionLabels[tab] || 'Appointments'
   const currentSectionDescription = sectionDescription[tab] || 'Manage scheduled service appointments and confirmations.'
   const serviceOptions = services.filter(s => s.isActive !== false)
-  const serviceCategoryOptions = [...new Set([...serviceCategories.map(category => category.name), ...serviceOptions.map(service => service.serviceCategory || service.categoryName)].filter((category): category is string => Boolean(category)))].sort((a, b) => a.localeCompare(b))
+  const serviceCategoryOptions = [...new Set([...serviceCategories.map(category => category.name), ...serviceOptions.map(service => service.serviceCategory || service.categoryName), 'Maintenance'].filter((category): category is string => Boolean(category)))].sort((a, b) => a.localeCompare(b))
   const currentTechnician = technicianOptions.find(technician => technician.isCurrentUser)
   const canShareWork = (section: 'work-orders' | 'job-cards') => ['View', 'Create', 'Edit', 'Assign', 'UpdateStatus'].some(action => can(action, section))
 

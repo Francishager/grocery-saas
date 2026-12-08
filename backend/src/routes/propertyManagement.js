@@ -2687,9 +2687,25 @@ router.post('/sales/:id/cancel', requirePermission('canCancelPropertySale'), asy
 // =====================================================
 // MAINTENANCE REQUESTS
 // =====================================================
-const MAINTENANCE_CATEGORIES = ['plumbing', 'electrical', 'structural', 'appliance', 'painting', 'cleaning', 'security', 'garden', 'other']
+const MAINTENANCE_CATEGORIES = ['general', 'plumbing', 'electrical', 'structural', 'appliance', 'painting', 'cleaning', 'security', 'garden', 'other']
+const MAINTENANCE_REQUEST_TYPES = ['corrective', 'preventive']
 const MAINTENANCE_PRIORITIES = ['low', 'normal', 'high', 'urgent']
-const MAINTENANCE_STATUSES = ['open', 'in_progress', 'completed', 'cancelled']
+const MAINTENANCE_STATUSES = ['open', 'scheduled', 'in_progress', 'on_hold', 'awaiting_parts', 'completed', 'cancelled']
+
+function maintenanceDate(value, fieldName) {
+  if (value === undefined) return { provided: false, value: undefined }
+  if (value === null || value === '') return { provided: true, value: null }
+  const parsed = new Date(value)
+  if (!Number.isFinite(parsed.getTime())) return { provided: true, error: `${fieldName} must be a valid date.` }
+  return { provided: true, value: parsed }
+}
+
+function maintenanceCost(value, fieldName) {
+  if (value === undefined || value === null || value === '') return { value: null }
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed) || parsed < 0) return { error: `${fieldName} cannot be negative.` }
+  return { value: money(parsed) }
+}
 
 const maintenanceInclude = {
   property: { select: { id: true, name: true } },
@@ -2704,6 +2720,7 @@ router.get('/maintenance', requirePermission('canViewMaintenanceRequests'), asyn
     if (req.query.status && MAINTENANCE_STATUSES.includes(String(req.query.status))) where.status = String(req.query.status)
     if (req.query.priority && MAINTENANCE_PRIORITIES.includes(String(req.query.priority))) where.priority = String(req.query.priority)
     if (req.query.category && MAINTENANCE_CATEGORIES.includes(String(req.query.category))) where.category = String(req.query.category)
+    if (req.query.requestType && MAINTENANCE_REQUEST_TYPES.includes(String(req.query.requestType))) where.requestType = String(req.query.requestType)
     if (req.query.tenancyId) where.tenancyId = String(req.query.tenancyId)
     if (req.query.propertyId) where.propertyId = String(req.query.propertyId)
     if (req.query.unitId) where.unitId = String(req.query.unitId)
@@ -2719,19 +2736,29 @@ router.post('/maintenance', requirePermission('canCreateMaintenanceRequests'), a
     if (!title) return badRequest(res, 'A short title is required.')
     if (title.length > 200) return badRequest(res, 'Title must be 200 characters or fewer.')
     const category = MAINTENANCE_CATEGORIES.includes(String(req.body.category)) ? String(req.body.category) : 'general'
+    const requestType = MAINTENANCE_REQUEST_TYPES.includes(String(req.body.requestType)) ? String(req.body.requestType) : 'corrective'
     const priority = MAINTENANCE_PRIORITIES.includes(String(req.body.priority)) ? String(req.body.priority) : 'normal'
+    const scheduledFor = maintenanceDate(req.body.scheduledFor, 'Scheduled date')
+    const dueAt = maintenanceDate(req.body.dueAt, 'Due date')
+    if (scheduledFor.error) return badRequest(res, scheduledFor.error)
+    if (dueAt.error) return badRequest(res, dueAt.error)
+    if (scheduledFor.value && dueAt.value && dueAt.value < scheduledFor.value) return badRequest(res, 'Due date cannot be before the scheduled date.')
+    const estimatedCost = maintenanceCost(req.body.estimatedCost, 'Estimated cost')
+    if (estimatedCost.error) return badRequest(res, estimatedCost.error)
     let propertyId = req.body.propertyId ? String(req.body.propertyId) : null
     let unitId = req.body.unitId ? String(req.body.unitId) : null
     let tenancyId = req.body.tenancyId ? String(req.body.tenancyId) : null
     if (tenancyId) {
       const tenancy = await prisma.propertyTenancy.findFirst({ where: { id: tenancyId, tenantId }, select: { id: true, unitId: true, unit: { select: { propertyId: true } } } })
       if (!tenancy) return badRequest(res, 'Select a tenancy in this business.')
+      if ((unitId && unitId !== tenancy.unitId) || (propertyId && propertyId !== tenancy.unit.propertyId)) return badRequest(res, 'The selected property and unit must match the tenancy.')
       unitId = unitId || tenancy.unitId
       propertyId = propertyId || tenancy.unit.propertyId
     }
     if (unitId) {
       const unit = await prisma.propertyUnit.findFirst({ where: { id: unitId, property: { tenantId } }, select: { id: true, propertyId: true } })
       if (!unit) return badRequest(res, 'Select a unit in this business.')
+      if (propertyId && propertyId !== unit.propertyId) return badRequest(res, 'The selected unit does not belong to that property.')
       propertyId = propertyId || unit.propertyId
       unitId = unit.id
     }
@@ -2745,10 +2772,14 @@ router.post('/maintenance', requirePermission('canCreateMaintenanceRequests'), a
         propertyId, unitId, tenancyId,
         title,
         description: String(req.body.description || '').trim().slice(0, 5000) || null,
-        category, priority,
+        category, requestType, priority,
+        scheduledFor: scheduledFor.value,
+        dueAt: dueAt.value,
         reportedByName: String(req.body.reportedByName || '').trim().slice(0, 200) || null,
         contactPhone: String(req.body.contactPhone || '').trim().slice(0, 60) || null,
         assignedTo: String(req.body.assignedTo || '').trim().slice(0, 200) || null,
+        vendorName: String(req.body.vendorName || '').trim().slice(0, 200) || null,
+        estimatedCost: estimatedCost.value,
         createdById: req.user.id,
       },
       include: maintenanceInclude,
@@ -2772,6 +2803,18 @@ router.patch('/maintenance/:id', requirePermission('canEditMaintenanceRequests')
       if (!MAINTENANCE_CATEGORIES.includes(String(req.body.category))) return badRequest(res, 'Unknown maintenance category.')
       data.category = String(req.body.category)
     }
+    if (req.body.requestType !== undefined) {
+      if (!MAINTENANCE_REQUEST_TYPES.includes(String(req.body.requestType))) return badRequest(res, 'Unknown maintenance type.')
+      data.requestType = String(req.body.requestType)
+    }
+    for (const [field, label] of [['scheduledFor', 'Scheduled date'], ['dueAt', 'Due date']]) {
+      const parsed = maintenanceDate(req.body[field], label)
+      if (parsed.error) return badRequest(res, parsed.error)
+      if (parsed.provided) data[field] = parsed.value
+    }
+    const nextScheduled = data.scheduledFor === undefined ? existing.scheduledFor : data.scheduledFor
+    const nextDue = data.dueAt === undefined ? existing.dueAt : data.dueAt
+    if (nextScheduled && nextDue && nextDue < nextScheduled) return badRequest(res, 'Due date cannot be before the scheduled date.')
     if (req.body.priority !== undefined) {
       if (!MAINTENANCE_PRIORITIES.includes(String(req.body.priority))) return badRequest(res, 'Unknown priority.')
       data.priority = String(req.body.priority)
@@ -2780,15 +2823,24 @@ router.patch('/maintenance/:id', requirePermission('canEditMaintenanceRequests')
       if (!MAINTENANCE_STATUSES.includes(String(req.body.status))) return badRequest(res, 'Unknown status.')
       data.status = String(req.body.status)
       if (String(req.body.status) === 'completed') data.completedAt = new Date()
-      if (['open', 'in_progress'].includes(String(req.body.status))) data.completedAt = null
+      if (['open', 'scheduled', 'in_progress', 'on_hold', 'awaiting_parts'].includes(String(req.body.status))) data.completedAt = null
     }
     if (req.body.reportedByName !== undefined) data.reportedByName = String(req.body.reportedByName).trim().slice(0, 200) || null
     if (req.body.contactPhone !== undefined) data.contactPhone = String(req.body.contactPhone).trim().slice(0, 60) || null
     if (req.body.assignedTo !== undefined) data.assignedTo = String(req.body.assignedTo).trim().slice(0, 200) || null
+    if (req.body.vendorName !== undefined) data.vendorName = String(req.body.vendorName).trim().slice(0, 200) || null
+    for (const [field, label] of [['estimatedCost', 'Estimated cost'], ['actualCost', 'Actual cost']]) {
+      if (req.body[field] === undefined) continue
+      const parsed = maintenanceCost(req.body[field], label)
+      if (parsed.error) return badRequest(res, parsed.error)
+      data[field] = parsed.value
+      if (field === 'actualCost') data.cost = parsed.value
+    }
     if (req.body.cost !== undefined) {
-      const cost = Number(req.body.cost)
-      if (!Number.isFinite(cost) || cost < 0) return badRequest(res, 'Cost cannot be negative.')
-      data.cost = money(cost)
+      const parsed = maintenanceCost(req.body.cost, 'Cost')
+      if (parsed.error) return badRequest(res, parsed.error)
+      data.cost = parsed.value
+      if (req.body.actualCost === undefined) data.actualCost = parsed.value
     }
     if (req.body.resolutionNotes !== undefined) data.resolutionNotes = String(req.body.resolutionNotes).trim().slice(0, 5000) || null
     const updated = await prisma.propertyMaintenanceRequest.update({ where: { id: existing.id }, data, include: maintenanceInclude })
