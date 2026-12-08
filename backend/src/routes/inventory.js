@@ -1484,6 +1484,9 @@ router.post("/:id/stock-adjust", authenticateToken, blockPlatformStaffFromTenant
     let parsedQuantity = Number(req.body.quantity);
     let stockUnit = null;
     const enteredQuantity = req.body.enteredQuantity == null ? parsedQuantity : Number(req.body.enteredQuantity);
+    if (req.body.unitId && !(await hasFeatureAccess(await getTenantFeatures(scope.tenantId), 'inventory.multi_unit'))) {
+      return res.status(403).json({ error: 'Multi Units of Measure is not enabled for this business.', code: 'FEATURE_NOT_ENABLED' });
+    }
     if (req.body.unitId) {
       if (!isValidStockQuantity(enteredQuantity, { allowZero: false })) {
         return res.status(400).json({ error: "Entered stock quantity must be positive and use no more than 3 decimal places." });

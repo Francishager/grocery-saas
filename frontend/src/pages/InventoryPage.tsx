@@ -707,7 +707,7 @@ export default function InventoryPage() {
         }
         if (online) {
           await inventoryApi.update(String(editingItem.id), { ...formData, linkedItemIds: hasFeature('service.job_cards') ? formData.linkedItemIds : undefined })
-          if (formData.itemType === 'product') await saveSellingUnits(String(editingItem.id))
+          if (formData.itemType === 'product' && multiUnitEnabled) await saveSellingUnits(String(editingItem.id))
         } else {
           const offlineBarcode = formData.barcode.trim() || (editingItem as any).barcode || (formData.itemType === 'product' ? generateInternalEan13Barcode() : '')
           await db.products.put({
@@ -757,7 +757,7 @@ export default function InventoryPage() {
             brand: hasFeature('inventory.brand_field') ? (savedProduct?.brand || formData.brand) : undefined,
             design: hasFeature('inventory.design_field') ? (savedProduct?.design || formData.design) : undefined,
           }
-          if (formData.itemType === 'product') {
+          if (formData.itemType === 'product' && multiUnitEnabled) {
             const newId = result?.id || (result as any)?.product?.id
             if (newId) await saveSellingUnits(String(newId))
           }
@@ -996,7 +996,7 @@ export default function InventoryPage() {
     })
     setOpeningStockUnitName('')
     // Load selling units for this product
-    const units = (item as any).units || []
+    const units = multiUnitEnabled ? ((item as any).units || []) : []
     setSellingUnits(units.map((u: any) => ({ id: u.id, unitName: u.unitName, conversionFactor: u.conversionFactor, sellingPrice: u.sellingPrice, isDefault: u.isDefault })))
     setNewUnit({ unitName: '', conversionFactor: 1, sellingPrice: 0, isDefault: false })
     setNewUnitOption('custom')
@@ -1906,7 +1906,7 @@ export default function InventoryPage() {
               )}
 
               {/* Selling Units - product only */}
-              {formData.itemType === 'product' && (
+              {formData.itemType === 'product' && multiUnitEnabled && (
               <div className="sm:col-span-2 space-y-3 border rounded-lg p-4">
                 <Label className="text-base font-semibold">Selling Units (Multi-UOM)</Label>
                 <p className="text-xs text-muted-foreground">Add the unit customers buy, such as a piece, litre, or kilogram, and its price. Stock remains tracked in {formData.baseUnit || 'Piece'}; the conversion is applied automatically.</p>
@@ -2543,11 +2543,11 @@ export default function InventoryPage() {
                 </div>
 
                 <div className="space-y-2">
-                  {((stockAdjust.item as any).units?.length > 0 || stockAdjustHasContentsUnit) && <div className="space-y-2">
+                  {((multiUnitEnabled && (stockAdjust.item as any).units?.length > 0) || stockAdjustHasContentsUnit) && <div className="space-y-2">
                     <Label htmlFor="stockAdjustUnit">Count stock as</Label>
                     <select id="stockAdjustUnit" value={stockAdjust.unitId} onChange={event => setStockAdjust(prev => prev ? { ...prev, unitId: event.target.value } : prev)} className="h-10 w-full rounded-md border bg-background px-3 text-sm">
                       <option value="">{stockAdjust.item.baseUnit || 'Piece'} (base)</option>
-                      {(stockAdjust.item as any).units.map((unit: any) => <option key={unit.id} value={unit.id}>{unit.unitName} · {sellingUnitConversionLabel(unit.unitName, unitFactorFromPackageContents(unit.unitName, (stockAdjust.item as any).contentsUnit || '', Number((stockAdjust.item as any).contentsPerBaseUnit || 0)) || unit.conversionFactor, stockAdjust.item.baseUnit, (stockAdjust.item as any).contentsUnit, Number((stockAdjust.item as any).contentsPerBaseUnit || 0))}</option>)}
+                      {(multiUnitEnabled ? (stockAdjust.item as any).units || [] : []).map((unit: any) => <option key={unit.id} value={unit.id}>{unit.unitName} · {sellingUnitConversionLabel(unit.unitName, unitFactorFromPackageContents(unit.unitName, (stockAdjust.item as any).contentsUnit || '', Number((stockAdjust.item as any).contentsPerBaseUnit || 0)) || unit.conversionFactor, stockAdjust.item.baseUnit, (stockAdjust.item as any).contentsUnit, Number((stockAdjust.item as any).contentsPerBaseUnit || 0))}</option>)}
                       {stockAdjustHasContentsUnit && <option value="__contents_unit__">{(stockAdjust.item as any).contentsUnit} · {sellingUnitConversionLabel((stockAdjust.item as any).contentsUnit, 1 / Number((stockAdjust.item as any).contentsPerBaseUnit), stockAdjust.item.baseUnit, (stockAdjust.item as any).contentsUnit, Number((stockAdjust.item as any).contentsPerBaseUnit))}</option>}
                     </select>
                   </div>}
