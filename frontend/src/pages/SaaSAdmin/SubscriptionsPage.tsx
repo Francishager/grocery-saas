@@ -445,10 +445,16 @@ export const SubscriptionsPage: React.FC = () => {
       if (planMaxProducts) body.maxProducts = planMaxProducts
       if (autoEnd) body.autoEnd = true
       const res = await apiFetch(`/api/admin/subscriptions/${selected.id}`, { method: 'PUT', body: JSON.stringify(body) })
-      if (res.ok) { fetchData(); setSelected(null) }
-      else { const d = await res.json().catch(() => ({})); appNotify(d.error || 'Failed to update subscription') }
-    } catch { appNotify('Request failed') }
-    setChanging(null)
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.error || 'Failed to update subscription')
+      if (autoEnd && !data?.subscription?.endDate) {
+        throw new Error('The subscription was updated, but the server did not return a calculated end date. Keep this editor open and retry after checking the backend deployment.')
+      }
+      await fetchData()
+      setSelected(null)
+      appNotify(autoEnd ? `Subscription saved through ${new Date(data.subscription.endDate).toLocaleDateString('en-GB')}.` : 'Subscription updated.')
+    } catch (error) { appNotify(error instanceof Error ? error.message : 'Request failed') }
+    finally { setChanging(null) }
   }
 
   const handlePlanSelect = (planId: string) => {
@@ -852,7 +858,7 @@ export const SubscriptionsPage: React.FC = () => {
                   </div>}
                   <label className="flex items-center gap-2 text-sm text-gray-600">
                     <input type="checkbox" checked={autoEnd} onChange={e => { setAutoEnd(e.target.checked); if (e.target.checked) setSubEnd('') }} />
-                    Auto-calculate end date from plan billing cycle
+                    Auto-calculate end date from custom billing cycle
                   </label>
                   <button onClick={handleSave} disabled={changing === selected.id} className="w-full px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 flex items-center justify-center gap-2">
                     {changing === selected.id ? <Loader2 size={16} className="animate-spin" /> : <Calendar size={16} />}
