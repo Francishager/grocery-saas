@@ -60,6 +60,8 @@ const requiredScripts = [
   'ensure-tenant-readonly-period-schema.js',
   'ensure-property-maintenance-schema.js',
   'ensure-email-marketing-permissions-schema.js',
+  'ensure-customer-groups-schema.js',
+  'ensure-customer-email-consent-schema.js',
 ];
 
 const optionalScripts = [
