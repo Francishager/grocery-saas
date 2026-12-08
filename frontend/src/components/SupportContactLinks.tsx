@@ -10,7 +10,7 @@ export function SupportContactLinks({
   className = '',
 }: SupportContactLinksProps) {
   const whatsapp = `https://wa.me/256788216271?text=${encodeURIComponent(message)}`
-  const email = `mailto:jibusales00@gmail.com?subject=${encodeURIComponent('JibuSales Support Request')}&body=${encodeURIComponent(message)}`
+  const email = `mailto:support@jibusales.app?subject=${encodeURIComponent('JibuSales Support Request')}&body=${encodeURIComponent(message)}`
   const size = compact ? 'px-3 py-1.5 text-xs' : 'px-4 py-2 text-sm'
 
   return (

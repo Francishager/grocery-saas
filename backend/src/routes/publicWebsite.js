@@ -561,7 +561,7 @@ router.post('/demo-requests', limitDemoRequests, async (req, res) => {
 
     let emailStatus = 'sent'
     try {
-      await sendMail('jibusales00@gmail.com', `JibuSales demo request: ${businessName}`, `<h2>New JibuSales demo request</h2><p><b>Name:</b> ${escapeHtml(name)}</p><p><b>Email:</b> ${escapeHtml(email)}</p><p><b>Business:</b> ${escapeHtml(businessName)}</p><p><b>Phone:</b> ${escapeHtml(phone || 'Not provided')}</p><p><b>Business type:</b> ${escapeHtml(businessType || 'Not provided')}</p><p><b>What they want to improve:</b><br>${escapeHtml(message || 'Not provided').replace(/\n/g, '<br>')}</p><p><b>Request ID:</b> ${id}</p>`)
+      await sendMail(process.env.SALES_NOTIFY_EMAIL || 'sales@jibusales.app', `JibuSales demo request: ${businessName}`, `<h2>New JibuSales demo request</h2><p><b>Name:</b> ${escapeHtml(name)}</p><p><b>Email:</b> ${escapeHtml(email)}</p><p><b>Business:</b> ${escapeHtml(businessName)}</p><p><b>Phone:</b> ${escapeHtml(phone || 'Not provided')}</p><p><b>Business type:</b> ${escapeHtml(businessType || 'Not provided')}</p><p><b>What they want to improve:</b><br>${escapeHtml(message || 'Not provided').replace(/\n/g, '<br>')}</p><p><b>Request ID:</b> ${id}</p>`)
     } catch (error) {
       emailStatus = 'failed'
       console.error('Demo request notification email failed:', error?.code || error?.message || 'Unknown mail error')
