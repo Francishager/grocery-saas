@@ -565,7 +565,7 @@ export default function SalesPage() {
   }, [customerGroupsEnabled])
 
   useEffect(() => {
-    const groupId = customerGroupsEnabled ? (priceGroupId || exactMatchedCustomer?.groupId || null) : null
+    const groupId = customerGroupsEnabled && priceGroupId !== '__standard__' ? (priceGroupId || exactMatchedCustomer?.groupId || null) : null
     if (!groupId) { setGroupPriceMap(new Map()); return }
     let active = true
     apiFetch(`/api/sales/price-groups/${groupId}/prices`)
@@ -1564,18 +1564,27 @@ export default function SalesPage() {
                       )}
                       {customerGroupsEnabled && priceGroups.length > 0 && (
                         <div className="mt-2">
-                          <label className="text-xs font-medium text-muted-foreground">Price group</label>
+                          <label className="text-xs font-medium text-muted-foreground">Pricing for this sale</label>
                           <select
                             value={priceGroupId}
                             onChange={(e) => setPriceGroupId(e.target.value)}
                             className="w-full mt-1 rounded-md border border-input bg-background px-3 py-2 text-sm"
                           >
-                            <option value="">Auto (customer's group)</option>
+                            <option value="">Use customer's saved pricing</option>
+                            <option value="__standard__">Standard retail (B2C)</option>
                             {priceGroups.map((group) => (
                               <option key={group.id} value={group.id}>{group.name}</option>
                             ))}
                           </select>
-                          {priceGroupId && <p className="mt-1 text-xs text-muted-foreground">Cart prices use this group's price list.</p>}
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {priceGroupId === '__standard__'
+                              ? 'Uses standard catalog prices for this sale.'
+                              : priceGroupId
+                                ? `Uses ${priceGroups.find(group => group.id === priceGroupId)?.name || 'this group'} prices. This also works for a B2B walk-in; no saved customer is required.`
+                                : exactMatchedCustomer?.groupName
+                                  ? `Using ${exactMatchedCustomer.groupName} from this customer profile.`
+                                  : 'For a B2B walk-in, choose a business price group here; you do not need to create a customer first.'}
+                          </p>
                         </div>
                       )}
                     </div>

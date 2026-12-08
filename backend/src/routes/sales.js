@@ -57,14 +57,17 @@ async function resolveGroupPriceMap(tenantId, groupId) {
 
 async function resolveExplicitGroupPriceMap(tenantId, groupId) {
   if (!groupId) return { resolved: false, prices: null };
+  if (groupId === '__standard__') return { resolved: true, standard: true, prices: null };
   const features = await getTenantFeatures(tenantId);
-  if (!hasFeatureAccess(features, 'customers.groups')) return { resolved: false, prices: null };
+  if (!hasFeatureAccess(features, 'customers.groups')) {
+    throw Object.assign(new Error('Customer Group pricing is not enabled for this business.'), { statusCode: 403 });
+  }
   const group = await prisma.customerGroup.findFirst({
     where: { id: String(groupId), tenantId, isActive: true },
     select: { id: true },
   });
-  if (!group) return { resolved: false, prices: null };
-  return { resolved: true, prices: await resolveGroupPriceMap(tenantId, group.id) };
+  if (!group) throw Object.assign(new Error('The selected price group is unavailable. Refresh the sale and choose a valid group.'), { statusCode: 400 });
+  return { resolved: true, standard: false, prices: await resolveGroupPriceMap(tenantId, group.id) };
 }
 
 async function resolveCustomerGroupPriceMap(tenantId, customerId) {
@@ -176,7 +179,7 @@ async function checkDiscountPermission(req, userId, saleItems, cashDiscount = 0)
   return { allowed: true, invoiceCashDiscount };
 }
 
-async function checkedSaleItems(items, scope, groupPrices = null) {
+async function checkedSaleItems(items, scope, groupPrices = null, explicitPriceGroup = null) {
   const normalized = normalizeItems(items);
   const usesSellingUnits = normalized.some((item) => Boolean(item.unitName));
   if (usesSellingUnits && !hasFeatureAccess(await getTenantFeatures(scope.tenantId), 'inventory.multi_unit')) {
@@ -241,9 +244,14 @@ async function checkedSaleItems(items, scope, groupPrices = null) {
       conversionFactor = 1;
     }
 
-    // Customer-group price override: only for base-unit sales flagged by the
-    // client as group-priced; manual price edits send no flag and win.
-    if (!unitName && item.useGroupPrice && groupPrices?.has(item.productId)) {
+    // Explicit POS pricing is authoritative: a missing group override falls
+    // back to the catalog price, and the standard option cannot inherit a
+    // stale group price from the browser cart.
+    if (!unitName && explicitPriceGroup?.standard) {
+      effectivePrice = Number(product.price || 0);
+    } else if (!unitName && explicitPriceGroup?.resolved) {
+      effectivePrice = groupPrices?.get(item.productId) ?? Number(product.price || 0);
+    } else if (!unitName && item.useGroupPrice && groupPrices?.has(item.productId)) {
       effectivePrice = groupPrices.get(item.productId);
     }
 
@@ -547,7 +555,7 @@ router.post("/", authenticateToken, blockPlatformStaffFromTenantData, requirePer
     const posCustomerId = await resolvePosCustomerId(prisma, scope.tenantId, scope.branchId, customerId, customerName);
     const explicitGroup = await resolveExplicitGroupPriceMap(scope.tenantId, req.body.priceGroupId);
     const groupPrices = explicitGroup.resolved ? explicitGroup.prices : await resolveCustomerGroupPriceMap(scope.tenantId, posCustomerId);
-    const saleItems = await checkedSaleItems(items.map(item => toBaseSaleItem(item, fx.rateToBase)), scope, groupPrices);
+    const saleItems = await checkedSaleItems(items.map(item => toBaseSaleItem(item, fx.rateToBase)), scope, groupPrices, explicitGroup.resolved ? explicitGroup : null);
     await validateServiceCheckout(req, scope, saleItems, customerName);
     applySaleServiceRevenueSplit(saleItems);
     // Automatic promotions (basket/night deals) — applied as line discounts so
@@ -705,7 +713,7 @@ router.post("/checkout", authenticateToken, blockPlatformStaffFromTenantData, re
     const posCustomerId = await resolvePosCustomerId(prisma, scope.tenantId, scope.branchId, customerId, customerName);
     const explicitGroup = await resolveExplicitGroupPriceMap(scope.tenantId, req.body.priceGroupId);
     const groupPrices = explicitGroup.resolved ? explicitGroup.prices : await resolveCustomerGroupPriceMap(scope.tenantId, posCustomerId);
-    const saleItems = await checkedSaleItems(cart.map(item => toBaseSaleItem(item, fx.rateToBase)), scope, groupPrices);
+    const saleItems = await checkedSaleItems(cart.map(item => toBaseSaleItem(item, fx.rateToBase)), scope, groupPrices, explicitGroup.resolved ? explicitGroup : null);
     await validateServiceCheckout(req, scope, saleItems, customerName);
     applySaleServiceRevenueSplit(saleItems);
     // Automatic promotions (basket/night deals) — applied as line discounts so

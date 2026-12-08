@@ -267,7 +267,7 @@ export default function CustomerGroupsDialog({ open, onOpenChange, canManage }: 
           <DialogHeader>
             <DialogTitle>Group prices — {priceGroup?.name}</DialogTitle>
             <DialogDescription>
-              Set the price this group pays per item. Leave a field empty to use the standard selling price. {dirtyCount} override{dirtyCount === 1 ? '' : 's'} set.
+              Set this group’s selling price, not the item’s cost. Leave a field empty to use the standard selling price. Check that each rate covers your part, labor, and operating costs. {dirtyCount} override{dirtyCount === 1 ? '' : 's'} set.
             </DialogDescription>
           </DialogHeader>
 
