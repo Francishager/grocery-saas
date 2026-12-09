@@ -11,6 +11,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { AIWritingAssist } from '@/components/AIWritingAssist'
 import { RichTextArea } from '@/components/RichTextArea'
 import { hasPropertyPermission } from '@/lib/propertyPermissions'
+import { sortAlphabetically } from '@/lib/sorting'
 
 type Owner = { id: string; name: string; phone?: string | null; email?: string | null; address?: string | null; isActive?: boolean; _count?: { properties: number } }
 type Unit = { id: string; unitCode: string; unitType?: string; propertyType?: string; areaSize?: number | string | null; areaUnit?: string | null; frontage?: number | string | null; depth?: number | string | null; dimensionUnit?: string | null; plotNumber?: string | null; blockNumber?: string | null; titleReference?: string | null; landTenure?: string | null; rentAmount: number | string; acquisitionCost?: number | string; currency: string; status: string; currentBalance?: number; propertyId: string }
@@ -281,7 +282,7 @@ export default function PropertyManagementPage() {
       .then(setPayments)
       .catch(error => appNotify(error instanceof Error ? error.message : 'Could not load property collections.'))
   }, [ownerFilter, reportFrom, reportTo, hasPermission])
-  const filteredProperties = useMemo(() => properties.filter(row => `${row.name} ${row.address} ${row.owner?.name || ''}`.toLowerCase().includes(search.toLowerCase())), [properties, search])
+  const filteredProperties = useMemo(() => sortAlphabetically(properties.filter(row => `${row.name} ${row.address} ${row.owner?.name || ''}`.toLowerCase().includes(search.toLowerCase())), row => row.name), [properties, search])
   const filteredTenancies = useMemo(() => tenancies.filter(row => `${row.tenantName} ${row.phone || ''} ${row.alternatePhone || ''} ${row.unit.unitCode} ${row.unit.property.name}`.toLowerCase().includes(search.toLowerCase())), [tenancies, search])
   const filteredArrears = useMemo(() => (report?.arrears || []).filter(row => `${row.tenantName || ''} ${row.propertyName || ''} ${row.unitCode || ''} ${row.ownerName || ''}`.toLowerCase().includes(search.toLowerCase())), [report, search])
   const filteredCollections = useMemo(() => (report?.collections || []).filter(row => `${row.tenantName || ''} ${row.property || ''} ${row.unit || ''} ${row.owner || ''}`.toLowerCase().includes(search.toLowerCase())), [report, search])
@@ -289,15 +290,15 @@ export default function PropertyManagementPage() {
   const filteredPlotSales = useMemo(() => plotSales.filter(row => `${row.saleNo} ${row.buyer?.name || ''} ${row.property?.name || ''} ${row.unit?.unitCode || ''} ${row.owner?.name || ''}`.toLowerCase().includes(search.toLowerCase())), [plotSales, search])
   const filteredPlotPurchases = useMemo(() => plotPurchases.filter(row => `${row.purchaseNo} ${row.supplierRef || ''} ${row.supplier?.name || ''} ${row.property?.name || ''} ${row.unit?.unitCode || ''}`.toLowerCase().includes(search.toLowerCase())), [plotPurchases, search])
   const filteredMaintenance = useMemo(() => maintenanceRows.filter(row => (!maintenanceStatusFilter || row.status === maintenanceStatusFilter) && (!maintenancePriorityFilter || row.priority === maintenancePriorityFilter) && (!maintenanceCategoryFilter || row.category === maintenanceCategoryFilter) && (!search || `${row.title} ${row.description || ''} ${row.tenancy?.tenantName || ''} ${row.property?.name || ''} ${row.unit?.unitCode || ''} ${row.reportedByName || ''} ${row.assignedTo || ''} ${row.vendorName || ''}`.toLowerCase().includes(search.toLowerCase()))), [maintenanceRows, maintenanceStatusFilter, maintenancePriorityFilter, maintenanceCategoryFilter, search])
-  const availablePlots = properties.filter(property => property.propertyType.toLowerCase() === 'land').flatMap(property => property.units.filter(unit => ['vacant', 'available'].includes(unit.status.toLowerCase())).map(unit => ({ ...unit, propertyName: property.name, owner: property.owner })))
-  const unacquiredOwnedPlots = properties.filter(property => property.propertyType.toLowerCase() === 'land' && !property.owner).flatMap(property => property.units.filter(unit => ['vacant', 'available'].includes(unit.status.toLowerCase()) && !(Number(unit.acquisitionCost) > 0)).map(unit => ({ ...unit, propertyName: property.name })))
-  const availableUnits = properties.flatMap(property => property.units.filter(unit => unit.status === 'vacant').map(unit => ({ ...unit, propertyName: property.name })))
+  const availablePlots = sortAlphabetically(properties.filter(property => property.propertyType.toLowerCase() === 'land').flatMap(property => property.units.filter(unit => ['vacant', 'available'].includes(unit.status.toLowerCase())).map(unit => ({ ...unit, propertyName: property.name, owner: property.owner }))), unit => `${unit.propertyName} ${unit.unitCode}`)
+  const unacquiredOwnedPlots = sortAlphabetically(properties.filter(property => property.propertyType.toLowerCase() === 'land' && !property.owner).flatMap(property => property.units.filter(unit => ['vacant', 'available'].includes(unit.status.toLowerCase()) && !(Number(unit.acquisitionCost) > 0)).map(unit => ({ ...unit, propertyName: property.name }))), unit => `${unit.propertyName} ${unit.unitCode}`)
+  const availableUnits = sortAlphabetically(properties.flatMap(property => property.units.filter(unit => unit.status === 'vacant').map(unit => ({ ...unit, propertyName: property.name }))), unit => `${unit.propertyName} ${unit.unitCode}`)
   const existingRenters = useMemo(() => {
     const unique = new Map<string, Tenancy>()
     for (const tenancy of tenancies) {
       if (tenancy.customerId && !unique.has(tenancy.customerId)) unique.set(tenancy.customerId, tenancy)
     }
-    return [...unique.values()].sort((a, b) => a.tenantName.localeCompare(b.tenantName))
+    return sortAlphabetically([...unique.values()], tenancy => tenancy.tenantName)
   }, [tenancies])
   const selectedRenter = existingRenters.find(row => row.customerId === selectedRenterId)
 

@@ -14,6 +14,7 @@ import { db } from '@/db/index'
 import { usePagination } from '@/hooks/usePagination'
 import { Pagination } from '@/components/Pagination'
 import { SupportContactLinks } from '@/components/SupportContactLinks'
+import { sortAlphabetically } from '@/lib/sorting'
 
 interface Branch {
   id: string
@@ -42,7 +43,8 @@ const emptyForm = {
 
 export default function BranchesPage() {
   const [branches, setBranches] = useState<Branch[]>([])
-  const { paginatedItems: paginatedBranches, currentPage, totalPages, totalItems, goToPage, pageSize } = usePagination(branches, 10)
+  const sortedBranches = useMemo(() => sortAlphabetically(branches, (branch) => branch.name), [branches])
+  const { paginatedItems: paginatedBranches, currentPage, totalPages, totalItems, goToPage, pageSize } = usePagination(sortedBranches, 10)
   const [form, setForm] = useState(emptyForm)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)

@@ -12,6 +12,7 @@ import { getLocalStaff, getLocalBranches } from '@/db/hybrid'
 import { UsageLimitBanner } from '@/components/UsageLimitBanner'
 import { usePagination } from '@/hooks/usePagination'
 import { Pagination } from '@/components/Pagination'
+import { sortAlphabetically } from '@/lib/sorting'
 
 const staffRoles: Array<{ value: StaffPayload['role']; label: string }> = [
   { value: 'attendant', label: 'Attendant' },
@@ -31,7 +32,8 @@ const emptyForm = {
 
 export default function StaffPage() {
   const [staff, setStaff] = useState<StaffMember[]>([])
-  const { paginatedItems: paginatedStaff, currentPage, totalPages, totalItems, goToPage, pageSize } = usePagination(staff, 10)
+  const sortedStaff = useMemo(() => sortAlphabetically(staff, (member) => member.name || `${member.fname || ''} ${member.lname || ''}`), [staff])
+  const { paginatedItems: paginatedStaff, currentPage, totalPages, totalItems, goToPage, pageSize } = usePagination(sortedStaff, 10)
   const [branches, setBranches] = useState<BranchOption[]>([])
   const [cashAccounts, setCashAccounts] = useState<any[]>([])
   const [form, setForm] = useState(emptyForm)
@@ -308,7 +310,7 @@ export default function StaffPage() {
               {branches.length === 0 ? (
                 <option value="">No active branches</option>
               ) : (
-                branches.map((branch) => (
+                sortAlphabetically(branches, (branch) => branch.name).map((branch) => (
                   <option key={branch.id} value={branch.id}>{branch.name}</option>
                 ))
               )}

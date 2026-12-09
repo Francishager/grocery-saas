@@ -20,6 +20,7 @@ import { getLocalSuppliers, getLocalPurchases, getLocalPayablePayments, getLocal
 import { UsageLimitBanner } from '@/components/UsageLimitBanner'
 import TransactionReceiptButton from '@/components/TransactionReceiptButton'
 import { getBusinessNouns } from '@/lib/businessNouns'
+import { sortAlphabetically } from '@/lib/sorting'
 import { 
   Building2, 
   FileText, 
@@ -639,7 +640,7 @@ export default function PayablesPage() {
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
             </div>
           ) : (
-            suppliers.map((supplier) => (
+            sortAlphabetically(suppliers, (supplier) => supplier.name).map((supplier) => (
               <Card key={supplier.id}>
                 <CardContent className="p-6">
                   <div className="flex items-center justify-between">
@@ -826,7 +827,7 @@ export default function PayablesPage() {
         <div className="overflow-x-auto rounded-md border">
           <table className="w-full min-w-[760px] text-sm">
             <thead className="bg-muted/50 text-left"><tr><th className="p-3">Landlord</th><th className="p-3 text-right">Managed properties</th><th className="p-3 text-right">Rent accrued</th><th className="p-3 text-right">Paid out</th><th className="p-3 text-right">Payable balance</th><th className="p-3">Action</th></tr></thead>
-            <tbody>{landlordPayables.filter(owner => `${owner.name} ${owner.phone || ''} ${owner.email || ''}`.toLowerCase().includes(searchTerm.toLowerCase())).map(owner => <tr key={owner.id} className="border-t"><td className="p-3"><div className="font-medium">{owner.name}</div><div className="text-xs text-muted-foreground">{owner.phone || owner.email || 'No contact details'}</div></td><td className="p-3 text-right">{owner.propertyCount}</td><td className="p-3 text-right">{formatCurrency(owner.rentAccrued)}</td><td className="p-3 text-right">{formatCurrency(owner.paid)}</td><td className="p-3 text-right font-semibold">{formatCurrency(owner.balance)}</td><td className="p-3">{hasPermission('canRecordOwnerPayout') && (hasPermission('canViewPropertyPortfolio') || hasPermission('canViewPropertyManagement')) && <Button size="sm" variant="outline" onClick={() => navigate('/tenant/property-management/clients', { state: { recordOwnerPayout: owner.id } })}>Record payout</Button>}</td></tr>)}</tbody>
+            <tbody>{sortAlphabetically(landlordPayables.filter(owner => `${owner.name} ${owner.phone || ''} ${owner.email || ''}`.toLowerCase().includes(searchTerm.toLowerCase())), owner => owner.name).map(owner => <tr key={owner.id} className="border-t"><td className="p-3"><div className="font-medium">{owner.name}</div><div className="text-xs text-muted-foreground">{owner.phone || owner.email || 'No contact details'}</div></td><td className="p-3 text-right">{owner.propertyCount}</td><td className="p-3 text-right">{formatCurrency(owner.rentAccrued)}</td><td className="p-3 text-right">{formatCurrency(owner.paid)}</td><td className="p-3 text-right font-semibold">{formatCurrency(owner.balance)}</td><td className="p-3">{hasPermission('canRecordOwnerPayout') && (hasPermission('canViewPropertyPortfolio') || hasPermission('canViewPropertyManagement')) && <Button size="sm" variant="outline" onClick={() => navigate('/tenant/property-management/clients', { state: { recordOwnerPayout: owner.id } })}>Record payout</Button>}</td></tr>)}</tbody>
           </table>
           {!landlordPayables.length && <p className="p-6 text-center text-sm text-muted-foreground">No managed landlord balances are recorded.</p>}
         </div>
@@ -865,7 +866,7 @@ export default function PayablesPage() {
                       <SelectValue placeholder={`Select ${nouns.supplierLower}`} />
                     </SelectTrigger>
                     <SelectContent>
-                      {(supplierOptions.length ? supplierOptions : suppliers).map((supplier) => (
+                      {sortAlphabetically(supplierOptions.length ? supplierOptions : suppliers, (supplier) => supplier.name).map((supplier) => (
                         <SelectItem key={supplier.id} value={supplier.id}>
                           {supplier.name} {supplier.phone ? `(${supplier.phone})` : ''}
                         </SelectItem>
@@ -886,28 +887,8 @@ export default function PayablesPage() {
               </div>
 
               <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <Label>{nouns.items}</Label>
-                  <div className="flex gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setPurchaseItems((prev) => [...prev, createEmptyPurchaseItem()])}
-                    >
-                      <Plus className="h-4 w-4 mr-1" />
-                      Add {nouns.item}
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setPurchaseItems((prev) => [...prev, createCustomPurchaseItem()])}
-                    >
-                      <Plus className="h-4 w-4 mr-1" />
-                      Custom {nouns.item}
-                    </Button>
-                  </div>
+                  <div className="flex items-center justify-between">
+                    <Label>{nouns.items}</Label>
                 </div>
 
                 {purchaseItems.map((item, index) => {
@@ -927,7 +908,7 @@ export default function PayablesPage() {
                     ) : (
                     <FormSelectSearch
                       containerClassName="min-w-0 w-full"
-                      options={products.map((product) => {
+                      options={sortAlphabetically(products, (product) => product.product_name).map((product) => {
                         const pType = (product as any)?.itemType || 'product'
                         const typeLabel = pType === 'service' ? 'Service' : pType === 'rental' ? 'Rental' : 'Product'
                         const identifiers = [product.product_id, product.barcode, product.size, product.brand, product.design].filter(Boolean)
@@ -975,6 +956,26 @@ export default function PayablesPage() {
                   </div>
                   )
                 })}
+                <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setPurchaseItems((prev) => [...prev, createEmptyPurchaseItem()])}
+                  >
+                    <Plus className="h-4 w-4 mr-1" />
+                    Add {nouns.item}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setPurchaseItems((prev) => [...prev, createCustomPurchaseItem()])}
+                  >
+                    <Plus className="h-4 w-4 mr-1" />
+                    Custom {nouns.item}
+                  </Button>
+                </div>
               </div>
 
               <TransactionCurrencyControl baseCurrency={baseCurrency} currency={purchaseCurrency} enabled={hasFeature('settings.currencies')} amount={purchaseRateToBase ? purchaseTotal / purchaseRateToBase : 0} onCurrencyChange={setPurchaseCurrency} onRateChange={(rate, units) => { setPurchaseRateToBase(rate); setPurchaseUnitsPerBase(units) }} />

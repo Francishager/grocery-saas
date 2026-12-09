@@ -28,6 +28,7 @@ import { getLocalReceivableCustomers, getLocalReceivableSales, getLocalReceivabl
 import { UsageLimitBanner } from '@/components/UsageLimitBanner'
 import { appConfirm } from '@/lib/appFeedback'
 import { getBusinessNouns } from '@/lib/businessNouns'
+import { sortAlphabetically } from '@/lib/sorting'
 import { 
   Users, 
   Building2, 
@@ -1708,7 +1709,7 @@ export default function ReceivablesPage() {
   const saleCustomerList = selectedSaleCustomerFallback && !customerOptions.some((customer) => customer.id === selectedSaleCustomerFallback.id)
     ? [selectedSaleCustomerFallback, ...customerOptions]
     : customerOptions
-  const saleCustomerOptions = saleCustomerList.map((customer) => ({
+  const saleCustomerOptions = sortAlphabetically(saleCustomerList, (customer) => customer.name).map((customer) => ({
     value: customer.id,
     label: [
       customer.name,
@@ -1717,7 +1718,7 @@ export default function ReceivablesPage() {
       `Balance ${formatCurrency(customer.balance || 0)}`,
     ].filter(Boolean).join(' - '),
   }))
-  const saleProductOptions = products.map((product) => {
+  const saleProductOptions = sortAlphabetically(products, (product) => product.product_name).map((product) => {
     const pType = (product as any)?.itemType || 'product'
     const typeLabel = pType === 'service' ? 'Service' : pType === 'rental' ? 'Rental' : 'Product'
     return {
@@ -3074,7 +3075,7 @@ export default function ReceivablesPage() {
                 <Select value={fuelCardForm.customerId} onValueChange={v => setFuelCardForm({ ...fuelCardForm, customerId: v })}>
                   <SelectTrigger><SelectValue placeholder={`Select ${nouns.partyLower}`} /></SelectTrigger>
                   <SelectContent>
-                    {(customerOptions.length ? customerOptions : customers).map(c => (
+                    {sortAlphabetically(customerOptions.length ? customerOptions : customers, c => c.name).map(c => (
                       <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
                     ))}
                   </SelectContent>

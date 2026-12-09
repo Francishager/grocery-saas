@@ -16,3 +16,13 @@ test('recorded supplier purchases increment tracked inventory and refresh produc
   assert.match(source, /await Promise\.all\(\[loadPurchases\(\), loadProducts\(\)\]\)/)
   assert.match(source, /Purchase recorded\. Stock-tracked item quantities have been added to inventory\./)
 })
+
+test('new purchase add-item actions follow the current item lines', () => {
+  assert.match(source, /\{purchaseItems\.map\([\s\S]*?\n\s*<div className="flex flex-wrap items-center gap-2 border-t pt-3">[\s\S]*?Add \{nouns\.item\}/)
+})
+
+test('payables purchase selectors and payee lists are alphabetized', () => {
+  assert.match(source, /options=\{sortAlphabetically\(products, \(product\) => product\.product_name\)\.map/)
+  assert.match(source, /sortAlphabetically\(supplierOptions\.length \? supplierOptions : suppliers, \(supplier\) => supplier\.name\)/)
+  assert.match(source, /sortAlphabetically\(suppliers, \(supplier\) => supplier\.name\)\.map/)
+})

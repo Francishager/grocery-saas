@@ -15,6 +15,7 @@ import { useOnlineStatus } from '@/db/hooks'
 import { getLocalCashAccounts, getLocalBranches } from '@/db/hybrid'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { defaultBranchId } from '@/lib/branchSelection'
+import { sortAlphabetically } from '@/lib/sorting'
 import { Wallet, Landmark, Shield, Smartphone, Plus, Edit, Trash2 } from 'lucide-react'
 
 interface CashAccount {
@@ -334,7 +335,7 @@ export default function TransactionAccountsPage() {
             </tr>
           </thead>
           <tbody>
-            {list.map(acc => (
+            {sortAlphabetically(list, acc => acc.name).map(acc => (
               <tr key={acc.id} className="border-b hover:bg-muted/50">
                 <td className="py-2 px-2 font-medium">{acc.name}</td>
                 <td className="py-2 px-2">{acc.branch?.name || '—'}</td>
@@ -466,7 +467,7 @@ export default function TransactionAccountsPage() {
                     <Select value={form.branchId} onValueChange={(v) => setForm({ ...form, branchId: v })}>
                       <SelectTrigger><SelectValue placeholder="Select branch" /></SelectTrigger>
                       <SelectContent>
-                        {branches.map(b => <SelectItem key={b.id} value={b.id}>{b.name}</SelectItem>)}
+                        {sortAlphabetically(branches, b => b.name).map(b => <SelectItem key={b.id} value={b.id}>{b.name}</SelectItem>)}
                       </SelectContent>
                     </Select>
                   ) : (
@@ -500,7 +501,7 @@ export default function TransactionAccountsPage() {
                     <Select value={form.branchId} onValueChange={(v) => setForm({ ...form, branchId: v })}>
                       <SelectTrigger><SelectValue placeholder="Select branch" /></SelectTrigger>
                       <SelectContent>
-                        {branches.map(b => <SelectItem key={b.id} value={b.id}>{b.name}</SelectItem>)}
+                        {sortAlphabetically(branches, b => b.name).map(b => <SelectItem key={b.id} value={b.id}>{b.name}</SelectItem>)}
                       </SelectContent>
                     </Select>
                   ) : (
@@ -533,7 +534,7 @@ export default function TransactionAccountsPage() {
                   <Select value={form.assignedStaffId} onValueChange={(v) => setForm({ ...form, assignedStaffId: v })}>
                     <SelectTrigger><SelectValue placeholder="Select staff" /></SelectTrigger>
                     <SelectContent>
-                      {staff.filter(s => s.isActive).map(s => (
+                      {sortAlphabetically(staff.filter(s => s.isActive), s => s.name || `${s.fname || ''} ${s.lname || ''}`).map(s => (
                         <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>
                       ))}
                     </SelectContent>
@@ -549,7 +550,7 @@ export default function TransactionAccountsPage() {
                     <Select value={form.branchId} onValueChange={(v) => setForm({ ...form, branchId: v })}>
                       <SelectTrigger><SelectValue placeholder="Select branch" /></SelectTrigger>
                       <SelectContent>
-                        {branches.map(b => <SelectItem key={b.id} value={b.id}>{b.name}</SelectItem>)}
+                        {sortAlphabetically(branches, b => b.name).map(b => <SelectItem key={b.id} value={b.id}>{b.name}</SelectItem>)}
                       </SelectContent>
                     </Select>
                   ) : (
@@ -600,7 +601,7 @@ export default function TransactionAccountsPage() {
                     <Select value={form.branchId} onValueChange={(v) => setForm({ ...form, branchId: v })}>
                       <SelectTrigger><SelectValue placeholder="Select branch" /></SelectTrigger>
                       <SelectContent>
-                        {branches.map(b => <SelectItem key={b.id} value={b.id}>{b.name}</SelectItem>)}
+                        {sortAlphabetically(branches, b => b.name).map(b => <SelectItem key={b.id} value={b.id}>{b.name}</SelectItem>)}
                       </SelectContent>
                     </Select>
                   ) : (

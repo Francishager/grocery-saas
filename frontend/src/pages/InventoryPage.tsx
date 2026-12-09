@@ -28,6 +28,7 @@ import { useFeatureAccess } from '@/services/featureAccessService'
 import { generateInternalEan13Barcode, printProductBarcode } from '@/lib/barcodeLabel'
 import CreatableProductAttribute from '@/components/CreatableProductAttribute'
 import { ToastAction } from '@/components/ui/toast'
+import { sortAlphabetically } from '@/lib/sorting'
 
 interface SellingUnit {
   id?: string
@@ -392,7 +393,7 @@ export default function InventoryPage() {
     if (showUncategorizedOnly) {
       result = result.filter((item) => (item as any).isUncategorized)
     }
-    return result
+    return sortAlphabetically(result, (item) => item.product_name)
   }, [items, showUncategorizedOnly, showHospitalityInventory, hospitalityView, hospitalityIngredientIds, hospitalityMenuItems])
 
   const categoryNameById = useMemo(
@@ -1102,11 +1103,11 @@ export default function InventoryPage() {
   const filteredCategories = useMemo(() => {
     const query = categoryQuery.trim().toLowerCase()
 
-    if (!query) return categories
+    if (!query) return sortAlphabetically(categories, (category) => category.name)
 
-    return categories.filter((category) =>
+    return sortAlphabetically(categories.filter((category) =>
       category.name.toLowerCase().includes(query)
-    )
+    ), (category) => category.name)
   }, [categories, categoryQuery])
 
   const branchNameById = useMemo(() => {
@@ -1433,7 +1434,7 @@ export default function InventoryPage() {
             aria-label="Filter by branch"
           >
             <option value="">All branches</option>
-            {branches.map((branch) => (
+            {sortAlphabetically(branches, (branch) => branch.name).map((branch) => (
               <option key={branch.id} value={branch.id}>{branch.name}</option>
             ))}
           </select>
@@ -1780,7 +1781,7 @@ export default function InventoryPage() {
                     <option value="">
                       {branches.length === 0 ? 'No active branches' : 'Select branch'}
                     </option>
-                    {branches.map((branch) => (
+                    {sortAlphabetically(branches, (branch) => branch.name).map((branch) => (
                       <option key={branch.id} value={branch.id}>{branch.name}</option>
                     ))}
                   </select>

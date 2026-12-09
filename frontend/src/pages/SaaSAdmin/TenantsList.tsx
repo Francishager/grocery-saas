@@ -3,6 +3,7 @@ import { apiFetch } from '../../lib/api'
 import React, { useState, useEffect } from 'react'
 import { usePagination } from '@/hooks/usePagination'
 import { Pagination } from '@/components/Pagination'
+import { sortAlphabetically } from '@/lib/sorting'
 import { 
   Building, Search, Filter, MoreVertical, 
   Eye, Edit, Trash2, Ban, CheckCircle, 
@@ -76,7 +77,8 @@ export const TenantsList: React.FC<TenantsListProps> = ({
   onSuspendTenant,
 }) => {
   const [tenants, setTenants] = useState<Tenant[]>([])
-  const { paginatedItems: paginatedTenants, currentPage, totalPages, totalItems, goToPage, pageSize } = usePagination(tenants, 10)
+  const sortedTenants = React.useMemo(() => sortAlphabetically(tenants, (tenant) => tenant.name), [tenants])
+  const { paginatedItems: paginatedTenants, currentPage, totalPages, totalItems, goToPage, pageSize } = usePagination(sortedTenants, 10)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [search, setSearch] = useState('')

@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { usePagination } from '@/hooks/usePagination'
 import { Pagination } from '@/components/Pagination'
+import { sortAlphabetically } from '@/lib/sorting'
 import { Building, Search, Eye, Ban, CheckCircle, Loader2, RefreshCw, X, Plus, ArrowRightLeft, ExternalLink, Pencil, MoreVertical } from 'lucide-react'
 
 interface Tenant {
@@ -37,7 +38,8 @@ interface SharedLogin { id: string; isActive: boolean; isPrimaryOwner?: boolean;
 
 export const BusinessesPage: React.FC = () => {
   const [tenants, setTenants] = useState<Tenant[]>([])
-  const { paginatedItems: paginatedTenants, currentPage, totalPages, totalItems, goToPage, pageSize } = usePagination(tenants, 10)
+  const sortedTenants = useMemo(() => sortAlphabetically(tenants, (tenant) => tenant.name), [tenants])
+  const { paginatedItems: paginatedTenants, currentPage, totalPages, totalItems, goToPage, pageSize } = usePagination(sortedTenants, 10)
   const [plans, setPlans] = useState<Plan[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')

@@ -26,6 +26,7 @@ import { useFeatureAccess } from '@/services/featureAccessService'
 import SaleServiceJobsEditor, { type SaleTechnician } from '@/components/SaleServiceJobsEditor'
 import { ToastAction } from '@/components/ui/toast'
 import { currencies as supportedCurrencies } from '@/components/Currency/Currencies'
+import { sortAlphabetically } from '@/lib/sorting'
 
 interface RecentSale {
   id: string
@@ -203,8 +204,8 @@ export default function SalesPage() {
 
   const filteredCategories = useMemo(() => {
     const query = categoryQuery.trim().toLowerCase()
-    if (!query) return categories
-    return categories.filter((c) => c.name.toLowerCase().includes(query))
+    if (!query) return sortAlphabetically(categories, (category) => category.name)
+    return sortAlphabetically(categories.filter((category) => category.name.toLowerCase().includes(query)), (category) => category.name)
   }, [categories, categoryQuery])
 
   useEffect(() => {
@@ -943,7 +944,7 @@ export default function SalesPage() {
     }
   }
 
-  const filteredInventory = inventory
+  const filteredInventory = useMemo(() => sortAlphabetically(inventory, (item) => item.product_name), [inventory])
 
   const canEditItem = (item: InventoryItem) => {
     const itemType = (item as any).itemType || 'product'
@@ -1009,8 +1010,8 @@ export default function SalesPage() {
 
   // Separate items by type for display
   const sellableItems = paginatedInventory.filter((item) => (item as any).itemType !== 'rental')
-  const serviceItems = sellableItems.filter((item) => (item as any).itemType === 'service')
-  const productItems = sellableItems.filter((item) => (item as any).itemType !== 'service')
+  const serviceItems = sortAlphabetically(sellableItems.filter((item) => (item as any).itemType === 'service'), (item) => item.product_name)
+  const productItems = sortAlphabetically(sellableItems.filter((item) => (item as any).itemType !== 'service'), (item) => item.product_name)
 
   return (
     <div className="space-y-6">
@@ -1530,7 +1531,7 @@ export default function SalesPage() {
                         className="w-full"
                       />
                       <datalist id="cash-sale-customer-list">
-                        {customers.slice(0, 200).map((customer) => (
+                        {sortAlphabetically(customers, (customer) => customer.name).slice(0, 200).map((customer) => (
                           <option key={customer.id} value={customer.name} />
                         ))}
                       </datalist>
