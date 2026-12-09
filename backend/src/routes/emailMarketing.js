@@ -89,8 +89,47 @@ function addEmailTracking(content, recipientId) {
   });
   const signature = trackingSignature(recipientId);
   const pixel = `<img src="${baseUrl}/api/email-marketing/track/open/${encodeURIComponent(recipientId)}?sig=${signature}" width="1" height="1" alt="" style="display:none!important;width:1px;height:1px;border:0" />`;
-  return /<\/body\s*>/i.test(trackedLinks) ? trackedLinks.replace(/<\/body\s*>/i, `${pixel}</body>`) : `${trackedLinks}${pixel}`;
+  const unsubscribeLink = `<p style="font-size:12px;color:#888;margin-top:24px">You are receiving this email because you opted in to marketing emails from this business. <a href="${unsubscribeUrlFor(recipientId)}" style="color:#888">Unsubscribe</a></p>`;
+  const withFooter = /<\/body\s*>/i.test(trackedLinks)
+    ? trackedLinks.replace(/<\/body\s*>/i, `${unsubscribeLink}</body>`)
+    : `${trackedLinks}${unsubscribeLink}`;
+  return /<\/body\s*>/i.test(withFooter) ? withFooter.replace(/<\/body\s*>/i, `${pixel}</body>`) : `${withFooter}${pixel}`;
 }
+
+const unsubscribeSignature = (recipientId) => trackingSignature(`unsubscribe\n${recipientId}`);
+const unsubscribeUrlFor = (recipientId) => `${trackingBaseUrl()}/api/email-marketing/unsubscribe/${encodeURIComponent(recipientId)}?sig=${unsubscribeSignature(recipientId)}`;
+const unsubscribePage = (message) => `<!doctype html><html><body style="font-family:sans-serif;padding:2rem"><p>${escapeHtml(message)}</p></body></html>`;
+
+async function applyUnsubscribe(recipientId) {
+  const recipient = await prisma.emailCampaignRecipient.findUnique({
+    where: { id: recipientId },
+    select: { customerId: true, customer: { select: { tenantId: true } } },
+  });
+  if (!recipient?.customer?.tenantId) return false;
+  await prisma.customer.updateMany({
+    where: { id: recipient.customerId, tenantId: recipient.customer.tenantId },
+    data: { emailConsent: false, emailConsentAt: null },
+  });
+  await prisma.emailCampaignRecipient.updateMany({
+    where: { id: recipientId, status: { not: 'unsubscribed' } },
+    data: { status: 'unsubscribed' },
+  });
+  return true;
+}
+
+router.get('/unsubscribe/:recipientId', async (req, res) => {
+  const recipientId = String(req.params.recipientId || '');
+  const ok = validTrackingSignature(`unsubscribe\n${recipientId}`, req.query.sig) && await applyUnsubscribe(recipientId).catch(() => false);
+  res.set('Content-Type', 'text/html; charset=utf-8').status(ok ? 200 : 400)
+    .send(unsubscribePage(ok ? 'You have been unsubscribed and will no longer receive marketing emails from this business.' : 'This unsubscribe link is invalid or has expired.'));
+});
+
+// Gmail/Yahoo one-click unsubscribe (RFC 8058): mail clients POST List-Unsubscribe=One-Click
+router.post('/unsubscribe/:recipientId', async (req, res) => {
+  const recipientId = String(req.params.recipientId || '');
+  const ok = validTrackingSignature(`unsubscribe\n${recipientId}`, req.query.sig) && await applyUnsubscribe(recipientId).catch(() => false);
+  res.status(ok ? 200 : 400).send(ok ? 'Unsubscribed' : 'Invalid unsubscribe link');
+});
 
 const trackingPixel = Buffer.from('R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=', 'base64');
 
@@ -919,7 +958,7 @@ export async function sendEmailCampaign(campaignId) {
           campaign.subject,
           brandedBody,
           from,
-          { replyTo },
+          { replyTo, unsubUrl: unsubscribeUrlFor(recipientId) },
         );
 
         await prisma.emailCampaignRecipient.updateMany({
