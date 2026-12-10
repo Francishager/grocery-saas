@@ -156,7 +156,7 @@ export async function countAccountingHistory(client, tenantId) {
     'sale', 'saleRecord', 'purchase', 'supplierPurchase', 'customerPayment', 'customerPaymentAllocation',
     'customerCreditApplication', 'customerWithdrawal', 'customerWallet', 'customerWalletTransaction',
     'supplierPayment', 'expense', 'journalEntry', 'creditNote', 'debitNote', 'saleReturn', 'cashTransaction',
-    'procurementInvoice', 'procurementPaymentApproval', 'procurementPurchaseOrder', 'procurementGoodsReceipt',
+    'procurementGoodsReceipt',
     'rental', 'rentalPayment', 'rentalCreditNote',
     'managedProperty', 'propertyTenancy', 'rentCharge', 'propertyRentPayment', 'propertyRentPaymentPlan',
     'propertyRentPromise', 'propertyOwnerPayout', 'propertySale', 'propertySaleInstallment',
@@ -169,6 +169,9 @@ export async function countAccountingHistory(client, tenantId) {
   ]
   const historyCounts = await Promise.all([
     ...historyModels.map((model) => client[model].count({ where: { tenantId } })),
+    client.procurementInvoice.count({ where: { OR: [{ buyerTenantId: tenantId }, { sellerTenantId: tenantId }] } }),
+    client.procurementPaymentApproval.count({ where: { OR: [{ buyerTenantId: tenantId }, { sellerTenantId: tenantId }] } }),
+    client.procurementPurchaseOrder.count({ where: { OR: [{ buyerTenantId: tenantId }, { sellerTenantId: tenantId }] } }),
     client.customer.count({ where: { tenantId, OR: [{ balance: { gt: 0 } }, { openingBalance: { gt: 0 } }] } }),
     client.supplier.count({ where: { tenantId, OR: [{ balance: { gt: 0 } }, { openingBalance: { gt: 0 } }] } }),
     client.product.count({ where: { tenantId, quantity: { gt: 0 } } }),
