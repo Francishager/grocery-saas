@@ -18,3 +18,9 @@ test('custom bar categories do not create global inventory categories', () => {
   assert.match(page, /const result = await categoriesApi\.create\(\{ name, categoryType: 'product' \}\)/);
   assert.match(page, /barWorkspace \? `Use “\$\{categorySearch\.trim\(\)\}”` : `Create “\$\{categorySearch\.trim\(\)\}”`/);
 });
+
+test('menu item action dropdown is not clipped by the card while its photo stays framed', () => {
+  assert.match(page, /visibleMenuEntries\.map\(entry => <Card key=\{entry\.id\} className=\{`overflow-visible/);
+  assert.match(page, /aspect-\[4\/3\] overflow-hidden rounded-t-md bg-muted/);
+  assert.match(page, /Actions for \$\{entry\.product\.name\}[\s\S]*Menu item actions/);
+});

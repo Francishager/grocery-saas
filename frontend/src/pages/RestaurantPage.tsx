@@ -1068,8 +1068,8 @@ export default function RestaurantPage() {
           </div>
           {visibleMenuEntries.length === 0 ? <div className="rounded-md border border-dashed py-10 text-center text-sm text-muted-foreground">{menuEntries.length ? 'No available menu items match this search.' : 'Your restaurant menu is empty. Add items from tracked inventory to start taking orders.'}</div> :
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {visibleMenuEntries.map(entry => <Card key={entry.id} className={`overflow-hidden ${entry.isAvailable ? '' : 'opacity-60'}`}>
-                <div className="aspect-[4/3] bg-muted">
+              {visibleMenuEntries.map(entry => <Card key={entry.id} className={`overflow-visible ${entry.isAvailable ? '' : 'opacity-60'}`}>
+                <div className="aspect-[4/3] overflow-hidden rounded-t-md bg-muted">
                   {entry.product.image ? <img src={entry.product.image} alt={entry.product.name} className="h-full w-full object-cover" loading="lazy" /> : <div className="flex h-full items-center justify-center text-muted-foreground"><ImagePlus className="h-8 w-8" /></div>}
                 </div>
                 <CardContent className="space-y-3 p-3">
