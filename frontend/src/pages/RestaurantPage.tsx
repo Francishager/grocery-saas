@@ -40,6 +40,17 @@ interface HappyHourRule { id: string; name: string; productId: string | null; pr
 interface ComboMeal { id: string; name: string; description: string | null; price: number; isActive: boolean; items: { id: string; productId: string; product: { id: string; name: string }; quantity: number }[] }
 interface Tip { id: string; amount: number; createdAt: string; waiter: { id: string; name: string }; order: { id: string; orderNo: string } | null }
 
+const BAR_STARTER_MENU_CATEGORIES = [
+  'Beer & Cider',
+  'Cocktails',
+  'Food & Snacks',
+  'Hot Drinks',
+  'Spirits',
+  'Soft Drinks',
+  'Water & Mixers',
+  'Wine',
+]
+
 const statusColors: Record<string, string> = {
   available: 'bg-green-100 text-green-700',
   occupied: 'bg-red-100 text-red-700',
@@ -723,6 +734,12 @@ export default function RestaurantPage() {
     return !query || entry.product.name.toLowerCase().includes(query) || entry.category.toLowerCase().includes(query) || (entry.description || '').toLowerCase().includes(query)
   }), [menuEntries, menuCategoryFilter, menuSearchQuery])
   const menuCategories = useMemo(() => [...new Set(menuEntries.map(entry => entry.category).filter(Boolean))].sort(), [menuEntries])
+  const barMenuCategoryOptions = useMemo(() => [...new Set([
+    ...BAR_STARTER_MENU_CATEGORIES,
+    ...productCategories.map(category => category.name),
+    ...menuEntries.filter(entry => entry.station === 'bar').map(entry => entry.category),
+    menuForm.category,
+  ].map(category => category.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [menuEntries, menuForm.category, productCategories])
   const stockroomRows = useMemo(() => {
     const menuByProductId = new Map(menuEntries.map(entry => [entry.productId, entry]))
     const recipesByIngredientId = new Map<string, Recipe[]>()
@@ -791,6 +808,12 @@ export default function RestaurantPage() {
   const createMenuCategory = async () => {
     const name = categorySearch.trim()
     if (!name) return
+    if (barWorkspace) {
+      setMenuForm(current => ({ ...current, category: name }))
+      setCategorySearch('')
+      toast({ title: 'Bar menu category selected', description: 'It will be available for other bar items after you save this menu item.' })
+      return
+    }
     try {
       const result = await categoriesApi.create({ name, categoryType: 'product' })
       const category = result.category
@@ -1344,7 +1367,7 @@ export default function RestaurantPage() {
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div><Label>Menu price</Label><Input type="number" min="0" step="0.01" value={menuForm.price} disabled={editingMenuEntry ? !canEditMenuEntry(editingMenuEntry) : !canAddMenuEntry} onChange={event => setMenuForm(current => ({ ...current, price: event.target.value }))} /><p className="mt-1 text-xs text-muted-foreground">Only staff with menu edit access can change saved menu prices. Order takers use this price.</p></div>
-              <div><Label>Menu category</Label><FormSelectSearch value={menuForm.category} onChange={value => setMenuForm(current => ({ ...current, category: String(value ?? '') }))} searchValue={categorySearch} onSearchChange={setCategorySearch} placeholder="Select a product category" searchPlaceholder="Search categories..." options={[...new Set([...productCategories.map(category => category.name), menuForm.category].filter(Boolean))].map(name => ({ value: name, label: name }))} listFooter={categorySearch.trim() && !productCategories.some(category => category.name.toLowerCase() === categorySearch.trim().toLowerCase()) && canAddMenuEntry ? <Button type="button" size="sm" variant="outline" className="w-full" onClick={() => void createMenuCategory()}><Plus className="mr-2 h-4 w-4" />Create “{categorySearch.trim()}”</Button> : undefined} /></div>
+              <div><Label>Menu category</Label><FormSelectSearch value={menuForm.category} onChange={value => setMenuForm(current => ({ ...current, category: String(value ?? '') }))} searchValue={categorySearch} onSearchChange={setCategorySearch} placeholder={barWorkspace ? 'Choose a bar menu category' : 'Select a product category'} searchPlaceholder="Search categories..." options={(barWorkspace ? barMenuCategoryOptions : [...new Set([...productCategories.map(category => category.name), menuForm.category].filter(Boolean))]).map(name => ({ value: name, label: name }))} listFooter={categorySearch.trim() && !(barWorkspace ? barMenuCategoryOptions : productCategories.map(category => category.name)).some(name => name.toLowerCase() === categorySearch.trim().toLowerCase()) && canAddMenuEntry ? <Button type="button" size="sm" variant="outline" className="w-full" onClick={() => void createMenuCategory()}><Plus className="mr-2 h-4 w-4" />{barWorkspace ? `Use “${categorySearch.trim()}”` : `Create “${categorySearch.trim()}”`}</Button> : undefined} /></div>
               {!barOrderFlow && <div><Label>Preparation station</Label><Select value={menuForm.station} onValueChange={station => setMenuForm(current => ({ ...current, station }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="kitchen">Kitchen</SelectItem></SelectContent></Select></div>}
             </div>
             <div><Label>Description</Label><Input value={menuForm.description} onChange={event => setMenuForm(current => ({ ...current, description: event.target.value }))} placeholder="Menu description or serving notes" /></div>
