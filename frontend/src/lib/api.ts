@@ -212,6 +212,10 @@ async function tryRefreshToken(): Promise<string | null> {
 export function apiFetch(path: string, init?: RequestInit): Promise<Response> {
   const token = getAuthToken()
   const headers: Record<string, string> = { ...((init?.headers as Record<string, string>) || {}) }
+  const currentPath = typeof window !== 'undefined' ? window.location.pathname : ''
+  if (path.startsWith('/api/restaurant/') && (currentPath.startsWith('/tenant/bar/') || currentPath === '/tenant/bar')) {
+    headers['X-JibuSales-Module'] = 'bar'
+  }
   const isFormData = typeof FormData !== 'undefined' && init?.body instanceof FormData
   if (token) headers['Authorization'] = `Bearer ${token}`
   if (init?.body && !isFormData && !headers['Content-Type']) headers['Content-Type'] = 'application/json'

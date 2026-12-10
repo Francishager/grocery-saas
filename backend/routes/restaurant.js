@@ -2,7 +2,7 @@ import express from 'express'
 import { randomUUID } from 'node:crypto'
 import prisma from '../src/db.js'
 import { authenticateToken, requireAnyPermission, requirePermission, loadUserPermissions, canUseTransactionAccountForPayment } from '../middleware/auth.js'
-import { getTenantFeatures, hasFeatureAccess, requireAnyFeature, requireFeature } from '../middleware/featureCheck.js'
+import { getTenantFeatures, hasFeatureAccess, requireFeature } from '../middleware/featureCheck.js'
 import { handleBranchError, resolveBranchScope, scopedWhere } from '../src/utils/branchAccess.js'
 import { resolveEffectivePermissions } from '../src/utils/permissions.js'
 import multer from 'multer'
@@ -17,7 +17,32 @@ import { deductRestaurantOrderInventory } from '../src/services/restaurantOrderI
 
 const router = express.Router()
 const HR_WAITER_LINK_PERMISSIONS = ['canViewHR', 'canCreateHREmployee', 'canEditHREmployee']
+function requireModuleFeature(restaurantFeature, barFeature = restaurantFeature) {
+  return async (req, res, next) => {
+    if (!req.user) return res.status(401).json({ message: 'Authentication required' })
+    if (['saas_admin', 'platform_admin', 'super_admin'].includes(req.user.role) || req.user.isPlatformUser) return next()
+    const tenantId = req.user.tenantId || req.user.tenant_id || req.user.business_id
+    if (!tenantId) return res.status(403).json({ message: 'Tenant access required', code: 'TENANT_REQUIRED' })
+    try {
+      const features = req.tenantFeatures || await getTenantFeatures(tenantId)
+      const requestedModule = String(req.headers['x-jibusales-module'] || req.query?.module || '').toLowerCase()
+      const expectedFeature = requestedModule === 'bar' ? barFeature : restaurantFeature
+      if (!hasFeatureAccess(features, expectedFeature)) {
+        return res.status(403).json({ message: 'This feature is not available on your current subscription plan.', code: 'FEATURE_NOT_ENABLED', feature: expectedFeature })
+      }
+      req.tenantFeatures = features
+      next()
+    } catch (error) {
+      console.error('Restaurant/Bar feature check error:', error)
+      res.status(500).json({ message: 'Failed to verify feature access' })
+    }
+  }
+}
+function isBarModuleRequest(req) {
+  return String(req.headers['x-jibusales-module'] || req.query?.module || '').toLowerCase() === 'bar'
+}
 function hasBarOnlyAccess(req) {
+  if (isBarModuleRequest(req)) return true
   const features = req.tenantFeatures || new Set()
   const permissions = Array.isArray(req.user?.permissions) ? req.user.permissions : []
   return hasFeatureAccess(features, 'bar') && (
@@ -105,7 +130,7 @@ async function readWaiterSession(req) {
     getTenantFeatures(claims.tenantId),
   ])
   if (!tenant || !waiter?.pinHash || !waiter.pinUpdatedAt || claims.pinUpdatedAt !== waiter.pinUpdatedAt.getTime()) return null
-  if (!hasFeatureAccess(features, 'restaurant.waiters') || (!hasFeatureAccess(features, 'restaurant.orders') && !hasFeatureAccess(features, 'bar'))) return null
+  if ((!hasFeatureAccess(features, 'restaurant.waiters') && !hasFeatureAccess(features, 'bar.waiters')) || (!hasFeatureAccess(features, 'restaurant.orders') && !hasFeatureAccess(features, 'bar'))) return null
   return { tenant, waiter, features }
 }
 
@@ -200,7 +225,7 @@ async function uniqueWaiterCode(tenantId, value, excludeId = null) {
 // =====================================================
 // TABLES
 // =====================================================
-router.get('/tables', authenticateToken, requirePermission('canViewRestaurant'), requireFeature('restaurant.tables'), async (req, res) => {
+router.get('/tables', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarOrders']), requireModuleFeature('restaurant.tables', 'bar.tables'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const tables = await prisma.restaurantTable.findMany({
@@ -212,7 +237,7 @@ router.get('/tables', authenticateToken, requirePermission('canViewRestaurant'),
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.post('/tables', authenticateToken, requirePermission('canCreateRestaurant'), requireFeature('restaurant.tables'), async (req, res) => {
+router.post('/tables', authenticateToken, requireAnyPermission(['canCreateRestaurant', 'canCreateBarOrders']), requireModuleFeature('restaurant.tables', 'bar.tables'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const { name, capacity, area } = req.body
@@ -225,7 +250,7 @@ router.post('/tables', authenticateToken, requirePermission('canCreateRestaurant
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.put('/tables/:id', authenticateToken, requirePermission('canEditRestaurant'), requireFeature('restaurant.tables'), async (req, res) => {
+router.put('/tables/:id', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarOrders']), requireModuleFeature('restaurant.tables', 'bar.tables'), async (req, res) => {
   try {
     const { name, capacity, area, status, isActive, mergedWith } = req.body
     const table = await prisma.restaurantTable.update({
@@ -235,7 +260,7 @@ router.put('/tables/:id', authenticateToken, requirePermission('canEditRestauran
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.delete('/tables/:id', authenticateToken, requirePermission('canDeleteRestaurant'), requireFeature('restaurant.tables'), async (req, res) => {
+router.delete('/tables/:id', authenticateToken, requireAnyPermission(['canDeleteRestaurant', 'canCancelBarOrders']), requireModuleFeature('restaurant.tables', 'bar.tables'), async (req, res) => {
   try {
     await prisma.restaurantTable.delete({ where: { id: req.params.id } })
     res.json({ message: 'Table deleted' })
@@ -243,7 +268,7 @@ router.delete('/tables/:id', authenticateToken, requirePermission('canDeleteRest
 })
 
 // Merge tables
-router.post('/tables/merge', authenticateToken, requirePermission('canEditRestaurant'), requireFeature('restaurant.merge_tables'), async (req, res) => {
+router.post('/tables/merge', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarOrders']), requireModuleFeature('restaurant.merge_tables', 'bar.tables'), async (req, res) => {
   try {
     const { tableIds, primaryTableId } = req.body
     await prisma.$transaction(
@@ -281,7 +306,7 @@ router.post('/waiter-session/login', waiterLoginLimiter, async (req, res) => {
     const waiter = verified[0]
     const tenant = waiter.tenant
     const features = await getTenantFeatures(tenant.id)
-    if (!hasFeatureAccess(features, 'restaurant.waiters') || (!hasFeatureAccess(features, 'restaurant.orders') && !hasFeatureAccess(features, 'bar'))) {
+    if ((!hasFeatureAccess(features, 'restaurant.waiters') && !hasFeatureAccess(features, 'bar.waiters')) || (!hasFeatureAccess(features, 'restaurant.orders') && !hasFeatureAccess(features, 'bar'))) {
       return res.status(403).json({ error: 'Waiter sign-in is not enabled for this business.' })
     }
     const token = jwt.sign({ typ: 'restaurant_waiter_only', tenantId: tenant.id, waiterId: waiter.id, pinUpdatedAt: waiter.pinUpdatedAt.getTime() }, getJwtSecret(), { expiresIn: '8h' })
@@ -303,7 +328,7 @@ router.get('/waiter-session/menu', waiterSessionRequired, async (req, res) => {
       select: { id: true, productId: true, category: true, station: true, price: true, product: { select: { id: true, name: true, image: true } } },
       orderBy: [{ category: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }],
     })
-    const tables = hasFeatureAccess(features, 'restaurant.tables')
+    const tables = hasFeatureAccess(features, 'restaurant.tables') || hasFeatureAccess(features, 'bar.tables')
       ? await prisma.restaurantTable.findMany({ where: { tenantId: tenant.id, branchId: waiter.branchId, isActive: true }, select: { id: true, name: true, status: true }, orderBy: { name: 'asc' } })
       : []
     res.json({ entries, tables: tables.filter(table => table.status === 'available'), barOnly, business: { name: tenant.name, address: tenant.address, phone: tenant.phone, email: tenant.email, logo: tenant.logo, currency: tenant.currency, receiptFooter: tenant.receiptFooter } })
@@ -332,6 +357,9 @@ router.post('/waiter-session/orders', waiterSessionRequired, async (req, res) =>
     if (effectiveOrderType === 'bar' && !hasFeatureAccess(features, 'bar')) return res.status(403).json({ error: 'Bar service is not enabled.' })
     if (effectiveOrderType === 'dine_in') {
       if (!hasFeatureAccess(features, 'restaurant.tables') || !tableId) return res.status(400).json({ error: 'Choose an available table for dine-in.' })
+    }
+    if (tableId && effectiveOrderType === 'bar' && !hasFeatureAccess(features, 'bar.tables')) return res.status(403).json({ error: 'Bar floor and table service is not enabled.' })
+    if (tableId) {
       const table = await prisma.restaurantTable.findFirst({ where: { id: tableId, tenantId: tenant.id, branchId: waiter.branchId, isActive: true, status: 'available' }, select: { id: true } })
       if (!table) return res.status(400).json({ error: 'That table is no longer available. Refresh and choose another.' })
     }
@@ -349,12 +377,12 @@ router.post('/waiter-session/orders', waiterSessionRequired, async (req, res) =>
     const subtotal = orderItems.reduce((sum, item) => sum + item.total, 0)
     const orderNo = `ORD-${Date.now()}-${randomUUID().slice(0, 8).toUpperCase()}`
     const order = await prisma.$transaction(async tx => {
-      if (effectiveOrderType === 'dine_in') {
+      if (tableId) {
         const claimed = await tx.restaurantTable.updateMany({ where: { id: tableId, tenantId: tenant.id, branchId: waiter.branchId, isActive: true, status: 'available' }, data: { status: 'occupied' } })
         if (claimed.count !== 1) throw Object.assign(new Error('That table was just assigned to another order. Refresh and choose another.'), { statusCode: 409 })
       }
       return tx.restaurantOrder.create({
-        data: { orderNo, tenantId: tenant.id, branchId: waiter.branchId, tableId: effectiveOrderType === 'dine_in' ? tableId : null, waiterId: waiter.id, userId: null, orderType: effectiveOrderType, status: 'pending', subtotal, total: subtotal, specialInstructions: String(specialInstructions || '').trim().slice(0, 500) || null, items: { create: orderItems } },
+        data: { orderNo, tenantId: tenant.id, branchId: waiter.branchId, tableId: tableId || null, waiterId: waiter.id, userId: null, orderType: effectiveOrderType, status: 'pending', subtotal, total: subtotal, specialInstructions: String(specialInstructions || '').trim().slice(0, 500) || null, items: { create: orderItems } },
         select: {
           id: true, orderNo: true, orderType: true, status: true, subtotal: true, total: true, specialInstructions: true, createdAt: true,
           table: { select: { name: true } },
@@ -378,7 +406,7 @@ router.post('/waiter-session/orders/:id/served', waiterSessionRequired, async (r
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.get('/waiters', authenticateToken, requirePermission('canViewRestaurant'), requireFeature('restaurant.waiters'), async (req, res) => {
+router.get('/waiters', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarOrders']), requireModuleFeature('restaurant.waiters', 'bar.waiters'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const waiters = await prisma.waiter.findMany({
@@ -402,7 +430,7 @@ router.get('/waiters/hr-employees', authenticateToken, requireAnyPermission(['ca
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.get('/waiters/payment-accounts', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarOrders']), loadUserPermissions, requireFeature('restaurant.waiters'), async (req, res) => {
+router.get('/waiters/payment-accounts', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarOrders']), loadUserPermissions, requireModuleFeature('restaurant.waiters', 'bar.waiters'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const accounts = await prisma.cashAccount.findMany({
@@ -431,7 +459,7 @@ async function validateWaiterCashAccount(req, scope, cashAccountId) {
   return account
 }
 
-router.post('/waiters', authenticateToken, requirePermission('canCreateRestaurant'), loadUserPermissions, requireFeature('restaurant.waiters'), async (req, res) => {
+router.post('/waiters', authenticateToken, requireAnyPermission(['canCreateRestaurant', 'canCreateBarOrders']), loadUserPermissions, requireModuleFeature('restaurant.waiters', 'bar.waiters'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const { name, phone, code, pin, employeeId, cashAccountId } = req.body
@@ -449,7 +477,7 @@ router.post('/waiters', authenticateToken, requirePermission('canCreateRestauran
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.put('/waiters/:id', authenticateToken, requirePermission('canEditRestaurant'), loadUserPermissions, requireFeature('restaurant.waiters'), async (req, res) => {
+router.put('/waiters/:id', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarOrders']), loadUserPermissions, requireModuleFeature('restaurant.waiters', 'bar.waiters'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const existing = await prisma.waiter.findFirst({ where: scopedWhere(scope, { id: req.params.id }) })
@@ -481,7 +509,7 @@ router.put('/waiters/:id', authenticateToken, requirePermission('canEditRestaura
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.post('/waiters/:id/verify-pin', authenticateToken, requirePermission('canViewRestaurant'), requireFeature('restaurant.waiters'), waiterPinLimiter, async (req, res) => {
+router.post('/waiters/:id/verify-pin', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarOrders']), requireModuleFeature('restaurant.waiters', 'bar.waiters'), waiterPinLimiter, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const waiter = await prisma.waiter.findFirst({ where: scopedWhere(scope, { id: req.params.id, isActive: true }) })
@@ -500,7 +528,7 @@ router.post('/waiters/:id/verify-pin', authenticateToken, requirePermission('can
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.delete('/waiters/:id', authenticateToken, requirePermission('canDeleteRestaurant'), requireFeature('restaurant.waiters'), async (req, res) => {
+router.delete('/waiters/:id', authenticateToken, requireAnyPermission(['canDeleteRestaurant', 'canCancelBarOrders']), requireModuleFeature('restaurant.waiters', 'bar.waiters'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const waiter = await prisma.waiter.findFirst({ where: scopedWhere(scope, { id: req.params.id }), select: { id: true } })
@@ -511,7 +539,7 @@ router.delete('/waiters/:id', authenticateToken, requirePermission('canDeleteRes
 })
 
 // Menu images use the existing product record so all business views share one image URL.
-router.post('/menu/:productId/image', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarMenu']), requireAnyFeature(['restaurant', 'bar']), parseMenuImage, async (req, res) => {
+router.post('/menu/:productId/image', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarMenu']), requireModuleFeature('restaurant', 'bar'), parseMenuImage, async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'Choose an image to upload.' })
     if (!isSupportedMenuImage(req.file.buffer)) return res.status(400).json({ error: 'The selected file is not a valid JPEG, PNG, or WebP image.' })
@@ -536,7 +564,7 @@ router.post('/menu/:productId/image', authenticateToken, requireAnyPermission(['
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.delete('/menu/:productId/image', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarMenu']), requireAnyFeature(['restaurant', 'bar']), async (req, res) => {
+router.delete('/menu/:productId/image', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarMenu']), requireModuleFeature('restaurant', 'bar'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     if (hasBarOnlyAccess(req) && !await prisma.restaurantMenuEntry.findFirst({ where: scopedWhere(scope, { productId: req.params.productId, station: 'bar' }), select: { id: true } })) return res.status(404).json({ error: 'Bar menu item not found.' })
@@ -551,7 +579,7 @@ router.delete('/menu/:productId/image', authenticateToken, requireAnyPermission(
 // =====================================================
 // ORDERS
 // =====================================================
-router.get('/menu', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarMenu', 'canCreateBarOrders']), requireAnyFeature(['restaurant', 'bar']), async (req, res) => {
+router.get('/menu', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarMenu', 'canCreateBarOrders']), requireModuleFeature('restaurant', 'bar'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const standaloneBar = hasBarOnlyAccess(req)
@@ -564,14 +592,15 @@ router.get('/menu', authenticateToken, requireAnyPermission(['canViewRestaurant'
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.post('/menu', authenticateToken, requireAnyPermission(['canCreateRestaurant', 'canCreateBarMenu']), requireAnyFeature(['restaurant', 'bar']), async (req, res) => {
+router.post('/menu', authenticateToken, requireAnyPermission(['canCreateRestaurant', 'canCreateBarMenu']), requireModuleFeature('restaurant', 'bar'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const productId = String(req.body?.productId || '').trim()
     const category = String(req.body?.category || '').trim().slice(0, 80) || 'General'
     const description = String(req.body?.description || '').trim().slice(0, 500) || null
     const standaloneBar = hasBarOnlyAccess(req)
-    if (standaloneBar && req.body?.station && req.body.station !== 'bar') return res.status(400).json({ error: 'Standalone Bar menus can only use the bar service station.' })
+    if (standaloneBar && req.body?.station && req.body.station !== 'bar') return res.status(400).json({ error: 'Bar menus can only use the bar service station.' })
+    if (!standaloneBar && req.body?.station === 'bar' && !hasFeatureAccess(req.tenantFeatures || new Set(), 'restaurant.bar')) return res.status(403).json({ error: 'Bar menu items are managed in the Bar module.' })
     const station = standaloneBar || req.body?.station === 'bar' ? 'bar' : 'kitchen'
     const granted = Array.isArray(req.user?.permissions) ? req.user.permissions : []
     if (station === 'bar' && !granted.includes('*') && !granted.includes('canCreateRestaurant') && !granted.includes('canCreateBarMenu')) return res.status(403).json({ error: 'You do not have permission to add bar menu items.' })
@@ -592,17 +621,18 @@ router.post('/menu', authenticateToken, requireAnyPermission(['canCreateRestaura
   }
 })
 
-router.put('/menu/:id', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarMenu']), requireAnyFeature(['restaurant', 'bar']), async (req, res) => {
+router.put('/menu/:id', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarMenu']), requireModuleFeature('restaurant', 'bar'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const current = await prisma.restaurantMenuEntry.findFirst({ where: scopedWhere(scope, { id: req.params.id }) })
     if (!current) return res.status(404).json({ error: 'Menu entry not found.' })
     const standaloneBar = hasBarOnlyAccess(req)
     if (standaloneBar && current.station !== 'bar') return res.status(404).json({ error: 'Bar menu entry not found.' })
+    if (!standaloneBar && current.station === 'bar' && !hasFeatureAccess(req.tenantFeatures || new Set(), 'restaurant.bar')) return res.status(404).json({ error: 'Bar menu entry not found.' })
     const granted = Array.isArray(req.user?.permissions) ? req.user.permissions : []
     const platformAdmin = req.user?.isPlatformUser || ['saas_admin', 'platform_admin', 'super_admin'].includes(req.user?.role)
     if (!platformAdmin && !granted.includes('*') && (current.station === 'bar' ? !granted.includes('canEditBarMenu') : !granted.includes('canEditRestaurant'))) return res.status(403).json({ error: 'You do not have permission to edit this menu item.' })
-    if (standaloneBar && req.body?.station && req.body.station !== 'bar') return res.status(400).json({ error: 'Standalone Bar menus can only use the bar service station.' })
+    if (standaloneBar && req.body?.station && req.body.station !== 'bar') return res.status(400).json({ error: 'Bar menus can only use the bar service station.' })
     const price = req.body?.price === undefined ? current.price : Number(req.body.price)
     if (!Number.isFinite(price) || price < 0) return res.status(400).json({ error: 'Enter a valid non-negative menu price.' })
     const entry = await prisma.restaurantMenuEntry.update({
@@ -621,7 +651,7 @@ router.put('/menu/:id', authenticateToken, requireAnyPermission(['canEditRestaur
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.delete('/menu/:id', authenticateToken, requireAnyPermission(['canDeleteRestaurant', 'canDeleteBarMenu']), requireAnyFeature(['restaurant', 'bar']), async (req, res) => {
+router.delete('/menu/:id', authenticateToken, requireAnyPermission(['canDeleteRestaurant', 'canDeleteBarMenu']), requireModuleFeature('restaurant', 'bar'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const standaloneBar = hasBarOnlyAccess(req)
@@ -634,7 +664,7 @@ router.delete('/menu/:id', authenticateToken, requireAnyPermission(['canDeleteRe
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.get('/orders', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarOrders', 'canViewBarQueue']), requireAnyFeature(['restaurant.orders', 'bar']), async (req, res) => {
+router.get('/orders', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarOrders', 'canViewBarQueue']), requireModuleFeature('restaurant.orders', 'bar'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const { status, tableId } = req.query
@@ -661,7 +691,7 @@ router.get('/orders', authenticateToken, requireAnyPermission(['canViewRestauran
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.get('/orders/:id', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarOrders', 'canViewBarQueue']), requireAnyFeature(['restaurant.orders', 'bar']), async (req, res) => {
+router.get('/orders/:id', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarOrders', 'canViewBarQueue']), requireModuleFeature('restaurant.orders', 'bar'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const order = await prisma.restaurantOrder.findFirst({
@@ -677,7 +707,7 @@ router.get('/orders/:id', authenticateToken, requireAnyPermission(['canViewResta
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.post('/orders', authenticateToken, requireAnyPermission(['canCreateRestaurant', 'canCreateBarOrders']), requireAnyFeature(['restaurant.orders', 'bar']), async (req, res) => {
+router.post('/orders', authenticateToken, requireAnyPermission(['canCreateRestaurant', 'canCreateBarOrders']), requireModuleFeature('restaurant.orders', 'bar'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const { tableId, waiterId, customerId, orderType, items, specialInstructions } = req.body
@@ -686,6 +716,8 @@ router.post('/orders', authenticateToken, requireAnyPermission(['canCreateRestau
     if (!effectiveOrderType || !['dine_in', 'takeaway', 'delivery', 'bar'].includes(effectiveOrderType)) return res.status(400).json({ error: 'Choose a valid order type.' })
     if (effectiveOrderType === 'dine_in' && !tableId) return res.status(400).json({ error: 'Table is required for dine-in orders' })
     if (effectiveOrderType === 'bar' && !hasFeatureAccess(req.tenantFeatures || new Set(), 'bar')) return res.status(403).json({ error: 'Bar service is not enabled for this business.' })
+    if (tableId && effectiveOrderType === 'bar' && !hasFeatureAccess(req.tenantFeatures || new Set(), 'bar.tables')) return res.status(403).json({ error: 'Bar floor and table service is not enabled.' })
+    if (tableId && effectiveOrderType === 'dine_in' && !hasFeatureAccess(req.tenantFeatures || new Set(), 'restaurant.tables')) return res.status(403).json({ error: 'Restaurant table service is not enabled.' })
     if (!items || !Array.isArray(items) || items.length === 0) return res.status(400).json({ error: 'At least one item is required' })
     if (items.some(i => !i.productId || i.quantity < 1)) return res.status(400).json({ error: 'All items must have a product and quantity >= 1' })
     const menuProductIds = [...new Set(items.map(item => item.productId))]
@@ -700,7 +732,9 @@ router.post('/orders', authenticateToken, requireAnyPermission(['canCreateRestau
     const granted = Array.isArray(req.user?.permissions) ? req.user.permissions : []
     if (menuEntries.some(entry => entry.station === 'bar') && !granted.includes('*') && !granted.includes('canCreateRestaurant') && !granted.includes('canCreateBarOrders')) return res.status(403).json({ error: 'You do not have permission to create bar orders.' })
     if (menuEntries.some(entry => entry.station !== 'bar') && !granted.includes('*') && !granted.includes('canCreateRestaurant')) return res.status(403).json({ error: 'You do not have permission to create restaurant orders.' })
-    const waiterFeatureEnabled = hasFeatureAccess(req.tenantFeatures || new Set(), 'restaurant.waiters')
+    const waiterFeatureEnabled = effectiveOrderType === 'bar'
+      ? hasFeatureAccess(req.tenantFeatures || new Set(), 'bar.waiters')
+      : hasFeatureAccess(req.tenantFeatures || new Set(), 'restaurant.waiters')
     if (waiterId) {
       if (!waiterFeatureEnabled) return res.status(403).json({ error: 'Waiter selection is not enabled for this business.' })
       const waiter = await prisma.waiter.findFirst({ where: scopedWhere(scope, { id: waiterId, isActive: true }) })
@@ -762,7 +796,7 @@ router.post('/orders', authenticateToken, requireAnyPermission(['canCreateRestau
 })
 
 // Update order status
-router.put('/orders/:id/status', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarOrders', 'canCancelBarOrders', 'canUpdateBarQueue']), requireAnyFeature(['restaurant.orders', 'bar']), async (req, res) => {
+router.put('/orders/:id/status', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarOrders', 'canCancelBarOrders', 'canUpdateBarQueue']), requireModuleFeature('restaurant.orders', 'bar'), async (req, res) => {
   try {
     const { status } = req.body
     if (!['preparing', 'ready', 'served', 'completed', 'cancelled'].includes(status)) return res.status(400).json({ error: 'Invalid order status.' })
@@ -807,7 +841,7 @@ router.put('/orders/:id/status', authenticateToken, requireAnyPermission(['canEd
 })
 
 // Update individual item status (kitchen display)
-router.put('/orders/:id/items/:itemId/status', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarOrders', 'canUpdateBarQueue']), async (req, res) => {
+router.put('/orders/:id/items/:itemId/status', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarOrders', 'canUpdateBarQueue']), requireModuleFeature('restaurant.orders', 'bar'), async (req, res) => {
   try {
     const { status } = req.body
     if (!['pending', 'preparing', 'ready', 'served'].includes(status)) {
@@ -835,28 +869,43 @@ router.put('/orders/:id/items/:itemId/status', authenticateToken, requireAnyPerm
 })
 
 // Move order to different table
-router.put('/orders/:id/move', authenticateToken, requirePermission('canEditRestaurant'), requireFeature('restaurant.orders'), async (req, res) => {
+router.put('/orders/:id/move', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarOrders']), loadUserPermissions, requireModuleFeature('restaurant.orders', 'bar'), async (req, res) => {
   try {
     const { tableId } = req.body
-    const oldOrder = await prisma.restaurantOrder.findUnique({ where: { id: req.params.id } })
-    const order = await prisma.restaurantOrder.update({
-      where: { id: req.params.id }, data: { tableId }
-    })
-    // Free old table if no more active orders
-    if (oldOrder?.tableId) {
-      const active = await prisma.restaurantOrder.count({
-        where: { tableId: oldOrder.tableId, status: { in: ['pending', 'preparing', 'ready', 'served'] } }
+    const scope = await resolveBranchScope(prisma, req)
+    const order = await prisma.$transaction(async tx => {
+      const existing = await tx.restaurantOrder.findFirst({
+        where: scopedWhere(scope, { id: req.params.id }),
+        include: { items: { select: { station: true } } },
       })
-      if (active === 0) await prisma.restaurantTable.update({ where: { id: oldOrder.tableId }, data: { status: 'available' } })
-    }
-    // Mark new table occupied
-    if (tableId) await prisma.restaurantTable.update({ where: { id: tableId }, data: { status: 'occupied' } })
+      if (!existing) throw Object.assign(new Error('Order not found'), { statusCode: 404 })
+      const barOnly = hasBarOnlyAccess(req)
+      if (barOnly && existing.items.some(item => item.station !== 'bar')) throw Object.assign(new Error('Order not found'), { statusCode: 404 })
+      const granted = Array.isArray(req.user?.permissions) ? req.user.permissions : []
+      if (!granted.includes('*') && !granted.includes('canEditRestaurant') && !(barOnly && granted.includes('canEditBarOrders'))) {
+        throw Object.assign(new Error('You do not have permission to move this order.'), { statusCode: 403 })
+      }
+      if (barOnly && !hasFeatureAccess(req.tenantFeatures || await getTenantFeatures(scope.tenantId), 'bar.tables')) {
+        throw Object.assign(new Error('Bar Floor & Tables is not enabled for this business.'), { statusCode: 403 })
+      }
+      if (tableId) {
+        const table = await tx.restaurantTable.findFirst({ where: scopedWhere(scope, { id: tableId }) })
+        if (!table) throw Object.assign(new Error('Table not found'), { statusCode: 404 })
+      }
+      const updated = await tx.restaurantOrder.update({ where: { id: existing.id }, data: { tableId } })
+      if (existing.tableId) {
+        const active = await tx.restaurantOrder.count({ where: { tableId: existing.tableId, status: { in: ['pending', 'preparing', 'ready', 'served'] } } })
+        if (active === 0) await tx.restaurantTable.updateMany({ where: scopedWhere(scope, { id: existing.tableId }), data: { status: 'available' } })
+      }
+      if (tableId) await tx.restaurantTable.updateMany({ where: scopedWhere(scope, { id: tableId }), data: { status: 'occupied' } })
+      return updated
+    })
     res.json(order)
   } catch (error) { handleBranchError(res, error) }
 })
 
 // Complete order and create sale
-router.post('/orders/:id/complete', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarOrders']), loadUserPermissions, requireAnyFeature(['restaurant.orders', 'bar']), async (req, res) => {
+router.post('/orders/:id/complete', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarOrders']), loadUserPermissions, requireModuleFeature('restaurant.orders', 'bar'), async (req, res) => {
   try {
     const { paymentMethod, discount, tipAmount, tipWaiterId } = req.body
     const method = String(paymentMethod || 'cash').toLowerCase()
@@ -935,7 +984,7 @@ router.post('/orders/:id/complete', authenticateToken, requireAnyPermission(['ca
 })
 
 // Split bill
-router.post('/orders/:id/split', authenticateToken, requirePermission('canEditRestaurant'), requireFeature('restaurant.split_bills'), async (req, res) => {
+router.post('/orders/:id/split', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarOrders']), loadUserPermissions, requireModuleFeature('restaurant.split_bills', 'bar.split_bills'), async (req, res) => {
   try {
     const { splits } = req.body // array of { itemIds: [], paymentMethod, tipAmount }
     if (Array.isArray(splits) && splits.some(split => !['cash', 'safe', 'card', 'mobile_money', 'bank_transfer'].includes(String(split.paymentMethod || 'cash').toLowerCase()))) {
@@ -950,6 +999,12 @@ router.post('/orders/:id/split', authenticateToken, requirePermission('canEditRe
         include: { items: { include: { product: true } }, waiter: { select: { id: true, name: true, phone: true, code: true, isActive: true, cashAccountId: true } }, customer: true }
       })
       if (!order) throw Object.assign(new Error('Order not found'), { statusCode: 404 })
+      const barOnly = hasBarOnlyAccess(req)
+      if (barOnly && order.items.some(item => item.station !== 'bar')) throw Object.assign(new Error('Order not found'), { statusCode: 404 })
+      const granted = Array.isArray(req.user?.permissions) ? req.user.permissions : []
+      if (!granted.includes('*') && !granted.includes('canEditRestaurant') && !(barOnly && granted.includes('canEditBarOrders'))) {
+        throw Object.assign(new Error('You do not have permission to split this bill.'), { statusCode: 403 })
+      }
       if (order.status === 'completed' || order.status === 'cancelled') throw Object.assign(new Error('Order is already completed or cancelled.'), { statusCode: 409 })
 
       const allocations = splits.flatMap(split => Array.isArray(split.itemIds) ? split.itemIds : [])
@@ -1012,7 +1067,7 @@ router.get('/kitchen/orders', authenticateToken, requirePermission('canViewResta
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.get('/bar/orders', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarOrders', 'canViewBarQueue']), requireAnyFeature(['restaurant.bar', 'bar']), async (req, res) => {
+router.get('/bar/orders', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarOrders', 'canViewBarQueue']), requireModuleFeature('restaurant.bar', 'bar'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const orders = await prisma.restaurantOrder.findMany({
@@ -1027,7 +1082,7 @@ router.get('/bar/orders', authenticateToken, requireAnyPermission(['canViewResta
 // =====================================================
 // RESERVATIONS
 // =====================================================
-router.get('/reservations', authenticateToken, requirePermission('canViewRestaurant'), requireFeature('restaurant.reservations'), async (req, res) => {
+router.get('/reservations', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarOrders']), requireModuleFeature('restaurant.reservations', 'bar.reservations'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const { date } = req.query
@@ -1039,7 +1094,7 @@ router.get('/reservations', authenticateToken, requirePermission('canViewRestaur
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.post('/reservations', authenticateToken, requirePermission('canCreateRestaurant'), requireFeature('restaurant.reservations'), async (req, res) => {
+router.post('/reservations', authenticateToken, requireAnyPermission(['canCreateRestaurant', 'canCreateBarOrders']), requireModuleFeature('restaurant.reservations', 'bar.reservations'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const { tableId, customerId, customerName, customerPhone, date, time, guests, specialRequests } = req.body
@@ -1056,7 +1111,7 @@ router.post('/reservations', authenticateToken, requirePermission('canCreateRest
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.put('/reservations/:id/status', authenticateToken, requirePermission('canEditRestaurant'), requireFeature('restaurant.reservations'), async (req, res) => {
+router.put('/reservations/:id/status', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarOrders']), requireModuleFeature('restaurant.reservations', 'bar.reservations'), async (req, res) => {
   try {
     const { status } = req.body
     if (!['reserved', 'checked_in', 'completed', 'cancelled'].includes(status)) return res.status(400).json({ error: 'Invalid reservation status.' })
@@ -1075,7 +1130,7 @@ router.put('/reservations/:id/status', authenticateToken, requirePermission('can
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.delete('/reservations/:id', authenticateToken, requirePermission('canDeleteRestaurant'), requireFeature('restaurant.reservations'), async (req, res) => {
+router.delete('/reservations/:id', authenticateToken, requireAnyPermission(['canDeleteRestaurant', 'canCancelBarOrders']), requireModuleFeature('restaurant.reservations', 'bar.reservations'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const reservation = await prisma.reservation.findFirst({ where: scopedWhere(scope, { id: req.params.id }), select: { id: true, status: true } })
@@ -1089,7 +1144,7 @@ router.delete('/reservations/:id', authenticateToken, requirePermission('canDele
 // =====================================================
 // RECIPES (Bill of Materials)
 // =====================================================
-router.get('/recipes', authenticateToken, requirePermission('canViewRestaurant'), requireFeature('restaurant.recipes'), async (req, res) => {
+router.get('/recipes', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarMenu']), requireModuleFeature('restaurant.recipes', 'bar.recipes'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const recipes = await prisma.recipe.findMany({
@@ -1100,7 +1155,7 @@ router.get('/recipes', authenticateToken, requirePermission('canViewRestaurant')
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.post('/recipes', authenticateToken, requirePermission('canCreateRestaurant'), requireFeature('restaurant.recipes'), async (req, res) => {
+router.post('/recipes', authenticateToken, requireAnyPermission(['canCreateRestaurant', 'canCreateBarMenu']), requireModuleFeature('restaurant.recipes', 'bar.recipes'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const { productId, name, yield: recipeYield, ingredients } = req.body
@@ -1119,7 +1174,7 @@ router.post('/recipes', authenticateToken, requirePermission('canCreateRestauran
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.put('/recipes/:id', authenticateToken, requirePermission('canEditRestaurant'), requireFeature('restaurant.recipes'), async (req, res) => {
+router.put('/recipes/:id', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarMenu']), requireModuleFeature('restaurant.recipes', 'bar.recipes'), async (req, res) => {
   try {
     const { name, yield: recipeYield, isActive, ingredients } = req.body
     await prisma.recipeIngredient.deleteMany({ where: { recipeId: req.params.id } })
@@ -1132,7 +1187,7 @@ router.put('/recipes/:id', authenticateToken, requirePermission('canEditRestaura
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.delete('/recipes/:id', authenticateToken, requirePermission('canDeleteRestaurant'), requireFeature('restaurant.recipes'), async (req, res) => {
+router.delete('/recipes/:id', authenticateToken, requireAnyPermission(['canDeleteRestaurant', 'canDeleteBarMenu']), requireModuleFeature('restaurant.recipes', 'bar.recipes'), async (req, res) => {
   try {
     await prisma.recipe.delete({ where: { id: req.params.id } })
     res.json({ message: 'Recipe deleted' })
@@ -1142,7 +1197,7 @@ router.delete('/recipes/:id', authenticateToken, requirePermission('canDeleteRes
 // =====================================================
 // HAPPY HOUR
 // =====================================================
-router.get('/happy-hour', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarMenu']), requireAnyFeature(['restaurant.happy_hour', 'bar.happy_hour']), async (req, res) => {
+router.get('/happy-hour', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarMenu']), requireModuleFeature('restaurant.happy_hour', 'bar.happy_hour'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const rules = await prisma.happyHourRule.findMany({ where: { tenantId: scope.tenantId } })
@@ -1161,7 +1216,7 @@ router.get('/happy-hour', authenticateToken, requireAnyPermission(['canViewResta
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.post('/happy-hour', authenticateToken, requireAnyPermission(['canCreateRestaurant', 'canCreateBarMenu']), requireAnyFeature(['restaurant.happy_hour', 'bar.happy_hour']), async (req, res) => {
+router.post('/happy-hour', authenticateToken, requireAnyPermission(['canCreateRestaurant', 'canCreateBarMenu']), requireModuleFeature('restaurant.happy_hour', 'bar.happy_hour'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const { name, productId, startTime, endTime, daysOfWeek, discountType, discountValue } = req.body
@@ -1176,7 +1231,7 @@ router.post('/happy-hour', authenticateToken, requireAnyPermission(['canCreateRe
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.put('/happy-hour/:id', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarMenu']), requireAnyFeature(['restaurant.happy_hour', 'bar.happy_hour']), async (req, res) => {
+router.put('/happy-hour/:id', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarMenu']), requireModuleFeature('restaurant.happy_hour', 'bar.happy_hour'), async (req, res) => {
   try {
     const { name, productId, startTime, endTime, daysOfWeek, discountType, discountValue, isActive } = req.body
     const rule = await prisma.happyHourRule.update({
@@ -1186,7 +1241,7 @@ router.put('/happy-hour/:id', authenticateToken, requireAnyPermission(['canEditR
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.delete('/happy-hour/:id', authenticateToken, requireAnyPermission(['canDeleteRestaurant', 'canDeleteBarMenu']), requireAnyFeature(['restaurant.happy_hour', 'bar.happy_hour']), async (req, res) => {
+router.delete('/happy-hour/:id', authenticateToken, requireAnyPermission(['canDeleteRestaurant', 'canDeleteBarMenu']), requireModuleFeature('restaurant.happy_hour', 'bar.happy_hour'), async (req, res) => {
   try {
     await prisma.happyHourRule.delete({ where: { id: req.params.id } })
     res.json({ message: 'Happy hour rule deleted' })
@@ -1196,7 +1251,7 @@ router.delete('/happy-hour/:id', authenticateToken, requireAnyPermission(['canDe
 // =====================================================
 // COMBO MEALS
 // =====================================================
-router.get('/combos', authenticateToken, requirePermission('canViewRestaurant'), requireFeature('restaurant.combos'), async (req, res) => {
+router.get('/combos', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarMenu']), requireModuleFeature('restaurant.combos', 'bar.combos'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const combos = await prisma.comboMeal.findMany({
@@ -1207,7 +1262,7 @@ router.get('/combos', authenticateToken, requirePermission('canViewRestaurant'),
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.post('/combos', authenticateToken, requirePermission('canCreateRestaurant'), requireFeature('restaurant.combos'), async (req, res) => {
+router.post('/combos', authenticateToken, requireAnyPermission(['canCreateRestaurant', 'canCreateBarMenu']), requireModuleFeature('restaurant.combos', 'bar.combos'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const { name, description, price, items } = req.body
@@ -1223,7 +1278,7 @@ router.post('/combos', authenticateToken, requirePermission('canCreateRestaurant
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.put('/combos/:id', authenticateToken, requirePermission('canEditRestaurant'), requireFeature('restaurant.combos'), async (req, res) => {
+router.put('/combos/:id', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarMenu']), requireModuleFeature('restaurant.combos', 'bar.combos'), async (req, res) => {
   try {
     const { name, description, price, isActive, items } = req.body
     await prisma.comboMealItem.deleteMany({ where: { comboMealId: req.params.id } })
@@ -1236,7 +1291,7 @@ router.put('/combos/:id', authenticateToken, requirePermission('canEditRestauran
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.delete('/combos/:id', authenticateToken, requirePermission('canDeleteRestaurant'), requireFeature('restaurant.combos'), async (req, res) => {
+router.delete('/combos/:id', authenticateToken, requireAnyPermission(['canDeleteRestaurant', 'canDeleteBarMenu']), requireModuleFeature('restaurant.combos', 'bar.combos'), async (req, res) => {
   try {
     await prisma.comboMeal.delete({ where: { id: req.params.id } })
     res.json({ message: 'Combo deleted' })
@@ -1246,7 +1301,7 @@ router.delete('/combos/:id', authenticateToken, requirePermission('canDeleteRest
 // =====================================================
 // DELIVERY
 // =====================================================
-router.get('/deliveries', authenticateToken, requirePermission('canViewRestaurant'), requireFeature('restaurant.delivery'), async (req, res) => {
+router.get('/deliveries', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarOrders']), requireModuleFeature('restaurant.delivery', 'bar.delivery'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const { status } = req.query
@@ -1263,7 +1318,7 @@ router.get('/deliveries', authenticateToken, requirePermission('canViewRestauran
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.post('/deliveries', authenticateToken, requirePermission('canCreateRestaurant'), requireFeature('restaurant.delivery'), async (req, res) => {
+router.post('/deliveries', authenticateToken, requireAnyPermission(['canCreateRestaurant', 'canCreateBarOrders']), requireModuleFeature('restaurant.delivery', 'bar.delivery'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const { orderId, customerId, customerName, customerPhone, address, riderName, riderPhone, deliveryFee, notes } = req.body
@@ -1277,7 +1332,7 @@ router.post('/deliveries', authenticateToken, requirePermission('canCreateRestau
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.put('/deliveries/:id/status', authenticateToken, requirePermission('canEditRestaurant'), requireFeature('restaurant.delivery'), async (req, res) => {
+router.put('/deliveries/:id/status', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarOrders']), requireModuleFeature('restaurant.delivery', 'bar.delivery'), async (req, res) => {
   try {
     const { status } = req.body
     const delivery = await prisma.delivery.update({ where: { id: req.params.id }, data: { status } })
@@ -1288,7 +1343,7 @@ router.put('/deliveries/:id/status', authenticateToken, requirePermission('canEd
 // =====================================================
 // TIPS
 // =====================================================
-router.get('/tips', authenticateToken, requirePermission('canViewRestaurant'), requireFeature('restaurant.tips'), async (req, res) => {
+router.get('/tips', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarOrders']), requireModuleFeature('restaurant.tips', 'bar.tips'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const tips = await prisma.tip.findMany({
@@ -1303,19 +1358,21 @@ router.get('/tips', authenticateToken, requirePermission('canViewRestaurant'), r
 // =====================================================
 // DASHBOARD STATS
 // =====================================================
-router.get('/dashboard', authenticateToken, requirePermission('canViewRestaurant'), requireFeature('restaurant'), async (req, res) => {
+router.get('/dashboard', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarOrders']), requireModuleFeature('restaurant', 'bar'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const today = new Date(); today.setHours(0, 0, 0, 0)
     const where = scopedWhere(scope)
+    const barWorkspace = String(req.headers['x-jibusales-module'] || '').toLowerCase() === 'bar'
+    const ordersWhere = barWorkspace ? { ...where, items: { some: { station: 'bar' } } } : where
 
     const [ordersToday, openTables, occupiedTables, kitchenOrders, barOrders, completedToday] = await Promise.all([
-      prisma.restaurantOrder.count({ where: { ...where, createdAt: { gte: today } } }),
+      prisma.restaurantOrder.count({ where: { ...ordersWhere, createdAt: { gte: today } } }),
       prisma.restaurantTable.count({ where: { ...where, status: 'available', isActive: true } }),
       prisma.restaurantTable.count({ where: { ...where, status: 'occupied', isActive: true } }),
       prisma.restaurantOrder.count({ where: { ...where, status: { in: ['pending', 'preparing'] }, items: { some: { status: { in: ['pending', 'preparing'] }, OR: [{ station: 'kitchen' }, { station: null }] } } } }),
       prisma.restaurantOrder.count({ where: { ...where, status: { in: ['pending', 'preparing'] }, items: { some: { station: 'bar', status: { in: ['pending', 'preparing'] } } } } }),
-      prisma.restaurantOrder.findMany({ where: { ...where, status: 'completed', createdAt: { gte: today } }, include: { items: true } })
+      prisma.restaurantOrder.findMany({ where: { ...ordersWhere, status: 'completed', createdAt: { gte: today } }, include: { items: true } })
     ])
 
     const canViewSales = req.user.permissions?.includes('*') || req.user.permissions?.includes('canViewSale') || req.user.permissions?.includes('canViewReportSalesSummary')

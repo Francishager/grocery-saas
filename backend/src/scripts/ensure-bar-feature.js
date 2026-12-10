@@ -21,19 +21,24 @@ try {
       module: 'bar', category: 'module', isActive: true,
     },
   })
-  await prisma.feature.upsert({
-    where: { name: 'bar.happy_hour' },
-    create: {
-      name: 'bar.happy_hour', displayName: 'Bar Promotions & Happy Hour',
-      description: 'Schedule time-based promotions for bar menu items.',
-      module: 'bar', category: 'advanced', isActive: true,
-    },
-    update: {
-      displayName: 'Bar Promotions & Happy Hour',
-      description: 'Schedule time-based promotions for bar menu items.',
-      module: 'bar', category: 'advanced', isActive: true,
-    },
-  })
+  const barFeatures = [
+    ['bar.tables', 'Bar Floor & Tables', 'Manage bar areas, tables, capacity, and service status.'],
+    ['bar.waiters', 'Bar Servers', 'Manage bar servers, PIN sign-in, and collection accounts.'],
+    ['bar.reservations', 'Bar Reservations', 'Manage guest reservations and table assignments.'],
+    ['bar.happy_hour', 'Bar Promotions & Happy Hour', 'Schedule time-based promotions for bar menu items.'],
+    ['bar.recipes', 'Bar Recipes & Pour Cost', 'Manage drink recipes and ingredient usage.'],
+    ['bar.combos', 'Bar Deals & Bundles', 'Create drink bundles and promotional combinations.'],
+    ['bar.split_bills', 'Bar Split Bills', 'Split a bar check into separately paid customer bills.'],
+    ['bar.delivery', 'Bar Delivery', 'Track bar orders sent for delivery.'],
+    ['bar.tips', 'Bar Tips', 'Track and report tips recorded on bar orders.'],
+  ]
+  for (const [name, displayName, description] of barFeatures) {
+    await prisma.feature.upsert({
+      where: { name },
+      create: { name, displayName, description, module: 'bar', category: 'advanced', isActive: true },
+      update: { displayName, description, module: 'bar', category: 'advanced', isActive: true },
+    })
+  }
   await prisma.feature.upsert({
     where: { name: 'restaurant.bar' },
     create: {

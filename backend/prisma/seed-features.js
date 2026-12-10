@@ -161,8 +161,16 @@ async function seedFeatures() {
     { name: 'restaurant.delivery', displayName: 'Delivery', module: 'restaurant', category: 'advanced', description: 'Delivery orders and tracking' },
     { name: 'restaurant.tips', displayName: 'Tips', module: 'restaurant', category: 'advanced', description: 'Tips management for waiters' },
     { name: 'restaurant.reports', displayName: 'Restaurant Reports', module: 'restaurant', category: 'advanced', description: 'Restaurant-specific reports' },
-    { name: 'bar', displayName: 'Bar', module: 'bar', category: 'module', description: 'Independent bar orders, menu, and bar service queue' },
+    { name: 'bar', displayName: 'Bar', module: 'bar', category: 'module', description: 'Bar service operations' },
+    { name: 'bar.tables', displayName: 'Bar Floor & Tables', module: 'bar', category: 'advanced', description: 'Manage bar areas, tables, capacity, and service status' },
+    { name: 'bar.waiters', displayName: 'Bar Servers', module: 'bar', category: 'advanced', description: 'Manage bar servers, PIN sign-in, and collection accounts' },
+    { name: 'bar.reservations', displayName: 'Bar Reservations', module: 'bar', category: 'advanced', description: 'Manage guest reservations and table assignments' },
     { name: 'bar.happy_hour', displayName: 'Bar Promotions & Happy Hour', module: 'bar', category: 'advanced', description: 'Schedule time-based promotions for bar menu items' },
+    { name: 'bar.recipes', displayName: 'Bar Recipes & Pour Cost', module: 'bar', category: 'advanced', description: 'Manage drink recipes and ingredient usage' },
+    { name: 'bar.combos', displayName: 'Bar Deals & Bundles', module: 'bar', category: 'advanced', description: 'Create drink bundles and promotional combinations' },
+    { name: 'bar.split_bills', displayName: 'Bar Split Bills', module: 'bar', category: 'advanced', description: 'Split a bar check into separately paid customer bills' },
+    { name: 'bar.delivery', displayName: 'Bar Delivery', module: 'bar', category: 'advanced', description: 'Track bar orders sent for delivery' },
+    { name: 'bar.tips', displayName: 'Bar Tips', module: 'bar', category: 'advanced', description: 'Track and report tips recorded on bar orders' },
 
     // ===== Fuel Station =====
     { name: 'fuel_station', displayName: 'Fuel Station', module: 'fuel_station', category: 'advanced', description: 'Fuel station management' },

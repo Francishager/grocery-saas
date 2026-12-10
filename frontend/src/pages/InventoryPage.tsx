@@ -325,7 +325,10 @@ export default function InventoryPage() {
       setHospitalityBusinessType(type)
       setHospitalityBusiness(isHospitality)
       const canLoadMenu = (restaurantFeatureEnabled || barFeatureEnabled) && canViewHospitalityMenu
-      const canLoadRecipes = restaurantFeatureEnabled && restaurantRecipesEnabled && canViewRestaurant
+      const isBarBusiness = String(type || '').toLowerCase() === 'bar'
+      const canLoadRecipes = isBarBusiness
+        ? barFeatureEnabled && hasFeature('bar.recipes') && canViewHospitalityMenu
+        : restaurantFeatureEnabled && restaurantRecipesEnabled && canViewRestaurant
       if (!isHospitality || !canLoadMenu) {
         setHospitalityIngredientIds(new Set())
         setHospitalityMenuItems(new Map())
@@ -333,7 +336,7 @@ export default function InventoryPage() {
         return
       }
       const [recipesResponse, menuResponse] = await Promise.all([
-        canLoadRecipes ? apiFetch('/api/restaurant/recipes') : Promise.resolve(null),
+        canLoadRecipes ? apiFetch(`/api/restaurant/recipes${isBarBusiness ? '?module=bar' : ''}`) : Promise.resolve(null),
         apiFetch('/api/restaurant/menu'),
       ])
       const [recipes, menu] = await Promise.all([
@@ -350,7 +353,7 @@ export default function InventoryPage() {
       setHospitalityClassificationsLoaded(true)
     })
     return () => { active = false }
-  }, [restaurantFeatureEnabled, restaurantRecipesEnabled, barFeatureEnabled, canViewRestaurant, canViewHospitalityMenu])
+  }, [restaurantFeatureEnabled, restaurantRecipesEnabled, barFeatureEnabled, canViewRestaurant, canViewHospitalityMenu, hasFeature])
 
   // Determine create/edit/delete permission based on the active item type
   const activeType = lockedType || itemTypeFilter

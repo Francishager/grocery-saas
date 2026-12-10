@@ -199,34 +199,41 @@ export default function RestaurantPage() {
     reservations: 'restaurant.reservations', recipes: 'restaurant.recipes', delivery: 'restaurant.delivery',
     waiters: 'restaurant.waiters', 'happy-hour': barWorkspace ? 'bar.happy_hour' : 'restaurant.happy_hour', combos: 'restaurant.combos', tips: 'restaurant.tips',
   }
+  const barTabFeature: Record<string, string> = {
+    tables: 'bar.tables', waiters: 'bar.waiters', reservations: 'bar.reservations',
+    'happy-hour': 'bar.happy_hour', recipes: 'bar.recipes', combos: 'bar.combos',
+    'split-bills': 'bar.split_bills', delivery: 'bar.delivery', tips: 'bar.tips',
+  }
   const featureAllowedForTab = (value: string) => {
+    if (barWorkspace && value === 'dashboard') return hasFeature('bar')
     if (value === 'bar') return barWorkspace ? hasFeature('bar') : hasFeature('restaurant.bar')
     if (barWorkspace && ['orders', 'menu'].includes(value)) return hasFeature('bar')
+    if (barWorkspace && barTabFeature[value]) return hasFeature(barTabFeature[value])
     if (value === 'orders') return hasFeature('restaurant.orders')
     if (value === 'menu') return hasFeature('restaurant')
     return hasFeature(tabFeature[value] || 'restaurant')
   }
-  const canAccessTab = (value: string) => (value === 'bar' || (barWorkspace && ['orders', 'menu', 'happy-hour'].includes(value)) ? canViewRestaurant : canViewRestaurantOps) && featureAllowedForTab(value) &&
+  const canAccessTab = (value: string) => (value === 'bar' || (barWorkspace && (['orders', 'menu'].includes(value) || Boolean(barTabFeature[value]))) ? canViewRestaurant : canViewRestaurantOps) && featureAllowedForTab(value) &&
     (value !== 'stockroom' || hasPermission('canViewProduct'))
 
   const fetchData = useCallback(async () => {
     setLoading(true)
     try {
       const [tablesRes, waitersRes, productsRes, statsRes, hrEmployeesRes, menuRes, waiterAccountsRes] = await Promise.all([
-        hasFeature('restaurant.tables') && canViewRestaurantOps ? apiFetch('/api/restaurant/tables') : Promise.resolve(null),
-        hasFeature('restaurant.waiters') && canViewRestaurantOps ? apiFetch('/api/restaurant/waiters') : Promise.resolve(null),
+        (barWorkspace ? hasFeature('bar.tables') && canViewRestaurant : hasFeature('restaurant.tables') && canViewRestaurantOps) ? apiFetch('/api/restaurant/tables') : Promise.resolve(null),
+        (barWorkspace ? hasFeature('bar.waiters') && canViewRestaurant : hasFeature('restaurant.waiters') && canViewRestaurantOps) ? apiFetch('/api/restaurant/waiters') : Promise.resolve(null),
         (hasFeature('restaurant') || hasFeature('bar')) && hasPermission('canViewProduct') ? apiFetch('/api/inventory?limit=500') : Promise.resolve(null),
-        hasFeature('restaurant') && canViewRestaurantOps ? apiFetch('/api/restaurant/dashboard') : Promise.resolve(null),
-        canLinkWaiterToHr ? apiFetch('/api/restaurant/waiters/hr-employees') : Promise.resolve(null),
+        (barWorkspace ? hasFeature('bar') && canViewRestaurant : hasFeature('restaurant') && canViewRestaurantOps) ? apiFetch('/api/restaurant/dashboard') : Promise.resolve(null),
+        !barWorkspace && canLinkWaiterToHr ? apiFetch('/api/restaurant/waiters/hr-employees') : Promise.resolve(null),
         (hasFeature('restaurant') || hasFeature('bar')) && canViewRestaurant ? apiFetch('/api/restaurant/menu') : Promise.resolve(null),
-        hasFeature('restaurant.waiters') && (canEditRestaurant || hasPermission('canEditBarOrders')) ? apiFetch('/api/restaurant/waiters/payment-accounts') : Promise.resolve(null),
+        (barWorkspace ? hasFeature('bar.waiters') && (canEditRestaurant || hasPermission('canEditBarOrders')) : hasFeature('restaurant.waiters') && (canEditRestaurant || hasPermission('canEditBarOrders'))) ? apiFetch('/api/restaurant/waiters/payment-accounts') : Promise.resolve(null),
       ])
       if (tablesRes?.ok) setTables(await tablesRes.json())
-      else if (!hasFeature('restaurant.tables')) setTables([])
+      else if (barWorkspace ? !hasFeature('bar.tables') : !hasFeature('restaurant.tables')) setTables([])
       if (waitersRes?.ok) setWaiters(await waitersRes.json())
-      else if (!hasFeature('restaurant.waiters')) setWaiters([])
+      else if (barWorkspace ? !hasFeature('bar.waiters') : !hasFeature('restaurant.waiters')) setWaiters([])
       if (waiterAccountsRes?.ok) setWaiterPaymentAccounts(await waiterAccountsRes.json())
-      else if (!hasFeature('restaurant.waiters')) setWaiterPaymentAccounts([])
+      else if (barWorkspace ? !hasFeature('bar.waiters') : !hasFeature('restaurant.waiters')) setWaiterPaymentAccounts([])
       if (hrEmployeesRes?.ok) setHrWaiterEmployees(await hrEmployeesRes.json())
       else if (!canLinkWaiterToHr) setHrWaiterEmployees([])
       if (productsRes?.ok) { const p = await productsRes.json(); setProducts(p?.products || p?.records || []) }
@@ -235,14 +242,14 @@ export default function RestaurantPage() {
       if (menuRes?.ok) setMenuEntries(await menuRes.json())
     } catch (e) { console.error(e) }
     setLoading(false)
-  }, [canEditRestaurant, canLinkWaiterToHr, canViewRestaurant, canViewRestaurantOps, hasFeature, hasPermission, online])
+  }, [barWorkspace, canEditRestaurant, canLinkWaiterToHr, canViewRestaurant, canViewRestaurantOps, hasFeature, hasPermission, online])
 
   useEffect(() => { fetchData() }, [fetchData])
 
   useEffect(() => {
-    const allowedTabs = ['dashboard', 'tables', 'orders', 'kitchen', 'bar', 'menu', 'stockroom', 'reservations', 'recipes', 'delivery', 'waiters', 'happy-hour', 'combos', 'tips']
+    const allowedTabs = ['dashboard', 'tables', 'orders', 'kitchen', 'bar', 'menu', 'stockroom', 'reservations', 'recipes', 'delivery', 'waiters', 'happy-hour', 'combos', 'tips', 'split-bills']
     if (!activeRouteTab || !allowedTabs.includes(activeRouteTab)) {
-      navigate(barWorkspace ? '/tenant/bar/queue' : '/tenant/restaurant/dashboard', { replace: true })
+      navigate(barWorkspace ? '/tenant/bar/dashboard' : '/tenant/restaurant/dashboard', { replace: true })
       return
     }
     if (!canAccessTab(activeRouteTab)) {
@@ -250,7 +257,7 @@ export default function RestaurantPage() {
       if (fallback) navigate(`${barWorkspace ? '/tenant/bar' : '/tenant/restaurant'}/${barWorkspace && fallback === 'bar' ? 'queue' : fallback}`, { replace: true })
       return
     }
-    setActiveTab(activeRouteTab)
+    setActiveTab(activeRouteTab === 'split-bills' ? 'orders' : activeRouteTab)
   }, [activeRouteTab, routeTab, navigate, barWorkspace, canViewRestaurant, hasFeature, hasPermission])
 
   useEffect(() => {
@@ -878,7 +885,7 @@ export default function RestaurantPage() {
   const toggleSplitItem = (splitIdx: number, itemId: string) => setSplitForm(splitForm.map((s, i) => i === splitIdx ? { ...s, itemIds: s.itemIds.includes(itemId) ? s.itemIds.filter(id => id !== itemId) : [...s.itemIds, itemId] } : s))
   const addSplitGroup = () => setSplitForm([...splitForm, { itemIds: [], paymentMethod: 'cash', tipAmount: 0 }])
 
-  if (!canAccessTab(tab)) return <div className="mx-auto max-w-xl py-16 text-center"><h1 className="text-lg font-semibold">Restaurant access unavailable</h1><p className="mt-2 text-sm text-muted-foreground">Your role or this business plan does not include this restaurant area.</p></div>
+  if (!canAccessTab(tab)) return <div className="mx-auto max-w-xl py-16 text-center"><h1 className="text-lg font-semibold">{barWorkspace ? 'Bar' : 'Restaurant'} access unavailable</h1><p className="mt-2 text-sm text-muted-foreground">Your role or this business plan does not include this area.</p></div>
 
   return (
     <div className="space-y-6">
@@ -918,11 +925,11 @@ export default function RestaurantPage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-lg font-semibold">Service overview</h2>
-              <p className="text-sm text-muted-foreground">Today&apos;s restaurant activity and live service status.</p>
+              <p className="text-sm text-muted-foreground">{barWorkspace ? 'Today’s bar sales, active orders, and service status.' : 'Today’s restaurant activity and live service status.'}</p>
             </div>
             <div className="flex flex-wrap gap-2">
               {canAccessTab('tables') && <Button variant="outline" onClick={() => setTab('tables')}><Table2 className="mr-2 h-4 w-4" /> Floor</Button>}
-              {canAccessTab('kitchen') && <Button variant="outline" onClick={() => setTab('kitchen')}><ChefHat className="mr-2 h-4 w-4" /> Kitchen</Button>}
+              {!barWorkspace && canAccessTab('kitchen') && <Button variant="outline" onClick={() => setTab('kitchen')}><ChefHat className="mr-2 h-4 w-4" /> Kitchen</Button>}
               {canCreateOrder && <Button disabled={!canStartOrder} title={!canStartOrder ? 'Confirm Serving as before starting an order' : undefined} onClick={() => { setOrderForm({ tableId: '', waiterId: activeWaiterId, orderType: barOrderFlow ? 'bar' : 'dine_in', specialInstructions: '' }); setOrderItems([]); setShowOrderModal(true) }}><Plus className="mr-2 h-4 w-4" /> Start order</Button>}
             </div>
           </div>
@@ -932,17 +939,17 @@ export default function RestaurantPage() {
               <CardContent><div className="text-2xl font-semibold">{(stats?.todaySales || 0).toLocaleString()}</div><p className="mt-1 text-xs text-muted-foreground">{stats?.completedCount || 0} completed checks · Avg. {(stats?.avgBill || 0).toLocaleString()}</p></CardContent>
             </Card>
             <Card role="button" tabIndex={0} className="cursor-pointer transition-colors hover:bg-muted/40" onClick={() => setTab('orders')} onKeyDown={event => { if (event.key === 'Enter') setTab('orders') }}>
-              <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">Orders today</CardTitle></CardHeader>
-              <CardContent><div className="text-2xl font-semibold">{stats?.ordersToday ?? 0}</div><p className="mt-1 text-xs text-muted-foreground">All dine-in, takeaway and delivery orders</p></CardContent>
+              <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">{barWorkspace ? 'Bar orders today' : 'Orders today'}</CardTitle></CardHeader>
+              <CardContent><div className="text-2xl font-semibold">{stats?.ordersToday ?? 0}</div><p className="mt-1 text-xs text-muted-foreground">{barWorkspace ? 'All bar service orders' : 'All dine-in, takeaway and delivery orders'}</p></CardContent>
             </Card>
-            <Card role="button" tabIndex={0} className="cursor-pointer transition-colors hover:bg-muted/40" onClick={() => setTab('kitchen')} onKeyDown={event => { if (event.key === 'Enter') setTab('kitchen') }}>
-              <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">In preparation</CardTitle></CardHeader>
-              <CardContent><div className="text-2xl font-semibold">{stats?.kitchenOrders ?? 0}</div><p className="mt-1 text-xs text-muted-foreground">Kitchen orders in progress</p></CardContent>
+            <Card role="button" tabIndex={0} className="cursor-pointer transition-colors hover:bg-muted/40" onClick={() => setTab(barWorkspace ? 'bar' : 'kitchen')} onKeyDown={event => { if (event.key === 'Enter') setTab(barWorkspace ? 'bar' : 'kitchen') }}>
+              <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">{barWorkspace ? 'Bar tickets in progress' : 'In preparation'}</CardTitle></CardHeader>
+              <CardContent><div className="text-2xl font-semibold">{barWorkspace ? stats?.barOrders ?? 0 : stats?.kitchenOrders ?? 0}</div><p className="mt-1 text-xs text-muted-foreground">{barWorkspace ? 'Bar orders being prepared' : 'Kitchen orders in progress'}</p></CardContent>
             </Card>
-            <Card role="button" tabIndex={0} className="cursor-pointer transition-colors hover:bg-muted/40" onClick={() => setTab('tables')} onKeyDown={event => { if (event.key === 'Enter') setTab('tables') }}>
+            {canAccessTab('tables') && <Card role="button" tabIndex={0} className="cursor-pointer transition-colors hover:bg-muted/40" onClick={() => setTab('tables')} onKeyDown={event => { if (event.key === 'Enter') setTab('tables') }}>
               <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">Table availability</CardTitle></CardHeader>
               <CardContent><div className="text-2xl font-semibold">{stats?.openTables ?? 0}<span className="ml-1 text-base font-normal text-muted-foreground">available</span></div><p className="mt-1 text-xs text-muted-foreground">{stats?.occupiedTables ?? 0} occupied · {tables.filter(table => table.status === 'reserved' && table.isActive).length} reserved</p></CardContent>
-            </Card>
+            </Card>}
           </div>
           <div className="grid gap-4 lg:grid-cols-2">
             <Card>
@@ -1093,7 +1100,7 @@ export default function RestaurantPage() {
                   {o.tipAmount > 0 && <div className="flex justify-between text-sm"><span>Tip</span><span>{o.tipAmount.toLocaleString()}</span></div>}
                   <div className="flex justify-between font-medium border-t pt-2 mt-1"><span>Total</span><span>{o.total.toLocaleString()}</span></div>
                   {orderInvoices[o.id] && <div className="mt-2 rounded-md bg-muted px-3 py-2 text-sm"><div className="flex justify-between gap-3"><span>Receivable · {orderInvoices[o.id].receiptNo}</span><span className="font-medium">Balance {Number(orderInvoices[o.id].balance || 0).toLocaleString()}</span></div></div>}
-                  {o.status !== 'completed' && o.status !== 'cancelled' && (canUpdateOrder(o) || canEditRestaurant || canDeleteRestaurant || (canInvoiceOrder(o) && o.status === 'served' && !orderInvoices[o.id])) && <div className="mt-3 flex justify-end"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for order ${o.orderNo}`} title="Order actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canUpdateOrder(o) && o.status === 'pending' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'preparing')}>Start preparing</DropdownMenuItem>}{canUpdateOrder(o) && o.status === 'preparing' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'ready')}>Mark ready</DropdownMenuItem>}{canUpdateOrder(o) && o.status === 'ready' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'served')}>Mark served</DropdownMenuItem>}{canInvoiceOrder(o) && o.status === 'served' && !orderInvoices[o.id] && <DropdownMenuItem onClick={() => { setInvoiceOrder(o); setInvoiceOrderCustomerId(o.customerId || o.customer?.id || '') }}>Invoice to customer</DropdownMenuItem>}{canEditRestaurant && o.status === 'served' && <DropdownMenuItem onClick={() => openCompleteModal(o)}>Complete and pay</DropdownMenuItem>}{canEditRestaurant && hasFeature('restaurant.split_bills') && o.status === 'served' && <DropdownMenuItem onClick={() => openSplitModal(o)}>Split bill</DropdownMenuItem>}{canEditRestaurant && o.table && <DropdownMenuItem onClick={() => openMoveModal(o)}>Move table</DropdownMenuItem>}{canDeleteRestaurant && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'cancelled')}>Cancel order</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></div>}
+                  {o.status !== 'completed' && o.status !== 'cancelled' && (canUpdateOrder(o) || canEditRestaurant || canDeleteRestaurant || (canInvoiceOrder(o) && o.status === 'served' && !orderInvoices[o.id])) && <div className="mt-3 flex justify-end"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for order ${o.orderNo}`} title="Order actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canUpdateOrder(o) && o.status === 'pending' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'preparing')}>Start preparing</DropdownMenuItem>}{canUpdateOrder(o) && o.status === 'preparing' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'ready')}>Mark ready</DropdownMenuItem>}{canUpdateOrder(o) && o.status === 'ready' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'served')}>Mark served</DropdownMenuItem>}{canInvoiceOrder(o) && o.status === 'served' && !orderInvoices[o.id] && <DropdownMenuItem onClick={() => { setInvoiceOrder(o); setInvoiceOrderCustomerId(o.customerId || o.customer?.id || '') }}>Invoice to customer</DropdownMenuItem>}{canEditRestaurant && o.status === 'served' && <DropdownMenuItem onClick={() => openCompleteModal(o)}>Complete and pay</DropdownMenuItem>}{canEditRestaurant && (barWorkspace ? hasFeature('bar.split_bills') : hasFeature('restaurant.split_bills')) && o.status === 'served' && <DropdownMenuItem onClick={() => openSplitModal(o)}>Split bill</DropdownMenuItem>}{canEditRestaurant && o.table && <DropdownMenuItem onClick={() => openMoveModal(o)}>Move table</DropdownMenuItem>}{canDeleteRestaurant && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'cancelled')}>Cancel order</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></div>}
                 </CardContent>
               </Card>
             ))}
@@ -1338,7 +1345,7 @@ export default function RestaurantPage() {
             <div className="grid gap-3 sm:grid-cols-2">
               <div><Label>Menu price</Label><Input type="number" min="0" step="0.01" value={menuForm.price} disabled={editingMenuEntry ? !canEditMenuEntry(editingMenuEntry) : !canAddMenuEntry} onChange={event => setMenuForm(current => ({ ...current, price: event.target.value }))} /><p className="mt-1 text-xs text-muted-foreground">Only staff with menu edit access can change saved menu prices. Order takers use this price.</p></div>
               <div><Label>Menu category</Label><FormSelectSearch value={menuForm.category} onChange={value => setMenuForm(current => ({ ...current, category: String(value ?? '') }))} searchValue={categorySearch} onSearchChange={setCategorySearch} placeholder="Select a product category" searchPlaceholder="Search categories..." options={[...new Set([...productCategories.map(category => category.name), menuForm.category].filter(Boolean))].map(name => ({ value: name, label: name }))} listFooter={categorySearch.trim() && !productCategories.some(category => category.name.toLowerCase() === categorySearch.trim().toLowerCase()) && canAddMenuEntry ? <Button type="button" size="sm" variant="outline" className="w-full" onClick={() => void createMenuCategory()}><Plus className="mr-2 h-4 w-4" />Create “{categorySearch.trim()}”</Button> : undefined} /></div>
-              {!barOrderFlow && <div><Label>Preparation station</Label><Select value={menuForm.station} onValueChange={station => setMenuForm(current => ({ ...current, station }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="kitchen">Kitchen</SelectItem><SelectItem value="bar">Bar</SelectItem></SelectContent></Select></div>}
+              {!barOrderFlow && <div><Label>Preparation station</Label><Select value={menuForm.station} onValueChange={station => setMenuForm(current => ({ ...current, station }))}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="kitchen">Kitchen</SelectItem></SelectContent></Select></div>}
             </div>
             <div><Label>Description</Label><Input value={menuForm.description} onChange={event => setMenuForm(current => ({ ...current, description: event.target.value }))} placeholder="Menu description or serving notes" /></div>
           </div>
@@ -1351,7 +1358,7 @@ export default function RestaurantPage() {
         <DialogContent className="max-w-2xl"><DialogHeader><DialogTitle>New Order</DialogTitle></DialogHeader>
           <div className="space-y-3 max-h-[60vh] overflow-y-auto">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {!barOrderFlow && <div><Label>Table</Label><Select value={orderForm.tableId} onValueChange={v => setOrderForm({ ...orderForm, tableId: v })}><SelectTrigger><SelectValue placeholder="Select table" /></SelectTrigger><SelectContent>{tables.filter(t => t.isActive && t.status === 'available').map(t => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}</SelectContent></Select></div>}
+              {(!barOrderFlow || hasFeature('bar.tables')) && <div><Label>{barOrderFlow ? 'Bar table (optional)' : 'Table'}</Label><Select value={orderForm.tableId || 'none'} onValueChange={v => setOrderForm({ ...orderForm, tableId: v === 'none' ? '' : v })}><SelectTrigger><SelectValue placeholder={barOrderFlow ? 'No table / takeaway' : 'Select table'} /></SelectTrigger><SelectContent>{barOrderFlow && <SelectItem value="none">No table / takeaway</SelectItem>}{tables.filter(t => t.isActive && t.status === 'available').map(t => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}</SelectContent></Select></div>}
               {!barWorkspace && <div><Label>Serving as</Label>{waiters.some(waiter => waiter.isActive) ? <Select value={activeWaiterId || 'unassigned'} onValueChange={requestWaiterIdentity}><SelectTrigger disabled={waiterIdentityConfirmed} aria-label={waiterIdentityConfirmed ? 'Serving waiter is locked until sign out' : 'Select serving waiter'}><SelectValue placeholder="Select waiter" /></SelectTrigger><SelectContent>{!waiterKioskMode && <SelectItem value="unassigned">Select waiter</SelectItem>}{waiters.filter(waiter => waiter.isActive).map(waiter => <SelectItem key={waiter.id} value={waiter.id}>{waiter.name}{waiter.hasPin ? '' : ' · PIN not set'}</SelectItem>)}</SelectContent></Select> : <div className="flex h-10 items-center rounded-md border bg-muted px-3 text-sm">Signed-in cashier</div>}</div>}
               {barOrderFlow ? <div><Label>Order Type</Label><div className="flex h-10 items-center rounded-md border bg-muted px-3 text-sm">Bar service</div></div> : <div><Label>Order Type</Label><Select value={orderForm.orderType} onValueChange={v => setOrderForm({ ...orderForm, orderType: v })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="dine_in">Dine In</SelectItem><SelectItem value="takeaway">Takeaway</SelectItem><SelectItem value="delivery">Delivery</SelectItem></SelectContent></Select></div>}
             </div>

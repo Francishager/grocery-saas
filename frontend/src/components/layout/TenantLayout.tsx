@@ -116,7 +116,6 @@ const restaurantSubItems = [
   { to: '/tenant/restaurant/tables', label: 'Floor & Tables', icon: Table2, permission: 'canViewRestaurant', feature: 'restaurant.tables' },
   { to: '/tenant/restaurant/orders', label: 'Orders', icon: ClipboardList, permission: 'canViewRestaurant', feature: 'restaurant.orders' },
   { to: '/tenant/restaurant/kitchen', label: 'Kitchen Queue', icon: ChefHat, permission: 'canViewRestaurant', feature: 'restaurant.kitchen' },
-  { to: '/tenant/restaurant/bar', label: 'Bar Queue', icon: Wine, permission: ['canViewRestaurant', 'canViewBarOrders', 'canViewBarQueue'], feature: 'restaurant.bar' },
   { to: '/tenant/restaurant/menu', label: 'Menu & Pricing', icon: UtensilsCrossed, permission: 'canViewRestaurant', feature: 'restaurant' },
   { to: '/tenant/inventory/products?hospitalityView=all', label: 'Inventory & Stockroom', icon: Package, permission: 'canViewProduct', feature: 'restaurant' },
   { to: '/tenant/restaurant/recipes', label: 'Recipes & Ingredients', icon: Beaker, permission: 'canViewRestaurant', feature: 'restaurant.recipes' },
@@ -129,10 +128,19 @@ const restaurantSubItems = [
 ]
 
 const barSubItems = [
+  { to: '/tenant/bar/dashboard', label: 'Overview', icon: LayoutDashboard, permission: 'canViewBarOrders', feature: 'bar' },
   { to: '/tenant/bar/orders', label: 'Orders', icon: ClipboardList, permission: ['canViewBarOrders', 'canViewBarQueue'], feature: 'bar' },
   { to: '/tenant/bar/queue', label: 'Bar Queue', icon: Wine, permission: ['canViewBarOrders', 'canViewBarQueue'], feature: 'bar' },
   { to: '/tenant/bar/menu', label: 'Bar Menu', icon: UtensilsCrossed, permission: ['canViewBarMenu', 'canViewBarOrders'], feature: 'bar' },
+  { to: '/tenant/bar/tables', label: 'Floor & Tables', icon: Table2, permission: ['canViewBarOrders', 'canViewBarMenu'], feature: 'bar.tables' },
+  { to: '/tenant/bar/waiters', label: 'Servers', icon: Users, permission: ['canViewBarOrders', 'canViewBarMenu'], feature: 'bar.waiters' },
+  { to: '/tenant/bar/reservations', label: 'Reservations', icon: CalendarClock, permission: ['canViewBarOrders', 'canViewBarMenu'], feature: 'bar.reservations' },
   { to: '/tenant/bar/happy-hour', label: 'Promotions & Happy Hour', icon: Tags, permission: 'canViewBarMenu', feature: 'bar.happy_hour' },
+  { to: '/tenant/bar/recipes', label: 'Drink Recipes', icon: Beaker, permission: ['canViewBarMenu', 'canViewBarOrders'], feature: 'bar.recipes' },
+  { to: '/tenant/bar/combos', label: 'Deals & Bundles', icon: Gift, permission: ['canViewBarMenu', 'canViewBarOrders'], feature: 'bar.combos' },
+  { to: '/tenant/bar/split-bills', label: 'Split Bills', icon: Split, permission: 'canViewBarOrders', feature: 'bar.split_bills' },
+  { to: '/tenant/bar/delivery', label: 'Deliveries', icon: Truck, permission: ['canViewBarOrders', 'canViewBarMenu'], feature: 'bar.delivery' },
+  { to: '/tenant/bar/tips', label: 'Tips', icon: DollarSign, permission: ['canViewBarOrders', 'canViewBarMenu'], feature: 'bar.tips' },
 ]
 
 const navItems = [
@@ -148,7 +156,7 @@ const navItems = [
   { to: '/tenant/rentals/crm', label: 'CRM', icon: Users, permission: 'canViewCRM', feature: 'crm', isStandaloneCRM: true },
   { to: '/tenant/property-management/portfolio', label: 'Property Management', icon: Building2, isPropertyManagement: true },
   { to: '/tenant/restaurant', label: 'Restaurant & Bar', icon: UtensilsCrossed, feature: 'restaurant', permission: 'canViewRestaurant', isRestaurant: true },
-  { to: '/tenant/bar/queue', label: 'Bar', icon: Wine, feature: 'bar', permission: ['canViewBarMenu', 'canViewBarOrders', 'canViewBarQueue'], isBar: true },
+  { to: '/tenant/bar/dashboard', label: 'Bar', icon: Wine, feature: 'bar', permission: ['canViewBarMenu', 'canViewBarOrders', 'canViewBarQueue'], isBar: true },
   { to: '/tenant/clinic/patients', label: 'Clinic Management', icon: Activity, feature: 'clinic_management', isClinic: true },
   { to: '/tenant/pharmacy/catalogue', label: 'Pharmacy Management', icon: Package, feature: 'pharmacy_management', isPharmacy: true },
   { to: '/tenant/fuel-station', label: 'Fuel Station', icon: Fuel, feature: 'fuel_station', permission: 'canViewFuelStation', isFuelStation: true },

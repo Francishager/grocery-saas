@@ -37,6 +37,38 @@ test('Bar menu, orders, and queue have independent action permissions', async ()
   assert.match(restaurant, /requireAnyPermission\(\['canCreateRestaurant', 'canCreateBarMenu'\]\)/);
 });
 
+test('Bar add-on features are seeded, selectable in SaaS plans, routed in Bar, and enforced by module context', async () => {
+  const seed = await read('../prisma/seed-features.js');
+  const ensure = await read('../src/scripts/ensure-bar-feature.js');
+  const routes = await read('../routes/restaurant.js');
+  const plans = await read('../../frontend/src/pages/SaaSAdmin/PlansPage.tsx');
+  const features = await read('../../frontend/src/pages/SaaSAdmin/FeaturesPage.tsx');
+  const layout = await read('../../frontend/src/components/layout/TenantLayout.tsx');
+  const api = await read('../../frontend/src/lib/api.ts');
+  const barFeatures = ['bar.tables', 'bar.waiters', 'bar.reservations', 'bar.happy_hour', 'bar.recipes', 'bar.combos', 'bar.split_bills', 'bar.delivery', 'bar.tips'];
+  for (const feature of barFeatures) {
+    assert.ok(seed.includes(`name: '${feature}'`), `seed feature ${feature}`);
+    assert.ok(ensure.includes(`'${feature}'`), `runtime feature ${feature}`);
+    assert.ok(plans.includes(`name: '${feature}'`), `plan option ${feature}`);
+    assert.ok(features.includes(`name: '${feature}'`), `catalog option ${feature}`);
+    assert.ok(layout.includes(`feature: '${feature}'`), `Bar navigation ${feature}`);
+  }
+  assert.match(routes, /function requireModuleFeature\(restaurantFeature, barFeature = restaurantFeature\)/);
+  assert.match(routes, /req\.headers\['x-jibusales-module'\]/);
+  assert.match(routes, /requireModuleFeature\('restaurant\.split_bills', 'bar\.split_bills'\)/);
+  assert.match(routes, /requireModuleFeature\('restaurant\.orders', 'bar'\)/);
+  assert.match(routes, /orders\/:id\/items\/:itemId\/status.*requireModuleFeature\('restaurant\.orders', 'bar'\)/);
+  assert.match(routes, /router\.get\('\/bar\/orders'.*requireModuleFeature\('restaurant\.bar', 'bar'\)/);
+  const restaurantPage = await read('../../frontend/src/pages/RestaurantPage.tsx');
+  assert.match(restaurantPage, /'split-bills': 'bar\.split_bills'/);
+  assert.match(restaurantPage, /allowedTabs = .*'split-bills'/);
+  assert.match(restaurantPage, /activeRouteTab === 'split-bills' \? 'orders'/);
+  assert.match(api, /X-JibuSales-Module.*bar/);
+  const platform = await read('../src/routes/platform.js');
+  assert.match(platform, /tenants\.forEach\(\(\{ id \}\) => invalidateFeatureCache\(id\)\)/);
+  assert.match(platform, /invalidateFeatureCache\(tenantId\)/);
+});
+
 test('chair scheduling serializes concurrent bookings and rejects overlapping time slots', async () => {
   const serviceRoutes = await read('../routes/service.js');
   assert.match(serviceRoutes, /pg_advisory_xact_lock/);

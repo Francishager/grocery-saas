@@ -187,7 +187,15 @@ const MODULES = [
   {
     id: 'bar', name: 'Bar', features: [
       { name: 'bar', displayName: 'Bar Management' },
+      { name: 'bar.tables', displayName: 'Bar Floor & Tables' },
+      { name: 'bar.waiters', displayName: 'Bar Servers' },
+      { name: 'bar.reservations', displayName: 'Bar Reservations' },
       { name: 'bar.happy_hour', displayName: 'Bar Promotions & Happy Hour' },
+      { name: 'bar.recipes', displayName: 'Bar Recipes & Pour Cost' },
+      { name: 'bar.combos', displayName: 'Bar Deals & Bundles' },
+      { name: 'bar.split_bills', displayName: 'Bar Split Bills' },
+      { name: 'bar.delivery', displayName: 'Bar Delivery' },
+      { name: 'bar.tips', displayName: 'Bar Tips' },
       { name: 'restaurant.bar', displayName: 'Legacy Bar Display (existing plans)' },
     ]
   },
