@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AlertCircle, CalendarClock, CreditCard, Loader2, ReceiptText, UserRound, Wallet, Edit, Trash2, Gauge, CircleDollarSign, Clock3, Download, Printer, MoreHorizontal, Check } from 'lucide-react'
+import { AlertCircle, CalendarClock, CreditCard, Loader2, ReceiptText, UserRound, Wallet, Edit, Trash2, Gauge, CircleDollarSign, Clock3, Download, Printer, MoreHorizontal, Check, MessageCircle } from 'lucide-react'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -181,8 +182,8 @@ type RentPaymentPlan = { id: string; planNo: string; status: string; totalAmount
 type RentPlanProfileData = { plans: RentPaymentPlan[]; eligibleCharges: Array<{ id: string; tenancyId: string; tenancyName: string; propertyName: string; unitCode: string; currency: string; period: string; dueDate: string; description: string; amount: number; amountPaid: number; balance: number }> }
 type RentPromiseTenancy = { id: string; tenantName: string; currency: string; status: string; unit: { unitCode: string; property: { name: string } } }
 type RentPromiseFollowUp = { id: string; body: string; followUpAt?: string | null; status: string; createdAt: string; authorName: string; completedAt?: string | null; completedByName?: string | null }
-type RentPromise = { id: string; amount: number; dueDate: string; notes?: string | null; createdAt: string; createdByName: string; fulfilledAmount: number; remainingAmount: number; status: string; tenancy: RentPromiseTenancy; allocations: Array<{ id: string; amount: number; fulfilledAmount: number; remainingAmount: number; period: string; rentDueDate: string }>; followUps: RentPromiseFollowUp[] }
-type RentPromiseProfileData = { counts: { total: number; upcoming: number; due_today: number; kept: number; partially_paid: number; partially_kept: number; missed: number; promisedAmount: number; fulfilledAmount: number; remainingAmount: number }; tenancies: RentPromiseTenancy[]; promises: RentPromise[] }
+type RentPromise = { id: string; amount: number; dueDate: string; notes?: string | null; createdAt: string; createdByName: string; fulfilledAmount: number; lateFulfilledAmount?: number; remainingAmount: number; status: string; tenancy: RentPromiseTenancy; allocations: Array<{ id: string; amount: number; fulfilledAmount: number; remainingAmount: number; period: string; rentDueDate: string }>; followUps: RentPromiseFollowUp[] }
+type RentPromiseProfileData = { counts: { total: number; upcoming: number; due_today: number; kept: number; paid_late?: number; partially_paid_late?: number; partially_paid: number; partially_kept: number; missed: number; promisedAmount: number; fulfilledAmount: number; remainingAmount: number }; tenancies: RentPromiseTenancy[]; promises: RentPromise[] }
 type TenantProfileNoteFollowUp = { id: string; body: string; followUpAt?: string | null; createdAt: string; authorName: string }
 type TenantProfileNote = { id: string; kind: string; priority: string; body: string; followUpAt?: string | null; tenancyId?: string | null; status: string; createdAt: string; authorName: string; tenancyLabel?: string | null; isOverdue: boolean; followUps?: TenantProfileNoteFollowUp[] }
 type TenantNotesData = { counts: { total: number; openFollowUps: number; overdueFollowUps: number; completed: number }; notes: TenantProfileNote[] }
@@ -444,7 +445,6 @@ export default function CustomerTransactionHistoryDialog({
   const [rentPromiseError, setRentPromiseError] = useState('')
   const [creatingPromise, setCreatingPromise] = useState(false)
   const [showPromiseForm, setShowPromiseForm] = useState(false)
-  const [openRentPromiseActions, setOpenRentPromiseActions] = useState<string | null>(null)
   const [rentPromiseFollowUpTarget, setRentPromiseFollowUpTarget] = useState<string | null>(null)
   const [editingRentPromiseNoteId, setEditingRentPromiseNoteId] = useState<string | null>(null)
   const [savingRentPromiseAction, setSavingRentPromiseAction] = useState(false)
@@ -514,26 +514,10 @@ export default function CustomerTransactionHistoryDialog({
   }, [openTenantNoteActions])
 
   useEffect(() => {
-    if (!openRentPromiseActions) return
-    const closeOnOutsideClick = (event: PointerEvent) => {
-      const target = event.target
-      if (target instanceof Element && !target.closest('[data-rent-promise-actions], [data-rent-promise-followup-actions]')) setOpenRentPromiseActions(null)
-    }
-    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpenRentPromiseActions(null) }
-    document.addEventListener('pointerdown', closeOnOutsideClick)
-    document.addEventListener('keydown', closeOnEscape)
-    return () => {
-      document.removeEventListener('pointerdown', closeOnOutsideClick)
-      document.removeEventListener('keydown', closeOnEscape)
-    }
-  }, [openRentPromiseActions])
-
-  useEffect(() => {
     if (!open) setOpenTenantNoteActions(null)
   }, [open])
   useEffect(() => {
     if (!open) {
-      setOpenRentPromiseActions(null)
       setRentPromiseFollowUpTarget(null)
       setEditingRentPromiseNoteId(null)
     }
@@ -619,6 +603,21 @@ export default function CustomerTransactionHistoryDialog({
       .catch(error => { if (error?.name !== 'AbortError') setRentPromiseError(error?.message || 'Could not load tenant payment promises.') })
     return () => controller.abort()
   }, [open, customer?.id, canViewRentPromises, rentPromiseReload])
+
+  useEffect(() => {
+    if (!open || !customer?.id || !canViewRentPromises) return
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') setRentPromiseReload(value => value + 1)
+    }
+    const interval = window.setInterval(refreshWhenVisible, 30_000)
+    window.addEventListener('focus', refreshWhenVisible)
+    document.addEventListener('visibilitychange', refreshWhenVisible)
+    return () => {
+      window.clearInterval(interval)
+      window.removeEventListener('focus', refreshWhenVisible)
+      document.removeEventListener('visibilitychange', refreshWhenVisible)
+    }
+  }, [open, customer?.id, canViewRentPromises])
 
   useEffect(() => {
     if (!open || !customer?.id || !canViewTenantNotes) {
@@ -1038,7 +1037,7 @@ export default function CustomerTransactionHistoryDialog({
               <h3 className="font-semibold">Contact details</h3>
               <dl className="mt-3 divide-y">
                 <div className="flex flex-wrap justify-between gap-2 py-2 text-sm"><dt className="text-muted-foreground">Name</dt><dd className="font-medium">{data.customer.name}</dd></div>
-                <div className="flex flex-wrap justify-between gap-2 py-2 text-sm"><dt className="text-muted-foreground">Phone</dt><dd className="font-medium">{data.access.phone ? data.customer.phone || 'Not provided' : data.customer.maskedPhone || '07xxxxxx'}</dd></div>
+                <div className="flex flex-wrap justify-between gap-2 py-2 text-sm"><dt className="text-muted-foreground">Phone</dt><dd className="inline-flex items-center gap-2 font-medium">{data.access.phone ? data.customer.phone || 'Not provided' : data.customer.maskedPhone || '07xxxxxx'}{data.access.phone && data.customer.phone && <a href={`https://wa.me/${data.customer.phone.replace(/\D/g, '').replace(/^00/, '')}`} target="_blank" rel="noreferrer" aria-label={`Message ${data.customer.name || 'customer'} on WhatsApp`} title="Message on WhatsApp" className="inline-flex size-7 items-center justify-center rounded-md text-emerald-700 hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"><MessageCircle className="size-4" /></a>}</dd></div>
                 {data.access.phone && data.customer.alternatePhone && <div className="flex flex-wrap justify-between gap-2 py-2 text-sm"><dt className="text-muted-foreground">Second phone</dt><dd className="font-medium">{data.customer.alternatePhone}</dd></div>}
                 <div className="flex flex-wrap justify-between gap-2 py-2 text-sm"><dt className="text-muted-foreground">Email</dt><dd className="break-all text-right font-medium">{data.access.email ? data.customer.email || 'Not provided' : data.customer.maskedEmail || 'x******@*****'}</dd></div>
                 <div className="flex flex-wrap justify-between gap-2 py-2 text-sm"><dt className="text-muted-foreground">Address</dt><dd className="max-w-[70%] text-right font-medium">{data.access.address ? data.customer.address || 'Not provided' : data.customer.maskedAddress || '******'}</dd></div>
@@ -1097,7 +1096,7 @@ export default function CustomerTransactionHistoryDialog({
                   </div>
                 </div>
                 <div className="mt-2 space-y-1 text-sm text-muted-foreground">
-                  <p>{data.access.phone ? data.customer.phone || 'No phone on file' : data.customer.maskedPhone || '07xxxxxx'}</p>
+                  <p className="flex items-center gap-2">{data.access.phone ? data.customer.phone || 'No phone on file' : data.customer.maskedPhone || '07xxxxxx'}{data.access.phone && data.customer.phone && <a href={`https://wa.me/${data.customer.phone.replace(/\D/g, '').replace(/^00/, '')}`} target="_blank" rel="noreferrer" aria-label={`Message ${data.customer.name || 'customer'} on WhatsApp`} title="Message on WhatsApp" className="inline-flex size-7 items-center justify-center rounded-md text-emerald-700 hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"><MessageCircle className="size-4" /></a>}</p>
                   {data.access.phone && data.customer.alternatePhone && <p>Second phone · {data.customer.alternatePhone}</p>}
                   <p className="break-words">{data.access.email ? data.customer.email || 'No email on file' : data.customer.maskedEmail || 'x******@*****'}</p>
                   <p className="break-words">{data.access.address ? data.customer.address || 'No address on file' : data.customer.maskedAddress || '******'}</p>
@@ -1437,7 +1436,8 @@ export default function CustomerTransactionHistoryDialog({
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 {countMetric('Promises recorded', rentPromiseData?.counts.total)}
                 {countMetric('Kept in full', rentPromiseData?.counts.kept)}
-                {countMetric('Partially kept', (rentPromiseData?.counts.partially_paid || 0) + (rentPromiseData?.counts.partially_kept || 0))}
+                {countMetric('Paid late', (rentPromiseData?.counts.paid_late || 0) + (rentPromiseData?.counts.partially_paid_late || 0))}
+                {countMetric('Partially paid', (rentPromiseData?.counts.partially_paid || 0) + (rentPromiseData?.counts.partially_kept || 0) + (rentPromiseData?.counts.partially_paid_late || 0))}
                 {countMetric('Missed', rentPromiseData?.counts.missed)}
                 {metric('Promised amount', rentPromiseData?.counts.promisedAmount)}
                 {metric('Paid toward promises', rentPromiseData?.counts.fulfilledAmount, 'text-emerald-700')}
@@ -1476,10 +1476,10 @@ export default function CustomerTransactionHistoryDialog({
                         <div><p className="text-xs font-medium">Follow-up · {followUp.authorName}</p><time className="text-[11px] text-muted-foreground" dateTime={followUp.createdAt}>{formatDisplayDate(followUp.createdAt)}</time></div>
                         <div className="flex items-center gap-1">
                           <Badge variant={followUp.status === 'completed' ? 'outline' : 'secondary'}>{followUp.status}</Badge>
-                          {followUp.status !== 'completed' && canCompleteRentPromiseFollowUps && <div className="relative" data-rent-promise-followup-actions>
-                            <Button type="button" variant="ghost" size="icon" className="h-7 w-7" aria-label="Promise follow-up actions" aria-haspopup="menu" aria-expanded={openRentPromiseActions === `follow-up:${followUp.id}`} onClick={() => setOpenRentPromiseActions(current => current === `follow-up:${followUp.id}` ? null : `follow-up:${followUp.id}`)}><MoreHorizontal className="h-4 w-4" /></Button>
-                            {openRentPromiseActions === `follow-up:${followUp.id}` && <div role="menu" className="absolute right-0 top-full z-30 mt-1 min-w-44 rounded-md border bg-popover p-1 text-popover-foreground shadow-lg"><button type="button" role="menuitem" className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-left text-sm hover:bg-accent focus:bg-accent" onClick={() => { setOpenRentPromiseActions(null); void completeRentPromiseFollowUp(promise.id, followUp.id) }}><Check className="h-4 w-4" />Mark complete</button></div>}
-                          </div>}
+                          {followUp.status !== 'completed' && canCompleteRentPromiseFollowUps && <DropdownMenu.Root>
+                            <DropdownMenu.Trigger asChild><Button type="button" variant="ghost" size="icon" className="h-7 w-7" aria-label="Promise follow-up actions" title="Follow-up actions"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenu.Trigger>
+                            <DropdownMenu.Portal><DropdownMenu.Content side="top" align="end" sideOffset={4} collisionPadding={8} className="z-[140] min-w-44 rounded-md border bg-popover p-1 text-popover-foreground shadow-lg"><DropdownMenu.Item className="flex cursor-pointer items-center gap-2 rounded-sm px-3 py-2 text-sm outline-none focus:bg-accent" onSelect={() => void completeRentPromiseFollowUp(promise.id, followUp.id)}><Check className="h-4 w-4" />Mark complete</DropdownMenu.Item></DropdownMenu.Content></DropdownMenu.Portal>
+                          </DropdownMenu.Root>}
                         </div>
                       </div>
                       <p className="mt-2 whitespace-pre-wrap break-words text-sm">{followUp.body}</p>
@@ -1492,12 +1492,15 @@ export default function CustomerTransactionHistoryDialog({
                     <label className="block text-xs font-medium">Next follow-up date (optional)<input name="followUpAt" type="date" className="mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm" /></label>
                     <div className="flex justify-end gap-2"><Button type="button" size="sm" variant="outline" disabled={savingRentPromiseAction} onClick={() => setRentPromiseFollowUpTarget(null)}>Cancel</Button><Button type="submit" size="sm" disabled={savingRentPromiseAction}>{savingRentPromiseAction ? 'Saving…' : 'Save follow-up'}</Button></div>
                   </form>}
-                  {(canEditRentPromiseNotes || canAddRentPromiseFollowUps) && <div className="relative mt-2 flex justify-end" data-rent-promise-actions>
-                    <Button type="button" variant="ghost" size="icon" aria-label="Promise note actions" title="Promise actions" aria-haspopup="menu" aria-expanded={openRentPromiseActions === `promise:${promise.id}`} onClick={() => setOpenRentPromiseActions(current => current === `promise:${promise.id}` ? null : `promise:${promise.id}`)}><MoreHorizontal className="h-4 w-4" /></Button>
-                    {openRentPromiseActions === `promise:${promise.id}` && <div role="menu" aria-label="Promise note actions" className="absolute right-0 top-full z-30 mt-1 min-w-48 rounded-md border bg-popover p-1 text-popover-foreground shadow-lg">
-                      {canAddRentPromiseFollowUps && <button type="button" role="menuitem" className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-left text-sm hover:bg-accent focus:bg-accent" onClick={() => { setRentPromiseFollowUpTarget(promise.id); setEditingRentPromiseNoteId(null); setOpenRentPromiseActions(null); setRentPromiseError('') }}><CalendarClock className="h-4 w-4" />Add linked follow-up</button>}
-                      {canEditRentPromiseNotes && <button type="button" role="menuitem" className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-left text-sm hover:bg-accent focus:bg-accent" onClick={() => { setEditingRentPromiseNoteId(promise.id); setRentPromiseFollowUpTarget(null); setOpenRentPromiseActions(null); setRentPromiseError('') }}><Edit className="h-4 w-4" />Edit promise note</button>}
-                    </div>}
+                  {(canEditRentPromiseNotes || canAddRentPromiseFollowUps || (canCompleteRentPromiseFollowUps && promise.followUps.some(item => item.status !== 'completed'))) && <div className="mt-2 flex justify-end">
+                    <DropdownMenu.Root>
+                      <DropdownMenu.Trigger asChild><Button type="button" variant="ghost" size="icon" aria-label="Promise note actions" title="Promise actions"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenu.Trigger>
+                      <DropdownMenu.Portal><DropdownMenu.Content side="top" align="end" sideOffset={4} collisionPadding={8} className="z-[140] max-h-[60vh] min-w-48 overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-lg">
+                        {canAddRentPromiseFollowUps && <DropdownMenu.Item className="flex cursor-pointer items-center gap-2 rounded-sm px-3 py-2 text-sm outline-none focus:bg-accent" onSelect={() => { setRentPromiseFollowUpTarget(promise.id); setEditingRentPromiseNoteId(null); setRentPromiseError('') }}><CalendarClock className="h-4 w-4" />Add linked follow-up</DropdownMenu.Item>}
+                        {canEditRentPromiseNotes && <DropdownMenu.Item className="flex cursor-pointer items-center gap-2 rounded-sm px-3 py-2 text-sm outline-none focus:bg-accent" onSelect={() => { setEditingRentPromiseNoteId(promise.id); setRentPromiseFollowUpTarget(null); setRentPromiseError('') }}><Edit className="h-4 w-4" />Edit promise note</DropdownMenu.Item>}
+                        {canCompleteRentPromiseFollowUps && promise.followUps.filter(item => item.status !== 'completed').map(item => <DropdownMenu.Item key={item.id} title={item.body} className="flex cursor-pointer items-center gap-2 rounded-sm px-3 py-2 text-sm outline-none focus:bg-accent" onSelect={() => void completeRentPromiseFollowUp(promise.id, item.id)}><Check className="h-4 w-4 shrink-0" /><span className="truncate">Complete follow-up{item.followUpAt ? ` · ${formatDisplayDate(item.followUpAt)}` : ''}</span></DropdownMenu.Item>)}
+                      </DropdownMenu.Content></DropdownMenu.Portal>
+                    </DropdownMenu.Root>
                   </div>}
                 </td>
               </tr>)}</tbody></table></div>}

@@ -1147,7 +1147,7 @@ router.get('/customers/:customerId/rent-promises', requireAnyPermission(['canVie
                 dueDate: true,
                 allocations: {
                   where: { payment: { status: 'posted' } },
-                  select: { id: true, amount: true, payment: { select: { status: true, createdAt: true } } },
+                  select: { id: true, amount: true, payment: { select: { status: true, paymentDate: true, createdAt: true } } },
                 },
               },
             },

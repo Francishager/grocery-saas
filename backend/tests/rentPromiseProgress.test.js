@@ -29,16 +29,30 @@ test('payments recorded before a promise do not satisfy it and missed status is 
   assert.equal(result.promises[0].status, 'missed')
 })
 
-test('a renewed promise can cover remaining arrears while the expired promise stays missed', () => {
+test('late posted rent is credited to the oldest promise before a renewed promise', () => {
   const result = calculateRentPromiseProgress([
     { id: 'old', amount: 100, dueDate: date('2026-09-10T23:59:59.999Z'), createdAt: date('2026-09-01'), allocations: [{ id: 'old-line', chargeId: 'c1', amount: 100, charge: { id: 'c1', allocations: [{ id: 'late', amount: 100, payment: { status: 'posted', createdAt: date('2026-09-20') } }, { id: 'on-time', amount: 40, payment: { status: 'posted', createdAt: date('2026-09-05') } }] } }] },
     { id: 'renewed', amount: 60, dueDate: date('2026-10-05T23:59:59.999Z'), createdAt: date('2026-09-15'), allocations: [{ id: 'new-line', chargeId: 'c1', amount: 60, charge: { id: 'c1', allocations: [{ id: 'late', amount: 100, payment: { status: 'posted', createdAt: date('2026-09-20') } }, { id: 'on-time', amount: 40, payment: { status: 'posted', createdAt: date('2026-09-05') } }] } }] },
   ], date('2026-09-21'))
   const old = result.promises.find(row => row.id === 'old')
   const renewed = result.promises.find(row => row.id === 'renewed')
-  assert.equal(old.fulfilledAmount, 40)
-  assert.equal(old.status, 'partially_kept')
-  assert.equal(renewed.fulfilledAmount, 60)
-  assert.equal(renewed.status, 'kept')
-  assert.equal(result.counts.remainingAmount, 0)
+  assert.equal(old.fulfilledAmount, 100)
+  assert.equal(old.status, 'paid_late')
+  assert.equal(old.lateFulfilledAmount, 60)
+  assert.equal(renewed.fulfilledAmount, 40)
+  assert.equal(renewed.status, 'partially_paid')
+  assert.equal(result.counts.remainingAmount, 20)
+})
+
+test('a promise paid in full after its due date is identified as paid late', () => {
+  const result = calculateRentPromiseProgress([{
+    id: 'late-promise', amount: 75, dueDate: date('2026-10-01T23:59:59.999Z'), createdAt: date('2026-09-20'),
+    allocations: [{ id: 'late-line', chargeId: 'c1', amount: 75, charge: { id: 'c1', allocations: [
+      { id: 'late-payment', amount: 75, payment: { status: 'posted', createdAt: date('2026-10-05') } },
+    ] } }],
+  }], date('2026-10-06'))
+  assert.equal(result.promises[0].fulfilledAmount, 75)
+  assert.equal(result.promises[0].lateFulfilledAmount, 75)
+  assert.equal(result.promises[0].status, 'paid_late')
+  assert.equal(result.counts.paid_late, 1)
 })

@@ -19,7 +19,7 @@ export function calculateRentPromiseProgress(promises, now = new Date()) {
         if (!paymentsByCharge.has(chargeId)) paymentsByCharge.set(chargeId, new Map())
         paymentsByCharge.get(chargeId).set(paymentAllocation.id, {
           id: paymentAllocation.id,
-          createdAt: payment.createdAt,
+          paymentDate: payment.paymentDate || payment.createdAt,
           amount: Number(paymentAllocation.amount) || 0,
         })
       }
@@ -28,20 +28,20 @@ export function calculateRentPromiseProgress(promises, now = new Date()) {
 
   for (const [chargeId, lines] of linesByCharge) {
     const payments = [...(paymentsByCharge.get(chargeId)?.values() || [])]
-      .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
-    lines.sort((a, b) => new Date(b.promise.createdAt) - new Date(a.promise.createdAt) || a.id.localeCompare(b.id))
+      .sort((a, b) => new Date(a.paymentDate) - new Date(b.paymentDate))
+    lines.sort((a, b) => new Date(a.promise.dueDate) - new Date(b.promise.dueDate) || new Date(a.promise.createdAt) - new Date(b.promise.createdAt) || a.id.localeCompare(b.id))
     for (const payment of payments) {
       let remaining = cents(payment.amount)
-      const paymentDate = new Date(payment.createdAt)
+      const paymentDate = new Date(payment.paymentDate)
       for (const line of lines) {
         if (remaining <= 0.001) break
         const promiseDate = new Date(line.promise.createdAt)
-        const deadline = new Date(line.promise.dueDate)
-        if (paymentDate < promiseDate || paymentDate > deadline) continue
+        if (paymentDate < promiseDate) continue
         const outstanding = cents(Number(line.amount) - line.fulfilledAmount)
         if (outstanding <= 0.001) continue
         const applied = cents(Math.min(remaining, outstanding))
         line.fulfilledAmount = cents(line.fulfilledAmount + applied)
+        if (paymentDate > new Date(line.promise.dueDate)) line.lateFulfilledAmount = cents((line.lateFulfilledAmount || 0) + applied)
         remaining = cents(remaining - applied)
       }
     }
@@ -56,13 +56,15 @@ export function calculateRentPromiseProgress(promises, now = new Date()) {
     })
     const amount = cents(promise.amount)
     const fulfilledAmount = cents(allocations.reduce((sum, allocation) => sum + allocation.fulfilledAmount, 0))
+    const lateFulfilledAmount = cents(allocations.reduce((sum, allocation) => sum + (lineById.get(allocation.id)?.lateFulfilledAmount || 0), 0))
     const remainingAmount = cents(Math.max(0, amount - fulfilledAmount))
     let status = 'upcoming'
-    if (fulfilledAmount + 0.001 >= amount) status = 'kept'
+    if (fulfilledAmount + 0.001 >= amount) status = lateFulfilledAmount > 0 ? 'paid_late' : 'kept'
+    else if (fulfilledAmount > 0 && lateFulfilledAmount > 0) status = 'partially_paid_late'
     else if (fulfilledAmount > 0) status = new Date(promise.dueDate) < today ? 'partially_kept' : 'partially_paid'
     else if (new Date(promise.dueDate) < today) status = 'missed'
     else if (new Date(promise.dueDate).toDateString() === today.toDateString()) status = 'due_today'
-    return { ...promise, allocations, fulfilledAmount, remainingAmount, status }
+    return { ...promise, allocations, fulfilledAmount, lateFulfilledAmount, remainingAmount, status }
   })
 
   const counts = rows.reduce((summary, row) => {
