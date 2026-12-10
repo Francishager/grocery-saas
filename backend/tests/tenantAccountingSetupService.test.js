@@ -60,6 +60,31 @@ test('new tenant setup provisions valid account mappings and is idempotent', asy
   assert.equal(db._accounts.length, 15)
 })
 
+test('concurrent setup work is serialized by the active tenant identity', async () => {
+  const base = createDatabase()
+  const lockKeys = []
+  const db = {
+    ...base,
+    $transaction: async (work) => work({
+      ...base,
+      $queryRaw: async (strings, key) => {
+        assert.match(strings.join('?'), /pg_advisory_xact_lock\(hashtextextended\(\?, 0\)\)/)
+        lockKeys.push(key)
+        return []
+      },
+    }),
+  }
+
+  await Promise.all([
+    ensureTenantAccountingSetup(db, { tenantId: 'business-a', userId: 'owner-a', enableNewSetups: true }),
+    ensureTenantAccountingSetup(db, { tenantId: 'business-b', userId: 'owner-b', enableNewSetups: true }),
+  ])
+
+  assert.deepEqual(lockKeys.sort(), ['tenant-accounting-setup:business-a', 'tenant-accounting-setup:business-b'])
+  assert.equal(base._accounts.filter((account) => account.tenantId === 'business-a').length, 15)
+  assert.equal(base._accounts.filter((account) => account.tenantId === 'business-b').length, 15)
+})
+
 test('existing tenant with transaction history gets mappings but stays disabled for signed-off migration', async () => {
   const db = createDatabase({ history: 1 })
   const setup = await setupTenantAccountingSystem(db, { tenantId: 'legacy-tenant', userId: 'owner' })

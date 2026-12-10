@@ -116,22 +116,39 @@ async function ensureWithClient(client, { tenantId, userId, enableNewSetups }) {
   }
 }
 
+async function acquireTenantSetupLock(client, tenantId) {
+  if (typeof client.$queryRaw !== 'function') return
+  const lockKey = `tenant-accounting-setup:${tenantId}`
+  await client.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`
+}
+
+async function runWithTenantSetupLock(client, tenantId, work) {
+  await acquireTenantSetupLock(client, tenantId)
+  return work()
+}
+
 export async function ensureTenantAccountingSetup(client, options) {
   if (typeof client.$transaction === 'function') {
-    return client.$transaction((tx) => ensureWithClient(tx, options), { timeout: 30000, maxWait: 10000 })
+    return client.$transaction((tx) => runWithTenantSetupLock(tx, options.tenantId, () => ensureWithClient(tx, options)), { timeout: 30000, maxWait: 10000 })
   }
-  return ensureWithClient(client, options)
+  return runWithTenantSetupLock(client, options.tenantId, () => ensureWithClient(client, options))
 }
 
 export async function setupTenantAccountingSystem(client, { tenantId, userId }) {
-  const historicalActivityCount = await countAccountingHistory(client, tenantId)
-  const mayEnableWithoutHistory = historicalActivityCount === 0
-  const setup = await ensureTenantAccountingSetup(client, { tenantId, userId, enableNewSetups: mayEnableWithoutHistory })
-  return {
-    ...setup,
-    historicalActivityCount,
-    historicalReviewRequired: historicalActivityCount > 0 && (!setup.receivables?.isEnabled || !setup.payables?.isEnabled),
+  const run = async (tx) => runWithTenantSetupLock(tx, tenantId, async () => {
+    const historicalActivityCount = await countAccountingHistory(tx, tenantId)
+    const mayEnableWithoutHistory = historicalActivityCount === 0
+    const setup = await ensureWithClient(tx, { tenantId, userId, enableNewSetups: mayEnableWithoutHistory })
+    return {
+      ...setup,
+      historicalActivityCount,
+      historicalReviewRequired: historicalActivityCount > 0 && (!setup.receivables?.isEnabled || !setup.payables?.isEnabled),
+    }
+  })
+  if (typeof client.$transaction === 'function') {
+    return client.$transaction(run, { timeout: 30000, maxWait: 10000 })
   }
+  return run(client)
 }
 
 export async function countAccountingHistory(client, tenantId) {

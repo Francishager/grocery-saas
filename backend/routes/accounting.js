@@ -1,7 +1,7 @@
 import { Router } from "express";
 import prisma from "../src/db.js";
 import { isCostOfSalesAccount, loadLedgerBalances, ledgerBalanceSheet } from "../src/utils/reportAccounting.js";
-import { authenticateToken, requirePermission, requireAnyPermission, getPaymentMethodPermissions, canUseTransactionAccountForPayment } from "../middleware/auth.js";
+import { authenticateToken, requireTenant, requirePermission, requireAnyPermission, getPaymentMethodPermissions, canUseTransactionAccountForPayment } from "../middleware/auth.js";
 import { requireFeature } from "../middleware/featureCheck.js";
 import { canViewPropertyNotification, stripPropertySystemAccounts, tenantHasPropertyManagement } from "../src/utils/propertyFeatureAccess.js";
 import { resolveBranchScope, scopedWhere, handleBranchError } from "../src/utils/branchAccess.js";
@@ -154,9 +154,9 @@ router.post("/financial-year-closes/:id/reopen", authenticateToken, requirePermi
 
 const cashAccountMarker = (cashAccountId) => `${LINKED_CASH_ACCOUNT_MARKER}${cashAccountId}`;
 
-router.post("/system-setup", authenticateToken, requirePermission("canEditAccounting"), requireFeature("accounting"), async (req, res) => {
+router.post("/system-setup", authenticateToken, requireTenant, requirePermission("canEditAccounting"), requireFeature("accounting"), async (req, res) => {
   try {
-    const tenantId = req.user.tenantId || req.user.tenant_id;
+    const tenantId = req.tenant?.id;
     if (!tenantId) return res.status(400).json({ error: "Business account is required." });
     let setup = await setupTenantAccountingSystem(prisma, { tenantId, userId: req.user.id });
     let cutover = await prisma.tenantAccountingCutover.findUnique({ where: { tenantId } });
