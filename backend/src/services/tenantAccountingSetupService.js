@@ -119,7 +119,7 @@ async function ensureWithClient(client, { tenantId, userId, enableNewSetups }) {
 async function acquireTenantSetupLock(client, tenantId) {
   if (typeof client.$queryRaw !== 'function') return
   const lockKey = `tenant-accounting-setup:${tenantId}`
-  await client.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`
+  await client.$queryRaw`WITH lock AS MATERIALIZED (SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))) SELECT true AS locked FROM lock`
 }
 
 async function runWithTenantSetupLock(client, tenantId, work) {

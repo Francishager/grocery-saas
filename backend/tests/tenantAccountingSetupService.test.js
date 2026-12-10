@@ -68,9 +68,9 @@ test('concurrent setup work is serialized by the active tenant identity', async 
     $transaction: async (work) => work({
       ...base,
       $queryRaw: async (strings, key) => {
-        assert.match(strings.join('?'), /pg_advisory_xact_lock\(hashtextextended\(\?, 0\)\)/)
+        assert.match(strings.join('?'), /WITH lock AS MATERIALIZED \(SELECT pg_advisory_xact_lock\(hashtextextended\(\?, 0\)\)\) SELECT true AS locked FROM lock/)
         lockKeys.push(key)
-        return []
+        return [{ locked: true }]
       },
     }),
   }

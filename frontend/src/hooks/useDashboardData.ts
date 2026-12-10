@@ -14,6 +14,7 @@ export interface DashboardDataAccess {
   wallets: boolean
   receivables: boolean
   payables?: boolean
+  propertyCollections?: boolean
   tax: boolean
 }
 
@@ -41,6 +42,12 @@ function maskKpis(value: DashboardKpis, access: DashboardDataAccess): DashboardK
     receivablesOutstanding: access.receivables ? value.receivablesOutstanding : null,
     receivablesCount: access.receivables ? value.receivablesCount : null,
     payablesOutstanding: access.payables ? value.payablesOutstanding : null,
+    supplierPayablesOutstanding: access.payables ? value.supplierPayablesOutstanding : null,
+    propertyOwnerPayablesOutstanding: access.payables ? value.propertyOwnerPayablesOutstanding : null,
+    propertyRentOutstanding: access.receivables ? value.propertyRentOutstanding : null,
+    propertyRentTenantCount: access.receivables ? value.propertyRentTenantCount : null,
+    propertyRentCollected: access.payables || access.receivables || access.propertyCollections ? value.propertyRentCollected : null,
+    propertyRentIncome: access.receivables ? value.propertyRentIncome : null,
   }
 }
 

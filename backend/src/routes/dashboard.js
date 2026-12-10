@@ -168,52 +168,80 @@ async function postedOperationalFinancialByDay(scope, from, to) {
   return byDay;
 }
 
-async function postedReceivablePayableBalances(scope) {
-  const accounts = await prisma.account.findMany({
-    where: {
-      tenantId: scope.tenantId,
-      AND: [
-        { OR: [
-          { type: 'asset', name: { contains: 'receivable', mode: 'insensitive' } },
-          { type: 'liability', name: { contains: 'payable', mode: 'insensitive' } },
-        ] },
-        ...(scope.branchId ? [{ OR: [{ branchId: scope.branchId }, { branchId: null }] }] : []),
-      ],
-    },
-    select: { id: true, type: true, name: true },
-  });
-  if (!accounts.length) return { receivables: 0, payables: 0, hasReceivableActivity: false, hasPayableActivity: false };
-  const lines = await prisma.journalLine.groupBy({
+async function postedControlAccountBalances(scope, accountIds, dateRange = null) {
+  const ids = [...new Set((accountIds || []).filter(Boolean))];
+  if (!ids.length) return new Map();
+  const rows = await prisma.journalLine.groupBy({
     by: ['accountId'],
     where: {
-      accountId: { in: accounts.map(account => account.id) },
+      accountId: { in: ids },
       entry: {
         tenantId: scope.tenantId,
+        ...(dateRange ? { date: dateRange } : {}),
         AND: [postedJournalWhere, ...(scope.branchId ? [{ OR: [{ branchId: scope.branchId }, { branchId: null }] }] : [])],
       },
     },
     _sum: { debit: true, credit: true },
   });
-  const totals = new Map(lines.map(line => [line.accountId, Number(line._sum?.debit || 0) - Number(line._sum?.credit || 0)]));
-  let receivables = 0;
-  let payables = 0;
-  let hasReceivableActivity = false;
-  let hasPayableActivity = false;
-  for (const account of accounts) {
-    const balance = totals.get(account.id) || 0;
-    if (account.type === 'asset') {
-      receivables += balance;
-      hasReceivableActivity ||= totals.has(account.id);
-    } else if (account.type === 'liability') {
-      payables -= balance;
-      hasPayableActivity ||= totals.has(account.id);
-    }
+  return new Map(rows.map(row => [row.accountId, {
+    debit: Number(row._sum?.debit || 0),
+    credit: Number(row._sum?.credit || 0),
+  }]));
+}
+
+export async function propertyRentDashboardData(scope, dateRange, tenantCurrency) {
+  const [charges, plans, payments, config] = await Promise.all([
+    prisma.rentCharge.findMany({
+      where: {
+        tenantId: scope.tenantId,
+        status: { in: ['unpaid', 'partial', 'overdue'] },
+        planAllocations: { none: { plan: { status: 'active' } } },
+        tenancy: { currency: { equals: tenantCurrency, mode: 'insensitive' } },
+      },
+      select: { tenancyId: true, amount: true, amountPaid: true },
+    }),
+    prisma.propertyRentPaymentPlan.findMany({
+      where: { tenantId: scope.tenantId, status: 'active', tenancy: { currency: { equals: tenantCurrency, mode: 'insensitive' } } },
+      select: { tenancyId: true, totalAmount: true, amountPaid: true },
+    }),
+    prisma.propertyRentPayment.aggregate({
+      where: { tenantId: scope.tenantId, status: 'posted', paymentType: { in: ['rent', 'rent_plan'] }, paymentDate: dateRange,
+        tenancy: { currency: { equals: tenantCurrency, mode: 'insensitive' } } },
+      _sum: { amount: true },
+    }),
+    prisma.propertyAccountingConfig.findUnique({
+      where: { tenantId: scope.tenantId },
+      select: { rentIncomeAccountId: true, ownerPayableAccountId: true, saleOwnerPayableAccountId: true },
+    }),
+  ]);
+  const outstandingTenancies = new Set();
+  let rentOutstanding = 0;
+  for (const charge of charges) {
+    const due = Math.max(0, Number(charge.amount || 0) - Number(charge.amountPaid || 0));
+    if (due > 0.01) { rentOutstanding += due; outstandingTenancies.add(charge.tenancyId); }
   }
+  for (const plan of plans) {
+    const due = Math.max(0, Number(plan.totalAmount || 0) - Number(plan.amountPaid || 0));
+    if (due > 0.01) { rentOutstanding += due; outstandingTenancies.add(plan.tenancyId); }
+  }
+  const [ownerAccountBalances, rentIncomeBalances] = await Promise.all([
+    postedControlAccountBalances(scope, [config?.ownerPayableAccountId, config?.saleOwnerPayableAccountId]),
+    postedControlAccountBalances(scope, [config?.rentIncomeAccountId], dateRange),
+  ]);
+  const ownerPayables = [config?.ownerPayableAccountId, config?.saleOwnerPayableAccountId]
+    .filter(Boolean)
+    .reduce((sum, accountId) => {
+      const balance = ownerAccountBalances.get(accountId);
+      return sum + Math.max(0, Number(balance?.credit || 0) - Number(balance?.debit || 0));
+    }, 0);
   return {
-    receivables: Math.max(0, Math.round(receivables * 100) / 100),
-    payables: Math.max(0, Math.round(payables * 100) / 100),
-    hasReceivableActivity,
-    hasPayableActivity,
+    receivables: Math.round(rentOutstanding * 100) / 100,
+    tenantCount: outstandingTenancies.size,
+    collected: Number(payments._sum?.amount || 0),
+    ownerPayables: Math.round(ownerPayables * 100) / 100,
+    income: config?.rentIncomeAccountId
+      ? Math.round(((rentIncomeBalances.get(config.rentIncomeAccountId)?.credit || 0) - (rentIncomeBalances.get(config.rentIncomeAccountId)?.debit || 0)) * 100) / 100
+      : 0,
   };
 }
 
@@ -330,6 +358,10 @@ router.get("/kpis", authenticateToken, async (req, res) => {
     const tenantFeatures = await getTenantFeatures(scope.tenantId);
     const financialReportsEnabled = hasFeatureAccess(tenantFeatures, 'reports.financial');
     const salesEnabled = hasSalesFeature(tenantFeatures);
+    const propertyManagementEnabled = ['property_management.landlord', 'property_management.agent'].some(feature => hasFeatureAccess(tenantFeatures, feature));
+    const canViewPropertyReports = propertyManagementEnabled && hasPermission(req, 'canViewPropertyReports');
+    const canViewPropertyCollections = propertyManagementEnabled && hasPermission(req, 'canViewPropertyCollections');
+    const canViewPropertyPayables = canViewPropertyReports && hasPermission(req, 'canViewPayable');
     const inventoryEnabled = hasFeatureAccess(tenantFeatures, 'inventory');
     const customersEnabled = hasFeatureAccess(tenantFeatures, 'customers');
     const customerWalletEnabled = hasFeatureAccess(tenantFeatures, 'customers.wallet');
@@ -397,11 +429,17 @@ router.get("/kpis", authenticateToken, async (req, res) => {
     const receivables = await outstandingCustomerSummary(prisma, scope);
     const canViewCustomerWallet = customerWalletEnabled && hasPermission(req, 'canViewCustomerWallet');
     const walletOverview = canViewCustomerWallet ? await customerWalletDashboardData(scope) : null;
-    const [journalCurrent, journalPrevious, ledgerBalances] = await Promise.all([
+    const [journalCurrent, journalPrevious] = await Promise.all([
       canViewFinance ? postedFinancialSummary(scope, { gte: startOfMonth, lt: startOfNextMonth }) : null,
       canViewFinance ? postedFinancialSummary(scope, { gte: startOfLastMonth, lt: startOfMonth }) : null,
-      canViewFinancialBalances ? postedReceivablePayableBalances(scope) : null,
     ]);
+    const propertyRent = canViewPropertyReports || canViewPropertyCollections
+      ? await propertyRentDashboardData(
+        scope,
+        { gte: startOfMonth, lt: startOfNextMonth },
+        (await prisma.tenant.findUnique({ where: { id: scope.tenantId }, select: { currency: true } }))?.currency || 'UGX',
+      )
+      : null;
     const legacySalesTotals = (rows, journal, fallbackAggregate) => {
       if (!rows.some(row => row.id && row.total !== undefined && row.total !== null)) {
         return { revenue: aggregateRevenue(fallbackAggregate), cogs: rows.reduce((sum, sale) => sum + saleCogs(sale), 0) };
@@ -435,10 +473,26 @@ router.get("/kpis", authenticateToken, async (req, res) => {
     const canViewReceivables = receivablesEnabled && hasPermission(req, "canViewReceivable");
     const purchasesEnabled = hasFeatureAccess(tenantFeatures, 'suppliers') || hasFeatureAccess(tenantFeatures, 'payables');
     const canViewPurchases = purchasesEnabled && (hasPermission(req, "canViewPurchase") || hasPermission(req, "canViewPayable"));
-    const canViewPayables = (purchasesEnabled && hasPermission(req, 'canViewPayable')) || canViewFinancialBalances;
-    const payableFallback = purchasesEnabled && canViewPayables && !ledgerBalances?.hasPayableActivity
-      ? await prisma.supplier.aggregate({ where: scopedWhere(scope), _sum: { balance: true } })
-      : null;
+    const canViewPayables = (purchasesEnabled && hasPermission(req, 'canViewPayable')) || canViewFinancialBalances || canViewPropertyPayables;
+    const canViewTradeReceivables = canViewReceivables || canViewFinancialBalances;
+    const canViewPropertyReceivables = canViewPropertyReports;
+    const supplierRows = canViewPayables && purchasesEnabled && (hasPermission(req, 'canViewPayable') || canViewFinancialBalances)
+      ? await prisma.supplier.findMany({ where: scopedWhere(scope), select: { balance: true } })
+      : [];
+    const supplierPayables = supplierRows.reduce((sum, supplier) => sum + Math.max(0, Number(supplier.balance || 0)), 0);
+    const configuredPayableBalance = canViewPayables && canViewFinancialBalances && !purchasesEnabled
+      ? await (async () => {
+        const config = await prisma.payablesAccountingConfig.findUnique({ where: { tenantId: scope.tenantId }, select: { payableAccountId: true } });
+        const balances = await postedControlAccountBalances(scope, [config?.payableAccountId]);
+        const balance = balances.get(config?.payableAccountId);
+        return Math.max(0, Number(balance?.credit || 0) - Number(balance?.debit || 0));
+      })()
+      : 0;
+    const propertyPayables = canViewPropertyPayables ? propertyRent?.ownerPayables || 0 : 0;
+    const receivablesOutstanding = (canViewTradeReceivables ? Number(receivables._sum.balance || 0) : 0)
+      + (canViewPropertyReceivables ? Number(propertyRent?.receivables || 0) : 0);
+    const receivablesCount = (canViewReceivables ? Number(receivables._count || 0) : 0)
+      + (canViewPropertyReceivables ? Number(propertyRent?.tenantCount || 0) : 0);
 
     res.json({
       revenue: canViewSales || canViewFinance ? revenueThisMonth : null,
@@ -460,13 +514,19 @@ router.get("/kpis", authenticateToken, async (req, res) => {
       customerWithoutBalanceCount: canViewCustomers && hasPermission(req, 'canViewCustomerBalance') ? Math.max(0, customers - receivables._count) : null,
       customerWalletFunds: walletOverview?.total ?? null,
       customerWalletCustomerCount: walletOverview?.customerCount ?? null,
-      receivablesOutstanding: canViewReceivables || canViewFinancialBalances
-        ? ledgerBalances?.hasReceivableActivity ? ledgerBalances.receivables : receivables._sum.balance || 0
+      receivablesOutstanding: canViewReceivables || canViewFinancialBalances || canViewPropertyReceivables
+        ? Math.round(receivablesOutstanding * 100) / 100
         : null,
-      receivablesCount: canViewReceivables ? receivables._count : null,
+      receivablesCount: canViewReceivables || canViewPropertyReceivables ? receivablesCount : null,
       payablesOutstanding: canViewPayables
-        ? ledgerBalances?.hasPayableActivity ? ledgerBalances.payables : Number(payableFallback?._sum?.balance || 0)
+        ? Math.round(((supplierRows.length || purchasesEnabled ? supplierPayables : configuredPayableBalance) + propertyPayables) * 100) / 100
         : null,
+      supplierPayablesOutstanding: canViewPayables ? Math.round((supplierRows.length || purchasesEnabled ? supplierPayables : configuredPayableBalance) * 100) / 100 : null,
+      propertyOwnerPayablesOutstanding: canViewPropertyPayables ? propertyPayables : null,
+      propertyRentOutstanding: canViewPropertyReceivables ? Math.round(Number(propertyRent?.receivables || 0) * 100) / 100 : null,
+      propertyRentTenantCount: canViewPropertyReceivables ? Number(propertyRent?.tenantCount || 0) : null,
+      propertyRentCollected: canViewPropertyReports || canViewPropertyCollections ? Math.round(Number(propertyRent?.collected || 0) * 100) / 100 : null,
+      propertyRentIncome: canViewPropertyReports ? Math.round(Number(propertyRent?.income || 0) * 100) / 100 : null,
     });
   } catch (err) {
     console.error("Dashboard KPIs error:", err);

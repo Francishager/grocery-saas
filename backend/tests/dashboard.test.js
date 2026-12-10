@@ -7,15 +7,18 @@ prisma.tenantFeature = { findMany: async () => [
   'reports.financial', 'sales', 'inventory', 'customers', 'customers.wallet', 'receivables', 'expenses', 'settings.taxes',
 ].map((name) => ({ enabled: true, feature: { name } })) };
 for (const model of ['sale', 'saleRecord', 'creditNote', 'customer', 'customerPayment',
-  'customerPaymentAllocation', 'customerCreditApplication', 'customerWithdrawal', 'customerWallet', 'customerWalletTransaction', 'saleReturn', 'purchase', 'supplierPurchase', 'supplier', 'expense', 'journalEntry', 'journalLine', 'account', 'product']) {
+  'customerPaymentAllocation', 'customerCreditApplication', 'customerWithdrawal', 'customerWallet', 'customerWalletTransaction', 'saleReturn', 'purchase', 'supplierPurchase', 'supplier', 'expense', 'journalEntry', 'journalLine', 'account', 'product', 'rentCharge', 'propertyRentPaymentPlan', 'propertyRentPayment', 'propertyAccountingConfig', 'payablesAccountingConfig']) {
   prisma[model] = Object.fromEntries(['aggregate', 'findMany', 'groupBy', 'count'].map((method) =>
     [method, async () => { throw new Error(`Unexpected query: ${model}.${method}`); }]));
 }
 prisma.account.findMany = async () => [];
 prisma.journalLine.groupBy = async () => [];
+prisma.propertyAccountingConfig.findUnique = async () => null;
+prisma.payablesAccountingConfig.findUnique = async () => null;
 // Inject the database dependency before loading the endpoint; tests never connect to a real database.
 globalThis.prisma = prisma;
 const { default: dashboard, summarizePostedFinancialEntries } = await import('../src/routes/dashboard.js');
+const { propertyRentDashboardData } = await import('../src/routes/dashboard.js');
 
 test('unified financial journal totals include module income and costs while marking represented sale sources', () => {
   const totals = summarizePostedFinancialEntries([
@@ -36,6 +39,40 @@ test('unified financial journal totals include module income and costs while mar
   assert.equal(totals.hasRevenuePostings, true);
   assert.equal(totals.hasCogsPostings, true);
   assert.deepEqual([...totals.saleSourceIds], ['sale-1']);
+});
+
+test('property dashboard totals rent charges and plans separately and uses only designated owner payable accounts', async (t) => {
+  t.mock.method(prisma.rentCharge, 'findMany', async () => [
+    { tenancyId: 'tenant-a', amount: 100, amountPaid: 40 },
+    { tenancyId: 'tenant-b', amount: 50, amountPaid: 0 },
+  ]);
+  t.mock.method(prisma.propertyRentPaymentPlan, 'findMany', async () => [
+    { tenancyId: 'tenant-b', totalAmount: 120, amountPaid: 25 },
+  ]);
+  t.mock.method(prisma.propertyRentPayment, 'aggregate', async () => ({ _sum: { amount: 300 } }));
+  t.mock.method(prisma.propertyAccountingConfig, 'findUnique', async () => ({
+    rentIncomeAccountId: 'rent-income', ownerPayableAccountId: 'owner-payable', saleOwnerPayableAccountId: 'sale-owner-payable',
+  }));
+  t.mock.method(prisma.journalLine, 'groupBy', async ({ where }) => {
+    const ids = where.accountId.in;
+    return [
+      ...(ids.includes('owner-payable') ? [{ accountId: 'owner-payable', _sum: { debit: 200, credit: 1000 } }] : []),
+      ...(ids.includes('sale-owner-payable') ? [{ accountId: 'sale-owner-payable', _sum: { debit: 100, credit: 400 } }] : []),
+      ...(ids.includes('rent-income') ? [{ accountId: 'rent-income', _sum: { debit: 20, credit: 800 } }] : []),
+    ];
+  });
+
+  const result = await propertyRentDashboardData(
+    { tenantId: 'business', branchId: null },
+    { gte: new Date('2026-12-01T00:00:00Z'), lt: new Date('2027-01-01T00:00:00Z') },
+    'UGX',
+  );
+
+  assert.equal(result.receivables, 205);
+  assert.equal(result.tenantCount, 2);
+  assert.equal(result.collected, 300);
+  assert.equal(result.ownerPayables, 1100);
+  assert.equal(result.income, 780);
 });
 
 test('dashboard recomputes legacy receivables and excludes reversed sales and sales tax from profit', async (t) => {

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { TrendingUp, TrendingDown, DollarSign, Package, ShoppingCart, Users, Receipt, CreditCard, ArrowUpRight, ArrowDownRight, Banknote, PiggyBank, WalletCards, LayoutDashboard, WifiOff, CalendarDays, Award, TrendingDown as TrendDown, ChevronDown, ChevronRight, ChevronUp } from 'lucide-react'
+import { TrendingUp, TrendingDown, DollarSign, Package, ShoppingCart, Users, Receipt, CreditCard, ArrowUpRight, ArrowDownRight, Banknote, PiggyBank, WalletCards, LayoutDashboard, WifiOff, CalendarDays, Award, TrendingDown as TrendDown, ChevronDown, ChevronRight, ChevronUp, Building2 } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 import { RefreshCw, Smartphone } from 'lucide-react'
 import { useDashboardData } from '@/hooks/useDashboardData'
@@ -81,6 +81,11 @@ export default function DashboardPage() {
   const canViewFinancialDashboard = hasFeature('reports.financial') && hasPermission('canViewReportFinancialProfitLoss')
   const canViewFinancialBalances = hasFeature('reports.financial')
     && (hasPermission('canViewReportFinancialBalanceSheet') || hasPermission('canViewReportFinancialGeneralLedger'))
+  const hasPropertyManagement = hasAnyFeature(['property_management.landlord', 'property_management.agent'])
+  const canViewPropertyReports = hasPropertyManagement && hasPermission('canViewPropertyReports')
+  const canViewPropertyCollections = hasPropertyManagement && hasPermission('canViewPropertyCollections')
+  const canViewPropertyPayables = canViewPropertyReports && hasPermission('canViewPayable')
+  const canViewPropertyDashboard = canViewPropertyReports || canViewPropertyCollections
   const dashboardAccess = {
     sales: canViewSalesDashboard,
     finance: canViewFinancialDashboard,
@@ -90,8 +95,9 @@ export default function DashboardPage() {
     paymentMethods: canViewPaymentMethodsDashboard,
     customers: hasPermission('canViewCustomer'),
     wallets: canViewCustomerWallet,
-    receivables: (hasFeature('receivables') && hasPermission('canViewReceivable')) || canViewFinancialBalances,
-    payables: (hasAnyFeature(['payables', 'suppliers']) && hasPermission('canViewPayable')) || canViewFinancialBalances,
+    receivables: (hasFeature('receivables') && hasPermission('canViewReceivable')) || canViewFinancialBalances || canViewPropertyReports,
+    payables: (hasAnyFeature(['payables', 'suppliers']) && hasPermission('canViewPayable')) || canViewFinancialBalances || canViewPropertyPayables,
+    propertyCollections: canViewPropertyCollections,
     tax: hasPermission('canViewTax'),
   }
   const scopeKey = [user?.tenantId, user?.id, user?.branchId].join(':')
@@ -408,6 +414,10 @@ export default function DashboardPage() {
             <div className="flex justify-between gap-3"><span className="text-muted-foreground">Revenue this month</span><span className="font-medium tabular-nums">{formatCurrency(k.revenue)}</span></div>
             <div className="flex justify-between gap-3"><span className="text-muted-foreground">Discounts given</span><span className="font-medium tabular-nums">{formatCurrency(k.totalDiscount || 0)}</span></div>
           </>} />}
+        {canViewPropertyReports && !canViewFinancialDashboard && <DashboardMetricCard title="Property rental income" value={formatCurrency(k.propertyRentIncome)}
+          caption="Rent income recognized from owned properties" icon={<Building2 className="size-4 text-emerald-600" />} accent="border-l-emerald-500" details={<div className="flex justify-between gap-3"><span className="text-muted-foreground">Posted rent income this month</span><span className="font-medium tabular-nums">{formatCurrency(k.propertyRentIncome)}</span></div>} />}
+        {canViewPropertyDashboard && <DashboardMetricCard title="Rent collected" value={formatCurrency(k.propertyRentCollected)}
+          caption="Posted rent receipts this month" icon={<WalletCards className="size-4 text-cyan-700" />} accent="border-l-cyan-500" details={<div className="flex justify-between gap-3"><span className="text-muted-foreground">Rent receipts posted</span><span className="font-medium tabular-nums">{formatCurrency(k.propertyRentCollected)}</span></div>} />}
 
         {canViewFinancialDashboard && <DashboardMetricCard title="Net Profit" value={<span className={k.netProfit >= 0 ? 'text-green-700' : 'text-red-600'}>{formatCurrency(k.netProfit)}</span>}
           caption={`${profitMargin}% margin`} icon={<PiggyBank className="size-4 text-green-600" />} accent="border-l-green-500" details={<>
@@ -440,14 +450,19 @@ export default function DashboardPage() {
           caption="Running costs, excluding cost of sales" icon={<CreditCard className="size-4 text-muted-foreground" />} accent="border-l-slate-400" details={<div className="flex justify-between gap-3"><span className="text-muted-foreground">Operating expenses this month</span><span className="font-medium tabular-nums">{formatCurrency(k.expenses)}</span></div>} />}
 
         {dashboardAccess.receivables && <DashboardMetricCard title="Receivables" value={k.receivablesOutstanding == null ? 'Unavailable offline' : formatCurrency(k.receivablesOutstanding)}
-          caption={k.receivablesCount == null ? 'Business balances due' : `${Number(k.receivablesCount).toLocaleString()} ${nouns.partiesLower} with balances due`}
+          caption={k.receivablesCount == null ? 'Business balances due' : `${Number(k.receivablesCount).toLocaleString()} customers and tenants with balances due`}
           icon={<DollarSign className="size-4 text-muted-foreground" />} accent="border-l-indigo-500" details={<>
             <div className="flex justify-between gap-3"><span className="text-muted-foreground">Amount due</span><span className="font-medium tabular-nums">{formatCurrency(k.receivablesOutstanding)}</span></div>
-            <div className="flex justify-between gap-3"><span className="text-muted-foreground">{nouns.parties} owing</span><span className="font-medium tabular-nums">{Number(k.receivablesCount || 0).toLocaleString()}</span></div>
+            {(hasFeature('receivables') && hasPermission('canViewReceivable') || canViewFinancialBalances) && <div className="flex justify-between gap-3"><span className="text-muted-foreground">Customer balances</span><span className="font-medium tabular-nums">{formatCurrency((k.receivablesOutstanding || 0) - (k.propertyRentOutstanding || 0))}</span></div>}
+            {canViewPropertyReports && <div className="flex justify-between gap-3"><span className="text-muted-foreground">Tenant rent due</span><span className="font-medium tabular-nums">{formatCurrency(k.propertyRentOutstanding || 0)}</span></div>}
+            <div className="flex justify-between gap-3"><span className="text-muted-foreground">Customers and tenants owing</span><span className="font-medium tabular-nums">{Number(k.receivablesCount || 0).toLocaleString()}</span></div>
           </>} />}
 
         {dashboardAccess.payables && <DashboardMetricCard title="Payables" value={k.payablesOutstanding == null ? 'Unavailable offline' : formatCurrency(k.payablesOutstanding)}
-          caption="Outstanding business obligations" icon={<CreditCard className="size-4 text-rose-600" />} accent="border-l-rose-500" details={<div className="flex justify-between gap-3"><span className="text-muted-foreground">Amount due</span><span className="font-medium tabular-nums">{formatCurrency(k.payablesOutstanding)}</span></div>} />}
+          caption="Supplier balances and property owner funds due" icon={<CreditCard className="size-4 text-rose-600" />} accent="border-l-rose-500" details={<>
+            <div className="flex justify-between gap-3"><span className="text-muted-foreground">Supplier balances</span><span className="font-medium tabular-nums">{formatCurrency(k.supplierPayablesOutstanding || 0)}</span></div>
+            {canViewPropertyPayables && <div className="flex justify-between gap-3"><span className="text-muted-foreground">Property owner funds due</span><span className="font-medium tabular-nums">{formatCurrency(k.propertyOwnerPayablesOutstanding || 0)}</span></div>}
+          </>} />}
 
         {canViewCustomerWallet && <DashboardMetricCard title={`${nouns.party} Wallet Funds`} value={k.customerWalletFunds == null ? '—' : formatCurrency(k.customerWalletFunds)}
           caption={`Funds currently held on behalf of ${nouns.partiesLower}`} icon={<WalletCards className="size-4 text-fuchsia-700 dark:text-fuchsia-300" />} accent="border-l-fuchsia-600" details={<>

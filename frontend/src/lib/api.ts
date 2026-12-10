@@ -1402,6 +1402,12 @@ export interface DashboardKpis {
   receivablesOutstanding: number | null
   receivablesCount: number | null
   payablesOutstanding?: number | null
+  supplierPayablesOutstanding?: number | null
+  propertyOwnerPayablesOutstanding?: number | null
+  propertyRentOutstanding?: number | null
+  propertyRentTenantCount?: number | null
+  propertyRentCollected?: number | null
+  propertyRentIncome?: number | null
 }
 
 export interface SalesChartData {
