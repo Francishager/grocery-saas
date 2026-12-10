@@ -1,6 +1,6 @@
 import { appConfirm, appNotify } from '@/lib/appFeedback'
 import { apiFetch } from '../../lib/api'
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { usePagination } from '@/hooks/usePagination'
 import { Pagination } from '@/components/Pagination'

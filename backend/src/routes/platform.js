@@ -5,6 +5,7 @@ import { ensureTenantAccountingSetup } from "../services/tenantAccountingSetupSe
 import { invalidateFeatureCache } from "../../middleware/featureCheck.js";
 import { platformRuntimeMetrics } from "../utils/platformRuntimeMetrics.js";
 import { getRailwayStatus, getCloudflareStatus } from "../utils/externalStatus.js";
+import { buildTopUsersByActivity } from "../utils/platformAuditUserRanking.js";
 
 const router = Router();
 
@@ -100,12 +101,15 @@ router.get("/audit/insights", authenticateToken, requirePlatformAdmin, async (re
     const days = Math.min(Math.max(Number(req.query.days) || 30, 1), 365);
     const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 
-    const logs = await prisma.auditLog.findMany({
+    const [logs, tenantActivity] = await Promise.all([prisma.auditLog.findMany({
       where: { createdAt: { gte: since } },
       include: {
         tenant: { select: { id: true, name: true } },
       },
-    });
+    }), prisma.tenantActivityLog.findMany({
+      where: { createdAt: { gte: since } },
+      select: { userId: true, userEmail: true, action: true, createdAt: true },
+    })]);
 
     // Total events
     const totalEvents = logs.length;
@@ -239,29 +243,7 @@ router.get("/audit/insights", authenticateToken, requirePlatformAdmin, async (re
     }));
 
     // By user
-    const byUserMap = new Map();
-    logs.forEach(log => {
-      if (!byUserMap.has(log.userId)) {
-        byUserMap.set(log.userId, {
-          userId: log.userId,
-          userEmail: log.userEmail || "Unknown",
-          actionCount: 0,
-          activeMs: 0,
-          lastAction: log.action,
-          lastActionAt: log.createdAt,
-        });
-      }
-      const data = byUserMap.get(log.userId);
-      data.actionCount++;
-      data.activeMs += log.changes?.activeMs || 0;
-      if (new Date(log.createdAt) > new Date(data.lastActionAt)) {
-        data.lastAction = log.action;
-        data.lastActionAt = log.createdAt;
-      }
-    });
-    const byUser = Array.from(byUserMap.values())
-      .sort((a, b) => b.actionCount - a.actionCount)
-      .slice(0, 50);
+    const byUser = buildTopUsersByActivity(logs, tenantActivity);
 
     // By action type
     const byActionMap = new Map();
