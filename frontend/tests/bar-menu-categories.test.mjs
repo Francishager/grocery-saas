@@ -22,5 +22,6 @@ test('custom bar categories do not create global inventory categories', () => {
 test('menu item action dropdown is not clipped by the card while its photo stays framed', () => {
   assert.match(page, /visibleMenuEntries\.map\(entry => <Card key=\{entry\.id\} className=\{`overflow-visible/);
   assert.match(page, /aspect-\[4\/3\] overflow-hidden rounded-t-md bg-muted/);
+  assert.match(page, /alt=\{entry\.product\.name\} className="h-full w-full object-contain p-2"/);
   assert.match(page, /Actions for \$\{entry\.product\.name\}[\s\S]*Menu item actions/);
 });

@@ -1070,7 +1070,7 @@ export default function RestaurantPage() {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {visibleMenuEntries.map(entry => <Card key={entry.id} className={`overflow-visible ${entry.isAvailable ? '' : 'opacity-60'}`}>
                 <div className="aspect-[4/3] overflow-hidden rounded-t-md bg-muted">
-                  {entry.product.image ? <img src={entry.product.image} alt={entry.product.name} className="h-full w-full object-cover" loading="lazy" /> : <div className="flex h-full items-center justify-center text-muted-foreground"><ImagePlus className="h-8 w-8" /></div>}
+                  {entry.product.image ? <img src={entry.product.image} alt={entry.product.name} className="h-full w-full object-contain p-2" loading="lazy" /> : <div className="flex h-full items-center justify-center text-muted-foreground"><ImagePlus className="h-8 w-8" /></div>}
                 </div>
                 <CardContent className="space-y-3 p-3">
                   <div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="truncate font-medium" title={entry.product.name}>{entry.product.name}</p><p className="text-sm text-muted-foreground">{entry.category} · {entry.station === 'bar' ? 'Bar' : 'Kitchen'}</p>{entry.description && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{entry.description}</p>}</div><div className="flex flex-col items-end gap-1"><Badge variant="outline">{entry.product.quantity} in stock</Badge>{!entry.isAvailable && <Badge variant="secondary">Paused</Badge>}</div></div>
