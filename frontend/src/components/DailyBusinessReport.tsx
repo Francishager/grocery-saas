@@ -7,7 +7,7 @@ import { formatCurrency, formatDisplayDate } from '@/lib/utils'
 import { displayReference } from '@/lib/displayReference'
 import { buildDailySalesTrend } from '@/lib/salesReportChartData'
 import CustomerTransactionHistoryDialog, { type CustomerHistoryTarget } from '@/components/customer/CustomerTransactionHistoryDialog'
-import { Bar, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { chartTooltip } from '@/lib/chartTheme'
 
 export interface DailyBusinessData {
@@ -559,6 +559,13 @@ export default function DailyBusinessReport({ data: rawData }: { data: DailyBusi
     { label: 'Operating Expenses', value: cardTotals.expenses, kinds: ['expense'], icon: ArrowDownToLine },
     { label: 'Sales Tax Collected', value: cardTotals.taxCollected, kinds: ['sale', 'credit-sale', 'sales-adjustment'], icon: ReceiptText },
   ]
+  const salesMix = [
+    { label: 'Cash', value: cardTotals.cashSales, color: '#0f9f6e' },
+    { label: 'Credit balance', value: cardTotals.creditSales, color: '#d99a18' },
+    { label: 'Mobile money', value: cardTotals.mobileMoneySales, color: '#3987d7' },
+    { label: 'Bank / card', value: cardTotals.bankSales + cardTotals.cardSales, color: '#8b6bc4' },
+  ]
+  const salesMixTotal = salesMix.reduce((total, item) => total + item.value, 0)
 
   const cashRows = [
     ['Cash at Hand', cardTotals.cashAtHand],
@@ -654,10 +661,10 @@ export default function DailyBusinessReport({ data: rawData }: { data: DailyBusi
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
           {cards.map(({ label, value, kinds, methods, icon: Icon }) => (
             <button key={label} className="min-w-0 text-left print:pointer-events-none" onClick={() => openKind(label, kinds, methods)}>
-              <Card className="h-full transition hover:border-primary hover:shadow-sm">
-                <CardContent className="p-4">
+              <Card className="h-full min-w-0 transition hover:border-primary hover:shadow-sm">
+                <CardContent className="min-w-0 p-4">
                   <div className="flex items-start justify-between gap-2"><p className="min-w-0 text-xs font-semibold uppercase text-muted-foreground">{label}</p><Icon className="h-4 w-4 shrink-0 text-primary" /></div>
-                  <p className="mt-3 min-h-[1.75rem] whitespace-nowrap overflow-visible text-lg font-bold leading-tight tabular-nums sm:text-xl" aria-label={`${label}: ${money(value)}`}>{money(value)}</p>
+                  <p className="mt-3 min-h-[1.75rem] min-w-0 text-base font-bold leading-tight tabular-nums [overflow-wrap:anywhere] sm:text-lg" aria-label={`${label}: ${money(value)}`}>{money(value)}</p>
                   <p className="mt-1 text-xs text-primary print:hidden">View transactions</p>
                 </CardContent>
               </Card>
@@ -666,35 +673,67 @@ export default function DailyBusinessReport({ data: rawData }: { data: DailyBusi
         </div>
       </section>
 
-      <Card className="min-w-0 print:break-inside-avoid">
-        <CardHeader><CardTitle className="flex items-center gap-2 text-base"><TrendingUp className="h-4 w-4 text-emerald-600" />Sales Activity Trend</CardTitle></CardHeader>
-        <CardContent className="min-w-0">
-          {salesTrend.length ? (
-            <div className="h-[300px] w-full min-w-0 sm:h-[350px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart data={salesTrend} margin={{ top: 8, right: 8, bottom: 4, left: 8 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border))" />
-                  <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} />
-                  <YAxis tickLine={false} axisLine={false} width={78} tickFormatter={(value) => new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(value)} tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} />
-                  <Tooltip formatter={(value, name) => [money(value), name]} {...chartTooltip} />
-                  <Legend />
-                  <Bar dataKey="sales" name="Sales" fill="#0f9f6e" radius={[4, 4, 0, 0]} maxBarSize={34} />
-                  <Bar dataKey="collections" name="Customer repayments" fill="#e5a11a" radius={[4, 4, 0, 0]} maxBarSize={34} />
-                  <Bar dataKey="returns" name="Returns / credit notes" fill="#d65757" radius={[4, 4, 0, 0]} maxBarSize={34} />
-                  <Bar dataKey="expenses" name="Operating expenses" fill="#8b6bc4" radius={[4, 4, 0, 0]} maxBarSize={34} />
-                  <Line type="monotone" dataKey="netRevenue" name="Net revenue" stroke="#3987d7" strokeWidth={3} dot={{ r: 3 }} activeDot={{ r: 5 }} />
-                </ComposedChart>
-              </ResponsiveContainer>
-            </div>
-          ) : <p className="rounded-md border border-dashed p-8 text-center text-sm text-muted-foreground">No sales activity for this period.</p>}
-          <p className="mt-3 text-xs text-muted-foreground">Sales and net revenue exclude customer repayments; returns and operating expenses are shown as reductions.</p>
-        </CardContent>
-      </Card>
+      <section className="grid min-w-0 gap-4 xl:grid-cols-2">
+        <Card className="min-w-0 print:break-inside-avoid">
+          <CardHeader><CardTitle className="flex items-center gap-2 text-base"><TrendingUp className="h-4 w-4 text-emerald-600" />Sales Activity Trend</CardTitle></CardHeader>
+          <CardContent className="min-w-0">
+            {salesTrend.length ? (
+              <div className="h-[300px] w-full min-w-0 sm:h-[350px]">
+                <ResponsiveContainer width="100%" height="100%">
+                  <ComposedChart data={salesTrend} margin={{ top: 8, right: 8, bottom: 4, left: 8 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border))" />
+                    <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} />
+                    <YAxis tickLine={false} axisLine={false} width={78} tickFormatter={(value) => new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(value)} tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} />
+                    <Tooltip formatter={(value, name) => [money(value), name]} {...chartTooltip} />
+                    <Legend />
+                    <Bar dataKey="sales" name="Sales" fill="#0f9f6e" radius={[4, 4, 0, 0]} maxBarSize={34} />
+                    <Bar dataKey="collections" name="Customer repayments" fill="#e5a11a" radius={[4, 4, 0, 0]} maxBarSize={34} />
+                    <Bar dataKey="returns" name="Returns / credit notes" fill="#d65757" radius={[4, 4, 0, 0]} maxBarSize={34} />
+                    <Bar dataKey="expenses" name="Operating expenses" fill="#8b6bc4" radius={[4, 4, 0, 0]} maxBarSize={34} />
+                    <Line type="monotone" dataKey="netRevenue" name="Net revenue" stroke="#3987d7" strokeWidth={3} dot={{ r: 3 }} activeDot={{ r: 5 }} />
+                  </ComposedChart>
+                </ResponsiveContainer>
+              </div>
+            ) : <p className="rounded-md border border-dashed p-8 text-center text-sm text-muted-foreground">No sales activity for this period.</p>}
+            <p className="mt-3 text-xs text-muted-foreground">Sales and net revenue exclude customer repayments; returns and operating expenses are shown as reductions.</p>
+          </CardContent>
+        </Card>
+        <Card className="min-w-0 print:break-inside-avoid">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base"><BarChart3 className="h-4 w-4 text-primary" />Sales Mix by Payment Type</CardTitle>
+            <p className="text-sm text-muted-foreground">Compare today’s sales value and share by payment type.</p>
+          </CardHeader>
+          <CardContent className="min-w-0">
+            {salesMixTotal > 0 ? <>
+              <div className="h-[230px] w-full min-w-0">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={salesMix} layout="vertical" margin={{ top: 4, right: 12, bottom: 4, left: 4 }}>
+                    <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="hsl(var(--border))" />
+                    <XAxis type="number" tickLine={false} axisLine={false} tickFormatter={(value) => new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(value)} tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }} />
+                    <YAxis type="category" dataKey="label" width={96} tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} />
+                    <Tooltip formatter={(value) => [money(value), 'Sales']} {...chartTooltip} />
+                    <Bar dataKey="value" name="Sales" radius={[0, 5, 5, 0]} maxBarSize={28}>
+                      {salesMix.map(item => <Cell key={item.label} fill={item.color} />)}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 border-t pt-3 text-sm">
+                {salesMix.map(item => <div key={item.label} className="flex min-w-0 items-center gap-2">
+                  <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: item.color }} />
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground">{item.label}</span>
+                  <span className="shrink-0 text-right font-medium tabular-nums">{(item.value / salesMixTotal * 100).toFixed(1)}%</span>
+                </div>)}
+              </div>
+            </> : <p className="rounded-md border border-dashed p-8 text-center text-sm text-muted-foreground">No sales by payment type recorded today.</p>}
+          </CardContent>
+        </Card>
+      </section>
 
       <section className="grid gap-4 xl:grid-cols-[1.15fr_0.85fr]">
         <Card>
           <CardHeader><CardTitle className="flex items-center gap-2 text-base"><WalletCards className="h-4 w-4" />Cash Status Report</CardTitle></CardHeader>
-          <CardContent><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">{cashRows.map(([label, value]) => <div key={label} className="rounded-md border p-3"><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 min-h-[1.5rem] whitespace-nowrap overflow-visible font-semibold tabular-nums" aria-label={`${label}: ${money(value)}`}>{money(value)}</p></div>)}</div></CardContent>
+          <CardContent className="min-w-0"><div className="grid min-w-0 grid-cols-1 gap-3 min-[360px]:grid-cols-2 xl:grid-cols-5">{cashRows.map(([label, value]) => <div key={label} className="min-w-0 rounded-md border p-3"><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 min-h-[1.5rem] min-w-0 text-sm font-semibold leading-tight tabular-nums [overflow-wrap:anywhere] sm:text-base" aria-label={`${label}: ${money(value)}`}>{money(value)}</p></div>)}</div></CardContent>
         </Card>
         <Card>
           <CardHeader><CardTitle className="flex items-center gap-2 text-base"><BriefcaseBusiness className="h-4 w-4" />Profitability</CardTitle></CardHeader>
@@ -888,7 +927,7 @@ export default function DailyBusinessReport({ data: rawData }: { data: DailyBusi
         <Card>
           <CardHeader><CardTitle className="flex items-center gap-2 text-base"><UserRound className="h-4 w-4" />Staff Activity</CardTitle></CardHeader>
           <CardContent className="max-h-[520px] space-y-2 overflow-auto">
-            {data.staffActivity?.length ? data.staffActivity.map((row: any) => <button key={row.id} className="flex w-full items-center justify-between gap-3 rounded-md border p-3 text-left hover:bg-muted/40" onClick={() => openRows(`${row.name} Activity`, transactions.filter((tx) => tx.staffId === row.id))}><span className="min-w-0 font-medium">{row.name}</span><span className="shrink-0 text-right text-sm"><span className="block font-semibold">{money(row.sales)}</span><span className="text-xs text-muted-foreground">Collections {money(row.collections)} - Expenses {money(row.expenses)}</span></span></button>) : <p className="text-sm text-muted-foreground">No staff activity.</p>}
+            {data.staffActivity?.length ? data.staffActivity.map((row: any) => <button key={row.id} className="grid w-full min-w-0 grid-cols-1 gap-2 rounded-md border p-3 text-left hover:bg-muted/40 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center" onClick={() => openRows(`${row.name} Activity`, transactions.filter((tx) => tx.staffId === row.id))}><span className="min-w-0 break-words font-medium">{row.name}</span><span className="grid min-w-0 grid-cols-1 gap-x-4 gap-y-1 text-left text-sm sm:grid-cols-3 sm:text-right"><span className="min-w-0 break-words font-semibold tabular-nums">Sales {money(row.sales)}</span><span className="min-w-0 break-words text-xs text-muted-foreground tabular-nums sm:text-sm">Collections {money(row.collections)}</span><span className="min-w-0 break-words text-xs text-muted-foreground tabular-nums sm:text-sm">Expenses {money(row.expenses)}</span></span></button>) : <p className="text-sm text-muted-foreground">No staff activity.</p>}
           </CardContent>
         </Card>
         <Card>

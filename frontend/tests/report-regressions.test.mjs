@@ -36,7 +36,7 @@ const bundle = await build({
       if (name.endsWith('/card')) return { contents: `export const Card='section', CardContent='div', CardHeader='header', CardTitle='h2';` };
       if (name.endsWith('/button')) return { contents: `export const Button='button';` };
       if (name.endsWith('/badge')) return { contents: `export const Badge='span';` };
-      if (name === 'recharts') return { contents: `export const Bar='div', CartesianGrid='div', ComposedChart='div', Legend='div', Line='div', ResponsiveContainer='div', Tooltip='div', XAxis='div', YAxis='div';` };
+      if (name === 'recharts') return { contents: `export const Bar='div', BarChart='div', CartesianGrid='div', Cell='span', ComposedChart='div', Legend='div', Line='div', ResponsiveContainer='div', Tooltip='div', XAxis='div', YAxis='div';` };
       return { contents: 'export default function CustomerHistory() { return null; }' };
     });
   } }],
@@ -153,6 +153,45 @@ test('Cash at Hand can be zero while the drilldown lists gross movements that ne
   assert.equal(rows.length, 3, 'opening float and both movements remain visible');
   assert.equal(rows.reduce((sum, row) => sum + row.debit - row.credit, 0), 0);
   assert.equal(rows.reduce((sum, row) => sum + row.amount, 0), 1000, 'the list shows gross movement amounts, not the closing net');
+});
+
+test('Cash Status Report amounts wrap inside responsive cards on narrow screens', () => {
+  const tree = render({ cashMovement: { cashAtHand: 1234567890123, netCashMovement: 0 } });
+  const amountNodes = nodes(tree).filter(node => node.props?.['aria-label']?.startsWith('Cash at Hand:'));
+  const amountNode = amountNodes.find(node => String(node.props?.className || '').includes('[overflow-wrap:anywhere]'));
+  const grid = nodes(tree).find(node => String(node.props?.className || '').includes('min-[360px]:grid-cols-2'));
+  assert.ok(amountNode, 'Cash Status Report amount can wrap while preserving an accessible full-value label');
+  assert.match(amountNode.props.className, /\[overflow-wrap:anywhere\]/);
+  assert.doesNotMatch(amountNode.props.className, /whitespace-nowrap|overflow-visible/);
+  assert.ok(grid, 'cash cards use responsive narrow-screen columns');
+});
+
+test('Sales and Collections amounts stay within their cards', () => {
+  const tree = render({ summary: { totalSales: 1234567890123 } });
+  const amountNode = nodes(tree).find(node => node.props?.['aria-label']?.startsWith('Total Sales:'));
+  assert.ok(amountNode);
+  assert.match(amountNode.props.className, /\[overflow-wrap:anywhere\]/);
+  assert.doesNotMatch(amountNode.props.className, /whitespace-nowrap|overflow-visible/);
+});
+
+test('daily report adds a payment-type sales mix beside the activity trend', () => {
+  const tree = render({ summary: { cashSales: 500, creditSales: 250, mobileMoneySales: 200, bankSales: 50 } });
+  assert.match(textOf(tree), /Sales Activity Trend/);
+  assert.match(textOf(tree), /Sales Mix by Payment Type/);
+  assert.match(textOf(tree), /Cash/);
+  assert.match(textOf(tree), /Credit balance/);
+  assert.match(textOf(tree), /Mobile money/);
+  assert.match(textOf(tree), /Bank \/ card/);
+  assert.match(textOf(tree), /50\.0\s*%/);
+});
+
+test('Staff Activity stacks the staff name and lets collection and expense amounts wrap', () => {
+  const tree = render({ staffActivity: [{ id: 'staff-1', name: 'A long staff member name', sales: 500, collections: 1234567890123, expenses: 987654321098 }] });
+  const row = nodes(tree).find(node => node.type === 'button' && textOf(node).includes('A long staff member name'));
+  assert.ok(row);
+  assert.match(row.props.className, /grid-cols-1/);
+  assert.match(textOf(row), /Collections\s+UGX 1234567890123\.00/);
+  assert.match(textOf(row), /Expenses\s+UGX 987654321098\.00/);
 });
 
 test('partially paid credit invoices split cash and credit card details without counting the full invoice twice', () => {
