@@ -138,7 +138,7 @@ const barSubItems = [
   { to: '/tenant/bar/happy-hour', label: 'Promotions & Happy Hour', icon: Tags, permission: 'canViewBarMenu', feature: 'bar.happy_hour' },
   { to: '/tenant/bar/recipes', label: 'Drink Recipes', icon: Beaker, permission: ['canViewBarMenu', 'canViewBarOrders'], feature: 'bar.recipes' },
   { to: '/tenant/bar/combos', label: 'Deals & Bundles', icon: Gift, permission: ['canViewBarMenu', 'canViewBarOrders'], feature: 'bar.combos' },
-  { to: '/tenant/bar/split-bills', label: 'Split Bills', icon: Split, permission: 'canViewBarOrders', feature: 'bar.split_bills' },
+  { to: '/tenant/bar/split-bills', label: 'Split Bills', icon: Receipt, permission: 'canViewBarOrders', feature: 'bar.split_bills' },
   { to: '/tenant/bar/delivery', label: 'Deliveries', icon: Truck, permission: ['canViewBarOrders', 'canViewBarMenu'], feature: 'bar.delivery' },
   { to: '/tenant/bar/tips', label: 'Tips', icon: DollarSign, permission: ['canViewBarOrders', 'canViewBarMenu'], feature: 'bar.tips' },
 ]
