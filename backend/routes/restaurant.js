@@ -1142,15 +1142,26 @@ router.delete('/recipes/:id', authenticateToken, requirePermission('canDeleteRes
 // =====================================================
 // HAPPY HOUR
 // =====================================================
-router.get('/happy-hour', authenticateToken, requirePermission('canViewRestaurant'), requireFeature('restaurant.happy_hour'), async (req, res) => {
+router.get('/happy-hour', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarMenu']), requireAnyFeature(['restaurant.happy_hour', 'bar.happy_hour']), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
-    const rules = await prisma.happyHourRule.findMany({ where: { tenantId: scope.tenantId }, include: { product: true } })
-    res.json(rules)
+    const rules = await prisma.happyHourRule.findMany({ where: { tenantId: scope.tenantId } })
+    const productIds = [...new Set(rules.map(rule => rule.productId).filter(Boolean))]
+    const products = productIds.length ? await prisma.product.findMany({
+      where: { tenantId: scope.tenantId, id: { in: productIds } },
+      select: { id: true, product_name: true },
+    }) : []
+    const productsById = new Map(products.map(product => [product.id, product]))
+    res.json(rules.map(rule => ({
+      ...rule,
+      product: rule.productId && productsById.has(rule.productId)
+        ? { id: rule.productId, name: productsById.get(rule.productId).product_name }
+        : null,
+    })))
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.post('/happy-hour', authenticateToken, requirePermission('canCreateRestaurant'), requireFeature('restaurant.happy_hour'), async (req, res) => {
+router.post('/happy-hour', authenticateToken, requireAnyPermission(['canCreateRestaurant', 'canCreateBarMenu']), requireAnyFeature(['restaurant.happy_hour', 'bar.happy_hour']), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const { name, productId, startTime, endTime, daysOfWeek, discountType, discountValue } = req.body
@@ -1165,7 +1176,7 @@ router.post('/happy-hour', authenticateToken, requirePermission('canCreateRestau
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.put('/happy-hour/:id', authenticateToken, requirePermission('canEditRestaurant'), requireFeature('restaurant.happy_hour'), async (req, res) => {
+router.put('/happy-hour/:id', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarMenu']), requireAnyFeature(['restaurant.happy_hour', 'bar.happy_hour']), async (req, res) => {
   try {
     const { name, productId, startTime, endTime, daysOfWeek, discountType, discountValue, isActive } = req.body
     const rule = await prisma.happyHourRule.update({
@@ -1175,7 +1186,7 @@ router.put('/happy-hour/:id', authenticateToken, requirePermission('canEditResta
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.delete('/happy-hour/:id', authenticateToken, requirePermission('canDeleteRestaurant'), requireFeature('restaurant.happy_hour'), async (req, res) => {
+router.delete('/happy-hour/:id', authenticateToken, requireAnyPermission(['canDeleteRestaurant', 'canDeleteBarMenu']), requireAnyFeature(['restaurant.happy_hour', 'bar.happy_hour']), async (req, res) => {
   try {
     await prisma.happyHourRule.delete({ where: { id: req.params.id } })
     res.json({ message: 'Happy hour rule deleted' })

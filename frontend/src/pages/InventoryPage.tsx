@@ -231,6 +231,8 @@ const canDefinePackageContents = (unitName: string) => requiresPackageContents(u
 export default function InventoryPage() {
   const { hasFeature, usageLimits } = useFeatureAccess()
   const restaurantFeatureEnabled = hasFeature('restaurant')
+  const restaurantRecipesEnabled = hasFeature('restaurant.recipes')
+  const barFeatureEnabled = hasFeature('bar')
   const multiUnitEnabled = hasFeature('inventory.multi_unit')
   const productsFeatureEnabled = hasFeature('inventory.products')
   const servicesFeatureEnabled = hasFeature('inventory.services')
@@ -307,7 +309,8 @@ export default function InventoryPage() {
   const openingStockBaseQuantity = toStockPrecision(Number(formData.quantity || 0) * openingStockFactor)
   const canViewRestaurant = hasPermission('canViewRestaurant')
   const hospitalityView = searchParams.get('hospitalityView') || 'all'
-  const showHospitalityInventory = hospitalityBusiness && restaurantFeatureEnabled && canViewRestaurant && lockedType === 'product'
+  const canViewHospitalityMenu = canViewRestaurant || hasPermission('canViewBarMenu')
+  const showHospitalityInventory = hospitalityBusiness && (restaurantFeatureEnabled || barFeatureEnabled) && canViewHospitalityMenu && lockedType === 'product'
   const hospitalityViewLabel: Record<string, string> = { all: 'All stock', ingredients: 'Recipe ingredients', menu: 'Menu items', bar: 'Bar stock', supplies: 'Unlinked stock' }
   const hospitalityBusinessLabel = hospitalityBusinessType === 'hotel_restaurant' ? 'Hotel & Restaurant' : hospitalityBusinessType === 'bar' ? 'Bar' : hospitalityBusinessType === 'bakery' ? 'Bakery' : 'Restaurant'
 
@@ -321,18 +324,20 @@ export default function InventoryPage() {
       const isHospitality = hospitalityTypes.has(type)
       setHospitalityBusinessType(type)
       setHospitalityBusiness(isHospitality)
-      if (!isHospitality || !restaurantFeatureEnabled || !canViewRestaurant) {
+      const canLoadMenu = (restaurantFeatureEnabled || barFeatureEnabled) && canViewHospitalityMenu
+      const canLoadRecipes = restaurantFeatureEnabled && restaurantRecipesEnabled && canViewRestaurant
+      if (!isHospitality || !canLoadMenu) {
         setHospitalityIngredientIds(new Set())
         setHospitalityMenuItems(new Map())
         setHospitalityClassificationsLoaded(true)
         return
       }
       const [recipesResponse, menuResponse] = await Promise.all([
-        apiFetch('/api/restaurant/recipes'),
+        canLoadRecipes ? apiFetch('/api/restaurant/recipes') : Promise.resolve(null),
         apiFetch('/api/restaurant/menu'),
       ])
       const [recipes, menu] = await Promise.all([
-        recipesResponse.ok ? recipesResponse.json() : Promise.resolve([]),
+        recipesResponse?.ok ? recipesResponse.json() : Promise.resolve([]),
         menuResponse.ok ? menuResponse.json() : Promise.resolve([]),
       ])
       if (!active) return
@@ -345,7 +350,7 @@ export default function InventoryPage() {
       setHospitalityClassificationsLoaded(true)
     })
     return () => { active = false }
-  }, [restaurantFeatureEnabled, canViewRestaurant])
+  }, [restaurantFeatureEnabled, restaurantRecipesEnabled, barFeatureEnabled, canViewRestaurant, canViewHospitalityMenu])
 
   // Determine create/edit/delete permission based on the active item type
   const activeType = lockedType || itemTypeFilter

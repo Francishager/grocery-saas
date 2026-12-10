@@ -132,6 +132,7 @@ const barSubItems = [
   { to: '/tenant/bar/orders', label: 'Orders', icon: ClipboardList, permission: ['canViewBarOrders', 'canViewBarQueue'], feature: 'bar' },
   { to: '/tenant/bar/queue', label: 'Bar Queue', icon: Wine, permission: ['canViewBarOrders', 'canViewBarQueue'], feature: 'bar' },
   { to: '/tenant/bar/menu', label: 'Bar Menu', icon: UtensilsCrossed, permission: ['canViewBarMenu', 'canViewBarOrders'], feature: 'bar' },
+  { to: '/tenant/bar/happy-hour', label: 'Promotions & Happy Hour', icon: Tags, permission: 'canViewBarMenu', feature: 'bar.happy_hour' },
 ]
 
 const navItems = [

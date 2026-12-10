@@ -150,7 +150,7 @@ async function seedFeatures() {
     { name: 'restaurant.tables', displayName: 'Table Management', module: 'restaurant', category: 'advanced', description: 'Manage restaurant tables' },
     { name: 'restaurant.orders', displayName: 'Orders', module: 'restaurant', category: 'advanced', description: 'Create and manage restaurant orders' },
     { name: 'restaurant.kitchen', displayName: 'Kitchen Display', module: 'restaurant', category: 'advanced', description: 'Kitchen order tickets and display' },
-    { name: 'restaurant.bar', displayName: 'Bar Display', module: 'restaurant', category: 'advanced', description: 'Bar order tickets and display' },
+    { name: 'restaurant.bar', displayName: 'Legacy Bar Display', module: 'bar', category: 'advanced', description: 'Compatibility entitlement for existing restaurant plans with bar service' },
     { name: 'restaurant.waiters', displayName: 'Waiters', module: 'restaurant', category: 'advanced', description: 'Manage waiters and assignments' },
     { name: 'restaurant.reservations', displayName: 'Reservations', module: 'restaurant', category: 'advanced', description: 'Table reservations' },
     { name: 'restaurant.recipes', displayName: 'Recipes / Bill of Materials', module: 'restaurant', category: 'advanced', description: 'Recipe-based inventory deduction' },
@@ -162,6 +162,7 @@ async function seedFeatures() {
     { name: 'restaurant.tips', displayName: 'Tips', module: 'restaurant', category: 'advanced', description: 'Tips management for waiters' },
     { name: 'restaurant.reports', displayName: 'Restaurant Reports', module: 'restaurant', category: 'advanced', description: 'Restaurant-specific reports' },
     { name: 'bar', displayName: 'Bar', module: 'bar', category: 'module', description: 'Independent bar orders, menu, and bar service queue' },
+    { name: 'bar.happy_hour', displayName: 'Bar Promotions & Happy Hour', module: 'bar', category: 'advanced', description: 'Schedule time-based promotions for bar menu items' },
 
     // ===== Fuel Station =====
     { name: 'fuel_station', displayName: 'Fuel Station', module: 'fuel_station', category: 'advanced', description: 'Fuel station management' },

@@ -21,7 +21,33 @@ try {
       module: 'bar', category: 'module', isActive: true,
     },
   })
-  console.log('Standalone Bar feature is ready. Existing Restaurant and Bar Display entitlements are unchanged.')
+  await prisma.feature.upsert({
+    where: { name: 'bar.happy_hour' },
+    create: {
+      name: 'bar.happy_hour', displayName: 'Bar Promotions & Happy Hour',
+      description: 'Schedule time-based promotions for bar menu items.',
+      module: 'bar', category: 'advanced', isActive: true,
+    },
+    update: {
+      displayName: 'Bar Promotions & Happy Hour',
+      description: 'Schedule time-based promotions for bar menu items.',
+      module: 'bar', category: 'advanced', isActive: true,
+    },
+  })
+  await prisma.feature.upsert({
+    where: { name: 'restaurant.bar' },
+    create: {
+      name: 'restaurant.bar', displayName: 'Legacy Bar Display',
+      description: 'Compatibility entitlement for existing restaurant plans with bar service.',
+      module: 'bar', category: 'advanced', isActive: true,
+    },
+    update: {
+      displayName: 'Legacy Bar Display',
+      description: 'Compatibility entitlement for existing restaurant plans with bar service.',
+      module: 'bar', category: 'advanced', isActive: true,
+    },
+  })
+  console.log('Standalone Bar features are ready. Existing Restaurant and legacy Bar entitlements are unchanged.')
 } catch (error) {
   console.error('Unable to prepare standalone Bar feature:', error.code || error.message)
   process.exitCode = 1

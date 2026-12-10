@@ -86,23 +86,23 @@ async function ensureWithClient(client, { tenantId, userId, enableNewSetups }) {
   const receivablesRoles = SYSTEM_ACCOUNT_ROLES.filter((role) => ['receivableAccountId', 'salesRevenueAccountId', 'taxPayableAccountId', 'salesReturnsAccountId', 'costOfGoodsSoldAccountId', 'inventoryAccountId', 'customerAdvancesAccountId', 'openingBalanceEquityAccountId', 'marketplaceSettlementAccountId'].includes(role.key))
   const payablesRoles = SYSTEM_ACCOUNT_ROLES.filter((role) => ['payableAccountId', 'openingBalanceEquityAccountId', 'purchaseExpenseAccountId', 'inventoryAccountId', 'purchaseReturnsAccountId', 'inputTaxAccountId', 'freightInventoryAccountId', 'freightExpenseAccountId'].includes(role.key))
   const rolesToProvision = new Set([
-    ...receivablesRoles.filter((role) => !receivablesExisting?.[role.key]).map((role) => role.key),
-    ...payablesRoles.filter((role) => !payablesExisting?.[role.key]).map((role) => role.key),
+    ...receivablesRoles.filter((role) => !accountsByRole.has(role.key)).map((role) => role.key),
+    ...payablesRoles.filter((role) => !accountsByRole.has(role.key)).map((role) => role.key),
   ])
   for (const role of SYSTEM_ACCOUNT_ROLES) {
     if (rolesToProvision.has(role.key) && !accountsByRole.has(role.key)) accountsByRole.set(role.key, await provisionAccount(client, tenantId, role, accounts))
   }
 
-  if (!receivablesExisting || receivablesRoles.some((role) => !receivablesExisting[role.key]) || (enableNewSetups && !receivablesExisting.isEnabled)) {
-    const values = Object.fromEntries(receivablesRoles.map((role) => [role.key, receivablesExisting?.[role.key] || accountsByRole.get(role.key).id]))
+  if (!receivablesExisting || receivablesRoles.some((role) => accountsByRole.get(role.key)?.id !== receivablesExisting[role.key]) || (enableNewSetups && !receivablesExisting.isEnabled)) {
+    const values = Object.fromEntries(receivablesRoles.map((role) => [role.key, accountsByRole.get(role.key).id]))
     values.isEnabled = receivablesExisting ? Boolean(receivablesExisting.isEnabled || enableNewSetups) : Boolean(enableNewSetups)
     const validation = await validateReceivablesAccountingConfig(client, tenantId, values)
     if (!validation.valid) throw Object.assign(new Error(validation.errors?.join('. ') || 'Automatic receivables account setup did not validate.'), { statusCode: 409 })
     await saveReceivablesAccountingConfig(client, tenantId, userId, values)
   }
 
-  if (!payablesExisting || payablesRoles.some((role) => !payablesExisting[role.key]) || (enableNewSetups && !payablesExisting.isEnabled)) {
-    const values = Object.fromEntries(payablesRoles.map((role) => [role.key, payablesExisting?.[role.key] || accountsByRole.get(role.key).id]))
+  if (!payablesExisting || payablesRoles.some((role) => accountsByRole.get(role.key)?.id !== payablesExisting[role.key]) || (enableNewSetups && !payablesExisting.isEnabled)) {
+    const values = Object.fromEntries(payablesRoles.map((role) => [role.key, accountsByRole.get(role.key).id]))
     values.isEnabled = payablesExisting ? Boolean(payablesExisting.isEnabled || enableNewSetups) : Boolean(enableNewSetups)
     const validation = await validatePayablesAccountingConfig(client, tenantId, values)
     if (!validation.valid) throw Object.assign(new Error(validation.errors?.join('. ') || 'Automatic payables account setup did not validate.'), { statusCode: 409 })

@@ -6,14 +6,14 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { useToast } from '@/hooks/use-toast'
 import { UtensilsCrossed, Plus, Trash2, Users, Table2, ChefHat, CalendarClock, Beaker, Bike, Clock, TrendingUp, ArrowRightLeft, CheckCircle, XCircle, AlertCircle, Search, Pencil, Merge, Split, DollarSign, Star, Tag, Wine, Timer, Edit, Eye, ImagePlus, Printer, Package, RefreshCw, MoreHorizontal } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { useOnlineStatus } from '@/db/hooks'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '@/hooks/useAuth'
 import { useFeatureAccess } from '@/services/featureAccessService'
 import { getLocalProducts } from '@/db/hybrid'
@@ -36,7 +36,7 @@ interface Delivery { id: string; customerName: string; customerPhone: string; ad
 interface Product { id: string; name: string; price: number; quantity: number; image?: string | null; itemType?: string; minStock?: number; baseUnit?: string; expiryDate?: string | null; branchId?: string | null; cost?: number | null }
 interface RestaurantMenuEntry { id: string; productId: string; category: string; description: string | null; station: string; price: number; isAvailable: boolean; sortOrder: number; product: Product & { category?: { id: string; name: string } | null } }
 interface DashboardStats { ordersToday: number; openTables: number; occupiedTables: number; kitchenOrders: number; barOrders: number; todaySales: number; avgBill: number; completedCount: number }
-interface HappyHourRule { id: string; name: string; productId: string; product: { id: string; name: string }; startTime: string; endTime: string; daysOfWeek: string; discountType: string; discountValue: number; isActive: boolean }
+interface HappyHourRule { id: string; name: string; productId: string | null; product: { id: string; name: string } | null; startTime: string; endTime: string; daysOfWeek: string; discountType: string; discountValue: number; isActive: boolean }
 interface ComboMeal { id: string; name: string; description: string | null; price: number; isActive: boolean; items: { id: string; productId: string; product: { id: string; name: string }; quantity: number }[] }
 interface Tip { id: string; amount: number; createdAt: string; waiter: { id: string; name: string }; order: { id: string; orderNo: string } | null }
 
@@ -55,34 +55,36 @@ const statusColors: Record<string, string> = {
 
 export default function RestaurantPage() {
   const { toast } = useToast()
+  const location = useLocation()
   const navigate = useNavigate()
   const { tab: routeTab } = useParams()
   const { hasPermission } = useAuth()
   const { hasFeature } = useFeatureAccess()
   const standaloneBar = hasFeature('bar') && !hasFeature('restaurant')
-  const activeRouteTab = standaloneBar && routeTab === 'queue' ? 'bar' : routeTab
+  const barWorkspace = standaloneBar || location.pathname.startsWith('/tenant/bar')
+  const activeRouteTab = barWorkspace && routeTab === 'queue' ? 'bar' : routeTab
   const canViewRestaurantOps = hasPermission('canViewRestaurant')
-  const canViewRestaurant = standaloneBar
+  const canViewRestaurant = barWorkspace
     ? ['canViewBarMenu', 'canViewBarOrders', 'canViewBarQueue'].some(hasPermission)
     : canViewRestaurantOps || hasPermission('canViewBarQueue')
-  const canCreateRestaurant = hasPermission('canCreateRestaurant') || (standaloneBar && hasPermission('canCreateBarOrders'))
-  const canCreateMenuItem = hasPermission('canCreateRestaurant') || (standaloneBar && hasPermission('canCreateBarMenu'))
-  const canEditRestaurant = hasPermission('canEditRestaurant') || (standaloneBar && hasPermission('canEditBarOrders'))
+  const canCreateRestaurant = hasPermission('canCreateRestaurant') || (barWorkspace && hasPermission('canCreateBarOrders'))
+  const canCreateMenuItem = hasPermission('canCreateRestaurant') || (barWorkspace && hasPermission('canCreateBarMenu'))
+  const canEditRestaurant = hasPermission('canEditRestaurant') || (barWorkspace && hasPermission('canEditBarOrders'))
   const canInvoiceOrders = hasFeature('receivables') && hasPermission('canCreateReceivable')
   const canInvoiceOrder = (order: Order) => canInvoiceOrders && (Boolean(order.customerId || order.customer?.id) || hasPermission('canViewCustomer'))
-  const canEditMenuItem = hasPermission('canEditRestaurant') || (standaloneBar && hasPermission('canEditBarMenu'))
-  const canDeleteRestaurant = hasPermission('canDeleteRestaurant') || (standaloneBar && hasPermission('canCancelBarOrders'))
+  const canEditMenuItem = hasPermission('canEditRestaurant') || (barWorkspace && hasPermission('canEditBarMenu'))
+  const canDeleteRestaurant = hasPermission('canDeleteRestaurant') || (barWorkspace && hasPermission('canCancelBarOrders'))
   const canUpdateBarQueue = canEditRestaurant || hasPermission('canUpdateBarQueue')
   const canUpdateOrder = (order: Order) => canEditRestaurant || (hasPermission('canUpdateBarQueue') && order.items.length > 0 && order.items.every(item => item.station === 'bar'))
   const canAdjustStockOut = hasPermission('canAdjustStock')
   const canAdjustStock = canAdjustStockOut || hasPermission('canRecordStockIn')
   const canLinkWaiterToHr = canViewRestaurantOps && hasFeature('restaurant.waiters') && hasFeature('hr') && ['canViewHR', 'canCreateHREmployee', 'canEditHREmployee'].some(hasPermission)
   const [tab, setActiveTab] = useState(activeRouteTab || 'dashboard')
-  const barOrderFlow = standaloneBar || tab === 'bar' || (hasFeature('bar') && !hasPermission('canCreateRestaurant') && hasPermission('canCreateBarMenu'))
+  const barOrderFlow = barWorkspace || tab === 'bar'
   const setTab = (nextTab: string) => {
     setActiveTab(nextTab)
-    const basePath = standaloneBar ? '/tenant/bar' : '/tenant/restaurant'
-    const pathTab = standaloneBar && nextTab === 'bar' ? 'queue' : nextTab
+    const basePath = barWorkspace ? '/tenant/bar' : '/tenant/restaurant'
+    const pathTab = barWorkspace && nextTab === 'bar' ? 'queue' : nextTab
     if (activeRouteTab !== nextTab) navigate(`${basePath}/${pathTab}`)
   }
   const [tables, setTables] = useState<Table[]>([])
@@ -195,15 +197,16 @@ export default function RestaurantPage() {
     dashboard: 'restaurant', tables: 'restaurant.tables', orders: 'restaurant.orders',
     kitchen: 'restaurant.kitchen', bar: 'restaurant.bar', menu: 'restaurant', stockroom: 'restaurant',
     reservations: 'restaurant.reservations', recipes: 'restaurant.recipes', delivery: 'restaurant.delivery',
-    waiters: 'restaurant.waiters', 'happy-hour': 'restaurant.happy_hour', combos: 'restaurant.combos', tips: 'restaurant.tips',
+    waiters: 'restaurant.waiters', 'happy-hour': barWorkspace ? 'bar.happy_hour' : 'restaurant.happy_hour', combos: 'restaurant.combos', tips: 'restaurant.tips',
   }
   const featureAllowedForTab = (value: string) => {
-    if (value === 'bar') return hasFeature('bar') || hasFeature('restaurant.bar')
-    if (value === 'orders') return hasFeature('restaurant.orders') || hasFeature('bar')
-    if (value === 'menu') return hasFeature('restaurant') || hasFeature('bar')
+    if (value === 'bar') return barWorkspace ? hasFeature('bar') : hasFeature('restaurant.bar')
+    if (barWorkspace && ['orders', 'menu'].includes(value)) return hasFeature('bar')
+    if (value === 'orders') return hasFeature('restaurant.orders')
+    if (value === 'menu') return hasFeature('restaurant')
     return hasFeature(tabFeature[value] || 'restaurant')
   }
-  const canAccessTab = (value: string) => (value === 'bar' || (standaloneBar && ['orders', 'menu'].includes(value)) ? canViewRestaurant : canViewRestaurantOps) && featureAllowedForTab(value) &&
+  const canAccessTab = (value: string) => (value === 'bar' || (barWorkspace && ['orders', 'menu', 'happy-hour'].includes(value)) ? canViewRestaurant : canViewRestaurantOps) && featureAllowedForTab(value) &&
     (value !== 'stockroom' || hasPermission('canViewProduct'))
 
   const fetchData = useCallback(async () => {
@@ -239,16 +242,16 @@ export default function RestaurantPage() {
   useEffect(() => {
     const allowedTabs = ['dashboard', 'tables', 'orders', 'kitchen', 'bar', 'menu', 'stockroom', 'reservations', 'recipes', 'delivery', 'waiters', 'happy-hour', 'combos', 'tips']
     if (!activeRouteTab || !allowedTabs.includes(activeRouteTab)) {
-      navigate(standaloneBar ? '/tenant/bar/queue' : '/tenant/restaurant/dashboard', { replace: true })
+      navigate(barWorkspace ? '/tenant/bar/queue' : '/tenant/restaurant/dashboard', { replace: true })
       return
     }
     if (!canAccessTab(activeRouteTab)) {
       const fallback = allowedTabs.find(canAccessTab)
-      if (fallback) navigate(`${standaloneBar ? '/tenant/bar' : '/tenant/restaurant'}/${standaloneBar && fallback === 'bar' ? 'queue' : fallback}`, { replace: true })
+      if (fallback) navigate(`${barWorkspace ? '/tenant/bar' : '/tenant/restaurant'}/${barWorkspace && fallback === 'bar' ? 'queue' : fallback}`, { replace: true })
       return
     }
     setActiveTab(activeRouteTab)
-  }, [activeRouteTab, routeTab, navigate, standaloneBar, canViewRestaurant, hasFeature, hasPermission])
+  }, [activeRouteTab, routeTab, navigate, barWorkspace, canViewRestaurant, hasFeature, hasPermission])
 
   useEffect(() => {
     if (activeWaiterId && waiters.length > 0 && !waiters.some(waiter => waiter.id === activeWaiterId && waiter.isActive)) {
@@ -880,7 +883,7 @@ export default function RestaurantPage() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold flex items-center gap-2">{standaloneBar ? <Wine className="h-6 w-6" /> : <UtensilsCrossed className="h-6 w-6" />} {standaloneBar ? 'Bar' : 'Restaurant & Bar'}</h1>
+        <h1 className="text-2xl font-bold flex items-center gap-2">{barWorkspace ? <Wine className="h-6 w-6" /> : <UtensilsCrossed className="h-6 w-6" />} {barWorkspace ? 'Bar' : 'Restaurant'}</h1>
         {waiters.some(waiter => waiter.isActive) && <div className="flex items-center gap-2 text-sm">
           <span className="text-muted-foreground">Serving as</span>
           <Select value={activeWaiterId || 'unassigned'} onValueChange={requestWaiterIdentity}>
@@ -934,7 +937,7 @@ export default function RestaurantPage() {
             </Card>
             <Card role="button" tabIndex={0} className="cursor-pointer transition-colors hover:bg-muted/40" onClick={() => setTab('kitchen')} onKeyDown={event => { if (event.key === 'Enter') setTab('kitchen') }}>
               <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">In preparation</CardTitle></CardHeader>
-              <CardContent><div className="text-2xl font-semibold">{stats?.kitchenOrders ?? 0}</div><p className="mt-1 text-xs text-muted-foreground">Kitchen and bar orders in progress</p></CardContent>
+              <CardContent><div className="text-2xl font-semibold">{stats?.kitchenOrders ?? 0}</div><p className="mt-1 text-xs text-muted-foreground">Kitchen orders in progress</p></CardContent>
             </Card>
             <Card role="button" tabIndex={0} className="cursor-pointer transition-colors hover:bg-muted/40" onClick={() => setTab('tables')} onKeyDown={event => { if (event.key === 'Enter') setTab('tables') }}>
               <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">Table availability</CardTitle></CardHeader>
@@ -946,7 +949,7 @@ export default function RestaurantPage() {
               <CardHeader><CardTitle className="text-base">Service queues</CardTitle></CardHeader>
               <CardContent className="grid gap-3 sm:grid-cols-2">
                 <button className="flex items-center justify-between rounded-md border p-4 text-left hover:bg-muted/40" onClick={() => setTab('kitchen')}><span className="flex items-center gap-3"><ChefHat className="h-5 w-5 text-orange-600" /><span><span className="block font-medium">Kitchen</span><span className="text-xs text-muted-foreground">Open kitchen tickets</span></span></span><Badge>{stats?.kitchenOrders ?? 0}</Badge></button>
-                <button className="flex items-center justify-between rounded-md border p-4 text-left hover:bg-muted/40" onClick={() => setTab('bar')}><span className="flex items-center gap-3"><Wine className="h-5 w-5 text-rose-600" /><span><span className="block font-medium">Bar</span><span className="text-xs text-muted-foreground">Open bar tickets</span></span></span><Badge>{stats?.barOrders ?? 0}</Badge></button>
+                {canAccessTab('bar') && <button className="flex items-center justify-between rounded-md border p-4 text-left hover:bg-muted/40" onClick={() => setTab('bar')}><span className="flex items-center gap-3"><Wine className="h-5 w-5 text-rose-600" /><span><span className="block font-medium">Bar</span><span className="text-xs text-muted-foreground">Open bar tickets</span></span></span><Badge>{stats?.barOrders ?? 0}</Badge></button>}
               </CardContent>
             </Card>
             <Card>
@@ -1026,7 +1029,7 @@ export default function RestaurantPage() {
 
         <TabsContent value="menu">
           <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-            <div><h2 className="font-semibold">{standaloneBar ? 'Bar menu' : 'Restaurant menu'}</h2><p className="text-sm text-muted-foreground">Curate available items; menu entries stay linked to inventory and sales.</p></div>
+            <div><h2 className="font-semibold">{barWorkspace ? 'Bar menu' : 'Restaurant menu'}</h2><p className="text-sm text-muted-foreground">Curate available items; menu entries stay linked to inventory and sales.</p></div>
             {canAddMenuEntry && !waiterMode && <Button onClick={() => { setEditingMenuEntry(null); setMenuForm({ productId: '', category: 'General', description: '', station: barOrderFlow ? 'bar' : 'kitchen', price: '' }); setShowMenuEntryModal(true) }}><Plus className="mr-2 h-4 w-4" /> Add menu item</Button>}
           </div>
           <div className="mb-4 flex flex-col gap-2 sm:flex-row">
@@ -1216,14 +1219,14 @@ export default function RestaurantPage() {
 
         {/* Happy Hour */}
         <TabsContent value="happy-hour">
-          <div className="flex justify-end mb-4">{canCreateRestaurant && <Button onClick={() => setShowHappyHourModal(true)}><Plus className="h-4 w-4 mr-1" /> Add Rule</Button>}</div>
+          <div className="flex justify-end mb-4">{(barWorkspace ? hasPermission('canCreateBarMenu') : canCreateRestaurant) && <Button onClick={() => setShowHappyHourModal(true)}><Plus className="h-4 w-4 mr-1" /> Add Rule</Button>}</div>
           <div className="space-y-3">
             {happyHours.map(h => (
               <Card key={h.id} className={h.isActive ? '' : 'opacity-50'}>
-                <CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-sm"><span className="flex items-center gap-2"><Timer className="h-4 w-4" /> {h.name} <Badge variant="outline">{h.product.name}</Badge></span><Badge className={h.isActive ? 'bg-green-100 text-green-700' : 'bg-gray-100'}>{h.isActive ? 'Active' : 'Inactive'}</Badge></CardTitle></CardHeader>
+                <CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-sm"><span className="flex items-center gap-2"><Timer className="h-4 w-4" /> {h.name} <Badge variant="outline">{h.product?.name || 'Unavailable item'}</Badge></span><Badge className={h.isActive ? 'bg-green-100 text-green-700' : 'bg-gray-100'}>{h.isActive ? 'Active' : 'Inactive'}</Badge></CardTitle></CardHeader>
                 <CardContent>
                   <div className="text-sm text-muted-foreground">{h.startTime} - {h.endTime} · Days: {h.daysOfWeek} · {h.discountType === 'percentage' ? `${h.discountValue}%` : h.discountValue} off</div>
-                  {(canEditRestaurant || canDeleteRestaurant) && <div className="mt-3 flex justify-end"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for happy hour ${h.name}`} title="Promotion actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canEditRestaurant && <DropdownMenuItem onClick={() => updateHappyHour(h.id, { isActive: !h.isActive })}>{h.isActive ? 'Disable rule' : 'Enable rule'}</DropdownMenuItem>}{canDeleteRestaurant && <DropdownMenuItem onClick={() => deleteHappyHour(h.id)}>Delete rule</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></div>}
+                  {(barWorkspace ? hasPermission('canEditBarMenu') || hasPermission('canDeleteBarMenu') : canEditRestaurant || canDeleteRestaurant) && <div className="mt-3 flex justify-end"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for happy hour ${h.name}`} title="Promotion actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{(barWorkspace ? hasPermission('canEditBarMenu') : canEditRestaurant) && <DropdownMenuItem onClick={() => updateHappyHour(h.id, { isActive: !h.isActive })}>{h.isActive ? 'Disable rule' : 'Enable rule'}</DropdownMenuItem>}{(barWorkspace ? hasPermission('canDeleteBarMenu') : canDeleteRestaurant) && <DropdownMenuItem onClick={() => deleteHappyHour(h.id)}>Delete rule</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></div>}
                 </CardContent>
               </Card>
             ))}
@@ -1309,18 +1312,20 @@ export default function RestaurantPage() {
 
       <Dialog open={showWaiterPinDialog} onOpenChange={open => { setShowWaiterPinDialog(open); if (!open) { setWaiterPin(''); setPinWaiter(null) } }}>
         <DialogContent className="sm:max-w-sm">
-          <DialogHeader><DialogTitle>Confirm server identity</DialogTitle></DialogHeader>
+          <form className="space-y-3" onSubmit={event => { event.preventDefault(); void confirmWaiterIdentity() }}>
+          <DialogHeader><DialogTitle>Confirm server identity</DialogTitle><DialogDescription>Confirm the assigned server before taking orders.</DialogDescription></DialogHeader>
           <div className="space-y-3">
             <p className="text-sm text-muted-foreground">Enter {pinWaiter?.name}’s waiter PIN to assign this shift’s orders to them.</p>
-            <div><Label htmlFor="restaurant-waiter-pin">Waiter PIN</Label><Input id="restaurant-waiter-pin" type="password" inputMode="numeric" autoComplete="off" maxLength={8} value={waiterPin} onChange={event => setWaiterPin(event.target.value.replace(/\D/g, '').slice(0, 8))} onKeyDown={event => { if (event.key === 'Enter') void confirmWaiterIdentity() }} /></div>
+            <div><Label htmlFor="restaurant-waiter-pin">Waiter PIN</Label><Input id="restaurant-waiter-pin" type="password" inputMode="numeric" autoComplete="new-password" maxLength={8} value={waiterPin} onChange={event => setWaiterPin(event.target.value.replace(/\D/g, '').slice(0, 8))} /></div>
           </div>
-          <DialogFooter><Button variant="outline" onClick={() => setShowWaiterPinDialog(false)}>Cancel</Button><Button onClick={confirmWaiterIdentity} disabled={verifyingWaiterPin || waiterPin.length < 4}>{verifyingWaiterPin ? 'Checking…' : 'Confirm'}</Button></DialogFooter>
+          <DialogFooter><Button type="button" variant="outline" onClick={() => setShowWaiterPinDialog(false)}>Cancel</Button><Button type="submit" disabled={verifyingWaiterPin || waiterPin.length < 4}>{verifyingWaiterPin ? 'Checking…' : 'Confirm'}</Button></DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 
       <Dialog open={showMenuEntryModal} onOpenChange={open => { setShowMenuEntryModal(open); if (!open) setEditingMenuEntry(null) }}>
         <DialogContent className="sm:max-w-lg">
-          <DialogHeader><DialogTitle>{editingMenuEntry ? `Edit ${standaloneBar ? 'bar' : 'restaurant'} menu item` : `Add ${standaloneBar ? 'bar' : 'restaurant'} menu item`}</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{editingMenuEntry ? `Edit ${barWorkspace ? 'bar' : 'restaurant'} menu item` : `Add ${barWorkspace ? 'bar' : 'restaurant'} menu item`}</DialogTitle></DialogHeader>
           <div className="space-y-3">
             <div>
               <Label>Tracked inventory item</Label>
@@ -1347,7 +1352,7 @@ export default function RestaurantPage() {
           <div className="space-y-3 max-h-[60vh] overflow-y-auto">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {!barOrderFlow && <div><Label>Table</Label><Select value={orderForm.tableId} onValueChange={v => setOrderForm({ ...orderForm, tableId: v })}><SelectTrigger><SelectValue placeholder="Select table" /></SelectTrigger><SelectContent>{tables.filter(t => t.isActive && t.status === 'available').map(t => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}</SelectContent></Select></div>}
-              {!standaloneBar && <div><Label>Serving as</Label>{waiters.some(waiter => waiter.isActive) ? <Select value={activeWaiterId || 'unassigned'} onValueChange={requestWaiterIdentity}><SelectTrigger disabled={waiterIdentityConfirmed} aria-label={waiterIdentityConfirmed ? 'Serving waiter is locked until sign out' : 'Select serving waiter'}><SelectValue placeholder="Select waiter" /></SelectTrigger><SelectContent>{!waiterKioskMode && <SelectItem value="unassigned">Select waiter</SelectItem>}{waiters.filter(waiter => waiter.isActive).map(waiter => <SelectItem key={waiter.id} value={waiter.id}>{waiter.name}{waiter.hasPin ? '' : ' · PIN not set'}</SelectItem>)}</SelectContent></Select> : <div className="flex h-10 items-center rounded-md border bg-muted px-3 text-sm">Signed-in cashier</div>}</div>}
+              {!barWorkspace && <div><Label>Serving as</Label>{waiters.some(waiter => waiter.isActive) ? <Select value={activeWaiterId || 'unassigned'} onValueChange={requestWaiterIdentity}><SelectTrigger disabled={waiterIdentityConfirmed} aria-label={waiterIdentityConfirmed ? 'Serving waiter is locked until sign out' : 'Select serving waiter'}><SelectValue placeholder="Select waiter" /></SelectTrigger><SelectContent>{!waiterKioskMode && <SelectItem value="unassigned">Select waiter</SelectItem>}{waiters.filter(waiter => waiter.isActive).map(waiter => <SelectItem key={waiter.id} value={waiter.id}>{waiter.name}{waiter.hasPin ? '' : ' · PIN not set'}</SelectItem>)}</SelectContent></Select> : <div className="flex h-10 items-center rounded-md border bg-muted px-3 text-sm">Signed-in cashier</div>}</div>}
               {barOrderFlow ? <div><Label>Order Type</Label><div className="flex h-10 items-center rounded-md border bg-muted px-3 text-sm">Bar service</div></div> : <div><Label>Order Type</Label><Select value={orderForm.orderType} onValueChange={v => setOrderForm({ ...orderForm, orderType: v })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="dine_in">Dine In</SelectItem><SelectItem value="takeaway">Takeaway</SelectItem><SelectItem value="delivery">Delivery</SelectItem></SelectContent></Select></div>}
             </div>
             <div><Label>Items</Label>
@@ -1571,7 +1576,7 @@ export default function RestaurantPage() {
 
       {/* Happy Hour Modal */}
       <Dialog open={showHappyHourModal} onOpenChange={setShowHappyHourModal}>
-        <DialogContent><DialogHeader><DialogTitle>Add Happy Hour Rule</DialogTitle></DialogHeader>
+        <DialogContent><DialogHeader><DialogTitle>Add Happy Hour Rule</DialogTitle><DialogDescription>Set the time window and discount for the selected item.</DialogDescription></DialogHeader>
           <div className="space-y-3">
             <div><Label>Rule Name</Label><Input value={happyHourForm.name} onChange={e => setHappyHourForm({ ...happyHourForm, name: e.target.value })} placeholder="Friday Cocktails 50% off" /></div>
             <div><Label>Product</Label><Select value={happyHourForm.productId} onValueChange={v => setHappyHourForm({ ...happyHourForm, productId: v })}><SelectTrigger><SelectValue placeholder="Select product" /></SelectTrigger><SelectContent>{products.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent></Select></div>

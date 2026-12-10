@@ -81,6 +81,17 @@ test('existing incomplete configuration gets only missing mappings and stays dis
   assert.equal(db._accounts.length, accountCount)
 })
 
+test('repairs accounting mappings that point to an account no longer in the tenant chart', async () => {
+  const db = createDatabase({ history: 1 })
+  const initial = await ensureTenantAccountingSetup(db, { tenantId: 'legacy-tenant', userId: 'owner', enableNewSetups: false })
+  db._configs.receivables.receivableAccountId = 'deleted-account'
+
+  const repaired = await ensureTenantAccountingSetup(db, { tenantId: 'legacy-tenant', userId: 'owner', enableNewSetups: false })
+
+  assert.notEqual(repaired.receivables.receivableAccountId, 'deleted-account')
+  assert.equal(repaired.receivables.isEnabled, false)
+})
+
 test('validated mappings auto-enable posting when no accounting history exists', async () => {
   const db = createDatabase()
   await ensureTenantAccountingSetup(db, { tenantId: 'empty-tenant', userId: 'owner', enableNewSetups: false })
