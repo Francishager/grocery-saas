@@ -163,7 +163,7 @@ router.post(
       if (!data.name) return res.status(400).json({ error: "Branch name required" });
 
       const branch = await prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${req.tenantId}), hashtext('branch-create'))`;
+        await tx.$queryRaw`WITH lock AS MATERIALIZED (SELECT pg_advisory_xact_lock(hashtext(${req.tenantId}), hashtext('branch-create'))) SELECT true AS locked FROM lock`;
         await checkUsageLimit(req.tenantId, 'branches', tx);
         return tx.branch.create({
           data: {
