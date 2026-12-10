@@ -4,7 +4,7 @@ import { createReceivableSalesView } from '../utils/receivableSalesView.js';
 import { outstandingCustomerSummary } from '../utils/customerBalance.js';
 import { authenticateToken, requireAnyPermission, requirePermission } from "../../middleware/auth.js";
 import { handleBranchError, resolveBranchScope, salesUserWhere, scopedWhere } from "../utils/branchAccess.js";
-import { expenseDateWhere, loadJournalExpenseRows } from '../utils/reportAccounting.js';
+import { expenseDateWhere, loadJournalExpenseRows, postedJournalWhere } from '../utils/reportAccounting.js';
 import { getTenantFeatures, hasFeatureAccess, requireFeature } from '../../middleware/featureCheck.js';
 
 const router = Router();
@@ -20,6 +20,10 @@ function hasAnyReportPermission(req, reportIds) {
 
 function hasSalesVisibility(req) {
   return hasPermission(req, "canViewSale") || hasAnyReportPermission(req, ["salesSummary", "salesDaily"]);
+}
+
+function hasSalesFeature(features) {
+  return ['sales', 'sales.pos', 'sales.orders'].some((feature) => hasFeatureAccess(features, feature));
 }
 
 router.use((req, res, next) => {
@@ -54,6 +58,164 @@ const saleItemCostSelect = {
 const aggregateTotal = (aggregate, field = "total") => Number(aggregate?._sum?.[field] || 0);
 const aggregateRevenue = (aggregate) => aggregateTotal(aggregate) - aggregateTotal(aggregate, 'tax');
 const aggregateCount = (aggregate) => Number(aggregate?._count || 0);
+
+function isCostOfSalesAccount(account) {
+  const label = `${account?.name || ''} ${account?.subType || ''}`.toLowerCase().replace(/[_-]+/g, ' ');
+  return /\bcogs\b|\bcost of (goods )?(sold|sales)\b/.test(label);
+}
+
+async function postedFinancialSummary(scope, dateRange) {
+  const entries = await prisma.journalEntry.findMany({
+    where: {
+      tenantId: scope.tenantId,
+      date: dateRange,
+      AND: [postedJournalWhere, ...(scope.branchId ? [{ OR: [{ branchId: scope.branchId }, { branchId: null }] }] : [])],
+    },
+    select: {
+      sourceType: true,
+      sourceId: true,
+      lines: { select: { debit: true, credit: true, account: { select: { name: true, type: true, subType: true } } } },
+    },
+  });
+  return summarizePostedFinancialEntries(entries);
+}
+
+export function summarizePostedFinancialEntries(entries) {
+  const result = { revenue: 0, cogs: 0, hasRevenuePostings: false, hasCogsPostings: false, saleSourceIds: new Set() };
+  for (const entry of entries) {
+    if (['POS_SALE', 'RECEIVABLE_SALE'].includes(String(entry.sourceType || '').toUpperCase()) && entry.sourceId) {
+      result.saleSourceIds.add(String(entry.sourceId));
+    }
+    for (const line of entry.lines || []) {
+      const type = String(line.account?.type || '').toLowerCase();
+      const debit = Number(line.debit || 0);
+      const credit = Number(line.credit || 0);
+      if (['revenue', 'income'].includes(type)) {
+        result.hasRevenuePostings = true;
+        result.revenue += credit - debit;
+      } else if (['expense', 'expenses'].includes(type) && isCostOfSalesAccount(line.account)) {
+        result.hasCogsPostings = true;
+        result.cogs += debit - credit;
+      }
+    }
+  }
+  result.revenue = Math.round(result.revenue * 100) / 100;
+  result.cogs = Math.round(result.cogs * 100) / 100;
+  return result;
+}
+
+async function postedOperationalFinancialTrend(scope, from, to) {
+  const entries = await prisma.journalEntry.findMany({
+    where: {
+      tenantId: scope.tenantId,
+      date: { gte: from, lt: to },
+      AND: [postedJournalWhere, ...(scope.branchId ? [{ OR: [{ branchId: scope.branchId }, { branchId: null }] }] : [])],
+    },
+    select: {
+      date: true,
+      sourceType: true,
+      lines: { select: { debit: true, credit: true, account: { select: { name: true, type: true, subType: true } } } },
+    },
+  });
+  const monthKey = (date) => {
+    const value = new Date(date);
+    return `${value.getFullYear()}-${value.getMonth()}`;
+  };
+  const byMonth = new Map();
+  for (const entry of entries) {
+    if (['POS_SALE', 'RECEIVABLE_SALE'].includes(String(entry.sourceType || '').toUpperCase())) continue;
+    const key = monthKey(entry.date);
+    const totals = byMonth.get(key) || { revenue: 0, cogs: 0 };
+    for (const line of entry.lines || []) {
+      const type = String(line.account?.type || '').toLowerCase();
+      if (['revenue', 'income'].includes(type)) totals.revenue += Number(line.credit || 0) - Number(line.debit || 0);
+      else if (['expense', 'expenses'].includes(type) && isCostOfSalesAccount(line.account)) totals.cogs += Number(line.debit || 0) - Number(line.credit || 0);
+    }
+    byMonth.set(key, totals);
+  }
+  return byMonth;
+}
+
+async function postedOperationalFinancialByDay(scope, from, to) {
+  const entries = await prisma.journalEntry.findMany({
+    where: {
+      tenantId: scope.tenantId,
+      date: { gte: from, lt: to },
+      AND: [postedJournalWhere, ...(scope.branchId ? [{ OR: [{ branchId: scope.branchId }, { branchId: null }] }] : [])],
+    },
+    select: {
+      date: true,
+      sourceType: true,
+      lines: { select: { debit: true, credit: true, account: { select: { name: true, type: true, subType: true } } } },
+    },
+  });
+  const dayKey = (date) => {
+    const value = new Date(date);
+    return `${value.getFullYear()}-${value.getMonth()}-${value.getDate()}`;
+  };
+  const byDay = new Map();
+  for (const entry of entries) {
+    if (['POS_SALE', 'RECEIVABLE_SALE'].includes(String(entry.sourceType || '').toUpperCase())) continue;
+    const key = dayKey(entry.date);
+    const totals = byDay.get(key) || { revenue: 0, cogs: 0 };
+    for (const line of entry.lines || []) {
+      const type = String(line.account?.type || '').toLowerCase();
+      if (['revenue', 'income'].includes(type)) totals.revenue += Number(line.credit || 0) - Number(line.debit || 0);
+      else if (['expense', 'expenses'].includes(type) && isCostOfSalesAccount(line.account)) totals.cogs += Number(line.debit || 0) - Number(line.credit || 0);
+    }
+    byDay.set(key, totals);
+  }
+  return byDay;
+}
+
+async function postedReceivablePayableBalances(scope) {
+  const accounts = await prisma.account.findMany({
+    where: {
+      tenantId: scope.tenantId,
+      AND: [
+        { OR: [
+          { type: 'asset', name: { contains: 'receivable', mode: 'insensitive' } },
+          { type: 'liability', name: { contains: 'payable', mode: 'insensitive' } },
+        ] },
+        ...(scope.branchId ? [{ OR: [{ branchId: scope.branchId }, { branchId: null }] }] : []),
+      ],
+    },
+    select: { id: true, type: true, name: true },
+  });
+  if (!accounts.length) return { receivables: 0, payables: 0, hasReceivableActivity: false, hasPayableActivity: false };
+  const lines = await prisma.journalLine.groupBy({
+    by: ['accountId'],
+    where: {
+      accountId: { in: accounts.map(account => account.id) },
+      entry: {
+        tenantId: scope.tenantId,
+        AND: [postedJournalWhere, ...(scope.branchId ? [{ OR: [{ branchId: scope.branchId }, { branchId: null }] }] : [])],
+      },
+    },
+    _sum: { debit: true, credit: true },
+  });
+  const totals = new Map(lines.map(line => [line.accountId, Number(line._sum?.debit || 0) - Number(line._sum?.credit || 0)]));
+  let receivables = 0;
+  let payables = 0;
+  let hasReceivableActivity = false;
+  let hasPayableActivity = false;
+  for (const account of accounts) {
+    const balance = totals.get(account.id) || 0;
+    if (account.type === 'asset') {
+      receivables += balance;
+      hasReceivableActivity ||= totals.has(account.id);
+    } else if (account.type === 'liability') {
+      payables -= balance;
+      hasPayableActivity ||= totals.has(account.id);
+    }
+  }
+  return {
+    receivables: Math.max(0, Math.round(receivables * 100) / 100),
+    payables: Math.max(0, Math.round(payables * 100) / 100),
+    hasReceivableActivity,
+    hasPayableActivity,
+  };
+}
 
 function scopedExpenseWhere(scope, extra = {}) {
   const { branchId, ...rest } = extra;
@@ -167,7 +329,7 @@ router.get("/kpis", authenticateToken, async (req, res) => {
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const tenantFeatures = await getTenantFeatures(scope.tenantId);
     const financialReportsEnabled = hasFeatureAccess(tenantFeatures, 'reports.financial');
-    const salesEnabled = hasFeatureAccess(tenantFeatures, 'sales');
+    const salesEnabled = hasSalesFeature(tenantFeatures);
     const inventoryEnabled = hasFeatureAccess(tenantFeatures, 'inventory');
     const customersEnabled = hasFeatureAccess(tenantFeatures, 'customers');
     const customerWalletEnabled = hasFeatureAccess(tenantFeatures, 'customers.wallet');
@@ -177,7 +339,12 @@ router.get("/kpis", authenticateToken, async (req, res) => {
     const now = new Date();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const startOfLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const startOfNextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
     const visibleSales = { ...salesUserWhere(req), status: { notIn: ['cancelled', 'refunded'] } };
+    const canViewFinance = financialReportsEnabled && hasAnyReportPermission(req, ["financialProfitLoss"]);
+    const canViewFinancialBalances = financialReportsEnabled && (
+      hasPermission(req, 'canViewReportFinancialBalanceSheet') || hasPermission(req, 'canViewReportFinancialGeneralLedger')
+    );
 
     const [
       salesThisMonth,
@@ -213,47 +380,75 @@ router.get("/kpis", authenticateToken, async (req, res) => {
       prisma.customer.count({ where: scopedWhere(scope) }),
       prisma.sale.findMany({
         where: scopedWhere(scope, { createdAt: { gte: startOfMonth }, ...visibleSales }),
-        select: { items: { select: saleItemCostSelect } },
+        select: { id: true, total: true, tax: true, items: { select: saleItemCostSelect } },
       }),
       salesView.findMany({
         where: scopedWhere(scope, { createdAt: { gte: startOfMonth }, ...visibleSales }),
-        select: { items: { select: saleItemCostSelect } },
+        select: { id: true, total: true, tax: true, items: { select: saleItemCostSelect } },
       }),
     ]);
+    const [salesWithItemsLastMonth, saleRecordsWithItemsLastMonth] = canViewFinance ? await Promise.all([
+      prisma.sale.findMany({ where: scopedWhere(scope, { createdAt: { gte: startOfLastMonth, lt: startOfMonth }, ...visibleSales }), select: { id: true, total: true, tax: true, items: { select: saleItemCostSelect } } }),
+      salesView.findMany({ where: scopedWhere(scope, { createdAt: { gte: startOfLastMonth, lt: startOfMonth }, ...visibleSales }), select: { id: true, total: true, tax: true, items: { select: saleItemCostSelect } } }),
+    ]) : [[], []];
 
     // The reconciliation reads several related tables; keep it out of the broad
     // dashboard fan-out so hosted databases do not exhaust their connection pool.
     const receivables = await outstandingCustomerSummary(prisma, scope);
     const canViewCustomerWallet = customerWalletEnabled && hasPermission(req, 'canViewCustomerWallet');
     const walletOverview = canViewCustomerWallet ? await customerWalletDashboardData(scope) : null;
-
-    const revenueThisMonth = aggregateRevenue(salesThisMonth) + aggregateRevenue(saleRecordsThisMonth);
-    const revenueLastMonth = aggregateRevenue(salesLastMonth) + aggregateRevenue(saleRecordsLastMonth);
+    const [journalCurrent, journalPrevious, ledgerBalances] = await Promise.all([
+      canViewFinance ? postedFinancialSummary(scope, { gte: startOfMonth, lt: startOfNextMonth }) : null,
+      canViewFinance ? postedFinancialSummary(scope, { gte: startOfLastMonth, lt: startOfMonth }) : null,
+      canViewFinancialBalances ? postedReceivablePayableBalances(scope) : null,
+    ]);
+    const legacySalesTotals = (rows, journal, fallbackAggregate) => {
+      if (!rows.some(row => row.id && row.total !== undefined && row.total !== null)) {
+        return { revenue: aggregateRevenue(fallbackAggregate), cogs: rows.reduce((sum, sale) => sum + saleCogs(sale), 0) };
+      }
+      const unpostedSales = rows.filter(sale => !journal?.saleSourceIds.has(String(sale.id)));
+      return {
+        revenue: unpostedSales.reduce((sum, sale) => sum + Number(sale.total || 0) - Number(sale.tax || 0), 0),
+        cogs: unpostedSales.reduce((sum, sale) => sum + saleCogs(sale), 0),
+      };
+    };
+    const currentLegacy = [legacySalesTotals(salesWithItemsThisMonth, journalCurrent, salesThisMonth), legacySalesTotals(saleRecordsWithItemsThisMonth, journalCurrent, saleRecordsThisMonth)];
+    const previousLegacy = [legacySalesTotals(salesWithItemsLastMonth, journalPrevious, salesLastMonth), legacySalesTotals(saleRecordsWithItemsLastMonth, journalPrevious, saleRecordsLastMonth)];
+    const revenueThisMonth = journalCurrent?.hasRevenuePostings
+      ? Number(journalCurrent.revenue || 0) + currentLegacy.reduce((sum, row) => sum + row.revenue, 0)
+      : aggregateRevenue(salesThisMonth) + aggregateRevenue(saleRecordsThisMonth);
+    const revenueLastMonth = journalPrevious?.hasRevenuePostings
+      ? Number(journalPrevious.revenue || 0) + previousLegacy.reduce((sum, row) => sum + row.revenue, 0)
+      : aggregateRevenue(salesLastMonth) + aggregateRevenue(saleRecordsLastMonth);
     const revenueChange = revenueLastMonth ? ((revenueThisMonth - revenueLastMonth) / revenueLastMonth * 100).toFixed(1) : 0;
     const totalExpenses = aggregateTotal(expensesThisMonth, "amount") + Number(journalExpensesThisMonth || 0);
     const totalPurchases = aggregateTotal(purchasesThisMonth) + aggregateTotal(supplierPurchasesThisMonth);
-    const cogs = [...salesWithItemsThisMonth, ...saleRecordsWithItemsThisMonth].reduce((sum, sale) => sum + saleCogs(sale), 0);
+    const sourceCogs = currentLegacy.reduce((sum, row) => sum + row.cogs, 0);
+    const cogs = journalCurrent?.hasCogsPostings ? Number(journalCurrent.cogs || 0) + sourceCogs : sourceCogs;
     const grossProfit = revenueThisMonth - cogs;
     const netProfit = grossProfit - totalExpenses;
 
     const canViewSales = salesEnabled && hasSalesVisibility(req);
-    const canViewFinance = financialReportsEnabled && hasAnyReportPermission(req, ["financialProfitLoss"]);
     const canViewExpenses = expensesEnabled && hasPermission(req, "canViewExpense");
     const canViewInventory = inventoryEnabled && hasPermission(req, "canViewProduct");
     const canViewCustomers = customersEnabled && hasPermission(req, "canViewCustomer");
     const canViewReceivables = receivablesEnabled && hasPermission(req, "canViewReceivable");
     const purchasesEnabled = hasFeatureAccess(tenantFeatures, 'suppliers') || hasFeatureAccess(tenantFeatures, 'payables');
     const canViewPurchases = purchasesEnabled && (hasPermission(req, "canViewPurchase") || hasPermission(req, "canViewPayable"));
+    const canViewPayables = (purchasesEnabled && hasPermission(req, 'canViewPayable')) || canViewFinancialBalances;
+    const payableFallback = purchasesEnabled && canViewPayables && !ledgerBalances?.hasPayableActivity
+      ? await prisma.supplier.aggregate({ where: scopedWhere(scope), _sum: { balance: true } })
+      : null;
 
     res.json({
-      revenue: canViewSales ? revenueThisMonth : null,
-      revenueChange: canViewSales ? Number(revenueChange) : null,
+      revenue: canViewSales || canViewFinance ? revenueThisMonth : null,
+      revenueChange: canViewSales || canViewFinance ? Number(revenueChange) : null,
       salesCount: canViewSales ? aggregateCount(salesThisMonth) + aggregateCount(saleRecordsThisMonth) : null,
       taxCollected: taxEnabled && hasPermission(req, "canViewTax") ? aggregateTotal(salesThisMonth, "tax") + aggregateTotal(saleRecordsThisMonth, "tax") : null,
       totalDiscount: canViewSales ? aggregateTotal(salesThisMonth, "discount") + aggregateTotal(saleRecordsThisMonth, "discount") : null,
       purchases: canViewPurchases ? totalPurchases : null,
-      expenses: canViewExpenses ? totalExpenses : null,
-      operatingExpenses: canViewExpenses ? totalExpenses : null,
+      expenses: canViewExpenses || canViewFinance ? totalExpenses : null,
+      operatingExpenses: canViewExpenses || canViewFinance ? totalExpenses : null,
       cogs: canViewFinance ? cogs : null,
       grossProfit: canViewFinance ? grossProfit : null,
       netProfit: canViewFinance ? netProfit : null,
@@ -265,8 +460,13 @@ router.get("/kpis", authenticateToken, async (req, res) => {
       customerWithoutBalanceCount: canViewCustomers && hasPermission(req, 'canViewCustomerBalance') ? Math.max(0, customers - receivables._count) : null,
       customerWalletFunds: walletOverview?.total ?? null,
       customerWalletCustomerCount: walletOverview?.customerCount ?? null,
-      receivablesOutstanding: canViewReceivables ? receivables._sum.balance || 0 : null,
+      receivablesOutstanding: canViewReceivables || canViewFinancialBalances
+        ? ledgerBalances?.hasReceivableActivity ? ledgerBalances.receivables : receivables._sum.balance || 0
+        : null,
       receivablesCount: canViewReceivables ? receivables._count : null,
+      payablesOutstanding: canViewPayables
+        ? ledgerBalances?.hasPayableActivity ? ledgerBalances.payables : Number(payableFallback?._sum?.balance || 0)
+        : null,
     });
   } catch (err) {
     console.error("Dashboard KPIs error:", err);
@@ -287,7 +487,7 @@ router.get('/wallet-balances', authenticateToken, requirePermission('canViewCust
 });
 
 // Sales chart data (last 12 months)
-router.get("/sales-chart", authenticateToken, requireAnyPermission(["canViewSale", "canViewReportSalesSummary", "canViewReportSalesDaily", "canViewExpense"]), async (req, res) => {
+router.get("/sales-chart", authenticateToken, requireAnyPermission(["canViewSale", "canViewReportSalesSummary", "canViewReportSalesDaily", "canViewExpense", "canViewReportFinancialProfitLoss"]), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const now = new Date();
@@ -295,6 +495,15 @@ router.get("/sales-chart", authenticateToken, requireAnyPermission(["canViewSale
     const revenue = [];
     const expenses = [];
     const visibleSales = { ...salesUserWhere(req), status: { notIn: ['cancelled', 'refunded'] } };
+    const tenantFeatures = await getTenantFeatures(scope.tenantId);
+    const salesEnabled = hasSalesFeature(tenantFeatures);
+    const financialEnabled = hasFeatureAccess(tenantFeatures, 'reports.financial');
+    const expensesEnabled = hasFeatureAccess(tenantFeatures, 'expenses');
+    const canViewFinance = financialEnabled && hasPermission(req, 'canViewReportFinancialProfitLoss');
+    const trendStart = new Date(now.getFullYear(), now.getMonth() - 11, 1);
+    const trendEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    const moduleTrend = canViewFinance ? await postedOperationalFinancialTrend(scope, trendStart, trendEnd) : new Map();
+    const monthKey = (date) => `${date.getFullYear()}-${date.getMonth()}`;
 
     for (let i = 11; i >= 0; i--) {
       const start = new Date(now.getFullYear(), now.getMonth() - i, 1);
@@ -308,18 +517,14 @@ router.get("/sales-chart", authenticateToken, requireAnyPermission(["canViewSale
         prisma.expense.aggregate({ where: scopedExpenseWhere(scope, expenseDateWhere({ gte: start, lt: end })), _sum: { amount: true } }),
         journalExpenseTotal(scope, { gte: start, lt: end }),
       ]);
-      revenue.push(aggregateRevenue(saleAgg) + aggregateRevenue(saleRecordAgg));
+      revenue.push(aggregateRevenue(saleAgg) + aggregateRevenue(saleRecordAgg) + Number(moduleTrend.get(monthKey(start))?.revenue || 0));
       expenses.push(aggregateTotal(expAgg, "amount") + Number(journalExp || 0));
     }
 
-    const tenantFeatures = await getTenantFeatures(scope.tenantId);
-    const salesEnabled = hasFeatureAccess(tenantFeatures, 'sales');
-    const financialEnabled = hasFeatureAccess(tenantFeatures, 'reports.financial');
-    const expensesEnabled = hasFeatureAccess(tenantFeatures, 'expenses');
     res.json({
       labels,
-      revenue: salesEnabled && hasSalesVisibility(req) ? revenue : null,
-      expenses: financialEnabled && expensesEnabled && hasPermission(req, "canViewExpense") ? expenses : null,
+      revenue: (salesEnabled && hasSalesVisibility(req)) || canViewFinance ? revenue : null,
+      expenses: (financialEnabled && expensesEnabled && hasPermission(req, "canViewExpense")) || canViewFinance ? expenses : null,
     });
   } catch (err) {
     handleBranchError(res, err);
@@ -335,6 +540,10 @@ router.get("/profit-loss", authenticateToken, requireFeature('reports.financial'
     const grossProfit = [];
     const netProfit = [];
     const visibleSales = { ...salesUserWhere(req), status: { notIn: ['cancelled', 'refunded'] } };
+    const trendStart = new Date(now.getFullYear(), now.getMonth() - 5, 1);
+    const trendEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    const moduleTrend = await postedOperationalFinancialTrend(scope, trendStart, trendEnd);
+    const monthKey = (date) => `${date.getFullYear()}-${date.getMonth()}`;
 
     for (let i = 5; i >= 0; i--) {
       const start = new Date(now.getFullYear(), now.getMonth() - i, 1);
@@ -355,8 +564,9 @@ router.get("/profit-loss", authenticateToken, requireFeature('reports.financial'
           select: { items: { select: saleItemCostSelect } },
         }),
       ]);
-      const rev = aggregateRevenue(saleAgg) + aggregateRevenue(saleRecordAgg);
-      const cogs = [...salesWithItems, ...saleRecordsWithItems].reduce((sum, sale) => sum + saleCogs(sale), 0);
+      const moduleMonth = moduleTrend.get(monthKey(start));
+      const rev = aggregateRevenue(saleAgg) + aggregateRevenue(saleRecordAgg) + Number(moduleMonth?.revenue || 0);
+      const cogs = [...salesWithItems, ...saleRecordsWithItems].reduce((sum, sale) => sum + saleCogs(sale), 0) + Number(moduleMonth?.cogs || 0);
       const exp = aggregateTotal(expAgg, "amount") + Number(journalExp || 0);
       grossProfit.push(rev - cogs);
       netProfit.push(rev - cogs - exp);
@@ -375,7 +585,7 @@ router.get("/daily-performance", authenticateToken, requireAnyPermission(["canVi
     const tenantFeatures = await getTenantFeatures(scope.tenantId);
     const financialEnabled = hasFeatureAccess(tenantFeatures, 'reports.financial');
     const expensesEnabled = hasFeatureAccess(tenantFeatures, 'expenses');
-    const salesEnabled = hasFeatureAccess(tenantFeatures, 'sales');
+    const salesEnabled = hasSalesFeature(tenantFeatures);
     const now = new Date();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
@@ -400,6 +610,8 @@ router.get("/daily-performance", authenticateToken, requireAnyPermission(["canVi
       }),
       journalExpenseRows(scope, { gte: startOfMonth, lt: endOfMonth }),
     ]);
+    const canViewFinancials = financialEnabled && hasAnyReportPermission(req, ["financialProfitLoss"]);
+    const moduleByDay = canViewFinancials ? await postedOperationalFinancialByDay(scope, startOfMonth, endOfMonth) : new Map();
 
     // Build a map of day -> data
     const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
@@ -417,6 +629,13 @@ router.get("/daily-performance", authenticateToken, requireAnyPermission(["canVi
         dayMap[day].cogs += saleCogs(sale);
       }
     });
+
+    for (let d = 1; d <= daysInMonth; d++) {
+      const moduleTotals = moduleByDay.get(`${now.getFullYear()}-${now.getMonth()}-${d}`);
+      if (!moduleTotals) continue;
+      dayMap[d].revenue += Number(moduleTotals.revenue || 0);
+      dayMap[d].cogs += Number(moduleTotals.cogs || 0);
+    }
 
     // Aggregate expenses by day
     [...expenses, ...journalExpenses].forEach((exp) => {
@@ -436,25 +655,24 @@ router.get("/daily-performance", authenticateToken, requireAnyPermission(["canVi
 
     // Summary stats
     const bestDay = data.reduce((best, d) => d.revenue > best.revenue ? d : best, { day: 0, revenue: 0 });
-    const worstDay = data.reduce((worst, d) => d.salesCount > 0 && (worst.day === 0 || d.revenue < worst.revenue) ? d : worst, { day: 0, revenue: 0 });
+    const worstDay = data.reduce((worst, d) => d.revenue > 0 && (worst.day === 0 || d.revenue < worst.revenue) ? d : worst, { day: 0, revenue: 0 });
     const avgRevenue = data.reduce((sum, d) => sum + d.revenue, 0) / now.getDate();
 
     const canViewSales = salesEnabled && hasSalesVisibility(req);
-    const canViewFinancials = financialEnabled && hasAnyReportPermission(req, ["financialProfitLoss"]);
     const canViewExpenses = financialEnabled && expensesEnabled && hasPermission(req, "canViewExpense");
     res.json({
       data: data.map((entry) => ({
         ...entry,
-        revenue: canViewSales ? entry.revenue : null,
+        revenue: canViewSales || canViewFinancials ? entry.revenue : null,
         salesCount: canViewSales ? entry.salesCount : null,
         cogs: canViewFinancials ? entry.cogs : null,
         expenses: canViewExpenses ? entry.expenses : null,
         profit: canViewFinancials ? entry.profit : null,
       })),
       summary: {
-        bestDay: canViewSales && bestDay.day ? { day: bestDay.day, revenue: bestDay.revenue } : null,
-        worstDay: canViewSales && worstDay.day ? { day: worstDay.day, revenue: worstDay.revenue } : null,
-        avgDailyRevenue: canViewSales ? Math.round(avgRevenue * 100) / 100 : null,
+        bestDay: (canViewSales || canViewFinancials) && bestDay.day ? { day: bestDay.day, revenue: bestDay.revenue } : null,
+        worstDay: (canViewSales || canViewFinancials) && worstDay.day ? { day: worstDay.day, revenue: worstDay.revenue } : null,
+        avgDailyRevenue: canViewSales || canViewFinancials ? Math.round(avgRevenue * 100) / 100 : null,
         daysElapsed: now.getDate(),
         daysInMonth,
       },

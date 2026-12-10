@@ -7,13 +7,36 @@ prisma.tenantFeature = { findMany: async () => [
   'reports.financial', 'sales', 'inventory', 'customers', 'customers.wallet', 'receivables', 'expenses', 'settings.taxes',
 ].map((name) => ({ enabled: true, feature: { name } })) };
 for (const model of ['sale', 'saleRecord', 'creditNote', 'customer', 'customerPayment',
-  'customerPaymentAllocation', 'customerCreditApplication', 'customerWithdrawal', 'customerWallet', 'customerWalletTransaction', 'saleReturn', 'purchase', 'supplierPurchase', 'expense', 'journalEntry', 'product']) {
+  'customerPaymentAllocation', 'customerCreditApplication', 'customerWithdrawal', 'customerWallet', 'customerWalletTransaction', 'saleReturn', 'purchase', 'supplierPurchase', 'supplier', 'expense', 'journalEntry', 'journalLine', 'account', 'product']) {
   prisma[model] = Object.fromEntries(['aggregate', 'findMany', 'groupBy', 'count'].map((method) =>
     [method, async () => { throw new Error(`Unexpected query: ${model}.${method}`); }]));
 }
+prisma.account.findMany = async () => [];
+prisma.journalLine.groupBy = async () => [];
 // Inject the database dependency before loading the endpoint; tests never connect to a real database.
 globalThis.prisma = prisma;
-const { default: dashboard } = await import('../src/routes/dashboard.js');
+const { default: dashboard, summarizePostedFinancialEntries } = await import('../src/routes/dashboard.js');
+
+test('unified financial journal totals include module income and costs while marking represented sale sources', () => {
+  const totals = summarizePostedFinancialEntries([
+    { sourceType: 'POS_SALE', sourceId: 'sale-1', lines: [
+      { debit: 0, credit: 100, account: { type: 'revenue', name: 'Sales Revenue' } },
+      { debit: 60, credit: 0, account: { type: 'expense', subType: 'cost_of_sales', name: 'Cost of Sales' } },
+    ] },
+    { sourceType: 'PROPERTY_RENT_CHARGE', sourceId: 'rent-1', lines: [
+      { debit: 0, credit: 50, account: { type: 'revenue', name: 'Rental Income' } },
+      { debit: 5, credit: 0, account: { type: 'expense', subType: 'cost_of_sales', name: 'Rental Service Cost of Sales' } },
+    ] },
+    { sourceType: 'PROPERTY_RENT_CORRECTION', sourceId: 'rent-correction-1', lines: [
+      { debit: 10, credit: 0, account: { type: 'revenue', name: 'Rental Income' } },
+    ] },
+  ]);
+  assert.equal(totals.revenue, 140);
+  assert.equal(totals.cogs, 65);
+  assert.equal(totals.hasRevenuePostings, true);
+  assert.equal(totals.hasCogsPostings, true);
+  assert.deepEqual([...totals.saleSourceIds], ['sale-1']);
+});
 
 test('dashboard recomputes legacy receivables and excludes reversed sales and sales tax from profit', async (t) => {
   const makeSale = (id, total, tax, extra = {}) => ({ id, tenantId: 'tenant', customerId: 'customer',

@@ -120,6 +120,21 @@ test('Cloudflare Worker serves app navigations from the app shell and leaves ass
   await worker.fetch(new Request('https://core.jibusales.app/assets/app.js'), env);
   assert.equal(requestedAssets.at(-1), 'https://core.jibusales.app/assets/app.js');
 
+  const missingChunkWorker = loadTypeScriptModule(sourceRoot + '/worker.ts').default;
+  const missingChunk = await missingChunkWorker.fetch(new Request('https://core.jibusales.app/assets/missing-chunk.js'), {
+    ...env,
+    ASSETS: { fetch: async () => new Response('<!doctype html><title>App</title>', { headers: { 'Content-Type': 'text/html; charset=utf-8' } }) },
+  });
+  assert.equal(missingChunk.status, 404);
+  assert.match(missingChunk.headers.get('content-type'), /text\/plain/);
+  assert.match(missingChunk.headers.get('cache-control'), /no-store/);
+
+  const shell = await missingChunkWorker.fetch(new Request('https://core.jibusales.app/tenant/bar/orders'), {
+    ...env,
+    ASSETS: { fetch: async () => new Response('<!doctype html><div id="root"></div>', { headers: { 'Content-Type': 'text/html; charset=utf-8' } }) },
+  });
+  assert.match(shell.headers.get('cache-control'), /no-store/);
+
   const legacyLogin = await worker.fetch(new Request('https://app.jibusales.app/login?from=legacy'), env);
   assert.equal(legacyLogin.status, 302);
   assert.equal(legacyLogin.headers.get('location'), 'https://core.jibusales.app/login?from=legacy');

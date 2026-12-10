@@ -17,33 +17,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 
 const PIE_COLORS = ['#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#f97316', '#ec4899', '#84cc16', '#6366f1', '#14b8a6']
 
-type ModuleDashboardMetric = { label: string; value: string | number; detail?: string }
 type OwingCustomer = { id: string; name: string; phone?: string | null; maskedPhone?: string | null; balance: number }
 type WalletCustomer = { id: string; name: string; branch?: string | null; balance: number }
-
-function ModuleSnapshotCard({ title, description, metrics, accent }: { title: string; description: string; metrics: ModuleDashboardMetric[]; accent: string }) {
-  const [expanded, setExpanded] = useState(false)
-  const visibleMetrics = expanded ? metrics : metrics.slice(0, 2)
-  return <Card className={`h-full overflow-hidden border-t-2 ${accent} bg-card shadow-sm`}>
-    <CardHeader className="space-y-1 p-4 pb-2">
-      <CardTitle className="text-sm font-semibold">{title}</CardTitle>
-      <CardDescription className="line-clamp-1 text-xs">{description}</CardDescription>
-    </CardHeader>
-    <CardContent className="relative px-4 pb-3 pt-1">
-      <div className="grid grid-cols-2 gap-x-4 gap-y-3 pr-9">
-        {visibleMetrics.map(metric => <div key={metric.label} className="min-w-0">
-          <p className="truncate text-[11px] font-medium text-muted-foreground">{metric.label}</p>
-          <p className="mt-0.5 truncate text-lg font-semibold tabular-nums leading-tight">{metric.value ?? '—'}</p>
-          {metric.detail && <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{metric.detail}</p>}
-        </div>)}
-      </div>
-      {metrics.length > 2 && <button type="button" onClick={() => setExpanded(value => !value)} aria-expanded={expanded} aria-label={`${expanded ? 'Collapse' : 'Expand'} ${title} details`}
-        className="absolute right-2 top-1/2 flex size-8 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-        {expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
-      </button>}
-    </CardContent>
-  </Card>
-}
 
 function DashboardMetricCard({ title, value, caption, icon, accent, details }: {
   title: string
@@ -75,15 +50,12 @@ function DashboardMetricCard({ title, value, caption, icon, accent, details }: {
 export default function DashboardPage() {
   const { user, hasPermission } = useJWTAuth()
   const { hasFeature, hasAnyFeature } = useFeatureAccess()
-  const hasLandlordWorkspace = hasFeature('property_management.landlord')
-  const hasAgentWorkspace = hasFeature('property_management.agent')
   const [billingReminder, setBillingReminder] = useState<any>(null)
   const [showBillingPrompt, setShowBillingPrompt] = useState(false)
   const [billingForm, setBillingForm] = useState({ networkProvider: 'MTN', phoneNumber: user?.phone || '', email: user?.email || '', paymentMethod: 'mobile_money', gateway: 'relworx' })
   const [billingPaymentState, setBillingPaymentState] = useState<'idle' | 'pending' | 'success' | 'failed'>('idle')
   const [billingPollRef, setBillingPollRef] = useState<string | null>(null)
   const [showMoreInsights, setShowMoreInsights] = useState(false)
-  const [moduleSnapshots, setModuleSnapshots] = useState<{ property: any; restaurant: any; hr: any; rentals: any; clinic: any; pharmacy: any }>({ property: null, restaurant: null, hr: null, rentals: null, clinic: null, pharmacy: null })
   const [owingDialogOpen, setOwingDialogOpen] = useState(false)
   const [owingCustomers, setOwingCustomers] = useState<OwingCustomer[]>([])
   const [owingLoading, setOwingLoading] = useState(false)
@@ -107,6 +79,8 @@ export default function DashboardPage() {
   const canViewPaymentMethodsDashboard = hasAnyFeature(['sales', 'sales.pos', 'sales.orders'])
     && (hasPermission('canViewSale') || hasPermission('canViewReportSalesSummary'))
   const canViewFinancialDashboard = hasFeature('reports.financial') && hasPermission('canViewReportFinancialProfitLoss')
+  const canViewFinancialBalances = hasFeature('reports.financial')
+    && (hasPermission('canViewReportFinancialBalanceSheet') || hasPermission('canViewReportFinancialGeneralLedger'))
   const dashboardAccess = {
     sales: canViewSalesDashboard,
     finance: canViewFinancialDashboard,
@@ -116,21 +90,15 @@ export default function DashboardPage() {
     paymentMethods: canViewPaymentMethodsDashboard,
     customers: hasPermission('canViewCustomer'),
     wallets: canViewCustomerWallet,
-    receivables: hasPermission('canViewReceivable'),
+    receivables: (hasFeature('receivables') && hasPermission('canViewReceivable')) || canViewFinancialBalances,
+    payables: (hasAnyFeature(['payables', 'suppliers']) && hasPermission('canViewPayable')) || canViewFinancialBalances,
     tax: hasPermission('canViewTax'),
   }
   const scopeKey = [user?.tenantId, user?.id, user?.branchId].join(':')
   const { kpis, salesChart, profitLoss, topProducts, paymentMethods, dailyPerf,
     loading, isOfflineData, error: dashboardError, refresh } = useDashboardData(dashboardEnabled, online, scopeKey, dashboardAccess)
 
-  const canViewProperty = hasAnyFeature(['property_management.landlord', 'property_management.agent']) && hasPermission('canViewPropertyPortfolio')
-  const canViewRestaurant = hasFeature('restaurant') && hasPermission('canViewRestaurant')
-  const canViewHR = hasFeature('hr') && hasPermission('canViewHR')
-  const canViewRentals = hasFeature('rentals') && hasPermission('canViewRental')
-  const canViewClinic = hasFeature('clinic_management') && hasPermission('canViewClinic')
-  const canViewPharmacy = hasFeature('pharmacy_management') && hasPermission('canViewPharmacy')
   const canViewCustomerBalance = hasPermission('canViewCustomerBalance')
-  const dashboardModules = [canViewProperty && (hasAgentWorkspace && !hasLandlordWorkspace ? 'Property Agent' : hasLandlordWorkspace && !hasAgentWorkspace ? 'Landlord' : 'Property Management'), canViewRestaurant && 'Restaurant & Bar', canViewHR && 'HR Management', canViewRentals && 'Rentals', canViewClinic && 'Clinic', canViewPharmacy && 'Pharmacy'].filter(Boolean) as string[]
 
   const openOwingCustomerList = async () => {
     if (!canViewCustomerBalance || !hasPermission('canViewCustomer')) return
@@ -175,28 +143,6 @@ export default function DashboardPage() {
       setWalletLoading(false)
     }
   }
-  useEffect(() => {
-    let active = true
-    setModuleSnapshots({ property: null, restaurant: null, hr: null, rentals: null, clinic: null, pharmacy: null })
-    const loadSnapshot = async (key: 'property' | 'restaurant' | 'hr' | 'rentals' | 'clinic' | 'pharmacy', path: string, enabled: boolean) => {
-      if (!enabled) return
-      try {
-        const response = await apiFetch(path)
-        const snapshot = response.ok ? await response.json() : null
-        if (active && snapshot) setModuleSnapshots(current => ({ ...current, [key]: snapshot }))
-      } catch { /* Module summaries should not block the main dashboard. */ }
-    }
-    void Promise.all([
-      loadSnapshot('property', '/api/property-management/overview', canViewProperty),
-      loadSnapshot('restaurant', '/api/restaurant/dashboard', canViewRestaurant),
-      loadSnapshot('hr', '/api/hr/dashboard', canViewHR),
-      loadSnapshot('rentals', '/api/rentals/dashboard/summary', canViewRentals),
-      loadSnapshot('clinic', '/api/clinic/dashboard', canViewClinic),
-      loadSnapshot('pharmacy', '/api/pharmacy/dashboard', canViewPharmacy),
-    ])
-    return () => { active = false }
-  }, [canViewProperty, canViewRestaurant, canViewHR, canViewRentals, canViewClinic, canViewPharmacy, scopeKey])
-
   useEffect(() => {
     setBillingForm(current => ({
       ...current,
@@ -423,11 +369,8 @@ export default function DashboardPage() {
           <p className="text-sm text-muted-foreground">{formatDisplayDate(new Date())}</p>
         </div>
       </div>
-      {dashboardModules.length > 0 && <div className="flex flex-wrap items-center gap-2" aria-label="Enabled business areas">
-        {dashboardModules.map(module => <span key={module} className="rounded-md border border-border/70 bg-card px-2.5 py-1 text-xs font-medium text-muted-foreground">{module}</span>)}
-      </div>}
       {dashboardError && <p role="alert" className="text-sm text-amber-700">{dashboardError}</p>}
-      {!Object.values(dashboardAccess).some(Boolean) && !hasPermission('canViewCustomer') && !hasPermission('canViewPayable') && !hasPermission('canViewPurchase') && !hasPermission('canViewTax') && !canViewProperty && !canViewRestaurant && !canViewHR && (
+      {!Object.values(dashboardAccess).some(Boolean) && (
         <p className="rounded-md border border-slate-200 bg-white p-4 text-sm text-slate-600">Your dashboard is ready. Ask your business admin to grant the module viewing permissions for the insights you need.</p>
       )}
 
@@ -455,80 +398,24 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {(moduleSnapshots.property || moduleSnapshots.restaurant || moduleSnapshots.hr || moduleSnapshots.rentals || moduleSnapshots.clinic || moduleSnapshots.pharmacy) && <section className="space-y-3" aria-label="Module operations">
-        <div className="flex flex-wrap items-end justify-between gap-2 border-l-2 border-primary pl-3">
-          <div><h2 className="text-lg font-semibold">Operational performance</h2><p className="text-sm text-muted-foreground">Current activity across your business areas.</p></div>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {moduleSnapshots.property && <ModuleSnapshotCard
-            title={hasAgentWorkspace && !hasLandlordWorkspace ? 'Property Agent Operations' : hasLandlordWorkspace && !hasAgentWorkspace ? 'Landlord Portfolio' : 'Property Management'}
-            description="Occupancy, rent roll, and portfolio health."
-            accent="border-t-sky-500"
-            metrics={[
-              ...(hasAgentWorkspace ? [{ label: 'Landlord clients', value: moduleSnapshots.property.landlordClients ?? '—' }] : []),
-              { label: hasAgentWorkspace && !hasLandlordWorkspace ? 'Managed properties' : 'Properties', value: hasAgentWorkspace && !hasLandlordWorkspace ? moduleSnapshots.property.managedProperties ?? '—' : moduleSnapshots.property.properties },
-              { label: 'Occupied units', value: `${Number(moduleSnapshots.property.occupied || 0).toLocaleString()} / ${Number(moduleSnapshots.property.units || 0).toLocaleString()}` },
-              { label: 'Active tenancies', value: moduleSnapshots.property.activeTenancies },
-              { label: 'Outstanding rent', value: formatCurrency(moduleSnapshots.property.outstandingRent || 0), detail: `${Number(moduleSnapshots.property.vacant || 0).toLocaleString()} vacant units` },
-              ...((hasPermission('canViewPropertyCollections') || hasPermission('canViewPropertyReports')) ? [{ label: 'Collected this month', value: formatCurrency(moduleSnapshots.property.collectedThisMonth || 0), detail: `${Number(moduleSnapshots.property.paymentCount || 0).toLocaleString()} payments` }] : []),
-              ...(hasPermission('canViewPropertyReports') ? [{ label: 'Overdue rent', value: formatCurrency(moduleSnapshots.property.arrears || 0) }] : []),
-            ]}
-          />}
-          {moduleSnapshots.restaurant && <ModuleSnapshotCard title="Restaurant & bar" description="Today’s service and live queues." accent="border-t-orange-500" metrics={[
-            { label: 'Orders today', value: moduleSnapshots.restaurant.ordersToday },
-            { label: 'Open tables', value: moduleSnapshots.restaurant.occupiedTables, detail: `${Number(moduleSnapshots.restaurant.openTables || 0).toLocaleString()} available` },
-            { label: 'Kitchen queue', value: moduleSnapshots.restaurant.kitchenOrders },
-            { label: 'Bar queue', value: moduleSnapshots.restaurant.barOrders },
-            ...(moduleSnapshots.restaurant.todaySales != null ? [{ label: 'Sales today', value: formatCurrency(moduleSnapshots.restaurant.todaySales), detail: `${Number(moduleSnapshots.restaurant.completedCount || 0).toLocaleString()} completed orders` }] : []),
-          ]} />}
-          {moduleSnapshots.hr && <ModuleSnapshotCard title="People & payroll" description="Workforce, attendance, and approvals." accent="border-t-violet-500" metrics={[
-            { label: 'Active employees', value: moduleSnapshots.hr.stats?.activeEmployees },
-            { label: 'Present today', value: moduleSnapshots.hr.stats?.employeesPresentToday, detail: `${Number(moduleSnapshots.hr.stats?.employeesAbsentToday || 0).toLocaleString()} absent` },
-            { label: 'Salary payable', value: formatCurrency(moduleSnapshots.hr.stats?.salaryPayable || 0) },
-            { label: 'Pending approvals', value: Number(moduleSnapshots.hr.stats?.payrollAwaitingApproval || 0) + Number(moduleSnapshots.hr.stats?.leaveRequestsAwaitingApproval || 0), detail: 'Payroll and leave' },
-          ]} />}
-          {moduleSnapshots.rentals && <ModuleSnapshotCard title="Rental operations" description="Assets, returns, and collections." accent="border-t-emerald-500" metrics={[
-            { label: 'Items checked out', value: moduleSnapshots.rentals.itemsOut ?? 0, detail: `${Number(moduleSnapshots.rentals.activeCount || 0).toLocaleString()} active hires` },
-            { label: 'Due back today', value: moduleSnapshots.rentals.dueTodayCount ?? 0, detail: `${Number(moduleSnapshots.rentals.reservationCount || 0).toLocaleString()} upcoming reservations` },
-            { label: 'Overdue rentals', value: moduleSnapshots.rentals.overdueCount ?? 0, detail: `Outstanding ${formatCurrency(moduleSnapshots.rentals.overdueBalance || 0)}` },
-            { label: 'Rental balance due', value: formatCurrency(moduleSnapshots.rentals.outstandingBalance || 0), detail: `${formatCurrency(moduleSnapshots.rentals.depositsHeld || 0)} deposits held` },
-            { label: 'Collections this month', value: formatCurrency(moduleSnapshots.rentals.collectionsThisMonth || 0), detail: `${Number(moduleSnapshots.rentals.receiptsThisMonth || 0).toLocaleString()} receipts` },
-            { label: 'Returns today', value: moduleSnapshots.rentals.returnsToday ?? 0 },
-          ]} />}
-          {moduleSnapshots.clinic && <ModuleSnapshotCard title="Clinic activity" description="Care operations at a glance." accent="border-t-rose-500" metrics={[
-            { label: 'Patients', value: moduleSnapshots.clinic.patients ?? 0 },
-            { label: 'Appointments today', value: moduleSnapshots.clinic.appointmentsToday ?? 0 },
-            { label: 'Encounters today', value: moduleSnapshots.clinic.encountersToday ?? 0 },
-            { label: 'Open prescriptions', value: moduleSnapshots.clinic.openPrescriptions ?? 0 },
-          ]} />}
-          {moduleSnapshots.pharmacy && <ModuleSnapshotCard title="Pharmacy activity" description="Medicine availability and fulfillment." accent="border-t-teal-500" metrics={[
-            { label: 'Active batches', value: moduleSnapshots.pharmacy.batches ?? 0 },
-            { label: 'Medicine units', value: Number(moduleSnapshots.pharmacy.batchUnits || 0).toLocaleString() },
-            { label: 'Expiring within 90 days', value: moduleSnapshots.pharmacy.expiringWithin90Days ?? 0 },
-            { label: 'Prescriptions to dispense', value: moduleSnapshots.pharmacy.prescriptionsToDispense ?? 0 },
-            { label: 'Dispensed today', value: moduleSnapshots.pharmacy.dispensedToday ?? 0 },
-          ]} />}
-        </div>
-      </section>}
-
       {/* KPI Cards Row 1 — only show for enabled features */}
       <section aria-label="Business performance" className="space-y-3">
-      <div><h2 className="text-lg font-semibold">Business performance</h2><p className="text-sm text-muted-foreground">Key financial and trading indicators for this month.</p></div>
+      <div><h2 className="text-lg font-semibold">Business performance</h2><p className="text-sm text-muted-foreground">Month-to-date financial results and current balances, consolidated across enabled business operations.</p></div>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {hasFeature('sales') && canViewSalesDashboard && <DashboardMetricCard title="Revenue" value={formatCurrency(k.revenue)}
+        {(canViewFinancialDashboard || canViewSalesDashboard) && <DashboardMetricCard title="Revenue" value={formatCurrency(k.revenue)}
           caption={k.revenueChange == null ? 'This month' : `${Math.abs(k.revenueChange)}% ${k.revenueChange >= 0 ? 'up' : 'down'} vs last month`}
           icon={<DollarSign className="size-4 text-blue-500" />} accent="border-l-blue-500" details={<>
             <div className="flex justify-between gap-3"><span className="text-muted-foreground">Revenue this month</span><span className="font-medium tabular-nums">{formatCurrency(k.revenue)}</span></div>
             <div className="flex justify-between gap-3"><span className="text-muted-foreground">Discounts given</span><span className="font-medium tabular-nums">{formatCurrency(k.totalDiscount || 0)}</span></div>
           </>} />}
 
-        {hasFeature('accounting') && canViewFinancialDashboard && <DashboardMetricCard title="Net Profit" value={<span className={k.netProfit >= 0 ? 'text-green-700' : 'text-red-600'}>{formatCurrency(k.netProfit)}</span>}
+        {canViewFinancialDashboard && <DashboardMetricCard title="Net Profit" value={<span className={k.netProfit >= 0 ? 'text-green-700' : 'text-red-600'}>{formatCurrency(k.netProfit)}</span>}
           caption={`${profitMargin}% margin`} icon={<PiggyBank className="size-4 text-green-600" />} accent="border-l-green-500" details={<>
             <div className="flex justify-between gap-3"><span className="text-muted-foreground">Gross profit</span><span className="font-medium tabular-nums">{formatCurrency(k.grossProfit)}</span></div>
             <div className="flex justify-between gap-3"><span className="text-muted-foreground">Operating expenses</span><span className="font-medium tabular-nums">{formatCurrency(k.expenses)}</span></div>
           </>} />}
 
-        {hasFeature('sales') && canViewSalesDashboard && <DashboardMetricCard title="Sales" value={Number(k.salesCount || 0).toLocaleString()}
+        {hasAnyFeature(['sales', 'sales.pos', 'sales.orders']) && canViewSalesDashboard && <DashboardMetricCard title="Sales" value={Number(k.salesCount || 0).toLocaleString()}
           caption="Transactions this month" icon={<ShoppingCart className="size-4 text-purple-600" />} accent="border-l-purple-500" details={<>
             <div className="flex justify-between gap-3"><span className="text-muted-foreground">Average sale</span><span className="font-medium tabular-nums">{Number(k.salesCount) > 0 ? formatCurrency(Number(k.revenue || 0) / Number(k.salesCount)) : formatCurrency(0)}</span></div>
             <div className="flex justify-between gap-3"><span className="text-muted-foreground">Revenue</span><span className="font-medium tabular-nums">{formatCurrency(k.revenue)}</span></div>
@@ -540,24 +427,27 @@ export default function DashboardPage() {
 
       {/* KPI Cards Row 2 — only show for enabled features */}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {hasFeature('accounting') && canViewFinancialDashboard && <DashboardMetricCard title="Gross Profit" value={formatCurrency(k.grossProfit)}
+        {canViewFinancialDashboard && <DashboardMetricCard title="Gross Profit" value={formatCurrency(k.grossProfit)}
           caption="Revenue less cost of sales" icon={<Banknote className="size-4 text-muted-foreground" />} accent="border-l-slate-400" details={<>
             <div className="flex justify-between gap-3"><span className="text-muted-foreground">Revenue</span><span className="font-medium tabular-nums">{formatCurrency(k.revenue)}</span></div>
             <div className="flex justify-between gap-3"><span className="text-muted-foreground">Cost of sales</span><span className="font-medium tabular-nums">{formatCurrency(k.cogs)}</span></div>
           </>} />}
 
-        {hasFeature('accounting') && canViewFinancialDashboard && <DashboardMetricCard title="Cost of Sales (COGS)" value={formatCurrency(k.cogs)}
+        {canViewFinancialDashboard && <DashboardMetricCard title="Cost of Sales (COGS)" value={formatCurrency(k.cogs)}
           caption="Inventory cost recognized on sales" icon={<ShoppingCart className="size-4 text-amber-600" />} accent="border-l-amber-500" details={<div className="flex justify-between gap-3"><span className="text-muted-foreground">Gross profit after cost of sales</span><span className="font-medium tabular-nums">{formatCurrency(k.grossProfit)}</span></div>} />}
 
-        {hasFeature('expenses') && hasPermission('canViewExpense') && <DashboardMetricCard title="Operating Expenses" value={formatCurrency(k.expenses)}
+        {(hasFeature('expenses') && hasPermission('canViewExpense') || canViewFinancialDashboard) && <DashboardMetricCard title="Operating Expenses" value={formatCurrency(k.expenses)}
           caption="Running costs, excluding cost of sales" icon={<CreditCard className="size-4 text-muted-foreground" />} accent="border-l-slate-400" details={<div className="flex justify-between gap-3"><span className="text-muted-foreground">Operating expenses this month</span><span className="font-medium tabular-nums">{formatCurrency(k.expenses)}</span></div>} />}
 
-        {hasFeature('receivables') && hasPermission('canViewReceivable') && <DashboardMetricCard title="Receivables" value={k.receivablesOutstanding == null ? 'Unavailable offline' : formatCurrency(k.receivablesOutstanding)}
-          caption={k.receivablesCount == null ? 'Connect to refresh' : `${Number(k.receivablesCount).toLocaleString()} ${nouns.partiesLower} with balances due`}
+        {dashboardAccess.receivables && <DashboardMetricCard title="Receivables" value={k.receivablesOutstanding == null ? 'Unavailable offline' : formatCurrency(k.receivablesOutstanding)}
+          caption={k.receivablesCount == null ? 'Business balances due' : `${Number(k.receivablesCount).toLocaleString()} ${nouns.partiesLower} with balances due`}
           icon={<DollarSign className="size-4 text-muted-foreground" />} accent="border-l-indigo-500" details={<>
             <div className="flex justify-between gap-3"><span className="text-muted-foreground">Amount due</span><span className="font-medium tabular-nums">{formatCurrency(k.receivablesOutstanding)}</span></div>
             <div className="flex justify-between gap-3"><span className="text-muted-foreground">{nouns.parties} owing</span><span className="font-medium tabular-nums">{Number(k.receivablesCount || 0).toLocaleString()}</span></div>
           </>} />}
+
+        {dashboardAccess.payables && <DashboardMetricCard title="Payables" value={k.payablesOutstanding == null ? 'Unavailable offline' : formatCurrency(k.payablesOutstanding)}
+          caption="Outstanding business obligations" icon={<CreditCard className="size-4 text-rose-600" />} accent="border-l-rose-500" details={<div className="flex justify-between gap-3"><span className="text-muted-foreground">Amount due</span><span className="font-medium tabular-nums">{formatCurrency(k.payablesOutstanding)}</span></div>} />}
 
         {canViewCustomerWallet && <DashboardMetricCard title={`${nouns.party} Wallet Funds`} value={k.customerWalletFunds == null ? '—' : formatCurrency(k.customerWalletFunds)}
           caption={`Funds currently held on behalf of ${nouns.partiesLower}`} icon={<WalletCards className="size-4 text-fuchsia-700 dark:text-fuchsia-300" />} accent="border-l-fuchsia-600" details={<>
@@ -587,7 +477,7 @@ export default function DashboardPage() {
       </section>
 
       {/* Daily Performance Chart */}
-      {(hasFeature('sales') && canViewSalesDashboard || hasFeature('accounting') && canViewFinancialDashboard) && dailyPerf && (
+      {(hasAnyFeature(['sales', 'sales.pos', 'sales.orders']) && canViewSalesDashboard || hasFeature('accounting') && canViewFinancialDashboard) && dailyPerf && (
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -633,7 +523,7 @@ export default function DashboardPage() {
                 labelFormatter={(label) => `Day ${label}`}
                 contentStyle={{ ...chartTooltip.contentStyle, fontSize: 13 }} labelStyle={chartTooltip.labelStyle} itemStyle={chartTooltip.itemStyle}
               />
-            {canViewSalesDashboard && <Bar dataKey="revenue" fill="url(#colorRevBar)" radius={[3, 3, 0, 0]} name="revenue" />}
+            {(canViewSalesDashboard || canViewFinancialDashboard) && <Bar dataKey="revenue" fill="url(#colorRevBar)" radius={[3, 3, 0, 0]} name="revenue" />}
               {canViewFinancialDashboard && <Bar dataKey="profit" fill="url(#colorProfitBar)" radius={[3, 3, 0, 0]} name="profit" />}
             </BarChart>
           </ResponsiveContainer>
@@ -641,7 +531,7 @@ export default function DashboardPage() {
       </Card>
       )}
 
-      {(canViewSalesDashboard || canViewFinancialDashboard || hasFeature('sales') && hasPermission('canViewSale')) && <div className="flex justify-center pt-1">
+      {(canViewSalesDashboard || canViewFinancialDashboard || hasAnyFeature(['sales', 'sales.pos', 'sales.orders']) && hasPermission('canViewSale')) && <div className="flex justify-center pt-1">
         <button type="button" onClick={() => setShowMoreInsights(value => !value)} aria-expanded={showMoreInsights}
           className="inline-flex min-h-10 items-center gap-2 rounded-md border border-border bg-card px-4 text-sm font-medium shadow-sm transition-colors hover:border-primary/40 hover:bg-muted/60">
           {showMoreInsights ? <>Show fewer insights <ChevronUp className="h-4 w-4" /></> : <>Explore more insights <ChevronDown className="h-4 w-4" /></>}
@@ -652,7 +542,7 @@ export default function DashboardPage() {
       {/* Charts Row — only show for enabled features */}
       {(canViewSalesDashboard || canViewFinancialDashboard) && <section className="space-y-3" aria-label="Financial trends"><div className="border-l-2 border-primary pl-3"><h2 className="text-lg font-semibold">Trends &amp; mix</h2><p className="text-sm text-muted-foreground">{`Recent performance and how ${nouns.partiesLower} are paying.`}</p></div><div className="grid gap-4 xl:grid-cols-2">
         {/* Revenue vs Operating Expenses Chart */}
-        {hasFeature('sales') && (canViewSalesDashboard || hasPermission('canViewExpense')) && (
+        {hasAnyFeature(['sales', 'sales.pos', 'sales.orders']) && (canViewSalesDashboard || hasPermission('canViewExpense')) && (
         <Card className="min-w-0">
           <CardHeader>
             <CardTitle>Revenue vs Operating Expenses</CardTitle>
@@ -665,8 +555,8 @@ export default function DashboardPage() {
                 <XAxis dataKey="name" tick={{ ...chartAxisTick, fontSize: 12 }} axisLine={chartAxisLine} tickLine={chartAxisLine} />
                 <YAxis tick={{ ...chartAxisTick, fontSize: 12 }} tickFormatter={(v) => `${(v / 1000).toFixed(0)}k`} axisLine={chartAxisLine} tickLine={chartAxisLine} />
                 <Tooltip {...chartTooltip} formatter={(value: number) => formatCurrency(value)} />
-                {canViewSalesDashboard && <Line type="monotone" dataKey="revenue" stroke="#2563eb" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} name="Revenue" />}
-                {hasPermission('canViewExpense') && <Line type="monotone" dataKey="expenses" stroke="#ef4444" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} strokeDasharray="7 7" name="Operating Expenses" />}
+                {(canViewSalesDashboard || canViewFinancialDashboard) && <Line type="monotone" dataKey="revenue" stroke="#2563eb" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} name="Revenue" />}
+                {(hasPermission('canViewExpense') || canViewFinancialDashboard) && <Line type="monotone" dataKey="expenses" stroke="#ef4444" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} strokeDasharray="7 7" name="Operating Expenses" />}
               </LineChart>
             </ResponsiveContainer>
           </CardContent>

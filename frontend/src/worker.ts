@@ -63,8 +63,17 @@ export default {
         ? request
         : new Request(new URL(assetPath, request.url), request)
       const response = await env.ASSETS.fetch(assetRequest)
-      if (requestUrl.pathname.startsWith('/assets/') && response.headers.get('content-type')?.includes('text/html')) {
-        return withSecurityHeaders(new Response('Asset not found', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }))
+      const contentType = response.headers.get('content-type') || ''
+      if (isAppAsset && (response.status === 404 || contentType.toLowerCase().includes('text/html'))) {
+        return withSecurityHeaders(new Response('Asset not found', {
+          status: 404,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+        }))
+      }
+      if (!isAppAsset && isAppHost && contentType.toLowerCase().includes('text/html')) {
+        const headers = new Headers(response.headers)
+        headers.set('Cache-Control', 'no-store, no-cache, must-revalidate')
+        return withSecurityHeaders(new Response(response.body, { status: response.status, statusText: response.statusText, headers }))
       }
       return withSecurityHeaders(response)
     }

@@ -1401,6 +1401,7 @@ export interface DashboardKpis {
     customerWalletCustomerCount?: number | null
   receivablesOutstanding: number | null
   receivablesCount: number | null
+  payablesOutstanding?: number | null
 }
 
 export interface SalesChartData {

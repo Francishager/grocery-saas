@@ -15,6 +15,24 @@ import './index.css'
 const API_URL = getApiBaseUrl()
 const isAppRoute = ['core.jibusales.app', 'app.jibusales.app'].includes(window.location.hostname) || window.location.pathname.startsWith('/tenant/')
 if (isAppRoute) {
+  window.addEventListener('vite:preloadError', (event) => {
+    event.preventDefault()
+    const reloadKey = 'jibusales:stale-chunk-reload-at'
+    try {
+      const previousReload = Number(sessionStorage.getItem(reloadKey) || 0)
+      if (Date.now() - previousReload > 30_000) {
+        sessionStorage.setItem(reloadKey, String(Date.now()))
+        window.location.reload()
+      }
+    } catch {
+      window.location.reload()
+    }
+  })
+  window.setTimeout(() => {
+    try { sessionStorage.removeItem('jibusales:stale-chunk-reload-at') } catch { /* Storage may be unavailable. */ }
+  }, 30_000)
+}
+if (isAppRoute) {
   document.title = 'JibuSales Business'
   document.querySelector('meta[name="description"]')?.setAttribute('content', 'Manage sales, inventory, customers, payments and business records with JibuSales.')
   document.querySelector('meta[name="keywords"]')?.remove()
