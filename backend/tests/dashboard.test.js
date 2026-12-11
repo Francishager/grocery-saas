@@ -19,6 +19,17 @@ prisma.payablesAccountingConfig.findUnique = async () => null;
 globalThis.prisma = prisma;
 const { default: dashboard, summarizePostedFinancialEntries } = await import('../src/routes/dashboard.js');
 const { propertyRentDashboardData } = await import('../src/routes/dashboard.js');
+const { canViewOperationalRevenue } = await import('../src/utils/dashboardMetrics.js');
+
+test('module revenue access requires both an enabled feature and its matching permission', () => {
+  const hasFeature = (features, feature) => features.has(feature);
+
+  assert.equal(canViewOperationalRevenue(new Set(['fuel_station.reports']), ['canViewReportFuelSalesSummary'], hasFeature), true);
+  assert.equal(canViewOperationalRevenue(new Set(['fuel_station.reports']), ['canViewFuelStationReport'], hasFeature), true);
+  assert.equal(canViewOperationalRevenue(new Set(['fuel_station.reports']), ['canViewPharmacyReports'], hasFeature), false);
+  assert.equal(canViewOperationalRevenue(new Set(['fuel_station.reports']), [], hasFeature), false);
+  assert.equal(canViewOperationalRevenue(new Set(), ['*'], hasFeature), false);
+});
 
 test('unified financial journal totals include module income and costs while marking represented sale sources', () => {
   const totals = summarizePostedFinancialEntries([
@@ -41,11 +52,16 @@ test('unified financial journal totals include module income and costs while mar
   assert.deepEqual([...totals.saleSourceIds], ['sale-1']);
 });
 
-test('property dashboard totals rent charges and plans separately and uses only designated owner payable accounts', async (t) => {
-  t.mock.method(prisma.rentCharge, 'findMany', async () => [
+test('property dashboard derives rent due from amounts, avoids active-plan double counting, and uses designated payable accounts', async (t) => {
+  t.mock.method(prisma.rentCharge, 'findMany', async ({ where }) => {
+    assert.equal('status' in where, false);
+    return [
     { tenancyId: 'tenant-a', amount: 100, amountPaid: 40 },
     { tenancyId: 'tenant-b', amount: 50, amountPaid: 0 },
-  ]);
+    // Amounts are authoritative when legacy charge status is stale.
+    { tenancyId: 'tenant-c', amount: 30, amountPaid: 0, status: 'paid' },
+    ];
+  });
   t.mock.method(prisma.propertyRentPaymentPlan, 'findMany', async () => [
     { tenancyId: 'tenant-b', totalAmount: 120, amountPaid: 25 },
   ]);
@@ -68,11 +84,28 @@ test('property dashboard totals rent charges and plans separately and uses only 
     'UGX',
   );
 
-  assert.equal(result.receivables, 205);
-  assert.equal(result.tenantCount, 2);
+  assert.equal(result.receivables, 235);
+  assert.equal(result.tenantCount, 3);
   assert.equal(result.collected, 300);
   assert.equal(result.ownerPayables, 1100);
   assert.equal(result.income, 780);
+});
+
+test('unified dashboard totals include posted revenue and cost from non-sales modules', () => {
+  const totals = summarizePostedFinancialEntries([
+    { sourceType: 'FUEL_METER_SALE', sourceId: 'shift-1', lines: [
+      { debit: 0, credit: 900, account: { type: 'revenue', name: 'Fuel Sales' } },
+      { debit: 650, credit: 0, account: { type: 'expense', subType: 'cost_of_sales', name: 'Fuel Cost of Sales' } },
+    ] },
+    { sourceType: 'RENTAL_EARNED_REVENUE', sourceId: 'rental-1', lines: [
+      { debit: 0, credit: 120, account: { type: 'income', name: 'Rental Hire Income' } },
+    ] },
+  ]);
+
+  assert.equal(totals.revenue, 1020);
+  assert.equal(totals.cogs, 650);
+  assert.equal(totals.hasRevenuePostings, true);
+  assert.equal(totals.hasCogsPostings, true);
 });
 
 test('dashboard recomputes legacy receivables and excludes reversed sales and sales tax from profit', async (t) => {

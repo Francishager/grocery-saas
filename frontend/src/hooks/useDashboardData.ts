@@ -5,6 +5,7 @@ import { getSyncStatus, onSyncStatusChange } from '@/db/sync'
 
 export interface DashboardDataAccess {
   sales: boolean
+  revenue?: boolean
   finance: boolean
   expenses: boolean
   inventory: boolean
@@ -21,8 +22,8 @@ export interface DashboardDataAccess {
 function maskKpis(value: DashboardKpis, access: DashboardDataAccess): DashboardKpis {
   return {
     ...value,
-    revenue: access.sales || access.finance ? value.revenue : null,
-    revenueChange: access.sales || access.finance ? value.revenueChange : null,
+    revenue: (access.revenue ?? (access.sales || access.finance)) ? value.revenue : null,
+    revenueChange: (access.revenue ?? (access.sales || access.finance)) ? value.revenueChange : null,
     salesCount: access.sales ? value.salesCount : null,
     taxCollected: access.tax ? value.taxCollected : null,
     totalDiscount: access.sales ? value.totalDiscount : null,
@@ -84,7 +85,7 @@ export function useDashboardData(enabled: boolean, online: boolean, scopeKey: st
         setKpis(maskKpis(localKpis, access))
         setSalesChart({
           labels: charts.salesChart.labels,
-          revenue: access.sales || access.finance ? charts.salesChart.revenue : [],
+          revenue: (access.revenue ?? (access.sales || access.finance)) ? charts.salesChart.revenue : [],
           expenses: access.expenses || access.finance ? charts.salesChart.expenses : [],
         })
         setProfitLoss(access.finance ? charts.profitLoss : null)
@@ -115,14 +116,14 @@ export function useDashboardData(enabled: boolean, online: boolean, scopeKey: st
     }).catch(() => undefined)
     await Promise.allSettled([
       kpiRequest,
-      ...(access.sales || access.expenses || access.finance ? [section(dashboardApi.getSalesChart(controller.signal), setSalesChart)] : []),
+      ...(access.sales || access.revenue || access.expenses || access.finance ? [section(dashboardApi.getSalesChart(controller.signal), setSalesChart)] : []),
       ...(access.finance ? [section(dashboardApi.getProfitLoss(controller.signal), setProfitLoss)] : []),
       ...((access.topProducts ?? (access.sales && access.inventory)) ? [section(dashboardApi.getTopProducts(controller.signal), setTopProducts)] : []),
       ...((access.paymentMethods ?? access.sales) ? [section(dashboardApi.getPaymentMethods(controller.signal), setPaymentMethods)] : []),
-      ...(access.sales || access.finance ? [section(dashboardApi.getDailyPerformance(controller.signal), setDailyPerf)] : []),
+      ...((access.revenue ?? (access.sales || access.finance)) ? [section(dashboardApi.getDailyPerformance(controller.signal), setDailyPerf)] : []),
     ])
     if (current()) setRefreshing(false)
-  }, [enabled, online, scopeKey, access.sales, access.finance, access.expenses, access.inventory, access.topProducts, access.paymentMethods, access.customers, access.wallets, access.receivables, access.payables, access.tax])
+  }, [enabled, online, scopeKey, access.sales, access.revenue, access.finance, access.expenses, access.inventory, access.topProducts, access.paymentMethods, access.customers, access.wallets, access.receivables, access.payables, access.tax])
 
   useEffect(() => {
     setKpis(null)

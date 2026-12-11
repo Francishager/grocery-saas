@@ -79,6 +79,19 @@ export default function DashboardPage() {
   const canViewPaymentMethodsDashboard = hasAnyFeature(['sales', 'sales.pos', 'sales.orders'])
     && (hasPermission('canViewSale') || hasPermission('canViewReportSalesSummary'))
   const canViewFinancialDashboard = hasFeature('reports.financial') && hasPermission('canViewReportFinancialProfitLoss')
+  const canViewOperationalRevenue = [
+    { features: ['reports.financial'], permissions: ['canViewReportFinancialIncome'] },
+    { features: ['property_management.landlord', 'property_management.agent'], permissions: ['canViewPropertyReports'] },
+    { features: ['reports.rentals'], permissions: ['canViewReportRentalsSummary', 'canViewRentalReport'] },
+    { features: ['fuel_station.reports'], permissions: ['canViewReportFuelSalesSummary', 'canViewFuelStationReport'] },
+    { features: ['bar', 'restaurant.bar', 'restaurant.orders'], permissions: ['canViewBarOrders', 'canViewRestaurant'] },
+    { features: ['restaurant', 'restaurant.orders'], permissions: ['canViewRestaurant', 'canViewRestaurantReport'] },
+    { features: ['clinic_management'], permissions: ['canViewClinicReports'] },
+    { features: ['pharmacy_management'], permissions: ['canViewPharmacyReports'] },
+    { features: ['service.appointments'], permissions: ['canViewServiceAppointmentReport', 'canViewServiceBusinessReport'] },
+    { features: ['reports.services'], permissions: ['canViewReportServicesSummary', 'canViewReportServicesSales'] },
+  ].some(entry => hasAnyFeature(entry.features) && entry.permissions.some(hasPermission))
+  const canViewRevenueDashboard = canViewSalesDashboard || canViewFinancialDashboard || canViewOperationalRevenue
   const canViewFinancialBalances = hasFeature('reports.financial')
     && (hasPermission('canViewReportFinancialBalanceSheet') || hasPermission('canViewReportFinancialGeneralLedger'))
   const hasPropertyManagement = hasAnyFeature(['property_management.landlord', 'property_management.agent'])
@@ -88,6 +101,7 @@ export default function DashboardPage() {
   const canViewPropertyDashboard = canViewPropertyReports || canViewPropertyCollections
   const dashboardAccess = {
     sales: canViewSalesDashboard,
+    revenue: canViewRevenueDashboard,
     finance: canViewFinancialDashboard,
     expenses: hasPermission('canViewExpense'),
     inventory: hasAnyFeature(['inventory', 'inventory.products']) && hasPermission('canViewProduct'),
@@ -408,11 +422,11 @@ export default function DashboardPage() {
       <section aria-label="Business performance" className="space-y-3">
       <div><h2 className="text-lg font-semibold">Business performance</h2><p className="text-sm text-muted-foreground">Month-to-date financial results and current balances, consolidated across enabled business operations.</p></div>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {(canViewFinancialDashboard || canViewSalesDashboard) && <DashboardMetricCard title="Revenue" value={formatCurrency(k.revenue)}
+        {canViewRevenueDashboard && <DashboardMetricCard title="Revenue" value={formatCurrency(k.revenue)}
           caption={k.revenueChange == null ? 'This month' : `${Math.abs(k.revenueChange)}% ${k.revenueChange >= 0 ? 'up' : 'down'} vs last month`}
           icon={<DollarSign className="size-4 text-blue-500" />} accent="border-l-blue-500" details={<>
             <div className="flex justify-between gap-3"><span className="text-muted-foreground">Revenue this month</span><span className="font-medium tabular-nums">{formatCurrency(k.revenue)}</span></div>
-            <div className="flex justify-between gap-3"><span className="text-muted-foreground">Discounts given</span><span className="font-medium tabular-nums">{formatCurrency(k.totalDiscount || 0)}</span></div>
+            {canViewSalesDashboard && <div className="flex justify-between gap-3"><span className="text-muted-foreground">Discounts given</span><span className="font-medium tabular-nums">{formatCurrency(k.totalDiscount || 0)}</span></div>}
           </>} />}
         {canViewPropertyReports && !canViewFinancialDashboard && <DashboardMetricCard title="Property rental income" value={formatCurrency(k.propertyRentIncome)}
           caption="Rent income recognized from owned properties" icon={<Building2 className="size-4 text-emerald-600" />} accent="border-l-emerald-500" details={<div className="flex justify-between gap-3"><span className="text-muted-foreground">Posted rent income this month</span><span className="font-medium tabular-nums">{formatCurrency(k.propertyRentIncome)}</span></div>} />}
@@ -492,7 +506,7 @@ export default function DashboardPage() {
       </section>
 
       {/* Daily Performance Chart */}
-      {(hasAnyFeature(['sales', 'sales.pos', 'sales.orders']) && canViewSalesDashboard || hasFeature('accounting') && canViewFinancialDashboard) && dailyPerf && (
+      {canViewRevenueDashboard && dailyPerf && (
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -538,7 +552,7 @@ export default function DashboardPage() {
                 labelFormatter={(label) => `Day ${label}`}
                 contentStyle={{ ...chartTooltip.contentStyle, fontSize: 13 }} labelStyle={chartTooltip.labelStyle} itemStyle={chartTooltip.itemStyle}
               />
-            {(canViewSalesDashboard || canViewFinancialDashboard) && <Bar dataKey="revenue" fill="url(#colorRevBar)" radius={[3, 3, 0, 0]} name="revenue" />}
+            {canViewRevenueDashboard && <Bar dataKey="revenue" fill="url(#colorRevBar)" radius={[3, 3, 0, 0]} name="revenue" />}
               {canViewFinancialDashboard && <Bar dataKey="profit" fill="url(#colorProfitBar)" radius={[3, 3, 0, 0]} name="profit" />}
             </BarChart>
           </ResponsiveContainer>

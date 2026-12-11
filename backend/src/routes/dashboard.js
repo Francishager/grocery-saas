@@ -6,6 +6,7 @@ import { authenticateToken, requireAnyPermission, requirePermission } from "../.
 import { handleBranchError, resolveBranchScope, salesUserWhere, scopedWhere } from "../utils/branchAccess.js";
 import { expenseDateWhere, loadJournalExpenseRows, postedJournalWhere } from '../utils/reportAccounting.js';
 import { getTenantFeatures, hasFeatureAccess, requireFeature } from '../../middleware/featureCheck.js';
+import { canViewOperationalRevenue, OPERATIONAL_REVENUE_PERMISSION_KEYS } from '../utils/dashboardMetrics.js';
 
 const router = Router();
 const salesView = createReceivableSalesView(prisma);
@@ -194,7 +195,6 @@ export async function propertyRentDashboardData(scope, dateRange, tenantCurrency
     prisma.rentCharge.findMany({
       where: {
         tenantId: scope.tenantId,
-        status: { in: ['unpaid', 'partial', 'overdue'] },
         planAllocations: { none: { plan: { status: 'active' } } },
         tenancy: { currency: { equals: tenantCurrency, mode: 'insensitive' } },
       },
@@ -377,6 +377,8 @@ router.get("/kpis", authenticateToken, async (req, res) => {
     const canViewFinancialBalances = financialReportsEnabled && (
       hasPermission(req, 'canViewReportFinancialBalanceSheet') || hasPermission(req, 'canViewReportFinancialGeneralLedger')
     );
+    const canViewSales = salesEnabled && hasSalesVisibility(req);
+    const canViewBusinessRevenue = canViewSales || canViewFinance || canViewOperationalRevenue(tenantFeatures, req.user?.permissions, hasFeatureAccess);
 
     const [
       salesThisMonth,
@@ -430,8 +432,8 @@ router.get("/kpis", authenticateToken, async (req, res) => {
     const canViewCustomerWallet = customerWalletEnabled && hasPermission(req, 'canViewCustomerWallet');
     const walletOverview = canViewCustomerWallet ? await customerWalletDashboardData(scope) : null;
     const [journalCurrent, journalPrevious] = await Promise.all([
-      canViewFinance ? postedFinancialSummary(scope, { gte: startOfMonth, lt: startOfNextMonth }) : null,
-      canViewFinance ? postedFinancialSummary(scope, { gte: startOfLastMonth, lt: startOfMonth }) : null,
+      canViewBusinessRevenue ? postedFinancialSummary(scope, { gte: startOfMonth, lt: startOfNextMonth }) : null,
+      canViewBusinessRevenue ? postedFinancialSummary(scope, { gte: startOfLastMonth, lt: startOfMonth }) : null,
     ]);
     const propertyRent = canViewPropertyReports || canViewPropertyCollections
       ? await propertyRentDashboardData(
@@ -466,7 +468,6 @@ router.get("/kpis", authenticateToken, async (req, res) => {
     const grossProfit = revenueThisMonth - cogs;
     const netProfit = grossProfit - totalExpenses;
 
-    const canViewSales = salesEnabled && hasSalesVisibility(req);
     const canViewExpenses = expensesEnabled && hasPermission(req, "canViewExpense");
     const canViewInventory = inventoryEnabled && hasPermission(req, "canViewProduct");
     const canViewCustomers = customersEnabled && hasPermission(req, "canViewCustomer");
@@ -495,8 +496,8 @@ router.get("/kpis", authenticateToken, async (req, res) => {
       + (canViewPropertyReceivables ? Number(propertyRent?.tenantCount || 0) : 0);
 
     res.json({
-      revenue: canViewSales || canViewFinance ? revenueThisMonth : null,
-      revenueChange: canViewSales || canViewFinance ? Number(revenueChange) : null,
+      revenue: canViewBusinessRevenue ? revenueThisMonth : null,
+      revenueChange: canViewBusinessRevenue ? Number(revenueChange) : null,
       salesCount: canViewSales ? aggregateCount(salesThisMonth) + aggregateCount(saleRecordsThisMonth) : null,
       taxCollected: taxEnabled && hasPermission(req, "canViewTax") ? aggregateTotal(salesThisMonth, "tax") + aggregateTotal(saleRecordsThisMonth, "tax") : null,
       totalDiscount: canViewSales ? aggregateTotal(salesThisMonth, "discount") + aggregateTotal(saleRecordsThisMonth, "discount") : null,
@@ -547,7 +548,7 @@ router.get('/wallet-balances', authenticateToken, requirePermission('canViewCust
 });
 
 // Sales chart data (last 12 months)
-router.get("/sales-chart", authenticateToken, requireAnyPermission(["canViewSale", "canViewReportSalesSummary", "canViewReportSalesDaily", "canViewExpense", "canViewReportFinancialProfitLoss"]), async (req, res) => {
+router.get("/sales-chart", authenticateToken, requireAnyPermission(["canViewSale", "canViewReportSalesSummary", "canViewReportSalesDaily", "canViewExpense", "canViewReportFinancialProfitLoss", ...OPERATIONAL_REVENUE_PERMISSION_KEYS]), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const now = new Date();
@@ -560,9 +561,10 @@ router.get("/sales-chart", authenticateToken, requireAnyPermission(["canViewSale
     const financialEnabled = hasFeatureAccess(tenantFeatures, 'reports.financial');
     const expensesEnabled = hasFeatureAccess(tenantFeatures, 'expenses');
     const canViewFinance = financialEnabled && hasPermission(req, 'canViewReportFinancialProfitLoss');
+    const canViewBusinessRevenue = (salesEnabled && hasSalesVisibility(req)) || canViewOperationalRevenue(tenantFeatures, req.user?.permissions, hasFeatureAccess);
     const trendStart = new Date(now.getFullYear(), now.getMonth() - 11, 1);
     const trendEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-    const moduleTrend = canViewFinance ? await postedOperationalFinancialTrend(scope, trendStart, trendEnd) : new Map();
+    const moduleTrend = canViewFinance || canViewBusinessRevenue ? await postedOperationalFinancialTrend(scope, trendStart, trendEnd) : new Map();
     const monthKey = (date) => `${date.getFullYear()}-${date.getMonth()}`;
 
     for (let i = 11; i >= 0; i--) {
@@ -583,7 +585,7 @@ router.get("/sales-chart", authenticateToken, requireAnyPermission(["canViewSale
 
     res.json({
       labels,
-      revenue: (salesEnabled && hasSalesVisibility(req)) || canViewFinance ? revenue : null,
+      revenue: canViewBusinessRevenue || canViewFinance ? revenue : null,
       expenses: (financialEnabled && expensesEnabled && hasPermission(req, "canViewExpense")) || canViewFinance ? expenses : null,
     });
   } catch (err) {
@@ -639,13 +641,14 @@ router.get("/profit-loss", authenticateToken, requireFeature('reports.financial'
 });
 
 // Daily performance within current month
-router.get("/daily-performance", authenticateToken, requireAnyPermission(["canViewSale", "canViewReportSalesDaily", "canViewReportFinancialProfitLoss", "canViewReportFinancialExpense"]), async (req, res) => {
+router.get("/daily-performance", authenticateToken, requireAnyPermission(["canViewSale", "canViewReportSalesDaily", "canViewReportFinancialProfitLoss", "canViewReportFinancialExpense", ...OPERATIONAL_REVENUE_PERMISSION_KEYS]), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const tenantFeatures = await getTenantFeatures(scope.tenantId);
     const financialEnabled = hasFeatureAccess(tenantFeatures, 'reports.financial');
     const expensesEnabled = hasFeatureAccess(tenantFeatures, 'expenses');
     const salesEnabled = hasSalesFeature(tenantFeatures);
+    const canViewBusinessRevenue = canViewOperationalRevenue(tenantFeatures, req.user?.permissions, hasFeatureAccess);
     const now = new Date();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
@@ -671,7 +674,7 @@ router.get("/daily-performance", authenticateToken, requireAnyPermission(["canVi
       journalExpenseRows(scope, { gte: startOfMonth, lt: endOfMonth }),
     ]);
     const canViewFinancials = financialEnabled && hasAnyReportPermission(req, ["financialProfitLoss"]);
-    const moduleByDay = canViewFinancials ? await postedOperationalFinancialByDay(scope, startOfMonth, endOfMonth) : new Map();
+    const moduleByDay = canViewFinancials || canViewBusinessRevenue ? await postedOperationalFinancialByDay(scope, startOfMonth, endOfMonth) : new Map();
 
     // Build a map of day -> data
     const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
@@ -723,16 +726,16 @@ router.get("/daily-performance", authenticateToken, requireAnyPermission(["canVi
     res.json({
       data: data.map((entry) => ({
         ...entry,
-        revenue: canViewSales || canViewFinancials ? entry.revenue : null,
+        revenue: canViewSales || canViewFinancials || canViewBusinessRevenue ? entry.revenue : null,
         salesCount: canViewSales ? entry.salesCount : null,
         cogs: canViewFinancials ? entry.cogs : null,
         expenses: canViewExpenses ? entry.expenses : null,
         profit: canViewFinancials ? entry.profit : null,
       })),
       summary: {
-        bestDay: (canViewSales || canViewFinancials) && bestDay.day ? { day: bestDay.day, revenue: bestDay.revenue } : null,
-        worstDay: (canViewSales || canViewFinancials) && worstDay.day ? { day: worstDay.day, revenue: worstDay.revenue } : null,
-        avgDailyRevenue: canViewSales || canViewFinancials ? Math.round(avgRevenue * 100) / 100 : null,
+        bestDay: (canViewSales || canViewFinancials || canViewBusinessRevenue) && bestDay.day ? { day: bestDay.day, revenue: bestDay.revenue } : null,
+        worstDay: (canViewSales || canViewFinancials || canViewBusinessRevenue) && worstDay.day ? { day: worstDay.day, revenue: worstDay.revenue } : null,
+        avgDailyRevenue: canViewSales || canViewFinancials || canViewBusinessRevenue ? Math.round(avgRevenue * 100) / 100 : null,
         daysElapsed: now.getDate(),
         daysInMonth,
       },
