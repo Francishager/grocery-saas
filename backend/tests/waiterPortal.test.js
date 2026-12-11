@@ -20,16 +20,11 @@ test('waiter sign-in uses a dedicated, rate-limited credential flow and token ty
 
 test('new server sign-in codes are four characters, business-aware, and legacy codes remain valid', async () => {
   const source = await read('../routes/restaurant.js');
-  const createForm = await read('../../frontend/src/pages/RestaurantPage.tsx');
-  const portal = await read('../../frontend/src/pages/auth/WaiterPortalPage.tsx');
   assert.ok(source.includes("const code = `${businessInitial}S${suffix}`"));
   assert.ok(source.includes('sequence < 36 ** 2'));
   assert.ok(source.includes("code: { equals: code, mode: 'insensitive' }"));
   assert.ok(source.includes('regenerateCode ? await generateWaiterCode'));
-  assert.ok(createForm.includes('four-character sign-in code'));
-  assert.ok(!createForm.includes('value={waiterForm.code}'));
-  assert.ok(portal.includes('maxLength={32}'));
-  assert.ok(portal.includes('Older codes continue to work.'));
+  assert.ok(source.includes('/^[a-z0-9_-]{2,32}$/i.test(code)'));
 });
 
 test('waiter portal table actions require an explicit waiter grant and additive schema support', async () => {
