@@ -101,6 +101,17 @@ async function getTenantSessionContext(user, tenantId) {
   }
   if (tenantId !== user.tenantId && !hasTenantOwnerAccess(user.id, tenant, membership)) return null;
   const crossTenantOwner = tenantId !== user.tenantId;
+  let cashAccountId = user.cashAccountId || null
+  let cashAccount = user.cashAccount || null
+  if (crossTenantOwner) {
+    const assignment = await prisma.userCashAccountAssignment.findUnique({
+      where: { tenantId_userId: { tenantId, userId: user.id } },
+      include: { cashAccount: { select: { id: true, tenantId: true, name: true, type: true, isActive: true } } },
+    })
+    const assigned = assignment?.cashAccount
+    cashAccount = assigned?.tenantId === tenantId && assigned.isActive ? assigned : null
+    cashAccountId = cashAccount?.id || null
+  }
   return {
     tenant,
     crossTenantOwner,
@@ -110,8 +121,8 @@ async function getTenantSessionContext(user, tenantId) {
       tenant,
       role: crossTenantOwner ? 'owner' : user.role,
       branches: crossTenantOwner ? [] : (user.branches || []),
-      cashAccountId: crossTenantOwner ? null : user.cashAccountId,
-      cashAccount: crossTenantOwner ? null : user.cashAccount,
+      cashAccountId,
+      cashAccount,
     },
   };
 }

@@ -106,7 +106,7 @@ async function generateUniqueBarcode(tenantId, branchId, excludeProductId) {
     const weightedSum = [...payload].reduce((sum, digit, index) => sum + Number(digit) * (index % 2 === 0 ? 1 : 3), 0);
     const barcode = `${payload}${(10 - (weightedSum % 10)) % 10}`;
     const existing = await prisma.product.findFirst({
-      where: { tenantId, branchId, barcode, ...(excludeProductId ? { id: { not: excludeProductId } } : {}) },
+      where: { tenantId, branchId, barcode, isActive: true, ...(excludeProductId ? { id: { not: excludeProductId } } : {}) },
       select: { id: true },
     });
     if (!existing) return barcode;
@@ -712,6 +712,7 @@ export async function resolveUniqueSku(prisma, tenantId, branchId, name, itemTyp
         tenantId,
         branchId,
         sku: candidate,
+        isActive: true,
         ...(excludeId ? { NOT: { id: excludeId } } : {}),
       },
       select: { id: true },
@@ -734,6 +735,7 @@ async function ensureUniqueProductName(prisma, tenantId, branchId, name, exclude
     where: {
       tenantId,
       branchId,
+      isActive: true,
       name: { equals: normalizedName, mode: "insensitive" },
       ...(excludeId ? { NOT: { id: excludeId } } : {}),
     },

@@ -242,5 +242,7 @@ test('deployment migration is additive and source delete flows create Trash entr
   for (const path of ['../src/routes/inventory.js', '../src/routes/staff.js', '../routes/expenses.js', '../routes/hr.js']) {
     assert.match(await readFile(new URL(path, import.meta.url), 'utf8'), /moveToTrash\(/);
   }
-  assert.match(await readFile(new URL('../start.sh', import.meta.url), 'utf8'), /ensure-trash-schema/);
+  const bootstrap = await readFile(new URL('../src/scripts/run-locked-schema-bootstrap.js', import.meta.url), 'utf8');
+  assert.match(bootstrap, /'ensure-trash-schema\.js'/);
+  assert.match(bootstrap, /'ensure-tenant-cash-account-schema\.js'/);
 });

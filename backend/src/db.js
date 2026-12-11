@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client'
 import 'dotenv/config'
+import { extendTenantQueryGuard } from './utils/tenantQueryGuard.js'
 
 const globalForPrisma = globalThis
 const resolvedDatabaseUrl =
@@ -12,10 +13,13 @@ if (resolvedDatabaseUrl && !process.env.DATABASE_URL) {
   process.env.DATABASE_URL = resolvedDatabaseUrl
 }
 
-export const prisma = globalForPrisma.prisma ?? new PrismaClient({
+const basePrisma = globalForPrisma.prismaBase ?? new PrismaClient({
     log: process.env.NODE_ENV === 'development' ? ['query', 'error', 'warn'] : ['error'],
   })
 
+if (!globalForPrisma.prismaBase) globalForPrisma.prismaBase = basePrisma
+
+export const prisma = globalForPrisma.prisma ?? extendTenantQueryGuard(basePrisma)
 globalForPrisma.prisma = prisma
 
 export default prisma

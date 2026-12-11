@@ -23,62 +23,62 @@ model Branch {
   tenantId String
   tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
-  users                 UserBranch[]
-  products              Product[]
-  accounts              Account[]
-  cashAccounts          CashAccount[]
-  sales                 Sale[]
-  purchases             Purchase[]
-  customers             Customer[]
-  customerWallets       CustomerWallet[]
-  saleRecords           SaleRecord[]
-  customerPayments      CustomerPayment[]
+  users                      UserBranch[]
+  products                   Product[]
+  accounts                   Account[]
+  cashAccounts               CashAccount[]
+  sales                      Sale[]
+  purchases                  Purchase[]
+  customers                  Customer[]
+  customerWallets            CustomerWallet[]
+  saleRecords                SaleRecord[]
+  customerPayments           CustomerPayment[]
   customerWalletTransactions CustomerWalletTransaction[]
-  customerWithdrawals   CustomerWithdrawal[]
-  invoices              Invoice[]
-  suppliers             Supplier[]
-  supplierPurchases     SupplierPurchase[]
-  supplierPayments      SupplierPayment[]
-  expenses              Expense[]
-  rentals               Rental[]
-  saleReturns           SaleReturn[]
-  journalEntries        JournalEntry[]
-  employees             Employee[]
-  payrolls              Payroll[]
-  stockTransfersFrom    StockTransfer[]       @relation("TransferFrom")
-  stockTransfersTo      StockTransfer[]       @relation("TransferTo")
-  restaurantTables      RestaurantTable[]
-  restaurantMenuEntries RestaurantMenuEntry[]
-  restaurantOrders      RestaurantOrder[]
-  reservations          Reservation[]
-  fuelPumps             FuelPump[]
-  fuelTanks             FuelTank[]
-  fuelDeliveries        FuelDelivery[]
-  fuelShiftReports      FuelShiftReport[]
-  fuelSales             FuelSale[]
-  fuelDipstickReadings  FuelDipstickReading[]
-  fuelPricing           FuelPricing[]
-  fuelCompliance        FuelCompliance[]
-  fuelVehicles          FuelVehicle[]
-  fuelMaintenance       FuelMaintenanceRecord[]
-  productionOrders      ProductionOrder[]
-  farmFields            FarmField[]
-  livestock             Livestock[]
-  harvests              Harvest[]
-  farmExpenses          FarmExpense[]
-  appointments          Appointment[]
-  salonChairs           SalonChair[]
-  workOrders            WorkOrder[]
-  serviceContracts      ServiceContract[]
-  serviceJobCards       ServiceJobCard[]
-  serviceFeedback       ServiceFeedback[]
-  serviceTechnicians    ServiceTechnician[]
-  assets                Asset[]
-  fuelCards             FuelCard[]
-  fuelCardTransactions  FuelCardTransaction[]
-  taxPayments           TaxPayment[]
-  creditNotes           CreditNote[]
-  debitNotes            DebitNote[]
+  customerWithdrawals        CustomerWithdrawal[]
+  invoices                   Invoice[]
+  suppliers                  Supplier[]
+  supplierPurchases          SupplierPurchase[]
+  supplierPayments           SupplierPayment[]
+  expenses                   Expense[]
+  rentals                    Rental[]
+  saleReturns                SaleReturn[]
+  journalEntries             JournalEntry[]
+  employees                  Employee[]
+  payrolls                   Payroll[]
+  stockTransfersFrom         StockTransfer[]             @relation("TransferFrom")
+  stockTransfersTo           StockTransfer[]             @relation("TransferTo")
+  restaurantTables           RestaurantTable[]
+  restaurantMenuEntries      RestaurantMenuEntry[]
+  restaurantOrders           RestaurantOrder[]
+  reservations               Reservation[]
+  fuelPumps                  FuelPump[]
+  fuelTanks                  FuelTank[]
+  fuelDeliveries             FuelDelivery[]
+  fuelShiftReports           FuelShiftReport[]
+  fuelSales                  FuelSale[]
+  fuelDipstickReadings       FuelDipstickReading[]
+  fuelPricing                FuelPricing[]
+  fuelCompliance             FuelCompliance[]
+  fuelVehicles               FuelVehicle[]
+  fuelMaintenance            FuelMaintenanceRecord[]
+  productionOrders           ProductionOrder[]
+  farmFields                 FarmField[]
+  livestock                  Livestock[]
+  harvests                   Harvest[]
+  farmExpenses               FarmExpense[]
+  appointments               Appointment[]
+  salonChairs                SalonChair[]
+  workOrders                 WorkOrder[]
+  serviceContracts           ServiceContract[]
+  serviceJobCards            ServiceJobCard[]
+  serviceFeedback            ServiceFeedback[]
+  serviceTechnicians         ServiceTechnician[]
+  assets                     Asset[]
+  fuelCards                  FuelCard[]
+  fuelCardTransactions       FuelCardTransaction[]
+  taxPayments                TaxPayment[]
+  creditNotes                CreditNote[]
+  debitNotes                 DebitNote[]
 
   createdAt  DateTime     @default(now())
   updatedAt  DateTime     @updatedAt
@@ -170,12 +170,13 @@ model Tenant {
   receivableReconciliationReviews CustomerReceivableReconciliationReview[]
   suppliers                       Supplier[]
   features                        TenantFeature[]
-  emailCampaigns                  EmailCampaign[]               @relation("EmailCampaignTenant")
+  emailCampaigns                  EmailCampaign[]                          @relation("EmailCampaignTenant")
   emailQuota                      EmailQuota?
   emailBillingRecords             EmailBillingRecord[]
-  emailCampaignImages             EmailCampaignImage[]          @relation("EmailCampaignImageTenant")
+  emailCampaignImages             EmailCampaignImage[]                     @relation("EmailCampaignImageTenant")
   emailSenderVerifications        EmailSenderVerification[]
   cashAccounts                    CashAccount[]
+  cashAccountAssignments          UserCashAccountAssignment[]
   expenses                        Expense[]
   cashTransactions                CashTransaction[]
   rentals                         Rental[]
@@ -193,7 +194,7 @@ model Tenant {
   propertyRentPayments            PropertyRentPayment[]
   rentPaymentPlans                PropertyRentPaymentPlan[]
   rentPromises                    PropertyRentPromise[]
-  rentPromiseFollowUps             PropertyRentPromiseFollowUp[]
+  rentPromiseFollowUps            PropertyRentPromiseFollowUp[]
   rentReminders                   PropertyRentReminder[]
   propertyAccountingConfig        PropertyAccountingConfig?
   propertyOwnerPayouts            PropertyOwnerPayout[]
@@ -325,40 +326,40 @@ model Tenant {
   // =====================
   // BUSINESS SETTINGS
   // =====================
-  currency      String  @default("UGX")
-  country       String? // ISO-3166 alpha-2 country code set at provisioning (e.g. "UG", "KE")
-  timezone      String  @default("Africa/Kampala")
-  workingHours  Json?
-  dateFormat    String  @default("DD/MM/YY")
-  taxRate       Float   @default(0) // e.g. 18 for 18% VAT
-  taxEnabled    Boolean @default(false) // toggle tax on/off
-  taxId         String? // VAT/GST registration number
-  receiptHeader String? // Custom text at top of receipts
-  receiptFooter String? // Custom text at bottom of receipts
-  emailSender              String? // Custom sender email for email campaigns
-  emailSenderVerified      Boolean @default(false) // Whether the custom sender email is verified
-  emailSenderVerifiedAt    DateTime? // When the custom sender email was verified
+  currency              String    @default("UGX")
+  country               String? // ISO-3166 alpha-2 country code set at provisioning (e.g. "UG", "KE")
+  timezone              String    @default("Africa/Kampala")
+  workingHours          Json?
+  dateFormat            String    @default("DD/MM/YY")
+  taxRate               Float     @default(0) // e.g. 18 for 18% VAT
+  taxEnabled            Boolean   @default(false) // toggle tax on/off
+  taxId                 String? // VAT/GST registration number
+  receiptHeader         String? // Custom text at top of receipts
+  receiptFooter         String? // Custom text at bottom of receipts
+  emailSender           String? // Custom sender email for email campaigns
+  emailSenderVerified   Boolean   @default(false) // Whether the custom sender email is verified
+  emailSenderVerifiedAt DateTime? // When the custom sender email was verified
 
   // =====================
   // BILLING OVERRIDES
   // =====================
-  customPrice             Float? // Per-tenant override on the base plan fee
-  customCurrency          String? // Per-tenant override currency, e.g. UGX / USD
-  customBillingCycle      String? // monthly, yearly
-  monthlyServiceFee       Float?                @default(0)
-  annualServiceFee        Float?                @default(0)
-  staticIpFee             Float?                @default(0)
-  billingChargeMode       String                @default("both") // plan, service, both
-  billingPaymentMethod    String? // cash, mobile_money, card, bank_transfer, relwork, kamatera
-  billingPaymentReference String?
-  billingNotes            String?
-  subscriptionPayments         SubscriptionPayment[]
-  subscriptionPaymentRequests  SubscriptionPaymentRequest[]
-  gracePeriodDays              Int?                  @default(0)
-  readOnlyPeriodDays           Int?                  @default(7) // days of read-only access after grace ends before suspension
-  reminderDaysBeforeDue   Int?                  @default(10)
-  paymentReminderSentAt   DateTime?
-  paymentReminderStatus   String?               @default("not_started") // not_started, due_soon, grace_period, paid, subscription_overdue, admin_suspended
+  customPrice                 Float? // Per-tenant override on the base plan fee
+  customCurrency              String? // Per-tenant override currency, e.g. UGX / USD
+  customBillingCycle          String? // monthly, yearly
+  monthlyServiceFee           Float?                       @default(0)
+  annualServiceFee            Float?                       @default(0)
+  staticIpFee                 Float?                       @default(0)
+  billingChargeMode           String                       @default("both") // plan, service, both
+  billingPaymentMethod        String? // cash, mobile_money, card, bank_transfer, relwork, kamatera
+  billingPaymentReference     String?
+  billingNotes                String?
+  subscriptionPayments        SubscriptionPayment[]
+  subscriptionPaymentRequests SubscriptionPaymentRequest[]
+  gracePeriodDays             Int?                         @default(0)
+  readOnlyPeriodDays          Int?                         @default(7) // days of read-only access after grace ends before suspension
+  reminderDaysBeforeDue       Int?                         @default(10)
+  paymentReminderSentAt       DateTime?
+  paymentReminderStatus       String?                      @default("not_started") // not_started, due_soon, grace_period, paid, subscription_overdue, admin_suspended
 
   // =====================
   // MODULE DEFAULTS (based on businessType, overridable by feature control)
@@ -456,25 +457,25 @@ enum CategoryType {
 
 // Subscription Plans
 model Plan {
-  id           String        @id @default(cuid())
-  name         String        @unique
-  slug         String        @unique
-  price        Float
-  currency     String        @default("USD")
-  billingCycle String        @default("monthly") // monthly, yearly
-  features     Json // Array of feature strings
-  maxUsers     Int           @default(5)
-  maxProducts  Int           @default(100)
-  maxBranches  Int           @default(3)
-  maxCustomers Int           @default(100)
-  maxSuppliers Int           @default(50)
-  isDefault    Boolean       @default(false)
+  id                 String        @id @default(cuid())
+  name               String        @unique
+  slug               String        @unique
+  price              Float
+  currency           String        @default("USD")
+  billingCycle       String        @default("monthly") // monthly, yearly
+  features           Json // Array of feature strings
+  maxUsers           Int           @default(5)
+  maxProducts        Int           @default(100)
+  maxBranches        Int           @default(3)
+  maxCustomers       Int           @default(100)
+  maxSuppliers       Int           @default(50)
+  isDefault          Boolean       @default(false)
   // { enabled: boolean, minInstallmentAmount: number } — controls partial/installment subscription payments
   installmentOptions Json?
-  tenants      Tenant[]
-  planFeatures PlanFeature[]
-  createdAt    DateTime      @default(now())
-  updatedAt    DateTime      @updatedAt
+  tenants            Tenant[]
+  planFeatures       PlanFeature[]
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
 
   @@map("plans")
 }
@@ -531,19 +532,19 @@ model SubscriptionPaymentRefund {
 
 // SaaS-admin requested payments the business must settle (pending invoice)
 model SubscriptionPaymentRequest {
-  id              String    @id @default(cuid())
-  tenantId        String
-  tenant          Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  amount          Decimal   @db.Decimal(18, 2)
-  currency        String
-  description     String?
-  status          String    @default("pending") // pending, paid, cancelled
-  paymentId       String? // subscription_payments.id that settled this request
-  requestedById   String?
+  id               String    @id @default(cuid())
+  tenantId         String
+  tenant           Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  amount           Decimal   @db.Decimal(18, 2)
+  currency         String
+  description      String?
+  status           String    @default("pending") // pending, paid, cancelled
+  paymentId        String? // subscription_payments.id that settled this request
+  requestedById    String?
   requestedByEmail String?
-  paidAt          DateTime?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  paidAt           DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
   @@index([tenantId, status])
   @@map("subscription_payment_requests")
@@ -581,9 +582,9 @@ model User {
   lname              String?
   phone              String?
   avatar             String?
-  jibuId             String?  @unique
+  jibuId             String?            @unique
   jibuCountryCode    String?
-  jibuNetworkEnabled Boolean  @default(false)
+  jibuNetworkEnabled Boolean            @default(false)
   preferredLanguage  String             @default("en")
   theme              String?
   role               UserRole           @default(attendant)
@@ -600,12 +601,12 @@ model User {
   // =========================
   ownedTenants                 Tenant[]                @relation("TenantOwner")
   tenantMemberships            TenantMembership[]
-  customerPaymentsCreated      CustomerPayment[]         @relation("CustomerPaymentCreator")
+  customerPaymentsCreated      CustomerPayment[]       @relation("CustomerPaymentCreator")
   securityPasskeys             SecurityPasskey[]
   securityChallenges           UserSecurityChallenge[]
   securitySetupCompletedAt     DateTime?
   businessSwitchSecurityMethod String?
-  securityScopeVersion         Int      @default(0)
+  securityScopeVersion         Int                     @default(0)
 
   isActive                            Boolean                       @default(true)
   workingHours                        Json?
@@ -617,6 +618,7 @@ model User {
   onboardingCompletedAt               DateTime? // When user completed the onboarding guide
   cashAccountId                       String? // Assigned cash account for cash handling accountability
   cashAccount                         CashAccount?                  @relation("UserCashAccount", fields: [cashAccountId], references: [id], onDelete: SetNull)
+  cashAccountAssignments              UserCashAccountAssignment[]
   propertyOwnerPayouts                PropertyOwnerPayout[]         @relation("PropertyOwnerPayoutCreator")
   propertySalesCreated                PropertySale[]                @relation("PropertySaleCreator")
   propertySalePaymentsCreated         PropertySalePayment[]         @relation("PropertySalePaymentCreator")
@@ -626,12 +628,12 @@ model User {
   rentPromisesCreated                 PropertyRentPromise[]         @relation("PropertyRentPromiseCreator")
   rentPromiseFollowUpsCreated         PropertyRentPromiseFollowUp[] @relation("PropertyRentPromiseFollowUpCreator")
   rentPromiseFollowUpsCompleted       PropertyRentPromiseFollowUp[] @relation("PropertyRentPromiseFollowUpCompleter")
-  customerWalletsCreated              CustomerWallet[]                @relation("CustomerWalletCreator")
-  customerWalletTransactions          CustomerWalletTransaction[]     @relation("CustomerWalletTransactionCreator")
+  customerWalletsCreated              CustomerWallet[]              @relation("CustomerWalletCreator")
+  customerWalletTransactions          CustomerWalletTransaction[]   @relation("CustomerWalletTransactionCreator")
   propertyTenantNotesCreated          PropertyTenantNote[]          @relation("PropertyTenantNoteCreator")
   propertyTenantNoteFollowUpsCreated  PropertyTenantNoteFollowUp[]  @relation("PropertyTenantNoteFollowUpCreator")
   propertyMaintenanceRequestsCreated  PropertyMaintenanceRequest[]  @relation("PropertyMaintenanceRequestCreator")
-  emailCampaignsCreated              EmailCampaign[]               @relation("EmailCampaignCreator")
+  emailCampaignsCreated               EmailCampaign[]               @relation("EmailCampaignCreator")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -682,28 +684,28 @@ model User {
   receivablesGlMigrationApprovals ReceivablesGlMigrationBatch[]            @relation("ReceivablesGlMigrationApprover")
   accountingCutovers              TenantAccountingCutover[]                @relation("TenantAccountingCutoverPerformer")
 
-  advisorCollections       AdvisorCollection[]
-  advisorConversations     AdvisorConversation[]
-  marketplaceSellerFollows MarketplaceSellerFollow[] @relation("MarketplaceFollowUser")
-  businessConversationsOne BusinessConversation[]    @relation("BusinessConversationParticipantOne")
-  businessConversationsTwo BusinessConversation[]    @relation("BusinessConversationParticipantTwo")
-  businessMessagesSent     BusinessMessage[]         @relation("BusinessMessageSender")
-  businessMessagesReceived BusinessMessage[]         @relation("BusinessMessageRecipient")
-  businessMessageReactions BusinessMessageReaction[]
+  advisorCollections          AdvisorCollection[]
+  advisorConversations        AdvisorConversation[]
+  marketplaceSellerFollows    MarketplaceSellerFollow[]    @relation("MarketplaceFollowUser")
+  businessConversationsOne    BusinessConversation[]       @relation("BusinessConversationParticipantOne")
+  businessConversationsTwo    BusinessConversation[]       @relation("BusinessConversationParticipantTwo")
+  businessMessagesSent        BusinessMessage[]            @relation("BusinessMessageSender")
+  businessMessagesReceived    BusinessMessage[]            @relation("BusinessMessageRecipient")
+  businessMessageReactions    BusinessMessageReaction[]
   jibuNetworkMessageReactions JibuNetworkMessageReaction[] @relation("JibuNetworkMessageReactionUser")
-  jibuNetworkConversationsOne JibuNetworkConversation[] @relation("JibuNetworkParticipantOne")
-  jibuNetworkConversationsTwo JibuNetworkConversation[] @relation("JibuNetworkParticipantTwo")
-  jibuNetworkRequests JibuNetworkConversation[] @relation("JibuNetworkRequester")
-  jibuNetworkMessages JibuNetworkMessage[] @relation("JibuNetworkMessageSender")
-  jibuNetworkContacts JibuNetworkContact[] @relation("JibuNetworkContactOwner")
-  jibuNetworkSavedBy JibuNetworkContact[] @relation("JibuNetworkContactSaved")
-  jibuNetworkFollows JibuNetworkFollow[] @relation("JibuNetworkFollower")
-  jibuNetworkFollowers JibuNetworkFollow[] @relation("JibuNetworkFollowee")
-  jibuNetworkUpdates JibuNetworkUpdate[]
-  jibuNetworkBlocksGiven JibuNetworkBlock[] @relation("JibuNetworkBlocker")
-  jibuNetworkBlocksReceived JibuNetworkBlock[] @relation("JibuNetworkBlocked")
-  jibuNetworkReportsGiven JibuNetworkReport[] @relation("JibuNetworkReporter")
-  jibuNetworkReportsReceived JibuNetworkReport[] @relation("JibuNetworkReported")
+  jibuNetworkConversationsOne JibuNetworkConversation[]    @relation("JibuNetworkParticipantOne")
+  jibuNetworkConversationsTwo JibuNetworkConversation[]    @relation("JibuNetworkParticipantTwo")
+  jibuNetworkRequests         JibuNetworkConversation[]    @relation("JibuNetworkRequester")
+  jibuNetworkMessages         JibuNetworkMessage[]         @relation("JibuNetworkMessageSender")
+  jibuNetworkContacts         JibuNetworkContact[]         @relation("JibuNetworkContactOwner")
+  jibuNetworkSavedBy          JibuNetworkContact[]         @relation("JibuNetworkContactSaved")
+  jibuNetworkFollows          JibuNetworkFollow[]          @relation("JibuNetworkFollower")
+  jibuNetworkFollowers        JibuNetworkFollow[]          @relation("JibuNetworkFollowee")
+  jibuNetworkUpdates          JibuNetworkUpdate[]
+  jibuNetworkBlocksGiven      JibuNetworkBlock[]           @relation("JibuNetworkBlocker")
+  jibuNetworkBlocksReceived   JibuNetworkBlock[]           @relation("JibuNetworkBlocked")
+  jibuNetworkReportsGiven     JibuNetworkReport[]          @relation("JibuNetworkReporter")
+  jibuNetworkReportsReceived  JibuNetworkReport[]          @relation("JibuNetworkReported")
 
   @@map("users")
 }
@@ -827,6 +829,21 @@ model TenantMembership {
   @@unique([userId, tenantId])
   @@index([tenantId, isActive])
   @@map("tenant_memberships")
+}
+
+model UserCashAccountAssignment {
+  id            String      @id @default(cuid())
+  tenantId      String
+  userId        String
+  cashAccountId String
+  createdAt     DateTime    @default(now())
+  tenant        Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cashAccount   CashAccount @relation(fields: [cashAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, userId])
+  @@index([tenantId, cashAccountId])
+  @@map("user_cash_account_assignments")
 }
 
 model SecurityPasskey {
@@ -1570,8 +1587,6 @@ model Product {
   priceHistory                  ProductPriceHistory[]
   procurementInvoiceLines       ProcurementInvoiceLine[]
 
-  @@unique([tenantId, branchId, sku])
-  @@unique([tenantId, branchId, barcode])
   @@index([tenantId, branchId])
   @@map("products")
 }
@@ -1870,7 +1885,7 @@ model Customer {
   updatedAt          DateTime       @updatedAt
 
   sales                           SaleRecord[]
-  pointOfSaleSales                Sale[]                     @relation("PointOfSaleCustomer")
+  pointOfSaleSales                Sale[]                                   @relation("PointOfSaleCustomer")
   payments                        CustomerPayment[]
   wallet                          CustomerWallet?
   paymentAllocations              CustomerPaymentAllocation[]
@@ -1913,14 +1928,14 @@ enum CustomerStatus {
 
 // Customer Groups (B2B pricing tiers etc.) — gated by the customers.groups feature
 model CustomerGroup {
-  id          String                @id @default(cuid())
+  id          String   @id @default(cuid())
   tenantId    String
-  tenant      Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   name        String
   description String?
-  isActive    Boolean               @default(true)
-  createdAt   DateTime              @default(now())
-  updatedAt   DateTime              @updatedAt
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
   customers Customer[]
   prices    CustomerGroupPrice[]
@@ -1932,16 +1947,16 @@ model CustomerGroup {
 
 // Per-group selling price override for a catalog item (product or service)
 model CustomerGroupPrice {
-  id        String         @id @default(cuid())
+  id        String        @id @default(cuid())
   tenantId  String
-  tenant    Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant    Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   groupId   String
-  group     CustomerGroup  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group     CustomerGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
   productId String
-  product   Product        @relation(fields: [productId], references: [id], onDelete: Cascade)
+  product   Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
   price     Float
-  createdAt DateTime       @default(now())
-  updatedAt DateTime       @updatedAt
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
 
   @@unique([groupId, productId])
   @@index([tenantId])
@@ -2159,27 +2174,27 @@ model CustomerReceivableReconciliationReview {
 
 // Customer Withdrawals
 model CustomerWithdrawal {
-  id             String       @id @default(cuid())
+  id             String          @id @default(cuid())
   tenantId       String
   branchId       String?
-  branch         Branch?      @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  branch         Branch?         @relation(fields: [branchId], references: [id], onDelete: SetNull)
   customerId     String
-  customer       Customer     @relation(fields: [customerId], references: [id])
+  customer       Customer        @relation(fields: [customerId], references: [id])
   walletId       String?
   wallet         CustomerWallet? @relation(fields: [walletId], references: [id], onDelete: SetNull)
   userId         String
-  user           User         @relation(fields: [userId], references: [id])
+  user           User            @relation(fields: [userId], references: [id])
   cashAccountId  String?
-  cashAccount    CashAccount? @relation(fields: [cashAccountId], references: [id], onDelete: SetNull)
+  cashAccount    CashAccount?    @relation(fields: [cashAccountId], references: [id], onDelete: SetNull)
   amount         Float
-  paymentMethod  String       @default("cash")
+  paymentMethod  String          @default("cash")
   mobileProvider String?
   phoneNumber    String?
   transactionId  String?
   reference      String?
   notes          String?
-  createdAt      DateTime     @default(now())
-  Tenant         Tenant       @relation(fields: [tenantId], references: [id])
+  createdAt      DateTime        @default(now())
+  Tenant         Tenant          @relation(fields: [tenantId], references: [id])
 
   @@index([tenantId, branchId])
   @@index([customerId])
@@ -2188,19 +2203,19 @@ model CustomerWithdrawal {
 }
 
 model CustomerWallet {
-  id                   String                    @id @default(cuid())
+  id                   String                      @id @default(cuid())
   tenantId             String
-  customerId           String                    @unique
+  customerId           String                      @unique
   branchId             String?
-  isActive             Boolean                   @default(true)
-  migratedLegacyAmount Decimal                   @default(0) @db.Decimal(18, 2)
+  isActive             Boolean                     @default(true)
+  migratedLegacyAmount Decimal                     @default(0) @db.Decimal(18, 2)
   createdById          String?
-  createdAt            DateTime                  @default(now())
-  updatedAt            DateTime                  @updatedAt
-  tenant               Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  customer             Customer                  @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  branch               Branch?                   @relation(fields: [branchId], references: [id], onDelete: SetNull)
-  createdBy            User?                     @relation("CustomerWalletCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt            DateTime                    @default(now())
+  updatedAt            DateTime                    @updatedAt
+  tenant               Tenant                      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer             Customer                    @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  branch               Branch?                     @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  createdBy            User?                       @relation("CustomerWalletCreator", fields: [createdById], references: [id], onDelete: SetNull)
   transactions         CustomerWalletTransaction[]
   withdrawals          CustomerWithdrawal[]
 
@@ -2209,26 +2224,26 @@ model CustomerWallet {
 }
 
 model CustomerWalletTransaction {
-  id             String        @id @default(cuid())
+  id             String           @id @default(cuid())
   tenantId       String
   branchId       String?
   walletId       String
   userId         String?
-  paymentId      String?       @unique
+  paymentId      String?          @unique
   kind           String
   direction      String
-  amount         Decimal       @db.Decimal(18, 2)
+  amount         Decimal          @db.Decimal(18, 2)
   reference      String?
   sourceType     String?
   sourceId       String?
-  idempotencyKey String?       @unique
+  idempotencyKey String?          @unique
   paymentMethod  String?
   notes          String?
-  createdAt      DateTime      @default(now())
-  tenant         Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branch         Branch?       @relation(fields: [branchId], references: [id], onDelete: SetNull)
-  wallet         CustomerWallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
-  user           User?         @relation("CustomerWalletTransactionCreator", fields: [userId], references: [id], onDelete: SetNull)
+  createdAt      DateTime         @default(now())
+  tenant         Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branch         Branch?          @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  wallet         CustomerWallet   @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  user           User?            @relation("CustomerWalletTransactionCreator", fields: [userId], references: [id], onDelete: SetNull)
   payment        CustomerPayment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
 
   @@index([tenantId, walletId, createdAt])
@@ -2377,34 +2392,34 @@ enum SupplierStatus {
 
 // Supplier Purchases
 model SupplierPurchase {
-  id                 String                 @id @default(cuid())
-  refNo              String?
-  tenantId           String
-  branchId           String?
-  branch             Branch?                @relation(fields: [branchId], references: [id], onDelete: SetNull)
-  supplierId         String
-  supplier           Supplier               @relation(fields: [supplierId], references: [id])
-  userId             String
-  total              Float
-  amountPaid         Float                  @default(0)
-  balance            Float                  @default(0)
-  paymentStatus      PaymentStatus          @default(unpaid)
-  currency           String?
-  foreignTotal       Float?
-  exchangeRateToBase Float?
-  exchangeRateAsOf   String?
-  exchangeRateSource String?
-  dueDate            DateTime?
-  notes              String?
-  rentalItemId       String?                @unique
+  id                   String                 @id @default(cuid())
+  refNo                String?
+  tenantId             String
+  branchId             String?
+  branch               Branch?                @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  supplierId           String
+  supplier             Supplier               @relation(fields: [supplierId], references: [id])
+  userId               String
+  total                Float
+  amountPaid           Float                  @default(0)
+  balance              Float                  @default(0)
+  paymentStatus        PaymentStatus          @default(unpaid)
+  currency             String?
+  foreignTotal         Float?
+  exchangeRateToBase   Float?
+  exchangeRateAsOf     String?
+  exchangeRateSource   String?
+  dueDate              DateTime?
+  notes                String?
+  rentalItemId         String?                @unique
   rentalSettlementMode String?
-  items              SupplierPurchaseItem[]
-  payments           SupplierPayment[]
-  debitNotes         DebitNote[]
-  createdAt          DateTime               @default(now())
-  updatedAt          DateTime               @updatedAt
-  User               User                   @relation(fields: [userId], references: [id])
-  fuelDelivery       FuelDelivery?
+  items                SupplierPurchaseItem[]
+  payments             SupplierPayment[]
+  debitNotes           DebitNote[]
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
+  User                 User                   @relation(fields: [userId], references: [id])
+  fuelDelivery         FuelDelivery?
 
   @@index([tenantId, branchId])
   @@map("supplier_purchases")
@@ -2724,8 +2739,8 @@ model BusinessMessage {
   recipientId      String
   recipient        User                      @relation("BusinessMessageRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
   body             String
-  imageUrl          String?
-  imagePublicId     String?
+  imageUrl         String?
+  imagePublicId    String?
   replyToMessageId String?
   replyToMessage   BusinessMessage?          @relation("BusinessMessageReplies", fields: [replyToMessageId], references: [id], onDelete: SetNull)
   replies          BusinessMessage[]         @relation("BusinessMessageReplies")
@@ -2775,21 +2790,21 @@ model JibuNetworkConversation {
 }
 
 model JibuNetworkMessage {
-  id             String                  @id @default(cuid())
-  conversationId String
-  conversation   JibuNetworkConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  senderId       String
-  sender         User                    @relation("JibuNetworkMessageSender", fields: [senderId], references: [id], onDelete: Cascade)
-  body           String
-  imageUrl       String?
-  imagePublicId  String?
+  id               String                       @id @default(cuid())
+  conversationId   String
+  conversation     JibuNetworkConversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderId         String
+  sender           User                         @relation("JibuNetworkMessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  body             String
+  imageUrl         String?
+  imagePublicId    String?
   replyToMessageId String?
-  replyToMessage JibuNetworkMessage?     @relation("JibuNetworkMessageReplies", fields: [replyToMessageId], references: [id], onDelete: SetNull)
-  replies        JibuNetworkMessage[]    @relation("JibuNetworkMessageReplies")
-  reactions      JibuNetworkMessageReaction[]
-  deliveredAt    DateTime?
-  readAt         DateTime?
-  createdAt      DateTime                @default(now())
+  replyToMessage   JibuNetworkMessage?          @relation("JibuNetworkMessageReplies", fields: [replyToMessageId], references: [id], onDelete: SetNull)
+  replies          JibuNetworkMessage[]         @relation("JibuNetworkMessageReplies")
+  reactions        JibuNetworkMessageReaction[]
+  deliveredAt      DateTime?
+  readAt           DateTime?
+  createdAt        DateTime                     @default(now())
 
   @@index([conversationId, createdAt])
   @@index([senderId, createdAt])
@@ -2798,13 +2813,13 @@ model JibuNetworkMessage {
 }
 
 model JibuNetworkMessageReaction {
-  id        String            @id @default(cuid())
+  id        String             @id @default(cuid())
   messageId String
   message   JibuNetworkMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
   userId    String
-  user      User              @relation("JibuNetworkMessageReactionUser", fields: [userId], references: [id], onDelete: Cascade)
+  user      User               @relation("JibuNetworkMessageReactionUser", fields: [userId], references: [id], onDelete: Cascade)
   emoji     String
-  createdAt DateTime          @default(now())
+  createdAt DateTime           @default(now())
 
   @@unique([messageId, userId])
   @@index([messageId])
@@ -2839,15 +2854,15 @@ model JibuNetworkFollow {
 }
 
 model JibuNetworkUpdate {
-  id         String   @id @default(cuid())
-  userId     String
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  body       String   @default("")
-  background String   @default("emerald")
-  imageUrl   String?
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  body          String   @default("")
+  background    String   @default("emerald")
+  imageUrl      String?
   imagePublicId String?
-  expiresAt  DateTime
-  createdAt  DateTime @default(now())
+  expiresAt     DateTime
+  createdAt     DateTime @default(now())
 
   @@index([userId, expiresAt, createdAt])
   @@index([expiresAt])
@@ -3103,14 +3118,14 @@ model CashAccount {
   Expense                      Expense[]
   withdrawals                  CustomerWithdrawal[]
   AssignedUsers                User[]                        @relation("UserCashAccount")
-  AssignedWaiters               Waiter[]
+  TenantUserAssignments        UserCashAccountAssignment[]
+  AssignedWaiters              Waiter[]
   propertyRentPayments         PropertyRentPayment[]
   rentalPayments               RentalPayment[]
   propertySalePayments         PropertySalePayment[]
   propertyLandPurchasePayments PropertyLandPurchasePayment[]
   propertyOwnerPayouts         PropertyOwnerPayout[]
 
-  @@unique([tenantId, name])
   @@index([tenantId, branchId])
   @@map("cash_accounts")
 }
@@ -3290,29 +3305,29 @@ model Rental {
 }
 
 model RentalItem {
-  id              String         @id @default(cuid())
-  rentalId        String
-  rental          Rental         @relation(fields: [rentalId], references: [id], onDelete: Cascade)
-  productId       String
-  product         Product        @relation(fields: [productId], references: [id])
-  quantity        Int            @default(1)
-  unitHirePrice   Float          @default(0) // Price per period
-  rentalPeriod    RentalPeriod   @default(daily)
-  periods         Int            @default(1) // Number of periods (e.g. 3 days)
-  totalAmount     Float          @default(0) // quantity * unitHirePrice * periods
-  discountAmount  Float          @default(0)
-  taxAmount       Float          @default(0)
-  netAmount       Float          @default(0)
-  conditionOut    ItemCondition  @default(good) // Condition when hired out
-  conditionReturn ItemCondition? // Condition when returned (null if not yet returned)
-  damageFee       Float? // Fee charged if item returned damaged
-  notes           String?
-  sourceType      String         @default("owned")
-  supplierId      String?
-  sourcingCost    Float          @default(0)
-  settlementMode  String?
-  supplierPurchaseId String?     @unique
-  createdAt       DateTime       @default(now())
+  id                 String         @id @default(cuid())
+  rentalId           String
+  rental             Rental         @relation(fields: [rentalId], references: [id], onDelete: Cascade)
+  productId          String
+  product            Product        @relation(fields: [productId], references: [id])
+  quantity           Int            @default(1)
+  unitHirePrice      Float          @default(0) // Price per period
+  rentalPeriod       RentalPeriod   @default(daily)
+  periods            Int            @default(1) // Number of periods (e.g. 3 days)
+  totalAmount        Float          @default(0) // quantity * unitHirePrice * periods
+  discountAmount     Float          @default(0)
+  taxAmount          Float          @default(0)
+  netAmount          Float          @default(0)
+  conditionOut       ItemCondition  @default(good) // Condition when hired out
+  conditionReturn    ItemCondition? // Condition when returned (null if not yet returned)
+  damageFee          Float? // Fee charged if item returned damaged
+  notes              String?
+  sourceType         String         @default("owned")
+  supplierId         String?
+  sourcingCost       Float          @default(0)
+  settlementMode     String?
+  supplierPurchaseId String?        @unique
+  createdAt          DateTime       @default(now())
 
   @@index([rentalId])
   @@index([productId])
@@ -3374,7 +3389,7 @@ model RentalAccountingConfig {
   inventoryAccountId              String?
   costOfGoodsSoldAccountId        String?
   salesRevenueAccountId           String?
-  outsourcedCostAccountId        String?
+  outsourcedCostAccountId         String?
   supplierPayableAccountId        String?
   isEnabled                       Boolean  @default(true)
   isSystemManaged                 Boolean  @default(true)
@@ -3420,29 +3435,29 @@ model RentalPayment {
 }
 
 model RentalCreditNote {
-  id             String          @id @default(cuid())
-  tenantId       String
-  tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  rentalId       String
-  rental         Rental          @relation(fields: [rentalId], references: [id], onDelete: Restrict)
-  noteNo         String
-  idempotencyKey String?
-  amount         Float
-  taxAmount      Float           @default(0)
-  appliedAmount  Float           @default(0)
-  refundDue      Float           @default(0)
-  refundedAmount Float           @default(0)
-  reason         String
-  notes          String?         @db.Text
-  status         String          @default("issued")
-  cancellationReason String?     @db.Text
-  cancelledAt    DateTime?
-  cancelledById  String?
-  userId         String
-  user           User            @relation(fields: [userId], references: [id], onDelete: Restrict)
-  payments       RentalPayment[]
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
+  id                 String          @id @default(cuid())
+  tenantId           String
+  tenant             Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  rentalId           String
+  rental             Rental          @relation(fields: [rentalId], references: [id], onDelete: Restrict)
+  noteNo             String
+  idempotencyKey     String?
+  amount             Float
+  taxAmount          Float           @default(0)
+  appliedAmount      Float           @default(0)
+  refundDue          Float           @default(0)
+  refundedAmount     Float           @default(0)
+  reason             String
+  notes              String?         @db.Text
+  status             String          @default("issued")
+  cancellationReason String?         @db.Text
+  cancelledAt        DateTime?
+  cancelledById      String?
+  userId             String
+  user               User            @relation(fields: [userId], references: [id], onDelete: Restrict)
+  payments           RentalPayment[]
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
 
   @@unique([tenantId, noteNo])
   @@unique([tenantId, idempotencyKey])
@@ -3472,57 +3487,57 @@ model PropertyOwner {
 }
 
 model ManagedProperty {
-  id            String                 @id @default(cuid())
-  tenantId      String
-  tenant        Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  ownerId       String?
-  owner         PropertyOwner?         @relation(fields: [ownerId], references: [id], onDelete: SetNull)
-  name          String
-  propertyType  String                 @default("residential")
-  address       String
-  city          String?
-  notes         String?
-  status        String                 @default("active")
-  units         PropertyUnit[]
-  propertySales PropertySale[]
-  landPurchases PropertyLandPurchase[]
+  id                  String                       @id @default(cuid())
+  tenantId            String
+  tenant              Tenant                       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  ownerId             String?
+  owner               PropertyOwner?               @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  name                String
+  propertyType        String                       @default("residential")
+  address             String
+  city                String?
+  notes               String?
+  status              String                       @default("active")
+  units               PropertyUnit[]
+  propertySales       PropertySale[]
+  landPurchases       PropertyLandPurchase[]
   maintenanceRequests PropertyMaintenanceRequest[]
-  createdAt     DateTime               @default(now())
-  updatedAt     DateTime               @updatedAt
+  createdAt           DateTime                     @default(now())
+  updatedAt           DateTime                     @updatedAt
 
   @@index([tenantId, ownerId, status])
   @@map("managed_properties")
 }
 
 model PropertyUnit {
-  id              String                    @id @default(cuid())
-  propertyId      String
-  property        ManagedProperty           @relation(fields: [propertyId], references: [id], onDelete: Cascade)
-  unitCode        String
-  unitType        String?
-  areaSize        Float?
-  areaUnit        String?
-  frontage        Float?
-  depth           Float?
-  dimensionUnit   String?
-  plotNumber      String?
-  blockNumber     String?
-  titleReference  String?
-  landTenure      String?
-  bedrooms        Int?
-  bathrooms       Int?
-  rentAmount      Float                     @default(0)
-  acquisitionCost Float                     @default(0)
-  currency        String                    @default("UGX")
-  status          String                    @default("vacant")
-  notes           String?
-  tenancies       PropertyTenancy[]
-  propertySales   PropertySale[]
-  landPurchase    PropertyLandPurchase?
-  rentRateHistory PropertyRentRateHistory[]
+  id                  String                       @id @default(cuid())
+  propertyId          String
+  property            ManagedProperty              @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  unitCode            String
+  unitType            String?
+  areaSize            Float?
+  areaUnit            String?
+  frontage            Float?
+  depth               Float?
+  dimensionUnit       String?
+  plotNumber          String?
+  blockNumber         String?
+  titleReference      String?
+  landTenure          String?
+  bedrooms            Int?
+  bathrooms           Int?
+  rentAmount          Float                        @default(0)
+  acquisitionCost     Float                        @default(0)
+  currency            String                       @default("UGX")
+  status              String                       @default("vacant")
+  notes               String?
+  tenancies           PropertyTenancy[]
+  propertySales       PropertySale[]
+  landPurchase        PropertyLandPurchase?
+  rentRateHistory     PropertyRentRateHistory[]
   maintenanceRequests PropertyMaintenanceRequest[]
-  createdAt       DateTime                  @default(now())
-  updatedAt       DateTime                  @updatedAt
+  createdAt           DateTime                     @default(now())
+  updatedAt           DateTime                     @updatedAt
 
   @@unique([propertyId, unitCode])
   @@index([propertyId, status])
@@ -3530,15 +3545,15 @@ model PropertyUnit {
 }
 
 model PropertyTenancy {
-  id                    String                    @id @default(cuid())
+  id                    String                       @id @default(cuid())
   agreementRef          String?
   tenantId              String
-  tenant                Tenant                    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant                Tenant                       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   unitId                String
-  unit                  PropertyUnit              @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  unit                  PropertyUnit                 @relation(fields: [unitId], references: [id], onDelete: Restrict)
   tenantName            String
   customerId            String?
-  customer              Customer?                 @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  customer              Customer?                    @relation(fields: [customerId], references: [id], onDelete: SetNull)
   email                 String?
   phone                 String?
   alternatePhone        String?
@@ -3550,17 +3565,17 @@ model PropertyTenancy {
   placeOfOrigin         String?
   startDate             DateTime
   endDate               DateTime?
-  dueDay                Int                       @default(1)
+  dueDay                Int                          @default(1)
   rentAmount            Float
   advanceMonthsRequired Int?
   depositMonthsRequired Int?
-  currency              String                    @default("UGX")
-  depositRequired       Float                     @default(0)
-  depositHeld           Float                     @default(0)
+  currency              String                       @default("UGX")
+  depositRequired       Float                        @default(0)
+  depositHeld           Float                        @default(0)
   lateFeeType           String? // 'percent' | 'fixed'
-  lateFeeValue          Float                     @default(0)
-  lateFeeGraceDays      Int                        @default(0)
-  status                String                    @default("active")
+  lateFeeValue          Float                        @default(0)
+  lateFeeGraceDays      Int                          @default(0)
+  status                String                       @default("active")
   agreementNotes        String?
   charges               RentCharge[]
   maintenanceRequests   PropertyMaintenanceRequest[]
@@ -3572,8 +3587,8 @@ model PropertyTenancy {
   identity              PropertyTenantIdentity?
   reminders             PropertyRentReminder[]
   rentRateHistory       PropertyRentRateHistory[]
-  createdAt             DateTime                  @default(now())
-  updatedAt             DateTime                  @updatedAt
+  createdAt             DateTime                     @default(now())
+  updatedAt             DateTime                     @updatedAt
 
   @@index([tenantId, status, dueDay])
   @@index([unitId, status])
@@ -3733,21 +3748,21 @@ model PropertyRentPromise {
 }
 
 model PropertyRentPromiseFollowUp {
-  id             String             @id @default(cuid())
+  id             String              @id @default(cuid())
   tenantId       String
-  tenant         Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant         Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   promiseId      String
   promise        PropertyRentPromise @relation(fields: [promiseId], references: [id], onDelete: Cascade)
   createdById    String
-  createdBy      User               @relation("PropertyRentPromiseFollowUpCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  createdBy      User                @relation("PropertyRentPromiseFollowUpCreator", fields: [createdById], references: [id], onDelete: Restrict)
   completedById  String?
-  completedBy    User?              @relation("PropertyRentPromiseFollowUpCompleter", fields: [completedById], references: [id], onDelete: SetNull)
+  completedBy    User?               @relation("PropertyRentPromiseFollowUpCompleter", fields: [completedById], references: [id], onDelete: SetNull)
   idempotencyKey String?
-  body           String             @db.Text
+  body           String              @db.Text
   followUpAt     DateTime?
-  status         String             @default("open")
+  status         String              @default("open")
   completedAt    DateTime?
-  createdAt      DateTime           @default(now())
+  createdAt      DateTime            @default(now())
 
   @@unique([tenantId, idempotencyKey])
   @@index([tenantId, promiseId, createdAt])
@@ -4126,36 +4141,36 @@ model PropertyRentReminder {
 }
 
 model PropertyMaintenanceRequest {
-  id               String           @id @default(cuid())
-  tenantId         String
-  tenant           Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  propertyId       String?
-  property         ManagedProperty? @relation(fields: [propertyId], references: [id], onDelete: SetNull)
-  unitId           String?
-  unit             PropertyUnit?    @relation(fields: [unitId], references: [id], onDelete: SetNull)
-  tenancyId        String?
-  tenancy          PropertyTenancy? @relation(fields: [tenancyId], references: [id], onDelete: SetNull)
-  title            String
-  description      String?          @db.Text
-  category         String           @default("general")
-  requestType      String           @default("corrective")
-  priority         String           @default("normal")
-  status           String           @default("open")
-  scheduledFor     DateTime?
-  dueAt            DateTime?
-  reportedByName   String?
-  contactPhone     String?
-  assignedTo       String?
-  vendorName       String?
-  estimatedCost    Float?
-  actualCost       Float?
-  cost             Float?
-  resolutionNotes  String?          @db.Text
-  completedAt      DateTime?
-  createdById      String?
-  createdBy        User?            @relation("PropertyMaintenanceRequestCreator", fields: [createdById], references: [id], onDelete: SetNull)
-  createdAt        DateTime         @default(now())
-  updatedAt        DateTime         @updatedAt
+  id              String           @id @default(cuid())
+  tenantId        String
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  propertyId      String?
+  property        ManagedProperty? @relation(fields: [propertyId], references: [id], onDelete: SetNull)
+  unitId          String?
+  unit            PropertyUnit?    @relation(fields: [unitId], references: [id], onDelete: SetNull)
+  tenancyId       String?
+  tenancy         PropertyTenancy? @relation(fields: [tenancyId], references: [id], onDelete: SetNull)
+  title           String
+  description     String?          @db.Text
+  category        String           @default("general")
+  requestType     String           @default("corrective")
+  priority        String           @default("normal")
+  status          String           @default("open")
+  scheduledFor    DateTime?
+  dueAt           DateTime?
+  reportedByName  String?
+  contactPhone    String?
+  assignedTo      String?
+  vendorName      String?
+  estimatedCost   Float?
+  actualCost      Float?
+  cost            Float?
+  resolutionNotes String?          @db.Text
+  completedAt     DateTime?
+  createdById     String?
+  createdBy       User?            @relation("PropertyMaintenanceRequestCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
 
   @@index([tenantId, status, priority])
   @@index([tenantId, status, dueAt])
@@ -4165,12 +4180,12 @@ model PropertyMaintenanceRequest {
 }
 
 model PropertyTenancyDocument {
-  id                 String           @id @default(cuid())
+  id                 String          @id @default(cuid())
   tenantId           String
-  tenant             Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant             Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   tenancyId          String
-  tenancy            PropertyTenancy  @relation(fields: [tenancyId], references: [id], onDelete: Cascade)
-  kind               String           @default("other")
+  tenancy            PropertyTenancy @relation(fields: [tenancyId], references: [id], onDelete: Cascade)
+  kind               String          @default("other")
   title              String
   fileUrl            String
   fileName           String?
@@ -4178,7 +4193,7 @@ model PropertyTenancyDocument {
   sizeBytes          Int?
   cloudinaryPublicId String?
   uploadedById       String?
-  createdAt          DateTime         @default(now())
+  createdAt          DateTime        @default(now())
 
   @@index([tenantId, tenancyId, kind])
   @@map("property_tenancy_documents")
@@ -5215,26 +5230,26 @@ enum ItemStatus {
 
 // Waiters
 model Waiter {
-  id           String    @id @default(cuid())
-  tenantId     String
-  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branchId     String?
-  employeeId   String?
-  employee     Employee? @relation(fields: [employeeId], references: [id], onDelete: SetNull)
-  name         String
-  phone        String?
-  code         String? // short code for quick assignment
-  pinHash      String?
-  pinUpdatedAt DateTime?
-  cashAccountId String?
-  cashAccount   CashAccount? @relation(fields: [cashAccountId], references: [id], onDelete: SetNull)
-  canManageTables Boolean @default(false)
-  isActive     Boolean   @default(true)
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id              String       @id @default(cuid())
+  tenantId        String
+  tenant          Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branchId        String?
+  employeeId      String?
+  employee        Employee?    @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  name            String
+  phone           String?
+  code            String? // short code for quick assignment
+  pinHash         String?
+  pinUpdatedAt    DateTime?
+  cashAccountId   String?
+  cashAccount     CashAccount? @relation(fields: [cashAccountId], references: [id], onDelete: SetNull)
+  canManageTables Boolean      @default(false)
+  isActive        Boolean      @default(true)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
 
-  orders RestaurantOrder[]
-  tips   Tip[]
+  orders           RestaurantOrder[]
+  tips             Tip[]
   cashTransactions CashTransaction[]
 
   @@index([tenantId])
@@ -5731,21 +5746,21 @@ model FuelSale {
 }
 
 model FuelVehicle {
-  id           String   @id @default(cuid())
+  id           String    @id @default(cuid())
   tenantId     String
-  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   branchId     String?
-  branch       Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  branch       Branch?   @relation(fields: [branchId], references: [id], onDelete: SetNull)
   customerId   String?
   customer     Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
   registration String
   makeModel    String?
   fuelType     String?
   notes        String?
-  isAuthorized Boolean  @default(true)
-  isActive     Boolean  @default(true)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  isAuthorized Boolean   @default(true)
+  isActive     Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   fuelSales FuelSale[]
 
@@ -5756,27 +5771,28 @@ model FuelVehicle {
 }
 
 model FuelMaintenanceRecord {
-  id           String   @id @default(cuid())
+  id           String    @id @default(cuid())
   tenantId     String
-  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant       Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   branchId     String?
-  branch       Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  branch       Branch?   @relation(fields: [branchId], references: [id], onDelete: SetNull)
   assetType    String
   assetId      String?
   assetName    String
   activityType String
-  status       String   @default("scheduled")
+  status       String    @default("scheduled")
   dueAt        DateTime
   completedAt  DateTime?
   notes        String?
   createdById  String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   @@index([tenantId, branchId, status, dueAt])
   @@index([tenantId, assetType, assetId, dueAt])
   @@map("fuel_maintenance_records")
 }
+
 model FuelDipstickReading {
   id            String   @id @default(cuid())
   tenantId      String
@@ -6044,43 +6060,43 @@ model FarmExpense {
 // =====================================================
 
 model Appointment {
-  id              String             @id @default(cuid())
-  tenantId        String
-  tenant          Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branchId        String?
-  branch          Branch?            @relation(fields: [branchId], references: [id], onDelete: SetNull)
-  customerId      String?
-  customer        Customer?          @relation(fields: [customerId], references: [id], onDelete: SetNull)
-  customerName    String
-  customerPhone   String?
-  customerEmail   String?
-  productId       String? // service item
-  product         Product?           @relation(fields: [productId], references: [id])
-  technicianId    String? // assigned user/staff
-  technician      User?              @relation("AppointmentTechnician", fields: [technicianId], references: [id], onDelete: SetNull)
-  salonStylistId  String?
-  salonStylist    ServiceTechnician? @relation("SalonAppointmentStylist", fields: [salonStylistId], references: [id], onDelete: SetNull)
+  id               String             @id @default(cuid())
+  tenantId         String
+  tenant           Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branchId         String?
+  branch           Branch?            @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  customerId       String?
+  customer         Customer?          @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  customerName     String
+  customerPhone    String?
+  customerEmail    String?
+  productId        String? // service item
+  product          Product?           @relation(fields: [productId], references: [id])
+  technicianId     String? // assigned user/staff
+  technician       User?              @relation("AppointmentTechnician", fields: [technicianId], references: [id], onDelete: SetNull)
+  salonStylistId   String?
+  salonStylist     ServiceTechnician? @relation("SalonAppointmentStylist", fields: [salonStylistId], references: [id], onDelete: SetNull)
   salonAssistantId String?
   salonAssistant   ServiceTechnician? @relation("SalonAppointmentAssistant", fields: [salonAssistantId], references: [id], onDelete: SetNull)
-  salonChairId    String?
-  salonChair      SalonChair?        @relation(fields: [salonChairId], references: [id], onDelete: SetNull)
-  bookingType     String             @default("appointment") // appointment, walk_in
-  title           String
-  description     String?
-  scheduledDate   DateTime
-  scheduledTime   String // "09:30"
-  endTime         String? // "10:30"
-  duration        String? // "1 hour", "30 min"
-  status          String             @default("scheduled") // scheduled, confirmed, in_progress, completed, cancelled, no_show
-  price           Float              @default(0)
-  actualPrice     Float              @default(0) // final price after completion
-  notes           String?
-  reminderSent    Boolean            @default(false) // SMS/email reminder sent
-  completedAt     DateTime?
-  cancelledReason String?
-  commissions     SalonCommission[]
-  createdAt       DateTime           @default(now())
-  updatedAt       DateTime           @updatedAt
+  salonChairId     String?
+  salonChair       SalonChair?        @relation(fields: [salonChairId], references: [id], onDelete: SetNull)
+  bookingType      String             @default("appointment") // appointment, walk_in
+  title            String
+  description      String?
+  scheduledDate    DateTime
+  scheduledTime    String // "09:30"
+  endTime          String? // "10:30"
+  duration         String? // "1 hour", "30 min"
+  status           String             @default("scheduled") // scheduled, confirmed, in_progress, completed, cancelled, no_show
+  price            Float              @default(0)
+  actualPrice      Float              @default(0) // final price after completion
+  notes            String?
+  reminderSent     Boolean            @default(false) // SMS/email reminder sent
+  completedAt      DateTime?
+  cancelledReason  String?
+  commissions      SalonCommission[]
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
 
   jobCards ServiceJobCard[]
   feedback ServiceFeedback[]
@@ -6239,10 +6255,10 @@ model ServiceTechnician {
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
-  jobCards          ServiceJobCard[]
-  salonCommissions  SalonCommission[]
-  salonAppointments Appointment[]     @relation("SalonAppointmentStylist")
-  assistedAppointments Appointment[]  @relation("SalonAppointmentAssistant")
+  jobCards             ServiceJobCard[]
+  salonCommissions     SalonCommission[]
+  salonAppointments    Appointment[]     @relation("SalonAppointmentStylist")
+  assistedAppointments Appointment[]     @relation("SalonAppointmentAssistant")
 
   @@index([tenantId, branchId])
   @@index([tenantId, isActive])
@@ -6297,9 +6313,9 @@ model SalonCommission {
   createdAt             DateTime           @default(now())
   updatedAt             DateTime           @updatedAt
 
+  @@unique([appointmentId, stylistId])
   @@index([tenantId, completedAt, status])
   @@index([tenantId, stylistId, status])
-  @@unique([appointmentId, stylistId])
   @@map("salon_commissions")
 }
 
@@ -6605,30 +6621,30 @@ model CalculatorHistory {
 
 // Credit Notes — issued to customers to reduce receivables (returns, allowances, overcharges)
 model CreditNote {
-  id                  String      @id @default(cuid())
-  noteNo              String
-  tenantId            String
-  tenant              Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  branchId            String?
-  branch              Branch?     @relation(fields: [branchId], references: [id], onDelete: SetNull)
-  customerId          String
-  customer            Customer    @relation(fields: [customerId], references: [id])
-  saleId              String? // Linked sale record (required for new notes)
-  sale                SaleRecord? @relation(fields: [saleId], references: [id], onDelete: SetNull)
-  amount              Float
-  taxAmount           Float? // Tax component of this credit note when known
-  refundAmount        Float       @default(0)
-  refundWithdrawalId  String?
-  refundCashAccountId String?
-  walletAmount        Float       @default(0)
-  creditDisposition   String?
+  id                      String      @id @default(cuid())
+  noteNo                  String
+  tenantId                String
+  tenant                  Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branchId                String?
+  branch                  Branch?     @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  customerId              String
+  customer                Customer    @relation(fields: [customerId], references: [id])
+  saleId                  String? // Linked sale record (required for new notes)
+  sale                    SaleRecord? @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  amount                  Float
+  taxAmount               Float? // Tax component of this credit note when known
+  refundAmount            Float       @default(0)
+  refundWithdrawalId      String?
+  refundCashAccountId     String?
+  walletAmount            Float       @default(0)
+  creditDisposition       String?
   creditDispositionSaleId String?
-  reason              String // sales_return, price_adjustment, overcharge, cancellation, other
-  status              String      @default("issued") // issued, applied, cancelled
-  notes               String?
-  userId              String // Who issued it
-  createdAt           DateTime    @default(now())
-  updatedAt           DateTime    @updatedAt
+  reason                  String // sales_return, price_adjustment, overcharge, cancellation, other
+  status                  String      @default("issued") // issued, applied, cancelled
+  notes                   String?
+  userId                  String // Who issued it
+  createdAt               DateTime    @default(now())
+  updatedAt               DateTime    @updatedAt
 
   @@unique([tenantId, noteNo])
   @@index([tenantId, branchId])
@@ -7145,34 +7161,34 @@ model ShiftSwap {
 // =====================================================
 
 model EmailCampaign {
-  id              String   @id @default(cuid())
+  id              String    @id @default(cuid())
   tenantId        String
   name            String
   subject         String
   body            String
   headerHtml      String?
   footerHtml      String?
-  layoutConfig    Json     @default("{}")
-  styles          Json     @default("{}")
-  embeddedImages  Json     @default("[]")
+  layoutConfig    Json      @default("{}")
+  styles          Json      @default("{}")
+  embeddedImages  Json      @default("[]")
   templateId      String?
-  status          String   @default("draft") // draft, scheduled, sent, failed
-  scheduledFor     DateTime?
+  status          String    @default("draft") // draft, scheduled, sent, failed
+  scheduledFor    DateTime?
   sentAt          DateTime?
   createdById     String
-  segmentCriteria Json?    @default("{}")
+  segmentCriteria Json?     @default("{}")
   recipientIds    String[] // Specific customer IDs for targeted campaigns
-  branding        Json     @default("{}") // Business branding: logoUrl, businessName, contactEmail, contactPhone, website, address, useCustomBranding
-  stats           Json     @default("{\"totalRecipients\": 0, \"sent\": 0, \"delivered\": 0, \"opened\": 0, \"clicked\": 0, \"bounced\": 0}")
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  branding        Json      @default("{}") // Business branding: logoUrl, businessName, contactEmail, contactPhone, website, address, useCustomBranding
+  stats           Json      @default("{\"totalRecipients\": 0, \"sent\": 0, \"delivered\": 0, \"opened\": 0, \"clicked\": 0, \"bounced\": 0}")
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
-  tenant     Tenant                  @relation("EmailCampaignTenant", fields: [tenantId], references: [id], onDelete: Cascade)
-  createdBy  User                    @relation("EmailCampaignCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  tenant     Tenant                   @relation("EmailCampaignTenant", fields: [tenantId], references: [id], onDelete: Cascade)
+  createdBy  User                     @relation("EmailCampaignCreator", fields: [createdById], references: [id], onDelete: Restrict)
   recipients EmailCampaignRecipient[]
   billing    EmailBillingRecord[]
-  images     EmailCampaignImage[]    @relation("EmailCampaignImages")
-  template   EmailTemplate?          @relation("EmailCampaignTemplate", fields: [templateId], references: [id])
+  images     EmailCampaignImage[]     @relation("EmailCampaignImages")
+  template   EmailTemplate?           @relation("EmailCampaignTemplate", fields: [templateId], references: [id])
 
   @@index([tenantId, status])
   @@index([scheduledFor])
@@ -7181,21 +7197,21 @@ model EmailCampaign {
 }
 
 model EmailCampaignRecipient {
-  id           String   @id @default(cuid())
+  id           String    @id @default(cuid())
   campaignId   String
   customerId   String
   email        String
-  status       String   @default("pending") // pending, sent, delivered, opened, clicked, bounced
+  status       String    @default("pending") // pending, sent, delivered, opened, clicked, bounced
   sentAt       DateTime?
-  deliveredAt   DateTime?
+  deliveredAt  DateTime?
   openedAt     DateTime?
   clickedAt    DateTime?
   bouncedAt    DateTime?
   bounceReason String?
-  createdAt    DateTime @default(now())
+  createdAt    DateTime  @default(now())
 
   campaign EmailCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
-  customer Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  customer Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
 
   @@index([campaignId])
   @@index([status])
@@ -7203,36 +7219,36 @@ model EmailCampaignRecipient {
 }
 
 model EmailQuota {
-  id                String   @id @default(cuid())
-  tenantId          String   @unique
-  emailsIncluded    Int      @default(0)
-  emailsSent        Int      @default(0)
-  emailsBilled      Int      @default(0)
-  isFree            Boolean  @default(false)
-  quotaRenewalDate  DateTime?
-  notes             String?
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  id               String    @id @default(cuid())
+  tenantId         String    @unique
+  emailsIncluded   Int       @default(0)
+  emailsSent       Int       @default(0)
+  emailsBilled     Int       @default(0)
+  isFree           Boolean   @default(false)
+  quotaRenewalDate DateTime?
+  notes            String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
-  tenant  Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@map("email_quotas")
 }
 
 model EmailBillingRecord {
-  id              String   @id @default(cuid())
-  tenantId        String
-  campaignId      String?
-  emailsSent      Int
-  ratePerEmail    Float
-  totalAmount     Float
-  currency        String   @default("UGX")
-  billingDate     DateTime @default(now())
+  id               String   @id @default(cuid())
+  tenantId         String
+  campaignId       String?
+  emailsSent       Int
+  ratePerEmail     Float
+  totalAmount      Float
+  currency         String   @default("UGX")
+  billingDate      DateTime @default(now())
   invoiceReference String?
-  createdAt       DateTime @default(now())
+  createdAt        DateTime @default(now())
 
-  tenant   Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  campaign EmailCampaign?  @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  tenant   Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  campaign EmailCampaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
 
   @@index([tenantId])
   @@index([billingDate])
@@ -7240,15 +7256,15 @@ model EmailBillingRecord {
 }
 
 model EmailSenderVerification {
-  id          String   @id @default(cuid())
-  tenantId    String
-  email       String
-  status      String   @default("pending") // pending, verified, expired
-  token       String   @unique
-  sentAt      DateTime?
-  verifiedAt  DateTime?
-  expiresAt   DateTime
-  createdAt   DateTime @default(now())
+  id         String    @id @default(cuid())
+  tenantId   String
+  email      String
+  status     String    @default("pending") // pending, verified, expired
+  token      String    @unique
+  sentAt     DateTime?
+  verifiedAt DateTime?
+  expiresAt  DateTime
+  createdAt  DateTime  @default(now())
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
@@ -7259,49 +7275,49 @@ model EmailSenderVerification {
 }
 
 model EmailTemplate {
-  id          String   @id @default(cuid())
-  tenantId    String?
-  name        String
-  subject     String
-  body        String
-  headerHtml  String?
-  bodyHtml    String?
-  footerHtml  String?
-  layoutConfig Json   @default("{}")
-  styles      Json     @default("{}")
-  embeddedImages Json  @default("[]")
-  previewUrl  String?
-  isCustom    Boolean  @default(true)
-  isSystem    Boolean  @default(false)
-  category    String?
-  tags        String[]
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id             String   @id @default(cuid())
+  tenantId       String?
+  name           String
+  subject        String
+  body           String
+  headerHtml     String?
+  bodyHtml       String?
+  footerHtml     String?
+  layoutConfig   Json     @default("{}")
+  styles         Json     @default("{}")
+  embeddedImages Json     @default("[]")
+  previewUrl     String?
+  isCustom       Boolean  @default(true)
+  isSystem       Boolean  @default(false)
+  category       String?
+  tags           String[]
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
-  campaigns EmailCampaign[]          @relation("EmailCampaignTemplate")
-  images    EmailCampaignImage[]     @relation("EmailTemplateImages")
+  campaigns EmailCampaign[]      @relation("EmailCampaignTemplate")
+  images    EmailCampaignImage[] @relation("EmailTemplateImages")
 
   @@index([tenantId])
   @@map("email_templates")
 }
 
 model EmailCampaignImage {
-  id            String   @id @default(cuid())
-  tenantId      String
-  campaignId    String?
-  templateId    String?
-  filename      String
-  originalName  String
-  mimeType      String
-  size          Int
-  url           String
-  altText       String?
-  position      Json     @default("{}")
-  createdAt     DateTime @default(now())
+  id           String   @id @default(cuid())
+  tenantId     String
+  campaignId   String?
+  templateId   String?
+  filename     String
+  originalName String
+  mimeType     String
+  size         Int
+  url          String
+  altText      String?
+  position     Json     @default("{}")
+  createdAt    DateTime @default(now())
 
-  tenant    Tenant                  @relation("EmailCampaignImageTenant", fields: [tenantId], references: [id], onDelete: Cascade)
-  campaign  EmailCampaign?          @relation("EmailCampaignImages", fields: [campaignId], references: [id], onDelete: SetNull)
-  template  EmailTemplate?          @relation("EmailTemplateImages", fields: [templateId], references: [id], onDelete: SetNull)
+  tenant   Tenant         @relation("EmailCampaignImageTenant", fields: [tenantId], references: [id], onDelete: Cascade)
+  campaign EmailCampaign? @relation("EmailCampaignImages", fields: [campaignId], references: [id], onDelete: SetNull)
+  template EmailTemplate? @relation("EmailTemplateImages", fields: [templateId], references: [id], onDelete: SetNull)
 
   @@index([tenantId])
   @@index([campaignId])

@@ -5,6 +5,24 @@ interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> }
 }
 
+// Enforced CSP for the SPA document. Hash covers the inline manifest script in index.html.
+const APP_CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'sha256-kxLb56iN4IzK+FGkBQjiK91MfhmLYekMHLpP273mMNA=' https://apis.google.com",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https:",
+  "font-src 'self' data:",
+  "media-src 'self' blob: https:",
+  "connect-src 'self' https://core.jibusales.app https://grocery-saas-production-e339.up.railway.app https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://api.cloudinary.com",
+  "worker-src 'self' blob:",
+  "child-src 'self' blob:",
+  "frame-src 'self' https://www.youtube.com https://player.vimeo.com",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ')
+
 function withSecurityHeaders(response: Response): Response {
   const headers = new Headers(response.headers)
   headers.set('Strict-Transport-Security', 'max-age=31536000')
@@ -12,6 +30,10 @@ function withSecurityHeaders(response: Response): Response {
   headers.set('X-Content-Type-Options', 'nosniff')
   headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
   headers.set('X-Permitted-Cross-Domain-Policies', 'none')
+  const contentType = headers.get('content-type') || ''
+  if (contentType.toLowerCase().includes('text/html')) {
+    headers.set('Content-Security-Policy', APP_CSP)
+  }
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
 }
 

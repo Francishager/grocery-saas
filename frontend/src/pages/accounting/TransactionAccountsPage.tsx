@@ -1,5 +1,5 @@
 import { appConfirm } from '@/lib/appFeedback'
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -68,6 +68,8 @@ export default function TransactionAccountsPage() {
   const online = useOnlineStatus()
   const { user, hasPermission } = useJWTAuth()
   const tenantCurrency = getTenantCurrency()
+  const activeTenantId = user?.tenantId || ''
+  const loadGeneration = useRef(0)
   const [accounts, setAccounts] = useState<CashAccount[]>([])
   const [branches, setBranches] = useState<Branch[]>([])
   const [staff, setStaff] = useState<StaffMember[]>([])
@@ -91,64 +93,95 @@ export default function TransactionAccountsPage() {
     depletionAlertThreshold: '',
   })
 
-  const fetchAccounts = async () => {
+  const fetchAccounts = async (isCurrent: () => boolean = () => true) => {
     try {
       if (online) {
         const res = await apiFetch('/api/expenses/cash-accounts')
-        if (res.ok) setAccounts(await res.json())
+        if (res.ok) {
+          const data = await res.json()
+          if (isCurrent()) setAccounts(data)
+        }
       } else {
-        setAccounts(await getLocalCashAccounts())
+        const data = await getLocalCashAccounts()
+        if (isCurrent()) setAccounts(data)
       }
     } catch {
-      try { setAccounts(await getLocalCashAccounts()) } catch {}
+      try {
+        const data = await getLocalCashAccounts()
+        if (isCurrent()) setAccounts(data)
+      } catch {}
     } finally {
-      setLoading(false)
+      if (isCurrent()) setLoading(false)
     }
   }
 
-  const fetchBranches = async () => {
+  const fetchBranches = async (isCurrent: () => boolean = () => true) => {
     try {
       if (online) {
         const res = await apiFetch('/api/branches/options')
         if (res.ok) {
           const data = await res.json()
-          setBranches(data.branches || data || [])
+          if (isCurrent()) setBranches(data.branches || data || [])
         }
       } else {
-        setBranches(await getLocalBranches())
+        const data = await getLocalBranches()
+        if (isCurrent()) setBranches(data)
       }
     } catch {
-      try { setBranches(await getLocalBranches()) } catch {}
+      try {
+        const data = await getLocalBranches()
+        if (isCurrent()) setBranches(data)
+      } catch {}
     }
   }
 
-  const fetchStaff = async () => {
+  const fetchStaff = async (isCurrent: () => boolean = () => true) => {
     try {
       const res = await apiFetch('/api/staff')
       if (res.ok) {
         const data = await res.json()
-        setStaff(data.staff || data || [])
+        if (isCurrent()) setStaff(data.staff || data || [])
       }
     } catch {}
   }
 
   useEffect(() => {
-    fetchAccounts()
-    fetchBranches()
-    fetchStaff()
+    const generation = ++loadGeneration.current
+    const isCurrent = () => loadGeneration.current === generation
+    setAccounts([])
+    setBranches([])
+    setStaff([])
+    setLoading(true)
+    setShowModal(false)
+    setEditingAccount(null)
+    setForm(current => ({
+      ...current,
+      branchId: defaultBranchId(user),
+      assignedStaffId: '',
+      currency: getTenantCurrency(),
+    }))
+    fetchAccounts(isCurrent)
+    fetchBranches(isCurrent)
+    fetchStaff(isCurrent)
     apiFetch('/api/settings/tax-config').then(async (res) => {
       if (res.ok) {
         const data = await res.json()
-        if (data.currency) {
+        if (isCurrent() && data.currency) {
           cacheTenantFormattingSettings(data)
           setForm(f => ({ ...f, currency: data.currency }))
         }
       }
     }).catch(() => {})
-  }, [])
+    return () => {
+      if (loadGeneration.current === generation) loadGeneration.current += 1
+    }
+  }, [activeTenantId, online])
 
   useEffect(() => {
-    if (!editingAccount) setForm(current => ({ ...current, branchId: current.branchId || defaultBranchId(user, branches) }))
+    if (!editingAccount) setForm(current => ({
+      ...current,
+      branchId: branches.some(branch => branch.id === current.branchId) ? current.branchId : defaultBranchId(user, branches),
+    }))
   }, [user?.branchId, branches, editingAccount])
 
   const bankAccounts = accounts.filter(a => a.type === 'bank')

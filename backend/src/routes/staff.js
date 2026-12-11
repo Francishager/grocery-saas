@@ -111,7 +111,24 @@ router.get("/", authenticateToken, requirePermission("canViewStaff"), async (req
       orderBy: [{ isActive: "desc" }, { createdAt: "desc" }],
     });
 
-    res.json({ staff: staff.map((user) => staffResponse(user, tenantId)) });
+    const crossBusinessOwnerIds = staff.filter(user => isCrossBusinessOwner(user, tenantId)).map(user => user.id)
+    const tenantCashAssignments = crossBusinessOwnerIds.length
+      ? await prisma.userCashAccountAssignment.findMany({
+        where: { tenantId, userId: { in: crossBusinessOwnerIds } },
+        include: { cashAccount: { select: { id: true, name: true, type: true, isActive: true } } },
+      })
+      : []
+    const tenantCashByUser = new Map(tenantCashAssignments.map(assignment => [assignment.userId, assignment.cashAccount]))
+
+    res.json({ staff: staff.map((user) => {
+      const response = staffResponse(user, tenantId)
+      if (isCrossBusinessOwner(user, tenantId)) {
+        const assigned = tenantCashByUser.get(user.id)
+        response.cashAccount = assigned?.isActive ? { id: assigned.id, name: assigned.name, type: assigned.type } : null
+        response.cashAccountId = assigned?.isActive ? assigned.id : null
+      }
+      return response
+    }) });
   } catch (err) {
     console.error("List staff error:", err);
     res.status(500).json({ error: "Failed to load staff" });

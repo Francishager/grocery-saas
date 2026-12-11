@@ -9,6 +9,7 @@ import { handleBranchError, resolveBranchScope, scopedWhere } from '../src/utils
 import { syncLinkedTransactionAccountBalance } from '../src/utils/accountingSync.js'
 import { resolveTenantTransactionCurrency, toBaseCurrency } from '../src/services/currencyRates.js'
 import { outstandingCustomerSummary } from '../src/utils/customerBalance.js'
+import { assignCashAccount, resolveCashAccountAssignee } from '../src/services/cashAccountAssignments.js'
 
 const router = express.Router()
 
@@ -435,10 +436,6 @@ router.get('/my-cash-account', authenticateToken, async (req, res) => {
     const user = await prisma.user.findUnique({
       where: { id: req.user.id },
       select: {
-        cashAccountId: true,
-        cashAccount: {
-          select: { id: true, name: true, type: true, balance: true, currency: true, accountNumber: true, bankName: true, accountHolder: true, branchName: true }
-        },
         permissions: {
           select: { canUseCash: true, canUseMobileMoney: true, canUseBank: true, canUseCard: true }
         }
@@ -447,9 +444,16 @@ router.get('/my-cash-account', authenticateToken, async (req, res) => {
 
     if (!user) return res.status(404).json({ error: 'User not found' })
 
+    const cashAccount = req.user.cashAccountId
+      ? await prisma.cashAccount.findFirst({
+        where: { id: req.user.cashAccountId, tenantId: req.user.tenantId, isActive: true },
+        select: { id: true, name: true, type: true, balance: true, currency: true, accountNumber: true, bankName: true, accountHolder: true, branchName: true },
+      })
+      : null
+
     res.json({
-      cashAccountId: user.cashAccountId,
-      cashAccount: user.cashAccount,
+      cashAccountId: cashAccount?.id || null,
+      cashAccount,
       paymentMethodPermissions: getPaymentMethodPermissions(req, user.permissions)
     })
   } catch (error) {
@@ -483,6 +487,10 @@ router.get('/cash-accounts', authenticateToken, loadUserPermissions, requireAnyP
             },
           },
         },
+        TenantUserAssignments: {
+          where: { tenantId: req.tenant.id },
+          include: { user: { select: { id: true, fname: true, lname: true, email: true } } },
+        },
       },
     })
 
@@ -500,7 +508,8 @@ router.get('/cash-accounts', authenticateToken, loadUserPermissions, requireAnyP
     })
 
     const accounts = visibleAccounts.map((account) => {
-      const staff = account.AssignedUsers?.[0] || null
+      const tenantAssignee = account.TenantUserAssignments?.[0]?.user || null
+      const staff = tenantAssignee || account.AssignedUsers?.[0] || null
       const primaryBranch = staff?.branches?.find((b) => b.isPrimary)?.branch || staff?.branches?.[0]?.branch || null
 
       return {
@@ -546,7 +555,7 @@ router.get('/cash-accounts', authenticateToken, loadUserPermissions, requireAnyP
 // Create transaction account
 router.post('/cash-accounts', authenticateToken, requirePermission('canCreateTransactionAccount'), requireAnyFeature(['accounting', 'expenses']), requireTenant, async (req, res) => {
   try {
-    const { name, type, currency, accountNumber, bankName, accountHolder, branchName, balance, assignedStaffId, phoneNumber, mobileMoneyName, network, branchId, depletionAlertThreshold } = req.body
+    const { name, type, currency, accountNumber, bankName, accountHolder, branchName, balance, assignedStaffId, phoneNumber, mobileMoneyName, network, branchId } = req.body
     const resolvedCurrency = normalizeCurrency(currency || await tenantCurrency(req.tenant.id))
 
     // Map frontend mobile money fields to schema columns
@@ -575,57 +584,53 @@ router.post('/cash-accounts', authenticateToken, requirePermission('canCreateTra
       }
     }
 
-    // Check if account already exists
+    const normalizedName = String(name).trim()
+    const scope = await resolveBranchScope(prisma, req, { source: 'body', requireBranch: true, allowOwnerAll: false })
+
+    // Archived accounts remain for historical ledger references, but their names can be reused.
     const existingAccount = await prisma.cashAccount.findFirst({
       where: {
         tenantId: req.tenant.id,
-        name
+        name: normalizedName,
+        isActive: true,
       }
     })
 
     if (existingAccount) {
-      return res.status(400).json({ error: 'Account with this name already exists' })
+      return res.status(409).json({ error: 'An active account with this name already exists in this business.' })
     }
 
-    const scope = await resolveBranchScope(prisma, req, { source: 'body', requireBranch: true, allowOwnerAll: false })
-    if (assignedStaffId && !await prisma.user.findFirst({ where: { id: assignedStaffId, tenantId: req.tenant.id, isActive: true } })) {
+    const assignee = assignedStaffId
+      ? await resolveCashAccountAssignee(prisma, assignedStaffId, req.tenant.id, scope.branchId)
+      : null
+    if (assignedStaffId && !assignee) {
       return res.status(400).json({ error: 'Invalid staff selected for this cash account' })
     }
     const balanceValue = toMoney(balance, 0)
 
-    const account = await prisma.cashAccount.create({
-      data: {
-        tenantId: req.tenant.id,
-        branchId: scope.branchId,
-        name,
-        type,
-        currency: resolvedCurrency,
-        accountNumber: resolvedAccountNumber,
-        bankName: type === 'bank' ? bankName : null,
-        accountHolder: resolvedAccountHolder,
-        branchName: type === 'bank' ? (branchName || null) : (type === 'mobile_money' ? (network || null) : null),
-        balance: balanceValue,
-      }
+    const account = await prisma.$transaction(async (tx) => {
+      const created = await tx.cashAccount.create({
+        data: {
+          tenantId: req.tenant.id,
+          branchId: scope.branchId,
+          name: normalizedName,
+          type,
+          currency: resolvedCurrency,
+          accountNumber: resolvedAccountNumber,
+          bankName: type === 'bank' ? bankName : null,
+          accountHolder: resolvedAccountHolder,
+          branchName: type === 'bank' ? (branchName || null) : (type === 'mobile_money' ? (network || null) : null),
+          balance: balanceValue,
+        }
+      })
+      await assignCashAccount(tx, req.tenant.id, created.id, assignee)
+      return created
     })
-
-    // Optionally assign this cash account to a staff member for till accountability
-    if (assignedStaffId) {
-      const staff = await prisma.user.findFirst({
-        where: { id: assignedStaffId, tenantId: req.tenant.id, isActive: true }
-      })
-      if (!staff) {
-        return res.status(400).json({ error: 'Invalid staff selected for this cash account' })
-      }
-
-      await prisma.user.update({
-        where: { id: assignedStaffId },
-        data: { cashAccountId: account.id }
-      })
-    }
 
     res.status(201).json(account)
   } catch (error) {
     console.error('Create cash account error:', error)
+    if (error?.code === 'P2002') return res.status(409).json({ error: 'An active account with this name already exists in this business.' })
     handleBranchError(res, error, 'Failed to create cash account')
   }
 })
@@ -669,59 +674,54 @@ router.put('/cash-accounts/:id', authenticateToken, requirePermission('canEditTr
       return res.status(404).json({ error: 'Cash account not found' })
     }
 
+    const normalizedName = String(name).trim()
     const nameConflict = await prisma.cashAccount.findFirst({
       where: {
         tenantId: req.tenant.id,
-        name,
-        id: { not: id }
+        name: normalizedName,
+        id: { not: id },
+        isActive: true,
       }
     })
 
     if (nameConflict) {
-      return res.status(400).json({ error: 'Account with this name already exists' })
+      return res.status(409).json({ error: 'An active account with this name already exists in this business.' })
     }
 
     const scope = await resolveBranchScope(prisma, { ...req, body: { ...req.body, branchId: branchId || existing.branchId } }, { source: 'body', requireBranch: true, allowOwnerAll: false })
-    if (assignedStaffId && !await prisma.user.findFirst({ where: { id: assignedStaffId, tenantId: req.tenant.id, isActive: true } })) {
+    const assignee = assignedStaffId
+      ? await resolveCashAccountAssignee(prisma, assignedStaffId, req.tenant.id, scope.branchId)
+      : null
+    if (assignedStaffId && !assignee) {
       return res.status(400).json({ error: 'Invalid staff selected for this cash account' })
     }
     const balanceValue = balance !== undefined ? toMoney(balance, existing.balance) : existing.balance
     const resolvedCurrency = normalizeCurrency(currency || existing.currency || await tenantCurrency(req.tenant.id))
 
-    const account = await prisma.cashAccount.update({
-      where: { id },
-      data: {
-        branchId: scope.branchId,
-        name,
-        type,
-        currency: resolvedCurrency,
-        accountNumber: resolvedAccountNumber,
-        bankName: type === 'bank' ? bankName : null,
-        accountHolder: resolvedAccountHolder,
-        branchName: type === 'bank' ? (branchName || null) : (type === 'mobile_money' ? (network || null) : null),
-        balance: balanceValue,
-        ...(typeof isActive === 'boolean' ? { isActive } : {}),
-      }
+    const account = await prisma.$transaction(async (tx) => {
+      const updated = await tx.cashAccount.update({
+        where: { id },
+        data: {
+          branchId: scope.branchId,
+          name: normalizedName,
+          type,
+          currency: resolvedCurrency,
+          accountNumber: resolvedAccountNumber,
+          bankName: type === 'bank' ? bankName : null,
+          accountHolder: resolvedAccountHolder,
+          branchName: type === 'bank' ? (branchName || null) : (type === 'mobile_money' ? (network || null) : null),
+          balance: balanceValue,
+          ...(typeof isActive === 'boolean' ? { isActive } : {}),
+        }
+      })
+      if (assignedStaffId) await assignCashAccount(tx, req.tenant.id, id, assignee)
+      return updated
     })
-
-    // Optionally (re)assign this cash account to a staff member
-    if (assignedStaffId) {
-      const staff = await prisma.user.findFirst({
-        where: { id: assignedStaffId, tenantId: req.tenant.id, isActive: true }
-      })
-      if (!staff) {
-        return res.status(400).json({ error: 'Invalid staff selected for this cash account' })
-      }
-
-      await prisma.user.update({
-        where: { id: assignedStaffId },
-        data: { cashAccountId: id }
-      })
-    }
 
     res.json(account)
   } catch (error) {
     console.error('Update cash account error:', error)
+    if (error?.code === 'P2002') return res.status(409).json({ error: 'An active account with this name already exists in this business.' })
     handleBranchError(res, error, 'Failed to update cash account')
   }
 })

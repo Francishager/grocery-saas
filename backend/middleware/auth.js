@@ -9,6 +9,7 @@ import { shouldSuspendForSubscriptionPayment, getSubscriptionReadOnlyWindow } fr
 import { getSubscriptionPaymentProgress } from '../src/utils/subscriptionPayments.js';
 import { getJwtSecret } from '../src/utils/jwtSecret.js';
 import { hasTenantOwnerAccess } from '../src/utils/businessMembership.js';
+import { runWithRequestContext } from '../src/utils/requestContext.js';
 
 // Platform admin roles
 const PLATFORM_ROLES = ['saas_admin', 'platform_admin', 'super_admin'];
@@ -190,7 +191,7 @@ export const authenticateToken = async (req, res, next) => {
     }
     if (isSecurityEndpoint) {
       req.user = { ...decoded, ...currentUser, tenantId: decoded.activeTenantId || decoded.tenantId || currentUser.tenantId };
-      return next();
+      return nextWithTenantContext(req, res, next);
     }
     const requestedTenantId = decoded.activeTenantId || decoded.tenantId || currentUser.tenantId;
     let effectiveRole = currentUser.role;
@@ -221,7 +222,17 @@ export const authenticateToken = async (req, res, next) => {
       effectiveRole = 'owner';
     }
     const tenantId = requestedTenantId;
-    decoded = { ...decoded, ...currentUser, tenantId, activeTenantId: tenantId, role: effectiveRole };
+    let activeCashAccountId = currentUser.cashAccountId;
+    if (crossTenantOwner) {
+      const assignment = await prisma.userCashAccountAssignment.findUnique({
+        where: { tenantId_userId: { tenantId, userId: currentUser.id } },
+        select: { cashAccountId: true, cashAccount: { select: { tenantId: true, isActive: true } } },
+      });
+      activeCashAccountId = assignment?.cashAccount?.tenantId === tenantId && assignment.cashAccount.isActive
+        ? assignment.cashAccountId
+        : null;
+    }
+    decoded = { ...decoded, ...currentUser, tenantId, activeTenantId: tenantId, role: effectiveRole, cashAccountId: activeCashAccountId };
     if (tenantId) {
       const tenantBlock = await enforceTenantSubscriptionAccess(tenant, decoded);
       if (tenantBlock?.code === 'SUBSCRIPTION_READ_ONLY') {
@@ -278,7 +289,15 @@ export const authenticateToken = async (req, res, next) => {
     req.user = decoded;
   }
 
-  next();
+  nextWithTenantContext(req, res, next);
+};
+
+// Run downstream handlers inside the request-scoped tenant context used by
+// the Prisma tenant query guard (see src/utils/tenantQueryGuard.js).
+const nextWithTenantContext = (req, res, next) => {
+  const tenantId = req.user?.tenantId || req.user?.activeTenantId || req.user?.tenant_id || null;
+  const role = req.user?.role || null;
+  runWithRequestContext({ tenantId, role }, () => next());
 };
 
 /**
@@ -624,9 +643,7 @@ export const requireCashAccount = async (req, res, next) => {
   const user = await prisma.user.findUnique({
     where: { id: req.user.id },
     select: {
-      cashAccountId: true,
       isActive: true,
-      cashAccount: { select: { id: true, name: true, type: true, balance: true, accountNumber: true, bankName: true } },
       permissions: true,
     },
   });
@@ -638,7 +655,13 @@ export const requireCashAccount = async (req, res, next) => {
     });
   }
 
-  if (!canUseCashTransactions(req.user, Boolean(user.cashAccountId))) {
+  const cashAccount = req.user.cashAccountId
+    ? await prisma.cashAccount.findFirst({
+      where: { id: req.user.cashAccountId, tenantId: req.user.tenantId, isActive: true },
+      select: { id: true, name: true, type: true, balance: true, accountNumber: true, bankName: true },
+    })
+    : null;
+  if (!canUseCashTransactions(req.user, Boolean(cashAccount))) {
     return res.status(403).json({
       error: req.user.role === 'owner'
         ? 'No cash account assigned. Assign a cash account to this owner account before recording sales or payments.'
@@ -648,8 +671,8 @@ export const requireCashAccount = async (req, res, next) => {
   }
 
   // Attach the cash account and permissions for downstream use
-  req.userCashAccountId = user.cashAccountId;
-  req.userCashAccount = user.cashAccount;
+  req.userCashAccountId = cashAccount?.id || null;
+  req.userCashAccount = cashAccount;
   req.userPermissions = Array.isArray(user.permissions) ? user.permissions[0] : user.permissions;
   next();
 };
@@ -790,13 +813,12 @@ export const loadUserPermissions = async (req, res, next) => {
     const user = await prisma.user.findUnique({
       where: { id: req.user.id },
       select: {
-        cashAccountId: true,
         permissions: true,
       },
     });
 
     if (user) {
-      req.userCashAccountId = user.cashAccountId;
+      req.userCashAccountId = req.user.cashAccountId || null;
       req.userPermissions = Array.isArray(user.permissions) ? user.permissions[0] : user.permissions;
     }
   } catch (err) {

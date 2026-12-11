@@ -8,6 +8,7 @@ const requiredScripts = [
   'ensure-sale-tax-schema.js',
   'ensure-branch-attendance-schema.js',
   'ensure-trash-schema.js',
+  'ensure-tenant-cash-account-schema.js',
   'ensure-property-management-feature.js',
   'ensure-property-tenancy-alternate-phone-schema.js',
   'ensure-property-rent-rate-history-schema.js',
@@ -64,6 +65,7 @@ const requiredScripts = [
   'ensure-email-marketing-permissions-schema.js',
   'ensure-customer-groups-schema.js',
   'ensure-customer-email-consent-schema.js',
+  'ensure-rate-limit-buckets-schema.js',
 ];
 
 const optionalScripts = [
