@@ -47,6 +47,8 @@ const requiredScripts = [
   'ensure-granular-sales-report-permissions-schema.js',
   'ensure-customer-profile-permissions-schema.js',
   'ensure-restaurant-menu-schema.js',
+  'ensure-restaurant-table-guests-schema.js',
+  'ensure-waiter-table-permission-schema.js',
   'ensure-customer-credit-limits-feature.js',
   'ensure-rental-crm-schema.js',
   'ensure-subscription-payment-requests-schema.js',

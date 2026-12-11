@@ -1274,7 +1274,7 @@ const PERMISSION_DETAIL_OVERRIDES = {
     description: 'Open restaurant orders, tables, kitchen activity, and restaurant summaries.',
   },
   canViewBarQueue: { name: 'View bar queue', description: 'View and print bar-station tickets without access to restaurant management pages.' },
-  canUpdateBarQueue: { name: 'Update bar ticket status', description: 'Advance bar items through preparation and serving.' },
+  canUpdateBarQueue: { name: 'Serve bar orders', description: 'Mark bar orders or bar items served directly; bar service does not require restaurant kitchen preparation stages.' },
   canManageClinicPatients: { name: 'Manage clinic patient profiles (legacy)', description: 'Legacy grant retained for existing assignments; new roles should use separate register and edit permissions.' },
   canManageClinicAppointments: { name: 'Manage clinic appointments (legacy)', description: 'Legacy grant retained for existing assignments; new roles should use separate schedule and update permissions.' },
   canManageClinicEncounters: { name: 'Manage clinic encounters (legacy)', description: 'Legacy grant retained for existing assignments; new roles should use the record-encounter permission.' },

@@ -24,12 +24,12 @@ import { discoverPrintAgent, getPrintAgentPrinters, printReceiptViaAgent, type P
 import { hasNativePrinterBridge, listNativePrinters, printWithNativePrinter } from '@/lib/nativePrinter'
 import { FormSelectSearch } from '@/components/forms/FormSelectSearch'
 
-interface Table { id: string; name: string; capacity: number; status: string; area: string | null; isActive: boolean; _count?: { orders: number } }
-interface Waiter { id: string; name: string; phone: string | null; code: string | null; businessSlug?: string; isActive: boolean; employeeId?: string | null; cashAccountId?: string | null; cashAccount?: { id: string; name: string; type: string } | null; hasPin?: boolean; _count?: { orders: number; tips: number } }
+interface Table { id: string; name: string; capacity: number; combinedCapacity?: number; mergedWith?: string | null; mergedTables?: Array<{ id: string; name: string; capacity: number }>; status: string; area: string | null; isActive: boolean; seatedCount?: number; remainingSeats?: number; seatedParties?: Array<{ id: string; orderNo: string; status: string; guestCount: number; customer?: { name: string } | null; waiter?: { name: string } | null }>; _count?: { orders: number } }
+interface Waiter { id: string; name: string; phone: string | null; code: string | null; businessSlug?: string; isActive: boolean; canManageTables?: boolean; employeeId?: string | null; cashAccountId?: string | null; cashAccount?: { id: string; name: string; type: string } | null; hasPin?: boolean; _count?: { orders: number; tips: number } }
 interface WaiterPaymentAccount { id: string; name: string; type: string; currency?: string | null; branchId?: string | null }
 interface HrWaiterEmployee { id: string; firstName: string; middleName?: string | null; lastName: string; phone?: string | null; employeeNumber?: string | null; branchId?: string | null }
 interface OrderItem { id: string; productId: string; product: { id: string; name: string; price: number }; quantity: number; price: number; discount: number; total: number; station: string | null; status: string; specialInstructions: string | null }
-interface Order { id: string; orderNo: string; status: string; orderType: string; subtotal: number; total: number; tipAmount: number; discount: number; paymentStatus: string; customerId?: string | null; customer?: { id: string; name: string } | null; table?: Table | null; waiter?: Waiter | null; user?: { fname?: string | null; lname?: string | null } | null; items: OrderItem[]; specialInstructions: string | null; createdAt: string }
+interface Order { id: string; orderNo: string; status: string; orderType: string; guestCount?: number; subtotal: number; total: number; tipAmount: number; discount: number; paymentStatus: string; customerId?: string | null; customer?: { id: string; name: string } | null; table?: Table | null; waiter?: Waiter | null; user?: { fname?: string | null; lname?: string | null } | null; items: OrderItem[]; specialInstructions: string | null; createdAt: string }
 interface Reservation { id: string; customerName: string; customerPhone: string | null; date: string; time: string; guests: number; status: string; specialRequests: string | null; table?: Table | null }
 interface Recipe { id: string; name: string; yield: string | null; isActive: boolean; product: { id: string; name: string }; ingredients: { id: string; productId: string; product: { id: string; name: string }; quantity: number; unit: string }[] }
 interface Delivery { id: string; customerName: string; customerPhone: string; address: string; riderName: string | null; riderPhone: string | null; deliveryFee: number; status: string; order?: { id: string; orderNo: string } | null }
@@ -54,6 +54,7 @@ const BAR_STARTER_MENU_CATEGORIES = [
 const statusColors: Record<string, string> = {
   available: 'bg-green-100 text-green-700',
   occupied: 'bg-red-100 text-red-700',
+  merged: 'bg-slate-100 text-slate-700',
   reserved: 'bg-yellow-100 text-yellow-700',
   cleaning: 'bg-blue-100 text-blue-700',
   pending: 'bg-yellow-100 text-yellow-700',
@@ -81,6 +82,7 @@ export default function RestaurantPage() {
   const canCreateRestaurant = hasPermission('canCreateRestaurant') || (barWorkspace && hasPermission('canCreateBarOrders'))
   const canCreateMenuItem = hasPermission('canCreateRestaurant') || (barWorkspace && hasPermission('canCreateBarMenu'))
   const canEditRestaurant = hasPermission('canEditRestaurant') || (barWorkspace && hasPermission('canEditBarOrders'))
+  const canManageTableMerges = canEditRestaurant && (barWorkspace ? hasFeature('bar.tables') : hasFeature('restaurant.merge_tables'))
   const canInvoiceOrders = hasFeature('receivables') && hasPermission('canCreateReceivable')
   const canInvoiceOrder = (order: Order) => canInvoiceOrders && (Boolean(order.customerId || order.customer?.id) || hasPermission('canViewCustomer'))
   const canEditMenuItem = hasPermission('canEditRestaurant') || (barWorkspace && hasPermission('canEditBarMenu'))
@@ -181,12 +183,12 @@ export default function RestaurantPage() {
   const [mergePrimaryId, setMergePrimaryId] = useState('')
   const [tableForm, setTableForm] = useState({ name: '', capacity: 4, area: '' })
   const [menuForm, setMenuForm] = useState({ productId: '', category: 'General', description: '', station: 'kitchen', price: '' })
-  const [waiterForm, setWaiterForm] = useState({ name: '', phone: '', code: '', pin: '', employeeId: '', cashAccountId: '' })
+  const [waiterForm, setWaiterForm] = useState({ name: '', phone: '', pin: '', employeeId: '', cashAccountId: '', canManageTables: false })
   const [editTableForm, setEditTableForm] = useState({ name: '', capacity: 4, area: '', status: 'available', isActive: true })
-  const [editWaiterForm, setEditWaiterForm] = useState({ name: '', phone: '', code: '', pin: '', isActive: true, employeeId: '', cashAccountId: '' })
+  const [editWaiterForm, setEditWaiterForm] = useState({ name: '', phone: '', code: '', pin: '', regenerateCode: false, isActive: true, employeeId: '', cashAccountId: '', canManageTables: false })
   const [reservationForm, setReservationForm] = useState({ customerName: '', customerPhone: '', date: '', time: '', guests: 1, tableId: '', specialRequests: '' })
   const [deliveryForm, setDeliveryForm] = useState({ orderId: '', customerName: '', customerPhone: '', address: '', riderName: '', riderPhone: '', deliveryFee: 0, notes: '' })
-  const [orderForm, setOrderForm] = useState({ tableId: '', waiterId: '', orderType: 'dine_in', specialInstructions: '' })
+  const [orderForm, setOrderForm] = useState({ tableId: '', waiterId: '', orderType: 'dine_in', guestCount: 1, specialInstructions: '' })
   const [orderItems, setOrderItems] = useState<{ productId: string; quantity: number; station: string }[]>([])
   const [recipeForm, setRecipeForm] = useState({ productId: '', name: '', yield: '', ingredients: [{ productId: '', quantity: 0, unit: 'Piece' }] })
   const [happyHourForm, setHappyHourForm] = useState({ name: '', productId: '', startTime: '16:00', endTime: '18:00', daysOfWeek: '1,2,3,4,5', discountType: 'percentage', discountValue: 20 })
@@ -256,6 +258,13 @@ export default function RestaurantPage() {
   }, [barWorkspace, canEditRestaurant, canLinkWaiterToHr, canViewRestaurant, canViewRestaurantOps, hasFeature, hasPermission, online])
 
   useEffect(() => { fetchData() }, [fetchData])
+
+  const refreshTableOccupancy = async () => {
+    try {
+      const response = await apiFetch('/api/restaurant/tables')
+      if (response.ok) setTables(await response.json())
+    } catch (error) { console.error(error) }
+  }
 
   useEffect(() => {
     const allowedTabs = ['dashboard', 'tables', 'orders', 'kitchen', 'bar', 'menu', 'stockroom', 'reservations', 'recipes', 'delivery', 'waiters', 'happy-hour', 'combos', 'tips', 'split-bills']
@@ -417,7 +426,10 @@ export default function RestaurantPage() {
   }
   const mergeTables = async () => {
     if (mergeTableIds.length < 2 || !mergePrimaryId) return toast({ variant: 'destructive', title: 'Select at least 2 tables and a primary' })
-    try { const res = await apiFetch('/api/restaurant/tables/merge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tableIds: mergeTableIds, primaryTableId: mergePrimaryId }) }); if (res.ok) { toast({ title: 'Tables merged' }); setShowMergeModal(false); setMergeTableIds([]); setMergePrimaryId(''); fetchData() } } catch (e) { console.error(e) }
+    try { const res = await apiFetch('/api/restaurant/tables/merge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tableIds: mergeTableIds, primaryTableId: mergePrimaryId }) }); if (!res.ok) { const result = await res.json().catch(() => ({})); throw new Error(result.error || 'Tables could not be merged.') } toast({ title: 'Tables merged' }); setShowMergeModal(false); setMergeTableIds([]); setMergePrimaryId(''); fetchData() } catch (e) { toast({ variant: 'destructive', title: e instanceof Error ? e.message : 'Tables could not be merged.' }) }
+  }
+  const unmergeTable = async (id: string) => {
+    try { const res = await apiFetch(`/api/restaurant/tables/${id}/unmerge`, { method: 'POST' }); if (!res.ok) { const result = await res.json().catch(() => ({})); throw new Error(result.error || 'Table could not be unmerged.') } toast({ title: 'Table separated' }); fetchData() } catch (e) { toast({ variant: 'destructive', title: e instanceof Error ? e.message : 'Table could not be unmerged.' }) }
   }
   const openEditTable = (t: Table) => { setEditingTable(t); setEditTableForm({ name: t.name, capacity: t.capacity, area: t.area || '', status: t.status, isActive: t.isActive }); setShowEditTableModal(true) }
 
@@ -430,7 +442,7 @@ export default function RestaurantPage() {
       const res = await apiFetch('/api/restaurant/waiters', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'Could not add waiter')
-      toast({ title: 'Waiter added' }); setShowWaiterModal(false); setWaiterForm({ name: '', phone: '', code: '', pin: '', employeeId: '', cashAccountId: '' }); fetchData()
+      toast({ title: `Server added · sign-in code ${data.code}` }); setShowWaiterModal(false); setWaiterForm({ name: '', phone: '', pin: '', employeeId: '', cashAccountId: '', canManageTables: false }); fetchData()
     } catch (error) { toast({ variant: 'destructive', title: error instanceof Error ? error.message : 'Could not add waiter' }) }
   }
   const applyHrEmployeeToWaiterForm = (employeeId: string, editing = false) => {
@@ -455,10 +467,10 @@ export default function RestaurantPage() {
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'Could not update waiter')
       if (editWaiterForm.pin && activeWaiterId === editingWaiter.id) clearWaiterIdentity()
-      toast({ title: 'Waiter updated' }); setShowEditWaiterModal(false); setEditingWaiter(null); fetchData()
+      toast({ title: editWaiterForm.regenerateCode ? `Server updated · new code ${data.code}` : 'Server updated' }); setShowEditWaiterModal(false); setEditingWaiter(null); fetchData()
     } catch (error) { toast({ variant: 'destructive', title: error instanceof Error ? error.message : 'Could not update waiter' }) }
   }
-  const openEditWaiter = (w: Waiter) => { setEditingWaiter(w); setEditWaiterForm({ name: w.name, phone: w.phone || '', code: w.code || '', pin: '', isActive: w.isActive, employeeId: w.employeeId || '', cashAccountId: w.cashAccountId || '' }); setShowEditWaiterModal(true) }
+  const openEditWaiter = (w: Waiter) => { setEditingWaiter(w); setEditWaiterForm({ name: w.name, phone: w.phone || '', code: w.code || '', pin: '', regenerateCode: false, isActive: w.isActive, employeeId: w.employeeId || '', cashAccountId: w.cashAccountId || '', canManageTables: Boolean(w.canManageTables) }); setShowEditWaiterModal(true) }
 
   // === Order handlers ===
   const createOrder = async () => {
@@ -476,10 +488,11 @@ export default function RestaurantPage() {
         const createdOrder = await res.json()
         toast({ title: 'Order created' })
         setShowOrderModal(false)
-        setOrderForm({ tableId: '', waiterId: '', orderType: 'dine_in', specialInstructions: '' })
+        setOrderForm({ tableId: '', waiterId: '', orderType: 'dine_in', guestCount: 1, specialInstructions: '' })
         setOrderItems([])
         setMenuSearchQuery('')
         fetchOrders()
+        void refreshTableOccupancy()
         if (kitchenPrinterId) {
           const stations = [...new Set((createdOrder.items || []).map((item: OrderItem) => item.station || 'kitchen'))].filter((station): station is 'kitchen' | 'bar' => station === 'kitchen' || station === 'bar')
           for (const station of stations) void printKitchenTicket(createdOrder, station)
@@ -496,7 +509,7 @@ export default function RestaurantPage() {
     } catch (e) { console.error(e) }
   }
   const updateOrderStatus = async (id: string, status: string) => {
-    try { const res = await apiFetch(`/api/restaurant/orders/${id}/status`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) }); if (res.ok) { toast({ title: `Order ${status}` }); fetchOrders(); if (tab === 'kitchen') fetchKitchen() } } catch (e) { console.error(e) }
+    try { const res = await apiFetch(`/api/restaurant/orders/${id}/status`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) }); if (res.ok) { toast({ title: `Order ${status}` }); fetchOrders(); void refreshTableOccupancy(); if (tab === 'kitchen') fetchKitchen() } } catch (e) { console.error(e) }
   }
   const completeOrder = async () => {
     if (!completeOrderData) return
@@ -504,7 +517,7 @@ export default function RestaurantPage() {
       const res = await apiFetch(`/api/restaurant/orders/${completeOrderData.id}/complete`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(completeForm) })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'Could not complete order')
-      toast({ title: 'Order completed & sale created' }); setShowCompleteModal(false); setCompleteOrderData(null); setCompleteForm({ paymentMethod: 'cash', discount: 0, tipAmount: 0, tipWaiterId: '' }); fetchOrders()
+      toast({ title: 'Order completed & sale created' }); setShowCompleteModal(false); setCompleteOrderData(null); setCompleteForm({ paymentMethod: 'cash', discount: 0, tipAmount: 0, tipWaiterId: '' }); fetchOrders(); void refreshTableOccupancy()
     } catch (e) { toast({ variant: 'destructive', title: e instanceof Error ? e.message : 'Could not complete order' }) }
   }
   const createOrderInvoice = async () => {
@@ -534,7 +547,7 @@ export default function RestaurantPage() {
   const moveOrderTable = async () => {
     if (!moveOrder) return
     if (!orderForm.tableId) { toast({ variant: 'destructive', title: 'Select a new table' }); return }
-    try { const res = await apiFetch(`/api/restaurant/orders/${moveOrder.id}/move`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tableId: orderForm.tableId }) }); if (res.ok) { toast({ title: 'Order moved to new table' }); setShowMoveModal(false); setMoveOrder(null); fetchOrders() } } catch (e) { console.error(e) }
+    try { const res = await apiFetch(`/api/restaurant/orders/${moveOrder.id}/move`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tableId: orderForm.tableId }) }); if (res.ok) { toast({ title: 'Order moved to new table' }); setShowMoveModal(false); setMoveOrder(null); fetchOrders(); void refreshTableOccupancy() } } catch (e) { console.error(e) }
   }
   const splitBill = async () => {
     if (!splitOrder) return
@@ -542,7 +555,7 @@ export default function RestaurantPage() {
       const res = await apiFetch(`/api/restaurant/orders/${splitOrder.id}/split`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ splits: splitForm }) })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'Could not split bill')
-      toast({ title: 'Bill split successfully' }); setShowSplitModal(false); setSplitOrder(null); fetchOrders()
+      toast({ title: 'Bill split successfully' }); setShowSplitModal(false); setSplitOrder(null); fetchOrders(); void refreshTableOccupancy()
     } catch (e) { toast({ variant: 'destructive', title: e instanceof Error ? e.message : 'Could not split bill' }) }
   }
   const openCompleteModal = (o: Order) => { setCompleteOrderData(o); setCompleteForm({ paymentMethod: 'cash', discount: 0, tipAmount: 0, tipWaiterId: o.waiter?.id || '' }); setShowCompleteModal(true) }
@@ -953,7 +966,7 @@ export default function RestaurantPage() {
             <div className="flex flex-wrap gap-2">
               {canAccessTab('tables') && <Button variant="outline" onClick={() => setTab('tables')}><Table2 className="mr-2 h-4 w-4" /> Floor</Button>}
               {!barWorkspace && canAccessTab('kitchen') && <Button variant="outline" onClick={() => setTab('kitchen')}><ChefHat className="mr-2 h-4 w-4" /> Kitchen</Button>}
-              {canCreateOrder && <Button disabled={!canStartOrder} title={!canStartOrder ? 'Confirm Serving as before starting an order' : undefined} onClick={() => { setOrderForm({ tableId: '', waiterId: activeWaiterId, orderType: barOrderFlow ? 'bar' : 'dine_in', specialInstructions: '' }); setOrderItems([]); setShowOrderModal(true) }}><Plus className="mr-2 h-4 w-4" /> Start order</Button>}
+              {canCreateOrder && <Button disabled={!canStartOrder} title={!canStartOrder ? 'Confirm Serving as before starting an order' : undefined} onClick={() => { setOrderForm({ tableId: '', waiterId: activeWaiterId, orderType: barOrderFlow ? 'bar' : 'dine_in', guestCount: 1, specialInstructions: '' }); setOrderItems([]); setShowOrderModal(true) }}><Plus className="mr-2 h-4 w-4" /> Start order</Button>}
             </div>
           </div>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -1039,20 +1052,25 @@ export default function RestaurantPage() {
         {/* Tables */}
         <TabsContent value="tables">
           <div className="flex justify-between mb-4">
-            {canEditRestaurant && <Button variant="outline" onClick={() => setShowMergeModal(true)} disabled={tables.length < 2}><Merge className="h-4 w-4 mr-1" /> Merge Tables</Button>}
+            {canManageTableMerges && <Button variant="outline" onClick={() => setShowMergeModal(true)} disabled={tables.filter(t => t.isActive && !t.mergedWith && t.status === 'available' && (t.seatedCount || 0) === 0).length < 2}><Merge className="h-4 w-4 mr-1" /> Merge Tables</Button>}
             {canCreateRestaurant && <Button onClick={() => setShowTableModal(true)}><Plus className="h-4 w-4 mr-1" /> Add Table</Button>}
           </div>
           <div className="grid gap-4 md:grid-cols-3 lg:grid-cols-4">
-            {tables.map(t => (
-              <Card key={t.id} className={t.isActive ? '' : 'opacity-50'}>
-                <CardHeader className="pb-2"><CardTitle className="flex items-center justify-between"><span className="flex items-center gap-2"><Table2 className="h-4 w-4" /> {t.name}</span><Badge className={statusColors[t.status]}>{t.status}</Badge></CardTitle></CardHeader>
+            {tables.map(t => {
+              const capacity = t.combinedCapacity ?? t.capacity
+              const isFull = (t.seatedCount ?? 0) >= capacity
+              const displayStatus = t.mergedWith ? 'merged' : t.status === 'reserved' || t.status === 'cleaning' ? t.status : isFull ? 'occupied' : (t.seatedCount ?? 0) > 0 ? 'partly seated' : 'available'
+              return <Card key={t.id} className={t.isActive ? '' : 'opacity-50'}>
+                <CardHeader className="pb-2"><CardTitle className="flex items-center justify-between"><span className="flex items-center gap-2"><Table2 className="h-4 w-4" /> {t.name}</span><Badge className={statusColors[displayStatus] || (displayStatus === 'partly seated' ? 'bg-amber-100 text-amber-800' : '')}>{displayStatus}</Badge></CardTitle></CardHeader>
                 <CardContent>
-                  <div className="text-sm text-muted-foreground">Capacity: {t.capacity} {t.area && `· ${t.area}`}</div>
-                  <div className="text-xs text-muted-foreground mt-1">Orders: {t._count?.orders ?? 0}</div>
-                  {(canEditRestaurant || canDeleteRestaurant) && <div className="mt-3 flex justify-end"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for ${t.name}`} title="Table actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canEditRestaurant && <DropdownMenuItem onClick={() => openEditTable(t)}>Edit table</DropdownMenuItem>}{canDeleteRestaurant && <DropdownMenuItem onClick={() => deleteTable(t.id)}>Delete table</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></div>}
+                  <div className="text-sm text-muted-foreground">Seats: {t.seatedCount ?? 0}/{capacity} · {t.remainingSeats ?? t.capacity} remaining {t.area && `· ${t.area}`}</div>
+                  {t.mergedWith && <p className="mt-1 text-xs text-muted-foreground">Joined to {tables.find(parent => parent.id === t.mergedWith)?.name || 'another table'}</p>}
+                  {!!t.mergedTables?.length && <p className="mt-1 text-xs text-muted-foreground">Joined tables: {t.mergedTables.map(table => table.name).join(', ')}</p>}
+                  <div className="mt-2 space-y-1">{(t.seatedParties || []).map(party => <div key={party.id} className="flex flex-wrap justify-between gap-x-2 text-xs text-muted-foreground"><span>{party.customer?.name || 'Walk-in'} · {party.orderNo}{party.waiter?.name ? ` · ${party.waiter.name}` : ''}</span><span>{party.guestCount} guest{party.guestCount === 1 ? '' : 's'} · {party.status}</span></div>)}{!t.seatedParties?.length && <div className="text-xs text-muted-foreground">No active seated orders</div>}</div>
+                  {(canEditRestaurant || canDeleteRestaurant) && <div className="mt-3 flex justify-end"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for ${t.name}`} title="Table actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canManageTableMerges && t.mergedWith && <DropdownMenuItem onClick={() => void unmergeTable(t.id)}>Unmerge from {tables.find(parent => parent.id === t.mergedWith)?.name || 'table'}</DropdownMenuItem>}{canEditRestaurant && !t.mergedWith && <DropdownMenuItem onClick={() => openEditTable(t)}>Edit table</DropdownMenuItem>}{canDeleteRestaurant && <DropdownMenuItem onClick={() => deleteTable(t.id)}>Delete table</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></div>}
                 </CardContent>
               </Card>
-            ))}
+            })}
           </div>
           {tables.length === 0 && <div className="text-center text-muted-foreground py-8">No tables yet. Add your first table.</div>}
         </TabsContent>
@@ -1087,7 +1105,7 @@ export default function RestaurantPage() {
             </div>}
           {canCreateRestaurant && orderItems.length > 0 && <div className="sticky bottom-3 z-10 mt-5 flex flex-wrap items-center justify-between gap-3 rounded-md border bg-background p-3 shadow-lg">
             <div><p className="font-medium">Order cart · {orderItems.reduce((count, item) => count + item.quantity, 0)} items</p><p className="text-sm text-muted-foreground">Estimated total: {orderItems.reduce((sum, item) => sum + item.quantity * (menuEntries.find(entry => entry.productId === item.productId)?.price || 0), 0).toLocaleString()}</p></div>
-            <div className="flex gap-2"><Button variant="outline" onClick={() => setOrderItems([])}>Clear cart</Button><Button disabled={!canStartOrder} title={!canStartOrder ? 'Confirm Serving as before continuing' : undefined} onClick={() => { setOrderForm({ tableId: '', waiterId: activeWaiterId, orderType: barOrderFlow ? 'bar' : 'takeaway', specialInstructions: '' }); setShowOrderModal(true) }}>Continue to order</Button></div>
+            <div className="flex gap-2"><Button variant="outline" onClick={() => setOrderItems([])}>Clear cart</Button><Button disabled={!canStartOrder} title={!canStartOrder ? 'Confirm Serving as before continuing' : undefined} onClick={() => { setOrderForm({ tableId: '', waiterId: activeWaiterId, orderType: barOrderFlow ? 'bar' : 'takeaway', guestCount: 1, specialInstructions: '' }); setShowOrderModal(true) }}>Continue to order</Button></div>
           </div>}
         </TabsContent>
 
@@ -1115,7 +1133,7 @@ export default function RestaurantPage() {
           <div className="space-y-3">
             {paginatedOrders.map(o => (
               <Card key={o.id}>
-                <CardHeader className="pb-2"><CardTitle className="flex items-center justify-between"><span className="flex items-center gap-2">{o.orderNo} {o.table && <Badge variant="outline">{o.table.name}</Badge>} {o.waiter && <Badge variant="secondary">{o.waiter.name}</Badge>}</span><div className="flex items-center gap-2"><Badge className={statusColors[o.status]}>{o.status}</Badge><Badge variant="outline">{o.orderType}</Badge></div></CardTitle></CardHeader>
+                <CardHeader className="pb-2"><CardTitle className="flex items-center justify-between"><span className="flex items-center gap-2">{o.orderNo} {o.table && <Badge variant="outline">{o.table.name}</Badge>} {o.table && <Badge variant="secondary">{o.guestCount || 1} guests</Badge>} {o.waiter && <Badge variant="secondary">{o.waiter.name}</Badge>}</span><div className="flex items-center gap-2"><Badge className={statusColors[o.status]}>{o.status}</Badge><Badge variant="outline">{o.orderType}</Badge></div></CardTitle></CardHeader>
                 <CardContent>
                   <div className="space-y-1 mb-3">{o.items.map(i => <div key={i.id} className="flex justify-between text-sm"><span>{i.quantity}× {i.product.name} {i.station && <Badge variant="outline" className="text-xs ml-1">{i.station}</Badge>}</span><span>{i.total.toLocaleString()}</span></div>)}</div>
                   <div className="flex justify-between font-medium border-t pt-2"><span>Subtotal</span><span>{o.subtotal.toLocaleString()}</span></div>
@@ -1123,7 +1141,7 @@ export default function RestaurantPage() {
                   {o.tipAmount > 0 && <div className="flex justify-between text-sm"><span>Tip</span><span>{o.tipAmount.toLocaleString()}</span></div>}
                   <div className="flex justify-between font-medium border-t pt-2 mt-1"><span>Total</span><span>{o.total.toLocaleString()}</span></div>
                   {orderInvoices[o.id] && <div className="mt-2 rounded-md bg-muted px-3 py-2 text-sm"><div className="flex justify-between gap-3"><span>Receivable · {orderInvoices[o.id].receiptNo}</span><span className="font-medium">Balance {Number(orderInvoices[o.id].balance || 0).toLocaleString()}</span></div></div>}
-                  {o.status !== 'completed' && o.status !== 'cancelled' && (canUpdateOrder(o) || canEditRestaurant || canDeleteRestaurant || (canInvoiceOrder(o) && o.status === 'served' && !orderInvoices[o.id])) && <div className="mt-3 flex justify-end"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for order ${o.orderNo}`} title="Order actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canUpdateOrder(o) && o.status === 'pending' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'preparing')}>Start preparing</DropdownMenuItem>}{canUpdateOrder(o) && o.status === 'preparing' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'ready')}>Mark ready</DropdownMenuItem>}{canUpdateOrder(o) && o.status === 'ready' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'served')}>Mark served</DropdownMenuItem>}{canInvoiceOrder(o) && o.status === 'served' && !orderInvoices[o.id] && <DropdownMenuItem onClick={() => { setInvoiceOrder(o); setInvoiceOrderCustomerId(o.customerId || o.customer?.id || '') }}>Invoice to customer</DropdownMenuItem>}{canEditRestaurant && o.status === 'served' && <DropdownMenuItem onClick={() => openCompleteModal(o)}>Complete and pay</DropdownMenuItem>}{canEditRestaurant && (barWorkspace ? hasFeature('bar.split_bills') : hasFeature('restaurant.split_bills')) && o.status === 'served' && <DropdownMenuItem onClick={() => openSplitModal(o)}>Split bill</DropdownMenuItem>}{canEditRestaurant && o.table && <DropdownMenuItem onClick={() => openMoveModal(o)}>Move table</DropdownMenuItem>}{canDeleteRestaurant && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'cancelled')}>Cancel order</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></div>}
+                  {o.status !== 'completed' && o.status !== 'cancelled' && (canUpdateOrder(o) || canEditRestaurant || canDeleteRestaurant || (canInvoiceOrder(o) && o.status === 'served' && !orderInvoices[o.id])) && <div className="mt-3 flex justify-end"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for order ${o.orderNo}`} title="Order actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canUpdateOrder(o) && o.items.every(item => item.station === 'bar') && ['pending', 'preparing', 'ready'].includes(o.status) && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'served')}>Mark served</DropdownMenuItem>}{canUpdateOrder(o) && !o.items.every(item => item.station === 'bar') && o.status === 'pending' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'preparing')}>Start preparing</DropdownMenuItem>}{canUpdateOrder(o) && !o.items.every(item => item.station === 'bar') && o.status === 'preparing' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'ready')}>Mark ready</DropdownMenuItem>}{canUpdateOrder(o) && !o.items.every(item => item.station === 'bar') && o.status === 'ready' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'served')}>Mark served</DropdownMenuItem>}{canInvoiceOrder(o) && o.status === 'served' && !orderInvoices[o.id] && <DropdownMenuItem onClick={() => { setInvoiceOrder(o); setInvoiceOrderCustomerId(o.customerId || o.customer?.id || '') }}>Invoice to customer</DropdownMenuItem>}{canEditRestaurant && o.status === 'served' && <DropdownMenuItem onClick={() => openCompleteModal(o)}>Complete and pay</DropdownMenuItem>}{canEditRestaurant && (barWorkspace ? hasFeature('bar.split_bills') : hasFeature('restaurant.split_bills')) && o.status === 'served' && <DropdownMenuItem onClick={() => openSplitModal(o)}>Split bill</DropdownMenuItem>}{canEditRestaurant && o.table && <DropdownMenuItem onClick={() => openMoveModal(o)}>Move table</DropdownMenuItem>}{canDeleteRestaurant && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'cancelled')}>Cancel order</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></div>}
                 </CardContent>
               </Card>
             ))}
@@ -1165,9 +1183,9 @@ export default function RestaurantPage() {
                     <CardContent><div className="space-y-2">{o.items.map(i => (
                       <div key={i.id} className="flex items-center justify-between text-sm">
                         <span>{i.quantity}× {i.product.name}</span>
-                        <div className="flex items-center gap-2"><Badge className={statusColors[i.status]}>{i.status}</Badge>{canUpdateBarQueue && ['pending', 'preparing', 'ready'].includes(i.status) && <DropdownMenu><DropdownMenuTrigger aria-label={`Actions for ${i.quantity} ${i.product.name}`} title="Bar item actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{i.status === 'pending' && <DropdownMenuItem onClick={() => updateItemStatus(o.id, i.id, 'preparing')}>Start preparing</DropdownMenuItem>}{i.status === 'preparing' && <DropdownMenuItem onClick={() => updateItemStatus(o.id, i.id, 'ready')}>Mark ready</DropdownMenuItem>}{i.status === 'ready' && <DropdownMenuItem onClick={() => updateItemStatus(o.id, i.id, 'served')}>Mark served</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu>}</div>
+                        <div className="flex items-center gap-2"><Badge className={statusColors[i.status]}>{i.status}</Badge>{canUpdateBarQueue && ['pending', 'preparing', 'ready'].includes(i.status) && <DropdownMenu><DropdownMenuTrigger aria-label={`Actions for ${i.quantity} ${i.product.name}`} title="Bar item actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent><DropdownMenuItem onClick={() => updateItemStatus(o.id, i.id, 'served')}>Mark served</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}</div>
                       </div>
-                    ))}</div><div className="mt-3 flex justify-end border-t pt-3"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for bar ticket ${o.orderNo}`} title="Bar ticket actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent><DropdownMenuItem disabled={printingOrderId === `${o.id}:bar`} onClick={() => void printKitchenTicket(o, 'bar')}>{printingOrderId === `${o.id}:bar` ? 'Sending ticket…' : 'Print bar ticket'}</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div></CardContent>
+                    ))}</div><div className="mt-3 flex justify-end border-t pt-3"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for bar ticket ${o.orderNo}`} title="Bar ticket actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canUpdateBarQueue && ['pending', 'preparing', 'ready'].includes(o.status) && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'served')}>Mark order served</DropdownMenuItem>}<DropdownMenuItem disabled={printingOrderId === `${o.id}:bar`} onClick={() => void printKitchenTicket(o, 'bar')}>{printingOrderId === `${o.id}:bar` ? 'Sending ticket…' : 'Print bar ticket'}</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div></CardContent>
                   </Card>
                 ))}
                 {barOrders.length === 0 && <div className="text-center text-muted-foreground py-4">No bar orders.</div>}
@@ -1239,7 +1257,7 @@ export default function RestaurantPage() {
           <div className="grid gap-4 md:grid-cols-3">
             {waiters.map(w => (
               <Card key={w.id} className={w.isActive ? '' : 'opacity-50'}>
-                <CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-sm"><span className="flex items-center gap-2"><Users className="h-4 w-4" /> {w.name}<Badge variant={w.hasPin ? 'secondary' : 'outline'}>{w.hasPin ? 'PIN set' : 'PIN needed'}</Badge></span>{(canEditRestaurant || canDeleteRestaurant) && <DropdownMenu><DropdownMenuTrigger aria-label={`Actions for waiter ${w.name}`} title="Waiter actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canEditRestaurant && <DropdownMenuItem onClick={() => openEditWaiter(w)}>Edit waiter</DropdownMenuItem>}{canDeleteRestaurant && <DropdownMenuItem onClick={() => deleteWaiter(w.id)}>Delete waiter</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu>}</CardTitle></CardHeader>
+                <CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-sm"><span className="flex items-center gap-2"><Users className="h-4 w-4" /> {w.name}<Badge variant={w.hasPin ? 'secondary' : 'outline'}>{w.hasPin ? 'PIN set' : 'PIN needed'}</Badge>{w.canManageTables && <Badge variant="outline">Table lead</Badge>}</span>{(canEditRestaurant || canDeleteRestaurant) && <DropdownMenu><DropdownMenuTrigger aria-label={`Actions for waiter ${w.name}`} title="Waiter actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canEditRestaurant && <DropdownMenuItem onClick={() => openEditWaiter(w)}>Edit waiter</DropdownMenuItem>}{canDeleteRestaurant && <DropdownMenuItem onClick={() => deleteWaiter(w.id)}>Delete waiter</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu>}</CardTitle></CardHeader>
                 <CardContent><div className="text-sm text-muted-foreground">{w.phone || 'No phone'} {w.code && `· Code: ${w.code}`}</div><div className="text-sm mt-1">Collection account: {w.cashAccount?.name || 'Not assigned'}</div><div className="text-sm mt-1">Orders: {w._count?.orders ?? 0} · Tips: {w._count?.tips ?? 0}</div><a className="mt-2 inline-block text-sm font-medium text-primary underline underline-offset-4" href="/waiter/login">Open waiter sign-in</a></CardContent>
               </Card>
             ))}
@@ -1332,9 +1350,10 @@ export default function RestaurantPage() {
             {canLinkWaiterToHr && <div><Label>HR employee (optional)</Label><Select value={waiterForm.employeeId || 'manual'} onValueChange={value => applyHrEmployeeToWaiterForm(value)}><SelectTrigger><SelectValue placeholder="Create standalone waiter" /></SelectTrigger><SelectContent><SelectItem value="manual">Standalone waiter</SelectItem>{hrWaiterEmployees.map(employee => <SelectItem key={employee.id} value={employee.id}>{[employee.firstName, employee.middleName, employee.lastName].filter(Boolean).join(' ')}{employee.employeeNumber ? ` · ${employee.employeeNumber}` : ''}</SelectItem>)}</SelectContent></Select></div>}
             <div><Label>Name</Label><Input value={waiterForm.name} disabled={Boolean(waiterForm.employeeId)} onChange={e => setWaiterForm({ ...waiterForm, name: e.target.value })} /></div>
             <div><Label>Phone</Label><Input value={waiterForm.phone} disabled={Boolean(waiterForm.employeeId)} onChange={e => setWaiterForm({ ...waiterForm, phone: e.target.value })} /></div>
-            <div><Label>Waiter sign-in code</Label><Input value={waiterForm.code} onChange={e => setWaiterForm({ ...waiterForm, code: e.target.value })} placeholder="Leave blank to generate one" /><p className="mt-1 text-xs text-muted-foreground">They sign in at /waiter/login with this code and their PIN.</p></div>
+            <p className="text-sm text-muted-foreground">A four-character sign-in code based on your business and the server role is generated when this account is created. They sign in at /waiter/login with that code and their PIN.</p>
             <div><Label>Waiter PIN</Label><Input type="password" inputMode="numeric" autoComplete="new-password" maxLength={8} value={waiterForm.pin} onChange={e => setWaiterForm({ ...waiterForm, pin: e.target.value.replace(/\D/g, '').slice(0, 8) })} placeholder="4 to 8 digits" /></div>
             <div><Label>Collection account</Label><Select value={waiterForm.cashAccountId || 'unassigned'} onValueChange={value => setWaiterForm({ ...waiterForm, cashAccountId: value === 'unassigned' ? '' : value })}><SelectTrigger><SelectValue placeholder="Assign an account" /></SelectTrigger><SelectContent><SelectItem value="unassigned">Not assigned yet</SelectItem>{waiterPaymentAccounts.map(account => <SelectItem key={account.id} value={account.id}>{account.name} · {account.type.replaceAll('_', ' ')}</SelectItem>)}</SelectContent></Select><p className="mt-1 text-xs text-muted-foreground">Waiters may take orders without an account, but cannot collect or close bills until one is assigned.</p></div>
+            <div className="flex items-center justify-between gap-3 rounded-md border p-3"><div><Label>Manage floor tables</Label><p className="text-xs text-muted-foreground">Allow this server to merge and separate tables from the waiter portal.</p></div><Switch checked={waiterForm.canManageTables} onCheckedChange={value => setWaiterForm({ ...waiterForm, canManageTables: value })} /></div>
           </div>
           <DialogFooter><Button variant="outline" onClick={() => setShowWaiterModal(false)}>Cancel</Button><Button onClick={createWaiter}>Add Waiter</Button></DialogFooter>
         </DialogContent>
@@ -1381,10 +1400,11 @@ export default function RestaurantPage() {
         <DialogContent className="max-w-2xl"><DialogHeader><DialogTitle>New Order</DialogTitle></DialogHeader>
           <div className="space-y-3 max-h-[60vh] overflow-y-auto">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {(!barOrderFlow || hasFeature('bar.tables')) && <div><Label>{barOrderFlow ? 'Bar table (optional)' : 'Table'}</Label><Select value={orderForm.tableId || 'none'} onValueChange={v => setOrderForm({ ...orderForm, tableId: v === 'none' ? '' : v })}><SelectTrigger><SelectValue placeholder={barOrderFlow ? 'No table / takeaway' : 'Select table'} /></SelectTrigger><SelectContent>{barOrderFlow && <SelectItem value="none">No table / takeaway</SelectItem>}{tables.filter(t => t.isActive && t.status === 'available').map(t => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}</SelectContent></Select></div>}
+              {(!barOrderFlow || hasFeature('bar.tables')) && <div><Label>{barOrderFlow ? 'Bar table (optional)' : 'Table'}</Label><Select value={orderForm.tableId || 'none'} onValueChange={v => setOrderForm({ ...orderForm, tableId: v === 'none' ? '' : v })}><SelectTrigger><SelectValue placeholder={barOrderFlow ? 'No table / takeaway' : 'Select table'} /></SelectTrigger><SelectContent>{barOrderFlow && <SelectItem value="none">No table / takeaway</SelectItem>}{tables.filter(t => t.isActive && !t.mergedWith && t.status === 'available' && (t.remainingSeats ?? t.capacity) > 0).map(t => <SelectItem key={t.id} value={t.id}>{t.name} · {t.seatedCount ?? 0}/{t.combinedCapacity ?? t.capacity} seated, {t.remainingSeats ?? t.capacity} left</SelectItem>)}</SelectContent></Select></div>}
               {!barWorkspace && <div><Label>Serving as</Label>{waiters.some(waiter => waiter.isActive) ? <Select value={activeWaiterId || 'unassigned'} onValueChange={requestWaiterIdentity}><SelectTrigger disabled={waiterIdentityConfirmed} aria-label={waiterIdentityConfirmed ? 'Serving waiter is locked until sign out' : 'Select serving waiter'}><SelectValue placeholder="Select waiter" /></SelectTrigger><SelectContent>{!waiterKioskMode && <SelectItem value="unassigned">Select waiter</SelectItem>}{waiters.filter(waiter => waiter.isActive).map(waiter => <SelectItem key={waiter.id} value={waiter.id}>{waiter.name}{waiter.hasPin ? '' : ' · PIN not set'}</SelectItem>)}</SelectContent></Select> : <div className="flex h-10 items-center rounded-md border bg-muted px-3 text-sm">Signed-in cashier</div>}</div>}
               {barOrderFlow ? <div><Label>Order Type</Label><div className="flex h-10 items-center rounded-md border bg-muted px-3 text-sm">Bar service</div></div> : <div><Label>Order Type</Label><Select value={orderForm.orderType} onValueChange={v => setOrderForm({ ...orderForm, orderType: v })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="dine_in">Dine In</SelectItem><SelectItem value="takeaway">Takeaway</SelectItem><SelectItem value="delivery">Delivery</SelectItem></SelectContent></Select></div>}
             </div>
+            {orderForm.tableId && <div><Label htmlFor="restaurant-party-size">Guests at this table</Label><Input id="restaurant-party-size" type="number" min={1} max={100} step={1} value={orderForm.guestCount} onChange={event => setOrderForm({ ...orderForm, guestCount: Math.max(1, Number(event.target.value) || 1) })} /><p className="mt-1 text-xs text-muted-foreground">Seats available now: {tables.find(table => table.id === orderForm.tableId)?.remainingSeats ?? '—'}. The server verifies capacity when you save.</p></div>}
             <div><Label>Items</Label>
               <Input value={menuSearchQuery} onChange={event => setMenuSearchQuery(event.target.value)} placeholder="Search food and drinks" className="mb-2" />
               <div className="space-y-2">{orderItems.map((item, idx) => (
@@ -1485,9 +1505,10 @@ export default function RestaurantPage() {
             {canLinkWaiterToHr && <div><Label>HR employee (optional)</Label><Select value={editWaiterForm.employeeId || 'manual'} onValueChange={value => applyHrEmployeeToWaiterForm(value, true)}><SelectTrigger><SelectValue placeholder="Choose employee or standalone waiter" /></SelectTrigger><SelectContent><SelectItem value="manual">Standalone waiter</SelectItem>{hrWaiterEmployees.map(employee => <SelectItem key={employee.id} value={employee.id}>{[employee.firstName, employee.middleName, employee.lastName].filter(Boolean).join(' ')}{employee.employeeNumber ? ` · ${employee.employeeNumber}` : ''}</SelectItem>)}</SelectContent></Select></div>}
             <div><Label>Name</Label><Input value={editWaiterForm.name} disabled={Boolean(editWaiterForm.employeeId)} onChange={e => setEditWaiterForm({ ...editWaiterForm, name: e.target.value })} /></div>
             <div><Label>Phone</Label><Input value={editWaiterForm.phone} disabled={Boolean(editWaiterForm.employeeId)} onChange={e => setEditWaiterForm({ ...editWaiterForm, phone: e.target.value })} /></div>
-            <div><Label>Waiter sign-in code</Label><Input value={editWaiterForm.code} onChange={e => setEditWaiterForm({ ...editWaiterForm, code: e.target.value })} placeholder="Leave blank to generate one" /><p className="mt-1 text-xs text-muted-foreground">Sign in at /waiter/login. Changing code or PIN requires the waiter to sign in again.</p></div>
+            <div className="space-y-2"><Label>Sign-in code</Label><p className="rounded-md border bg-muted/40 px-3 py-2 font-mono text-lg font-semibold tracking-wider">{editWaiterForm.code || 'Not set'}</p><div className="flex items-center gap-2"><Switch checked={editWaiterForm.regenerateCode} onCheckedChange={value => setEditWaiterForm({ ...editWaiterForm, regenerateCode: value })} /><Label>Generate a new 4-character code when saved</Label></div><p className="text-xs text-muted-foreground">Existing longer codes still work. Regenerating changes the code the server must enter at /waiter/login.</p></div>
             <div><Label>New waiter PIN</Label><Input type="password" inputMode="numeric" autoComplete="new-password" maxLength={8} value={editWaiterForm.pin} onChange={e => setEditWaiterForm({ ...editWaiterForm, pin: e.target.value.replace(/\D/g, '').slice(0, 8) })} placeholder="Leave blank to keep the current PIN" /></div>
             <div><Label>Collection account</Label><Select value={editWaiterForm.cashAccountId || 'unassigned'} onValueChange={value => setEditWaiterForm({ ...editWaiterForm, cashAccountId: value === 'unassigned' ? '' : value })}><SelectTrigger><SelectValue placeholder="Assign an account" /></SelectTrigger><SelectContent><SelectItem value="unassigned">Not assigned yet</SelectItem>{waiterPaymentAccounts.map(account => <SelectItem key={account.id} value={account.id}>{account.name} · {account.type.replaceAll('_', ' ')}</SelectItem>)}</SelectContent></Select><p className="mt-1 text-xs text-muted-foreground">Bills for this waiter post to the assigned account. Select one before collecting.</p></div>
+            <div className="flex items-center justify-between gap-3 rounded-md border p-3"><div><Label>Manage floor tables</Label><p className="text-xs text-muted-foreground">Allow this server to merge and separate tables from the waiter portal.</p></div><Switch checked={editWaiterForm.canManageTables} onCheckedChange={value => setEditWaiterForm({ ...editWaiterForm, canManageTables: value })} /></div>
             <div className="flex items-center gap-2"><Label>Active</Label><Switch checked={editWaiterForm.isActive} onCheckedChange={v => setEditWaiterForm({ ...editWaiterForm, isActive: v })} /></div>
           </div>
           <DialogFooter><Button variant="outline" onClick={() => setShowEditWaiterModal(false)}>Cancel</Button><Button onClick={updateWaiter}>Save Changes</Button></DialogFooter>
@@ -1517,12 +1538,12 @@ export default function RestaurantPage() {
       </Dialog>
 
       {/* Merge Tables Modal */}
-      <Dialog open={showMergeModal} onOpenChange={setShowMergeModal}>
+      <Dialog open={showMergeModal && canManageTableMerges} onOpenChange={setShowMergeModal}>
         <DialogContent><DialogHeader><DialogTitle>Merge Tables</DialogTitle></DialogHeader>
           <div className="space-y-3">
-            <p className="text-sm text-muted-foreground">Select tables to merge. The primary table will absorb the others.</p>
+            <p className="text-sm text-muted-foreground">Join empty tables for one larger seating area. Their capacities are combined; open orders must be completed before you unmerge.</p>
             <div className="space-y-2 max-h-[300px] overflow-y-auto">
-              {tables.filter(t => t.isActive).map(t => (
+              {tables.filter(t => t.isActive && !t.mergedWith && t.status === 'available' && (t.seatedCount || 0) === 0).map(t => (
                 <div key={t.id} className={`flex items-center gap-3 rounded-lg border p-3 cursor-pointer ${mergeTableIds.includes(t.id) ? 'border-primary bg-primary/5' : ''}`} onClick={() => setMergeTableIds(mergeTableIds.includes(t.id) ? mergeTableIds.filter(id => id !== t.id) : [...mergeTableIds, t.id])}>
                   <input type="checkbox" checked={mergeTableIds.includes(t.id)} readOnly />
                   <Table2 className="h-4 w-4" />
@@ -1571,7 +1592,7 @@ export default function RestaurantPage() {
         <DialogContent><DialogHeader><DialogTitle>Move Order {moveOrder?.orderNo}</DialogTitle></DialogHeader>
           <div className="space-y-3">
             <p className="text-sm text-muted-foreground">Current table: {moveOrder?.table?.name || 'None'}</p>
-            <div><Label>New Table</Label><Select value={orderForm.tableId} onValueChange={v => setOrderForm({ ...orderForm, tableId: v })}><SelectTrigger><SelectValue placeholder="Select new table" /></SelectTrigger><SelectContent>{tables.filter(t => t.isActive && t.id !== moveOrder?.table?.id).map(t => <SelectItem key={t.id} value={t.id}>{t.name} (Cap: {t.capacity})</SelectItem>)}</SelectContent></Select></div>
+            <div><Label>New Table</Label><Select value={orderForm.tableId} onValueChange={v => setOrderForm({ ...orderForm, tableId: v })}><SelectTrigger><SelectValue placeholder="Select new table" /></SelectTrigger><SelectContent>{tables.filter(t => t.isActive && !t.mergedWith && t.status === 'available' && t.id !== moveOrder?.table?.id && (t.remainingSeats ?? t.capacity) >= Number(moveOrder?.guestCount || 1)).map(t => <SelectItem key={t.id} value={t.id}>{t.name} · {t.seatedCount ?? 0}/{t.combinedCapacity ?? t.capacity} seated</SelectItem>)}</SelectContent></Select></div>
           </div>
           <DialogFooter><Button variant="outline" onClick={() => setShowMoveModal(false)}>Cancel</Button><Button onClick={moveOrderTable}><ArrowRightLeft className="h-4 w-4 mr-1" /> Move Order</Button></DialogFooter>
         </DialogContent>

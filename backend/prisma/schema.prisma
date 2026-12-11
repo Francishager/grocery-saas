@@ -5117,6 +5117,7 @@ model RestaurantOrder {
   orderNo             String // "ORD-001"
   tableId             String?
   table               RestaurantTable? @relation(fields: [tableId], references: [id], onDelete: SetNull)
+  guestCount          Int              @default(1)
   waiterId            String?
   waiter              Waiter?          @relation(fields: [waiterId], references: [id], onDelete: SetNull)
   userId              String? // null for isolated waiter-only sessions; waiterId records that actor
@@ -5227,6 +5228,7 @@ model Waiter {
   pinUpdatedAt DateTime?
   cashAccountId String?
   cashAccount   CashAccount? @relation(fields: [cashAccountId], references: [id], onDelete: SetNull)
+  canManageTables Boolean @default(false)
   isActive     Boolean   @default(true)
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt

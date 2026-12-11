@@ -250,6 +250,7 @@ export default function InventoryPage() {
   const [hospitalityBusiness, setHospitalityBusiness] = useState(false)
   const [hospitalityBusinessType, setHospitalityBusinessType] = useState('')
   const [hospitalityClassificationsLoaded, setHospitalityClassificationsLoaded] = useState(false)
+  const [hospitalityClassificationError, setHospitalityClassificationError] = useState(false)
   const [hospitalityIngredientIds, setHospitalityIngredientIds] = useState<Set<string>>(new Set())
   const [hospitalityMenuItems, setHospitalityMenuItems] = useState<Map<string, string>>(new Map())
   const [movementItems, setMovementItems] = useState<InventoryItem[]>([])
@@ -317,6 +318,7 @@ export default function InventoryPage() {
   useEffect(() => {
     let active = true
     setHospitalityClassificationsLoaded(false)
+    setHospitalityClassificationError(false)
     settingsApi.getBusinessProfile().then(async (profile: any) => {
       if (!active) return
       const type = String(profile?.businessType || '').toLowerCase()
@@ -339,11 +341,13 @@ export default function InventoryPage() {
         canLoadRecipes ? apiFetch(`/api/restaurant/recipes${isBarBusiness ? '?module=bar' : ''}`) : Promise.resolve(null),
         apiFetch('/api/restaurant/menu'),
       ])
+      const classificationsAvailable = menuResponse.ok && (!canLoadRecipes || Boolean(recipesResponse?.ok))
       const [recipes, menu] = await Promise.all([
         recipesResponse?.ok ? recipesResponse.json() : Promise.resolve([]),
         menuResponse.ok ? menuResponse.json() : Promise.resolve([]),
       ])
       if (!active) return
+      setHospitalityClassificationError(!classificationsAvailable)
       setHospitalityIngredientIds(new Set((Array.isArray(recipes) ? recipes : []).filter((recipe: any) => recipe.isActive).flatMap((recipe: any) => (recipe.ingredients || []).map((ingredient: any) => String(ingredient.productId)))))
       setHospitalityMenuItems(new Map((Array.isArray(menu) ? menu : []).map((entry: any) => [String(entry.productId), String(entry.station || 'kitchen')])))
       setHospitalityClassificationsLoaded(true)
@@ -386,7 +390,7 @@ export default function InventoryPage() {
 
   const filteredItems = useMemo(() => {
     let result = items
-    if (showHospitalityInventory && hospitalityView !== 'all') {
+    if (showHospitalityInventory && hospitalityView !== 'all' && hospitalityClassificationsLoaded && !hospitalityClassificationError) {
       result = result.filter(item => {
         const id = String(item.id)
         const isIngredient = hospitalityIngredientIds.has(id)
@@ -402,7 +406,7 @@ export default function InventoryPage() {
       result = result.filter((item) => (item as any).isUncategorized)
     }
     return sortAlphabetically(result, (item) => item.product_name)
-  }, [items, showUncategorizedOnly, showHospitalityInventory, hospitalityView, hospitalityIngredientIds, hospitalityMenuItems])
+  }, [items, showUncategorizedOnly, showHospitalityInventory, hospitalityView, hospitalityClassificationsLoaded, hospitalityClassificationError, hospitalityIngredientIds, hospitalityMenuItems])
 
   const categoryNameById = useMemo(
     () => new Map(categories.map((category) => [category.id, category.name])),
@@ -1376,6 +1380,7 @@ export default function InventoryPage() {
           </button>)}
         </div>
         {hospitalityView !== 'all' && !hospitalityClassificationsLoaded && <p className="text-xs text-muted-foreground">Loading recipe and menu links…</p>}
+        {hospitalityView !== 'all' && hospitalityClassificationsLoaded && hospitalityClassificationError && <p role="status" className="text-xs text-amber-700 dark:text-amber-300">Menu and recipe links could not be loaded, so all inventory items are shown instead of hiding stock.</p>}
       </section>}
 
       <UsageLimitBanner resource="products" label={isServicesPage ? 'Services' : 'Products'} currentCount={items.length} />

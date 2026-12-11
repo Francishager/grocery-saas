@@ -18,6 +18,37 @@ test('waiter sign-in uses a dedicated, rate-limited credential flow and token ty
   assert.ok(source.includes('claims.pinUpdatedAt !== waiter.pinUpdatedAt.getTime()'));
 });
 
+test('new server sign-in codes are four characters, business-aware, and legacy codes remain valid', async () => {
+  const source = await read('../routes/restaurant.js');
+  const createForm = await read('../../frontend/src/pages/RestaurantPage.tsx');
+  const portal = await read('../../frontend/src/pages/auth/WaiterPortalPage.tsx');
+  assert.ok(source.includes("const code = `${businessInitial}S${suffix}`"));
+  assert.ok(source.includes('sequence < 36 ** 2'));
+  assert.ok(source.includes("code: { equals: code, mode: 'insensitive' }"));
+  assert.ok(source.includes('regenerateCode ? await generateWaiterCode'));
+  assert.ok(createForm.includes('four-character sign-in code'));
+  assert.ok(!createForm.includes('value={waiterForm.code}'));
+  assert.ok(portal.includes('maxLength={32}'));
+  assert.ok(portal.includes('Older codes continue to work.'));
+});
+
+test('waiter portal table actions require an explicit waiter grant and additive schema support', async () => {
+  const source = await read('../routes/restaurant.js');
+  const schema = await read('../prisma/schema.prisma');
+  const migration = await read('../src/scripts/ensure-waiter-table-permission-schema.js');
+  const bootstrap = await read('../src/scripts/run-locked-schema-bootstrap.js');
+  const merge = source.match(/router\.post\('\/waiter-session\/tables\/merge'[\s\S]*?\n\}\)/)?.[0] || '';
+  const unmerge = source.match(/router\.post\('\/waiter-session\/tables\/:id\/unmerge'[\s\S]*?\n\}\)/)?.[0] || '';
+  assert.match(schema, /canManageTables\s+Boolean\s+@default\(false\)/);
+  assert.ok(migration.includes('ADD COLUMN IF NOT EXISTS "canManageTables" BOOLEAN NOT NULL DEFAULT false'));
+  assert.ok(bootstrap.includes("'ensure-waiter-table-permission-schema.js'"));
+  assert.ok(merge.includes('waiterSessionRequired, waiterTableManagerRequired'));
+  assert.ok(unmerge.includes('waiterSessionRequired, waiterTableManagerRequired'));
+  assert.ok(merge.includes("hasFeatureAccess(features, mergeFeature)"));
+  assert.ok(merge.includes('scopedWhere(scope'));
+  assert.ok(merge.includes('ACTIVE_TABLE_ORDER_STATUSES'));
+});
+
 test('waiter data endpoints are restricted to the waiter and cannot finalize payments or edit menu prices', async () => {
   const source = await read('../routes/restaurant.js');
   const orders = source.match(/router\.get\('\/waiter-session\/orders'[\s\S]*?\n\}\)/)?.[0] || '';
@@ -28,7 +59,22 @@ test('waiter data endpoints are restricted to the waiter and cannot finalize pay
   assert.ok(create.includes('waiterId: waiter.id, userId: null'));
   assert.ok(create.includes('price: Number(entry.price)'));
   assert.ok(served.includes("order.status !== 'ready'"));
+  assert.ok(served.includes("['pending', 'preparing'].includes(order.status)"));
+  assert.ok(served.includes("order.items.every(item => item.station === 'bar')"));
+  assert.ok(served.includes("hasFeatureAccess(features, 'bar') || hasFeatureAccess(features, 'restaurant.bar')"));
   assert.ok(!source.includes("router.post('/waiter-session/orders/:id/complete'"));
+});
+
+test('bar queue permission serves bar tickets directly but cannot update restaurant kitchen stages', async () => {
+  const source = await read('../routes/restaurant.js');
+  const orderStatus = source.match(/router\.put\('\/orders\/:id\/status'[\s\S]*?\n\}\)/)?.[0] || '';
+  const itemStatus = source.match(/router\.put\('\/orders\/:id\/items\/:itemId\/status'[\s\S]*?\n\}\)/)?.[0] || '';
+  const permissions = await read('../src/utils/permissions.js');
+  assert.ok(orderStatus.includes("status !== 'served'"));
+  assert.ok(orderStatus.includes("const barQueueOnly = !canManageBarOrder && granted.includes('canUpdateBarQueue')"));
+  assert.ok(orderStatus.includes("if (barQueueOnly && !isBarOrder && status !== 'cancelled')"));
+  assert.ok(itemStatus.includes("existing.station !== 'bar' || status !== 'served'"));
+  assert.ok(permissions.includes("canUpdateBarQueue: { name: 'Serve bar orders'"));
 });
 
 test('waiter-only order attribution remains additive and schema bootstrap is registered', async () => {

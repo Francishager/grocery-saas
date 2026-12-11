@@ -1,6 +1,6 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { LogOut, Minus, Plus, Printer, RefreshCw, UtensilsCrossed } from 'lucide-react'
+import { LogOut, Merge, Minus, Plus, Printer, RefreshCw, Split, UtensilsCrossed } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -14,8 +14,8 @@ import { useJWTAuth } from '@/contexts/JWTAuthContext'
 
 const SESSION_KEY = 'jibusales.waiter.session'
 type MenuEntry = { id: string; productId: string; category: string; station: string; price: number; product: { id: string; name: string; image?: string | null } }
-type WaiterOrder = { id: string; orderNo: string; orderType: string; status: string; subtotal: number; total: number; specialInstructions?: string | null; createdAt: string; table?: { name: string } | null; items: Array<{ id: string; quantity: number; price: number; total: number; station: string; specialInstructions?: string | null; product: { name: string } }> }
-type PortalData = { entries: MenuEntry[]; tables: Array<{ id: string; name: string; status: string }>; barOnly: boolean; business: { name: string; address?: string | null; phone?: string | null; email?: string | null; logo?: string | null; currency?: string | null; receiptFooter?: string | null }; waiter: { id: string; name: string } }
+type WaiterOrder = { id: string; orderNo: string; orderType: string; status: string; guestCount?: number; subtotal: number; total: number; specialInstructions?: string | null; createdAt: string; table?: { name: string } | null; items: Array<{ id: string; quantity: number; price: number; total: number; station: string; specialInstructions?: string | null; product: { name: string } }> }
+type PortalData = { entries: MenuEntry[]; tables: Array<{ id: string; name: string; capacity: number; seatedCount: number; remainingSeats: number }>; tableManagement?: Array<{ id: string; name: string; capacity: number; status: string; hasActiveOrders: boolean; mergedTables: Array<{ id: string; name: string; capacity: number }> }>; barOnly: boolean; business: { name: string; address?: string | null; phone?: string | null; email?: string | null; logo?: string | null; currency?: string | null; receiptFooter?: string | null }; waiter: { id: string; name: string; canManageTables: boolean } }
 
 async function waiterRequest(path: string, token: string, init: RequestInit = {}) {
   const headers = new Headers(init.headers)
@@ -44,8 +44,12 @@ export default function WaiterPortalPage() {
   const [orders, setOrders] = useState<WaiterOrder[]>([])
   const [orderType, setOrderType] = useState('dine_in')
   const [tableId, setTableId] = useState('')
+  const [guestCount, setGuestCount] = useState(1)
   const [instructions, setInstructions] = useState('')
   const [quantities, setQuantities] = useState<Record<string, number>>({})
+  const [mergeTableIds, setMergeTableIds] = useState<string[]>([])
+  const [primaryMergeId, setPrimaryMergeId] = useState('')
+  const [statusMessage, setStatusMessage] = useState('')
 
   useEffect(() => {
     let active = true
@@ -122,12 +126,41 @@ export default function WaiterPortalPage() {
     setBusy(true)
     setError('')
     try {
-      await waiterRequest('/orders', token, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderType, tableId: orderType === 'dine_in' ? tableId : null, specialInstructions: instructions, items }) })
+      await waiterRequest('/orders', token, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderType, tableId: orderType === 'dine_in' || portal?.barOnly ? tableId || null : null, guestCount, specialInstructions: instructions, items }) })
       setQuantities({})
       setInstructions('')
       setTableId('')
+      setGuestCount(1)
       await loadPortal(token)
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Order could not be saved.') }
+    finally { setBusy(false) }
+  }
+
+  async function mergeTables() {
+    if (!token || !primaryMergeId || mergeTableIds.length < 2) return
+    setBusy(true)
+    setError('')
+    setStatusMessage('')
+    try {
+      await waiterRequest('/tables/merge', token, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tableIds: mergeTableIds, primaryTableId: primaryMergeId }) })
+      setMergeTableIds([])
+      setPrimaryMergeId('')
+      setStatusMessage('Tables joined. Their seating capacity is combined.')
+      await loadPortal(token)
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Tables could not be joined.') }
+    finally { setBusy(false) }
+  }
+
+  async function unmergeTable(tableId: string) {
+    if (!token) return
+    setBusy(true)
+    setError('')
+    setStatusMessage('')
+    try {
+      await waiterRequest(`/tables/${tableId}/unmerge`, token, { method: 'POST' })
+      setStatusMessage('Table separated.')
+      await loadPortal(token)
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Table could not be separated.') }
     finally { setBusy(false) }
   }
 
@@ -171,7 +204,7 @@ export default function WaiterPortalPage() {
     <Card className="w-full max-w-md shadow-lg">
       <CardHeader className="items-center text-center"><div className="mb-2 grid h-12 w-12 place-items-center rounded-lg bg-primary text-primary-foreground"><UtensilsCrossed className="h-6 w-6" /></div><CardTitle className="text-xl">Waiter sign-in</CardTitle><p className="text-sm text-muted-foreground">Sign in to your business order workspace.</p></CardHeader>
       <CardContent><form onSubmit={handleLogin} className="space-y-4">
-        <div className="space-y-2"><Label htmlFor="waiter-code">Waiter code</Label><Input id="waiter-code" autoComplete="username" value={code} onChange={event => setCode(event.target.value)} placeholder="e.g. WS-8K2LQ" required /></div>
+        <div className="space-y-2"><Label htmlFor="waiter-code">Server code</Label><Input id="waiter-code" autoComplete="username" maxLength={32} value={code} onChange={event => setCode(event.target.value)} placeholder="e.g. JS01" required /><p className="text-xs text-muted-foreground">New codes are four characters. Older codes continue to work.</p></div>
         <div className="space-y-2"><Label htmlFor="waiter-pin">Waiter PIN</Label><Input id="waiter-pin" type="password" inputMode="numeric" autoComplete="current-password" maxLength={8} value={pin} onChange={event => setPin(event.target.value.replace(/\D/g, '').slice(0, 8))} placeholder="4–8 digits" required /></div>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <Button type="submit" className="w-full" disabled={busy || !sessionReady}>{busy ? 'Signing in…' : 'Sign in to orders'}</Button>
@@ -188,13 +221,20 @@ export default function WaiterPortalPage() {
         {Object.entries(groupedMenu).map(([category, entries]) => <section key={category}><h2 className="mb-2 text-sm font-semibold text-muted-foreground">{category}</h2><div className="grid gap-2 sm:grid-cols-2">{entries.map(entry => <Card key={entry.id}><CardContent className="flex items-center gap-3 p-3">{entry.product.image ? <img src={entry.product.image} alt="" className="h-12 w-12 rounded object-cover" /> : <div className="grid h-12 w-12 shrink-0 place-items-center rounded bg-muted"><UtensilsCrossed className="h-5 w-5 text-muted-foreground" /></div>}<div className="min-w-0 flex-1"><p className="truncate font-medium">{entry.product.name}</p><p className="text-sm text-muted-foreground">{Number(entry.price).toLocaleString()} UGX</p></div><div className="flex items-center gap-1"><Button variant="outline" size="icon" aria-label={`Remove one ${entry.product.name}`} onClick={() => setQuantities(current => ({ ...current, [entry.productId]: Math.max(0, (current[entry.productId] || 0) - 1) }))}><Minus className="h-4 w-4" /></Button><span className="w-6 text-center tabular-nums">{quantities[entry.productId] || 0}</span><Button size="icon" aria-label={`Add one ${entry.product.name}`} onClick={() => setQuantities(current => ({ ...current, [entry.productId]: Math.min(999, (current[entry.productId] || 0) + 1) }))}><Plus className="h-4 w-4" /></Button></div></CardContent></Card>)}</div></section>)}
         {!portal.entries.length && <Card><CardContent className="py-8 text-center text-sm text-muted-foreground">No available menu items. Ask a manager to update the menu.</CardContent></Card>}
       </section>
-      <section className="space-y-4"><Card><CardHeader><CardTitle className="text-base">New order</CardTitle></CardHeader><CardContent className="space-y-4">
-        {!portal.barOnly && <div className="space-y-2"><Label>Order type</Label><Select value={orderType} onValueChange={setOrderType}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{portal.tables.length > 0 && <SelectItem value="dine_in">Dine in</SelectItem>}<SelectItem value="takeaway">Takeaway</SelectItem><SelectItem value="delivery">Delivery</SelectItem></SelectContent></Select> {orderType === 'dine_in' && <Select value={tableId} onValueChange={setTableId}><SelectTrigger><SelectValue placeholder="Choose available table" /></SelectTrigger><SelectContent>{portal.tables.map(table => <SelectItem key={table.id} value={table.id}>{table.name}</SelectItem>)}</SelectContent></Select>}</div>}
+      <section className="space-y-4">{portal.waiter.canManageTables && <Card><CardHeader><CardTitle className="text-base">Floor tables</CardTitle></CardHeader><CardContent className="space-y-4">
+        <p className="text-sm text-muted-foreground">Join clear tables for one party, or separate a group after service. Active orders must be completed or moved first.</p>
+        <div className="grid gap-2 sm:grid-cols-2">{(portal.tableManagement || []).filter(table => !table.mergedTables.length && table.status === 'available' && !table.hasActiveOrders).map(table => <label key={table.id} className="flex cursor-pointer items-center gap-2 rounded-md border p-2 text-sm"><input type="checkbox" checked={mergeTableIds.includes(table.id)} onChange={event => { setMergeTableIds(current => event.target.checked ? [...current, table.id] : current.filter(id => id !== table.id)); if (!event.target.checked && primaryMergeId === table.id) setPrimaryMergeId('') }} /><span>{table.name} · {table.capacity} seats</span></label>)}</div>
+        <div className="flex flex-wrap items-center gap-2"><Select value={primaryMergeId} onValueChange={setPrimaryMergeId}><SelectTrigger className="min-w-44 flex-1"><SelectValue placeholder="Choose primary table" /></SelectTrigger><SelectContent>{mergeTableIds.map(id => { const table = portal.tableManagement?.find(candidate => candidate.id === id); return table ? <SelectItem key={id} value={id}>{table.name} (keep as primary)</SelectItem> : null })}</SelectContent></Select><Button onClick={() => void mergeTables()} disabled={busy || mergeTableIds.length < 2 || !primaryMergeId}><Merge className="mr-2 h-4 w-4" />Join selected</Button></div>
+        {(portal.tableManagement || []).flatMap(table => table.mergedTables.map(child => ({ parent: table, child }))).map(({ parent, child }) => <div key={child.id} className="flex items-center justify-between gap-3 border-t pt-3 text-sm"><span>{parent.name} + {child.name}</span><Button variant="outline" size="sm" disabled={busy || parent.hasActiveOrders} onClick={() => void unmergeTable(child.id)}><Split className="mr-2 h-4 w-4" />Separate</Button></div>)}
+        {statusMessage && <p role="status" className="text-sm text-green-700">{statusMessage}</p>}{error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      </CardContent></Card>}<Card><CardHeader><CardTitle className="text-base">New order</CardTitle></CardHeader><CardContent className="space-y-4">
+        {portal.barOnly ? <div className="space-y-2"><Label>Bar table (optional)</Label><Select value={tableId || 'none'} onValueChange={value => setTableId(value === 'none' ? '' : value)}><SelectTrigger><SelectValue placeholder="No table / takeaway" /></SelectTrigger><SelectContent><SelectItem value="none">No table / takeaway</SelectItem>{portal.tables.map(table => <SelectItem key={table.id} value={table.id}>{table.name} · {table.seatedCount}/{table.capacity} seated, {table.remainingSeats} left</SelectItem>)}</SelectContent></Select></div> : <div className="space-y-2"><Label>Order type</Label><Select value={orderType} onValueChange={setOrderType}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{portal.tables.length > 0 && <SelectItem value="dine_in">Dine in</SelectItem>}<SelectItem value="takeaway">Takeaway</SelectItem><SelectItem value="delivery">Delivery</SelectItem></SelectContent></Select> {orderType === 'dine_in' && <Select value={tableId} onValueChange={setTableId}><SelectTrigger><SelectValue placeholder="Choose table" /></SelectTrigger><SelectContent>{portal.tables.map(table => <SelectItem key={table.id} value={table.id}>{table.name} · {table.seatedCount}/{table.capacity} seated, {table.remainingSeats} left</SelectItem>)}</SelectContent></Select>}</div>}
+        {(tableId && (orderType === 'dine_in' || portal.barOnly)) && <div className="space-y-2"><Label htmlFor="waiter-guest-count">Guests at this table</Label><Input id="waiter-guest-count" type="number" min={1} max={100} step={1} value={guestCount} onChange={event => setGuestCount(Math.max(1, Number(event.target.value) || 1))} /><p className="text-xs text-muted-foreground">Seats available now: {portal.tables.find(table => table.id === tableId)?.remainingSeats ?? 0}. Capacity is checked when the order is sent.</p></div>}
         <div className="space-y-2"><Label>Order instructions</Label><Input value={instructions} maxLength={500} onChange={event => setInstructions(event.target.value)} placeholder="Optional notes for preparation" /></div>
         <div className="flex items-center justify-between border-t pt-3"><span className="text-sm text-muted-foreground">Estimated total</span><strong>{portal.entries.reduce((sum, entry) => sum + (quantities[entry.productId] || 0) * Number(entry.price), 0).toLocaleString()} UGX</strong></div>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}<Button className="w-full" disabled={busy || !portal.entries.length || (orderType === 'dine_in' && !tableId)} onClick={() => void createOrder()}>{busy ? 'Saving…' : 'Send order'}</Button>
       </CardContent></Card>
-      <Card><CardHeader className="flex-row items-center justify-between space-y-0"><CardTitle className="text-base">My orders</CardTitle><Badge variant="secondary">{orders.length}</Badge></CardHeader><CardContent className="space-y-3">{orders.map(order => <article key={order.id} className="rounded-md border bg-background p-3"><div className="flex items-start justify-between gap-2"><div><p className="font-semibold">{order.orderNo}</p><p className="text-xs capitalize text-muted-foreground">{order.orderType.replace('_', ' ')}{order.table?.name ? ` · ${order.table.name}` : ''} · {new Date(order.createdAt).toLocaleString()}</p></div><Badge variant={order.status === 'ready' ? 'default' : 'outline'}>{order.status}</Badge></div><ul className="my-2 space-y-1 text-sm">{order.items.map(item => <li key={item.id} className="flex justify-between gap-3"><span>{item.quantity} × {item.product.name}</span><span className="tabular-nums">{Number(item.total).toLocaleString()}</span></li>)}</ul><div className="flex items-center justify-between border-t pt-2"><strong>{Number(order.total).toLocaleString()} UGX</strong><div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => printOrder(order)}><Printer className="mr-1 h-4 w-4" />Print</Button>{order.status === 'ready' && <Button size="sm" disabled={busy} onClick={() => void markServed(order.id)}>Mark served</Button>}</div></div></article>)}{!orders.length && <p className="py-5 text-center text-sm text-muted-foreground">No orders yet.</p>}</CardContent></Card></section>
+      <Card><CardHeader className="flex-row items-center justify-between space-y-0"><CardTitle className="text-base">My orders</CardTitle><Badge variant="secondary">{orders.length}</Badge></CardHeader><CardContent className="space-y-3">{orders.map(order => { const isBarOrder = order.items.length > 0 && order.items.every(item => item.station === 'bar'); const canServe = isBarOrder ? ['pending', 'preparing', 'ready'].includes(order.status) : order.status === 'ready'; return <article key={order.id} className="rounded-md border bg-background p-3"><div className="flex items-start justify-between gap-2"><div><p className="font-semibold">{order.orderNo}</p><p className="text-xs capitalize text-muted-foreground">{order.orderType.replace('_', ' ')}{order.table?.name ? ` · ${order.table.name} · ${order.guestCount || 1} guests` : ''} · {new Date(order.createdAt).toLocaleString()}</p></div><Badge variant={order.status === 'ready' ? 'default' : 'outline'}>{order.status}</Badge></div><ul className="my-2 space-y-1 text-sm">{order.items.map(item => <li key={item.id} className="flex justify-between gap-3"><span>{item.quantity} × {item.product.name}</span><span className="tabular-nums">{Number(item.total).toLocaleString()}</span></li>)}</ul><div className="flex items-center justify-between border-t pt-2"><strong>{Number(order.total).toLocaleString()} UGX</strong><div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => printOrder(order)}><Printer className="mr-1 h-4 w-4" />Print</Button>{canServe && <Button size="sm" disabled={busy} onClick={() => void markServed(order.id)}>Serve order</Button>}</div></div></article>})}{!orders.length && <p className="py-5 text-center text-sm text-muted-foreground">No orders yet.</p>}</CardContent></Card></section>
     </div>
   </main>
 }
