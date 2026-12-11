@@ -748,6 +748,10 @@ export default function SalesPage() {
       toast({ variant: 'destructive', title: 'Exchange rate unavailable', description: !online ? 'Foreign-currency checkout requires an internet connection.' : 'Refresh a current exchange-rate quote before checkout.' })
       return
     }
+    if (!online && cart.some(item => String(item.productId || '').startsWith('offline-'))) {
+      toast({ variant: 'destructive', title: 'Item must sync before sale', description: 'A product created on this device must reach the business server before it can be sold offline.' })
+      return
+    }
 
     setProcessing(true)
     const browserPrintWindow = openReceiptPrintWindow('Receipt')
@@ -756,7 +760,7 @@ export default function SalesPage() {
       // Offline checkout — save locally, queue for sync
       try {
         const saleId = `offline-${Date.now()}`
-        const receiptNo = `OFF-${String(Date.now()).slice(-5)}`
+        const receiptNo = `OFF-${Date.now()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`
         const subtotal = cart.reduce((sum, item) => sum + item.selling_price * item.qty, 0)
         const total = Math.max(0, subtotal - lineCashDiscounts - invoiceCashDiscount - cartPromoSavings + cartTax)
 
@@ -820,6 +824,11 @@ export default function SalesPage() {
           amountPaid: amountPaid !== '' ? amountPaid : undefined,
           changeGiven: amountPaid !== '' && changeDue > 0 ? changeDue : undefined,
           currency: baseCurrency,
+          receiptNo,
+          mobileProvider: paymentMode === 'mobile_money' ? mobileProvider : undefined,
+          phoneNumber: paymentMode === 'mobile_money' ? phoneNumber : undefined,
+          transactionId: ['mobile_money', 'card'].includes(paymentMode) ? transactionId : undefined,
+          unitsPerBase: 1,
         })
 
         window.dispatchEvent(new CustomEvent('jibusales:notification', {

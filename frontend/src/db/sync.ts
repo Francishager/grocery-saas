@@ -360,6 +360,66 @@ export async function pushQueue(): Promise<void> {
       })
 
       if (res.ok) {
+        if (item.table === 'sales' && item.operation === 'create') {
+          const payload = await res.clone().json().catch(() => null)
+          const sale = payload?.sale
+          if (!sale?.id || !sale?.receiptNo) throw new Error('The server accepted the sale but returned no saved receipt. It will retry safely.')
+          await db.sales.delete(item.recordId)
+          await db.sales.put({
+            id: sale.id,
+            receiptNo: sale.receiptNo,
+            subtotal: Number(sale.subtotal || 0),
+            discount: Number(sale.discount || 0),
+            tax: Number(sale.tax || 0),
+            total: Number(sale.total || 0),
+            paymentMethod: sale.paymentMethod || item.data?.paymentMethod || 'cash',
+            status: sale.status || 'completed',
+            userId: sale.userId,
+            branchId: sale.branchId,
+            items: sale.items || [],
+            customerName: sale.customerName || item.data?.customerName,
+            createdAt: sale.createdAt || item.createdAt,
+            updatedAt: sale.updatedAt || sale.createdAt || item.createdAt,
+          })
+        }
+        if (item.table === 'products' && item.operation === 'create') {
+          const payload = await res.clone().json().catch(() => null)
+          const product = payload?.product || payload
+          if (!product?.id) throw new Error('The server accepted the item but returned no saved item. It will retry safely.')
+          const localProduct = {
+            id: product.id,
+            name: product.name || item.data?.name || 'Item',
+            sku: product.sku || undefined,
+            barcode: product.barcode || undefined,
+            size: product.size || undefined,
+            brand: product.brand || undefined,
+            design: product.design || undefined,
+            price: Number(product.price ?? item.data?.price ?? 0),
+            cost: Number(product.cost ?? item.data?.cost ?? 0),
+            quantity: Number(product.quantity ?? item.data?.quantity ?? 0),
+            minStock: product.minStock ?? item.data?.minStock,
+            baseUnit: product.baseUnit || item.data?.baseUnit,
+            categoryId: product.categoryId || item.data?.categoryId,
+            branchId: product.branchId || item.data?.branchId,
+            itemType: product.itemType || item.data?.itemType,
+            isActive: product.isActive,
+            description: product.description || item.data?.description,
+            estimatedHours: product.estimatedHours ?? item.data?.estimatedHours,
+            duration: product.duration || item.data?.duration,
+            units: product.units,
+            updatedAt: product.updatedAt || item.createdAt,
+          }
+          await db.products.delete(item.recordId)
+          await db.products.put(localProduct)
+
+          // An offline edit/delete may already be queued for the temporary id.
+          for (const queued of items) {
+            if (queued.id !== item.id && queued.table === 'products' && queued.recordId === item.recordId) {
+              queued.recordId = product.id
+              await db.syncQueue.update(queued.id!, { recordId: product.id })
+            }
+          }
+        }
         await db.syncQueue.delete(item.id!)
         success++
       } else {
@@ -383,6 +443,7 @@ export async function pushQueue(): Promise<void> {
 }
 
 function resolveEndpoint(table: string, op: string, recordId: string): string {
+  if (table === 'sales' && op === 'create') return '/api/sales/checkout'
   const map: Record<string, string> = {
     products: '/api/inventory',
     sales: '/api/sales',

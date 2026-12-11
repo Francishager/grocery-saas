@@ -1465,6 +1465,16 @@ export default function CustomerTransactionHistoryDialog({
                 <td className="px-3 py-3 text-right">{formatCurrency(promise.remainingAmount, promise.tenancy.currency)}</td>
                 <td className="px-3 py-3"><Badge variant={promise.status === 'kept' ? 'outline' : promise.status === 'missed' ? 'destructive' : promise.status === 'partially_kept' ? 'secondary' : 'default'}>{promise.status.replace(/_/g, ' ')}</Badge></td>
                 <td className="max-w-80 whitespace-normal px-3 py-3">
+                  {(canEditRentPromiseNotes || canAddRentPromiseFollowUps || (canCompleteRentPromiseFollowUps && promise.followUps.some(item => item.status !== 'completed'))) && <div className="mb-2 flex justify-end">
+                    <DropdownMenu.Root>
+                      <DropdownMenu.Trigger asChild><Button type="button" variant="ghost" size="icon" aria-label="Promise note actions" title="Promise actions"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenu.Trigger>
+                      <DropdownMenu.Portal><DropdownMenu.Content side="bottom" align="end" sideOffset={4} collisionPadding={8} className="z-[140] max-h-[60vh] min-w-48 overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-lg">
+                        {canAddRentPromiseFollowUps && <DropdownMenu.Item className="flex cursor-pointer items-center gap-2 rounded-sm px-3 py-2 text-sm outline-none focus:bg-accent" onSelect={() => { setRentPromiseFollowUpTarget(promise.id); setEditingRentPromiseNoteId(null); setRentPromiseError('') }}><CalendarClock className="h-4 w-4" />Add linked follow-up</DropdownMenu.Item>}
+                        {canEditRentPromiseNotes && <DropdownMenu.Item className="flex cursor-pointer items-center gap-2 rounded-sm px-3 py-2 text-sm outline-none focus:bg-accent" onSelect={() => { setEditingRentPromiseNoteId(promise.id); setRentPromiseFollowUpTarget(null); setRentPromiseError('') }}><Edit className="h-4 w-4" />Edit promise note</DropdownMenu.Item>}
+                        {canCompleteRentPromiseFollowUps && promise.followUps.filter(item => item.status !== 'completed').map(item => <DropdownMenu.Item key={item.id} title={item.body} className="flex cursor-pointer items-center gap-2 rounded-sm px-3 py-2 text-sm outline-none focus:bg-accent" onSelect={() => void completeRentPromiseFollowUp(promise.id, item.id)}><Check className="h-4 w-4 shrink-0" /><span className="truncate">Complete follow-up{item.followUpAt ? ` · ${formatDisplayDate(item.followUpAt)}` : ''}</span></DropdownMenu.Item>)}
+                      </DropdownMenu.Content></DropdownMenu.Portal>
+                    </DropdownMenu.Root>
+                  </div>}
                   <p className="text-xs text-muted-foreground">{[...new Set(promise.allocations.map(allocation => allocation.period))].join(', ') || 'No rent periods listed'}</p>
                   {editingRentPromiseNoteId === promise.id && canEditRentPromiseNotes ? <form onSubmit={event => void updateRentPromiseNote(promise.id, event)} className="mt-2 space-y-2">
                     <label className="block text-xs font-medium">Promise note<textarea name="notes" maxLength={1000} rows={3} defaultValue={promise.notes || ''} autoFocus className="mt-1 w-full rounded-md border bg-background p-2 text-sm" placeholder="Add the agreement or context for this promise" /></label>
@@ -1492,16 +1502,6 @@ export default function CustomerTransactionHistoryDialog({
                     <label className="block text-xs font-medium">Next follow-up date (optional)<input name="followUpAt" type="date" className="mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm" /></label>
                     <div className="flex justify-end gap-2"><Button type="button" size="sm" variant="outline" disabled={savingRentPromiseAction} onClick={() => setRentPromiseFollowUpTarget(null)}>Cancel</Button><Button type="submit" size="sm" disabled={savingRentPromiseAction}>{savingRentPromiseAction ? 'Saving…' : 'Save follow-up'}</Button></div>
                   </form>}
-                  {(canEditRentPromiseNotes || canAddRentPromiseFollowUps || (canCompleteRentPromiseFollowUps && promise.followUps.some(item => item.status !== 'completed'))) && <div className="mt-2 flex justify-end">
-                    <DropdownMenu.Root>
-                      <DropdownMenu.Trigger asChild><Button type="button" variant="ghost" size="icon" aria-label="Promise note actions" title="Promise actions"><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenu.Trigger>
-                      <DropdownMenu.Portal><DropdownMenu.Content side="top" align="end" sideOffset={4} collisionPadding={8} className="z-[140] max-h-[60vh] min-w-48 overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-lg">
-                        {canAddRentPromiseFollowUps && <DropdownMenu.Item className="flex cursor-pointer items-center gap-2 rounded-sm px-3 py-2 text-sm outline-none focus:bg-accent" onSelect={() => { setRentPromiseFollowUpTarget(promise.id); setEditingRentPromiseNoteId(null); setRentPromiseError('') }}><CalendarClock className="h-4 w-4" />Add linked follow-up</DropdownMenu.Item>}
-                        {canEditRentPromiseNotes && <DropdownMenu.Item className="flex cursor-pointer items-center gap-2 rounded-sm px-3 py-2 text-sm outline-none focus:bg-accent" onSelect={() => { setEditingRentPromiseNoteId(promise.id); setRentPromiseFollowUpTarget(null); setRentPromiseError('') }}><Edit className="h-4 w-4" />Edit promise note</DropdownMenu.Item>}
-                        {canCompleteRentPromiseFollowUps && promise.followUps.filter(item => item.status !== 'completed').map(item => <DropdownMenu.Item key={item.id} title={item.body} className="flex cursor-pointer items-center gap-2 rounded-sm px-3 py-2 text-sm outline-none focus:bg-accent" onSelect={() => void completeRentPromiseFollowUp(promise.id, item.id)}><Check className="h-4 w-4 shrink-0" /><span className="truncate">Complete follow-up{item.followUpAt ? ` · ${formatDisplayDate(item.followUpAt)}` : ''}</span></DropdownMenu.Item>)}
-                      </DropdownMenu.Content></DropdownMenu.Portal>
-                    </DropdownMenu.Root>
-                  </div>}
                 </td>
               </tr>)}</tbody></table></div>}
             </TabsContent>}

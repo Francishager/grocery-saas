@@ -694,6 +694,19 @@ router.post("/checkout", authenticateToken, blockPlatformStaffFromTenantData, re
     });
     const userId = req.user?.id;
     const { cart = [], paymentMethod = "cash", cashDiscount = 0, mobileProvider, phoneNumber, transactionId, customerName, customerId, amountPaid, changeGiven } = req.body;
+    const offlineReceiptNo = typeof req.body.receiptNo === 'string' ? req.body.receiptNo.trim() : '';
+    if (offlineReceiptNo && !/^OFF-[A-Z0-9-]{5,32}$/i.test(offlineReceiptNo)) {
+      return res.status(400).json({ error: "Offline receipt reference is invalid." });
+    }
+    if (offlineReceiptNo) {
+      const existing = await prisma.sale.findFirst({
+        where: { tenantId: scope.tenantId, receiptNo: offlineReceiptNo },
+        include: { items: { include: { product: { select: { id: true, name: true } } } }, branch: true },
+      });
+      if (existing) {
+        return res.json({ message: "Offline checkout was already synced", count: existing.items.length, total: existing.total, sale: existing, baseCurrency: existing.currency, foreignTotal: existing.foreignTotal, exchangeRateToBase: existing.exchangeRateToBase });
+      }
+    }
     if (!cart.length) return res.status(400).json({ error: "Cart is empty" });
     if (amountPaid === undefined || amountPaid === null || amountPaid === '' || !Number.isFinite(Number(amountPaid)) || Number(amountPaid) <= 0) {
       return res.status(400).json({ error: "Enter the amount received before completing this sale." });
@@ -741,7 +754,7 @@ router.post("/checkout", authenticateToken, blockPlatformStaffFromTenantData, re
       const linkedCustomerId = await resolvePosCustomerId(tx, scope.tenantId, scope.branchId, customerId, customerName)
       const created = await tx.sale.create({
         data: {
-          receiptNo: `RCP-${Date.now()}`,
+          receiptNo: offlineReceiptNo || `RCP-${Date.now()}`,
           tenantId: scope.tenantId,
           branchId: scope.branchId,
           userId,

@@ -90,9 +90,16 @@ export function useHybridMutation() {
         }
         return result
       } catch (e: any) {
-        // API failed even though online — queue it
+        // Only transport failures can be retried as offline mutations. A 4xx/5xx
+        // is an authoritative server response and must never become a later write.
+        if (typeof e?.status === 'number' || !(e instanceof TypeError || e?.name === 'NetworkError')) throw e
+        if (operation === 'delete') {
+          await (db as any)[table]?.delete(recordId)
+        } else {
+          await (db as any)[table]?.put({ ...data, id: recordId, updatedAt: new Date().toISOString() })
+        }
         await queueMutation(table, operation, recordId, data)
-        throw e
+        return { id: recordId, offline: true }
       }
     } else {
       // Offline — write to IndexedDB, queue for sync

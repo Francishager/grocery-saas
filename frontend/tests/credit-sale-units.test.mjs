@@ -8,6 +8,9 @@ const salesPage = readFileSync(fileURLToPath(new URL('../src/pages/SalesPage.tsx
 const backendReceipts = readFileSync(fileURLToPath(new URL('../../backend/src/routes/receipts.js', import.meta.url)), 'utf8')
 const inventoryPage = readFileSync(fileURLToPath(new URL('../src/pages/InventoryPage.tsx', import.meta.url)), 'utf8')
 const unitDisplay = readFileSync(fileURLToPath(new URL('../src/lib/unitDisplay.ts', import.meta.url)), 'utf8')
+const sync = readFileSync(fileURLToPath(new URL('../src/db/sync.ts', import.meta.url)), 'utf8')
+const hybrid = readFileSync(fileURLToPath(new URL('../src/db/hybrid.ts', import.meta.url)), 'utf8')
+const salesRoute = readFileSync(fileURLToPath(new URL('../../backend/src/routes/sales.js', import.meta.url)), 'utf8')
 
 test('credit sale form offers saved product selling units and uses their configured prices', () => {
   assert.match(source, /hasFeature\('inventory\.multi_unit'\)/)
@@ -37,6 +40,30 @@ test('POS and saved receipts show the product name together with the selected se
 
 test('offline POS receipts retain the selected unit alongside the product reference', () => {
   assert.match(salesPage, /productId: c\.productId,\s+qty: c\.qty,[\s\S]*?unitName: c\.unitName \|\| null,/)
+})
+
+test('offline POS replay uses the checkout API, preserves its receipt reference, and replaces its local draft with the server record', () => {
+  assert.match(salesPage, /receiptNo,\s+mobileProvider: paymentMode === 'mobile_money'/)
+  assert.match(sync, /table === 'sales' && op === 'create'\) return '\/api\/sales\/checkout'/)
+  assert.match(sync, /db\.sales\.delete\(item\.recordId\)/)
+  assert.match(sync, /await db\.sales\.put\(\{[\s\S]*?id: sale\.id,[\s\S]*?receiptNo: sale\.receiptNo/)
+  assert.match(salesRoute, /OFF-\[A-Z0-9-\]\{5,32\}/)
+  assert.match(salesRoute, /where: \{ tenantId: scope\.tenantId, receiptNo: offlineReceiptNo \}/)
+  assert.match(salesRoute, /receiptNo: offlineReceiptNo \|\| `RCP-/)
+})
+
+test('offline inventory creates replace temporary local ids with the API record and remap queued follow-up edits', () => {
+  assert.match(sync, /item\.table === 'products' && item\.operation === 'create'/)
+  assert.match(sync, /const product = payload\?\.product \|\| payload/)
+  assert.match(sync, /await db\.products\.delete\(item\.recordId\)/)
+  assert.match(sync, /await db\.products\.put\(localProduct\)/)
+  assert.match(sync, /queued\.recordId = product\.id/)
+  assert.match(sync, /db\.syncQueue\.update\(queued\.id!, \{ recordId: product\.id \}\)/)
+})
+
+test('online API validation errors are not queued as later business-data writes', () => {
+  assert.match(hybrid, /typeof e\?\.status === 'number' \|\| !\(e instanceof TypeError \|\| e\?\.name === 'NetworkError'\)\) throw e/)
+  assert.match(hybrid, /await queueMutation\(table, operation, recordId, data\)/)
 })
 
 test('package contents use clear containment wording and unit labels include the product name', () => {
