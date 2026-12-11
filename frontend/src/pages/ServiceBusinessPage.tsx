@@ -79,7 +79,7 @@ export default function ServiceBusinessPage({ initialTab }: { initialTab?: strin
   const [replyTo, setReplyTo] = useState<ServiceFeedback | null>(null)
   const [replyText, setReplyText] = useState('')
   const [appointments, setAppointments] = useState<Appointment[]>([])
-  const [billingCustomers, setBillingCustomers] = useState<{ id: string; name: string }[]>([])
+  const [billingCustomers, setBillingCustomers] = useState<{ id: string; name: string; phone?: string | null; email?: string | null }[]>([])
   const [appointmentInvoices, setAppointmentInvoices] = useState<Record<string, any>>({})
   const [workOrderInvoices, setWorkOrderInvoices] = useState<Record<string, any>>({})
   const [contractInvoices, setContractInvoices] = useState<Record<string, any>>({})
@@ -124,7 +124,7 @@ export default function ServiceBusinessPage({ initialTab }: { initialTab?: strin
   const [showFeedbackModal, setShowFeedbackModal] = useState(false)
   const [salonChairs, setSalonChairs] = useState<{ id: string; name: string; code?: string | null; branchId?: string | null; branch?: { name: string } | null }[]>([])
   const [salonStylists, setSalonStylists] = useState<{ id: string; name: string; role: string; isActive: boolean }[]>([])
-  const [apptForm, setApptForm] = useState({ bookingType: 'appointment', customerName: '', customerPhone: '', customerEmail: '', productId: '', technicianId: '', salonStylistId: '', salonAssistantId: '', salonChairId: '', branchId: '', title: '', description: '', scheduledDate: '', scheduledTime: '', endTime: '', duration: '', price: 0, notes: '' })
+  const [apptForm, setApptForm] = useState({ bookingType: 'appointment', customerId: '', customerName: '', customerPhone: '', customerEmail: '', productId: '', technicianId: '', salonStylistId: '', salonAssistantId: '', salonChairId: '', branchId: '', title: '', description: '', scheduledDate: '', scheduledTime: '', endTime: '', duration: '', price: 0, notes: '' })
   const [woForm, setWoForm] = useState({ orderNo: '', customerName: '', customerPhone: '', customerEmail: '', productId: '', technicianId: '', title: '', description: '', priority: 'normal', serviceCategory: '', estimatedCost: 0 })
   const [contractForm, setContractForm] = useState({ contractNo: '', customerId: '', title: '', description: '', serviceCategory: '', startDate: '', endDate: '', renewalDate: '', autoRenew: false, value: 0, billingCycle: 'monthly', discountPercent: 0, terms: '' })
   const [techForm, setTechForm] = useState({ employeeId: '', name: '', email: '', phone: '', role: 'technician', skills: '', specializations: '', hourlyRate: 0, availability: 'full_time', hireDate: '', notes: '' })
@@ -154,20 +154,21 @@ export default function ServiceBusinessPage({ initialTab }: { initialTab?: strin
         (tab === 'work-orders' || tab === 'job-cards') && canOpen ? apiFetch('/api/service/' + tab + '/share-requests').then(r => r.json()).catch(() => []) : Promise.resolve([]),
       ])
       setAppointments(Array.isArray(a) ? a : [])
-      if (['appointments', 'work-orders', 'contracts'].includes(tab) && canCreateServiceInvoice) {
+      const canLinkCustomers = tab === 'appointments' && hasPermission('canViewCustomer')
+      if (['appointments', 'work-orders', 'contracts'].includes(tab) && (canCreateServiceInvoice || canLinkCustomers)) {
         const appointmentRows: Appointment[] = Array.isArray(a) ? a : []
         const workOrderRows: WorkOrder[] = Array.isArray(w) ? w : []
         const contractRows: ServiceContract[] = Array.isArray(c) ? c : []
         const contractPeriodIds = contractRows.filter(row => row.status === 'active' && contractPeriodKey(row)).map(row => `${row.id}|${contractPeriodKey(row)}`)
         const [invoiceResult, customerResult] = await Promise.allSettled([
-          tab === 'appointments' && appointmentRows.length
+          canCreateServiceInvoice && tab === 'appointments' && appointmentRows.length
             ? apiFetch(`/api/receivables/source-invoices?sourceType=service_appointment&sourceIds=${appointmentRows.map(row => row.id).join(',')}`).then(response => response.json())
             : tab === 'work-orders' && workOrderRows.length
               ? apiFetch(`/api/receivables/source-invoices?sourceType=service_work_order&sourceIds=${workOrderRows.map(row => row.id).join(',')}`).then(response => response.json())
             : tab === 'contracts' && contractPeriodIds.length
               ? apiFetch(`/api/receivables/source-invoices?sourceType=service_contract_period&sourceIds=${encodeURIComponent(contractPeriodIds.join(','))}`).then(response => response.json())
               : Promise.resolve({ invoices: [] }),
-          hasPermission('canViewCustomer')
+          canLinkCustomers || (canCreateServiceInvoice && hasPermission('canViewCustomer'))
             ? apiFetch('/api/receivables/customers?limit=1000').then(response => response.json())
             : Promise.resolve({ customers: [] }),
         ])
@@ -177,7 +178,7 @@ export default function ServiceBusinessPage({ initialTab }: { initialTab?: strin
           else if (tab === 'work-orders') setWorkOrderInvoices(invoiceMap)
           else setContractInvoices(invoiceMap)
         }
-        if (customerResult.status === 'fulfilled') setBillingCustomers((customerResult.value.customers || []).map((row: any) => ({ id: row.id, name: row.name })))
+        if (customerResult.status === 'fulfilled') setBillingCustomers((customerResult.value.customers || []).map((row: any) => ({ id: row.id, name: row.name, phone: row.phone || null, email: row.email || null })))
       } else {
         setAppointmentInvoices({})
         setWorkOrderInvoices({})
@@ -197,7 +198,7 @@ export default function ServiceBusinessPage({ initialTab }: { initialTab?: strin
       setServiceCategories(Array.isArray(categories) ? categories : [])
       setShareRequests(Array.isArray(shares) ? shares : [])
     } catch (e) { console.error(e); toast({ variant: 'destructive', title: 'Unable to load service data. Please try again.' }) }
-  }, [can, canCreateServiceInvoice, canOpen, tab, toast])
+  }, [can, canCreateServiceInvoice, canOpen, hasPermission, tab, toast])
 
   const createAppointmentInvoice = async () => {
     if (!invoiceAppointment) return
@@ -322,7 +323,7 @@ export default function ServiceBusinessPage({ initialTab }: { initialTab?: strin
     if (!apptForm.scheduledDate) { toast({ variant: 'destructive', title: 'Date is required' }); return }
     if (!apptForm.scheduledTime) { toast({ variant: 'destructive', title: 'Time is required' }); return }
     try { await apiFetch('/api/service/appointments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(apptForm) })
-    setShowApptModal(false); setApptForm({ bookingType: 'appointment', customerName: '', customerPhone: '', customerEmail: '', productId: '', technicianId: '', salonStylistId: '', salonAssistantId: '', salonChairId: '', branchId: '', title: '', description: '', scheduledDate: '', scheduledTime: '', endTime: '', duration: '', price: 0, notes: '' }); loadData() } catch (error) { toast({ variant: 'destructive', title: error instanceof Error ? error.message : 'Failed to create appointment' }) }
+    setShowApptModal(false); setApptForm({ bookingType: 'appointment', customerId: '', customerName: '', customerPhone: '', customerEmail: '', productId: '', technicianId: '', salonStylistId: '', salonAssistantId: '', salonChairId: '', branchId: '', title: '', description: '', scheduledDate: '', scheduledTime: '', endTime: '', duration: '', price: 0, notes: '' }); loadData() } catch (error) { toast({ variant: 'destructive', title: error instanceof Error ? error.message : 'Failed to create appointment' }) }
   }
   const createWO = async () => {
     if (savingService) return
@@ -536,7 +537,7 @@ export default function ServiceBusinessPage({ initialTab }: { initialTab?: strin
   const openWalkIn = () => {
     const now = new Date()
     const localNow = new Date(now.getTime() - now.getTimezoneOffset() * 60_000)
-    setApptForm({ bookingType: 'walk_in', customerName: '', customerPhone: '', customerEmail: '', productId: '', technicianId: '', salonStylistId: '', salonAssistantId: '', salonChairId: '', branchId: '', title: '', description: '', scheduledDate: localNow.toISOString().slice(0, 10), scheduledTime: localNow.toISOString().slice(11, 16), endTime: '', duration: '', price: 0, notes: '' })
+    setApptForm({ bookingType: 'walk_in', customerId: '', customerName: '', customerPhone: '', customerEmail: '', productId: '', technicianId: '', salonStylistId: '', salonAssistantId: '', salonChairId: '', branchId: '', title: '', description: '', scheduledDate: localNow.toISOString().slice(0, 10), scheduledTime: localNow.toISOString().slice(11, 16), endTime: '', duration: '', price: 0, notes: '' })
     setShowApptModal(true)
   }
 
@@ -634,7 +635,7 @@ export default function ServiceBusinessPage({ initialTab }: { initialTab?: strin
 
       {tab === 'appointments' && (
         <div className="space-y-4">
-          {can('Create', 'appointments') && <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => { setApptForm({ bookingType: 'appointment', customerName: '', customerPhone: '', customerEmail: '', productId: '', technicianId: '', salonStylistId: '', salonAssistantId: '', salonChairId: '', branchId: '', title: '', description: '', scheduledDate: '', scheduledTime: '', endTime: '', duration: '', price: 0, notes: '' }); setShowApptModal(true) }}><Plus className="mr-1 h-4 w-4" /> New Appointment</Button>{canAccessFeature('salon_spa') && <Button onClick={openWalkIn}><Plus className="mr-1 h-4 w-4" /> Walk-in Service</Button>}</div>}
+          {can('Create', 'appointments') && <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => { setApptForm({ bookingType: 'appointment', customerId: '', customerName: '', customerPhone: '', customerEmail: '', productId: '', technicianId: '', salonStylistId: '', salonAssistantId: '', salonChairId: '', branchId: '', title: '', description: '', scheduledDate: '', scheduledTime: '', endTime: '', duration: '', price: 0, notes: '' }); setShowApptModal(true) }}><Plus className="mr-1 h-4 w-4" /> New Appointment</Button>{canAccessFeature('salon_spa') && <Button onClick={openWalkIn}><Plus className="mr-1 h-4 w-4" /> Walk-in Service</Button>}</div>}
           <div className="rounded-md border overflow-x-auto">
             <table className="w-full text-sm min-w-[780px]">
               <thead className="bg-muted"><tr><th className="p-2 text-left">Date</th><th className="p-2 text-left">Time</th><th className="p-2 text-left">Customer</th><th className="p-2 text-left">Service</th>{(!canAccessFeature('salon_spa') || hasPermission('canViewSalonStylist') || hasPermission('canAssignSalonStylist')) && <th className="p-2 text-left">{canAccessFeature('salon_spa') ? 'Stylist / barber' : 'Technician'}</th>}{canAccessFeature('salon_spa') && (hasPermission('canViewSalonStylist') || hasPermission('canAssignSalonStylist')) && <th className="p-2 text-left">Salon assistant</th>}{canAccessFeature('salon.chair_scheduling') && (hasPermission('canViewSalonChair') || hasPermission('canAssignSalonChair')) && <th className="p-2 text-left">Chair</th>}<th className="p-2 text-right">Price</th><th className="p-2 text-left">Status</th><th></th></tr></thead>
@@ -651,7 +652,7 @@ export default function ServiceBusinessPage({ initialTab }: { initialTab?: strin
                     {canAccessFeature('salon.chair_scheduling') && (hasPermission('canViewSalonChair') || hasPermission('canAssignSalonChair')) && <td className="p-2">{a.salonChair?.name || salonChairs.find(chair => chair.id === a.salonChairId)?.name || '—'}</td>}
                     <td className="p-2 text-right">{a.status === 'completed' ? (a.actualPrice || a.price).toFixed(0) : a.price.toFixed(0)}</td>
                     <td className="p-2"><Badge className={statusColors[a.status]}>{a.status}</Badge>{appointmentInvoices[a.id] && <div className="mt-1 text-xs text-muted-foreground">{appointmentInvoices[a.id].receiptNo} · Due {formatCurrency(Number(appointmentInvoices[a.id].balance || 0))}</div>}</td>
-                    <td className="p-2 text-right">{((canCreateServiceInvoice && a.status === 'completed' && a.product?.itemType === 'service' && !appointmentInvoices[a.id]) || (a.status !== 'completed' && a.status !== 'cancelled' && ((canAccessFeature('salon_spa') && hasPermission('canAssignSalonStylist')) || (canAccessFeature('salon.chair_scheduling') && hasPermission('canAssignSalonChair')))) || (can('UpdateStatus', 'appointments') && a.status !== 'completed' && a.status !== 'cancelled') || (can('Delete', 'appointments') && a.status !== 'completed')) && <DropdownMenu><DropdownMenuTrigger aria-label={`Actions for ${a.customerName}'s appointment`} title="Appointment actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canCreateServiceInvoice && a.status === 'completed' && a.product?.itemType === 'service' && !appointmentInvoices[a.id] && <DropdownMenuItem onClick={() => { setInvoiceAppointment(a); setInvoiceCustomerId(a.customerId || '') }}>Create customer invoice</DropdownMenuItem>}{a.status !== 'completed' && a.status !== 'cancelled' && ((canAccessFeature('salon_spa') && hasPermission('canAssignSalonStylist')) || (canAccessFeature('salon.chair_scheduling') && hasPermission('canAssignSalonChair')))&& <DropdownMenuItem onClick={() => openSalonAssignment(a)}>Assign team / chair</DropdownMenuItem>}{a.status === 'scheduled' && can('UpdateStatus', 'appointments') && <DropdownMenuItem onClick={() => updateApptStatus(a.id, 'confirmed')}>Confirm</DropdownMenuItem>}{a.status === 'confirmed' && can('UpdateStatus', 'appointments') && <DropdownMenuItem onClick={() => updateApptStatus(a.id, 'in_progress')}>Start service</DropdownMenuItem>}{a.status === 'in_progress' && can('UpdateStatus', 'appointments') && <DropdownMenuItem onClick={() => updateApptStatus(a.id, 'completed')}>Complete</DropdownMenuItem>}{a.status !== 'completed' && a.status !== 'cancelled' && can('UpdateStatus', 'appointments') && <DropdownMenuItem onClick={() => updateApptStatus(a.id, 'cancelled')}>Cancel appointment</DropdownMenuItem>}{a.status !== 'completed' && can('Delete', 'appointments') && <DropdownMenuItem onClick={() => deleteAppt(a.id)}>Delete appointment</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu>}</td>
+                    <td className="p-2 text-right">{((canCreateServiceInvoice && a.status === 'completed' && a.product?.itemType === 'service' && !appointmentInvoices[a.id]) || (a.status !== 'completed' && a.status !== 'cancelled' && a.status !== 'no_show' && ((canAccessFeature('salon_spa') && hasPermission('canAssignSalonStylist')) || (canAccessFeature('salon.chair_scheduling') && hasPermission('canAssignSalonChair')))) || (can('UpdateStatus', 'appointments') && a.status !== 'completed' && a.status !== 'cancelled' && a.status !== 'no_show') || (can('Delete', 'appointments') && a.status !== 'completed')) && <DropdownMenu><DropdownMenuTrigger aria-label={`Actions for ${a.customerName}'s appointment`} title="Appointment actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canCreateServiceInvoice && a.status === 'completed' && a.product?.itemType === 'service' && !appointmentInvoices[a.id] && <DropdownMenuItem onClick={() => { setInvoiceAppointment(a); setInvoiceCustomerId(a.customerId || '') }}>Create customer invoice</DropdownMenuItem>}{a.status !== 'completed' && a.status !== 'cancelled' && a.status !== 'no_show' && ((canAccessFeature('salon_spa') && hasPermission('canAssignSalonStylist')) || (canAccessFeature('salon.chair_scheduling') && hasPermission('canAssignSalonChair')))&& <DropdownMenuItem onClick={() => openSalonAssignment(a)}>Assign team / chair</DropdownMenuItem>}{a.status === 'scheduled' && can('UpdateStatus', 'appointments') && <DropdownMenuItem onClick={() => updateApptStatus(a.id, 'confirmed')}>Confirm</DropdownMenuItem>}{a.status === 'confirmed' && can('UpdateStatus', 'appointments') && <DropdownMenuItem onClick={() => updateApptStatus(a.id, 'in_progress')}>Start service</DropdownMenuItem>}{a.status === 'in_progress' && can('UpdateStatus', 'appointments') && <DropdownMenuItem onClick={() => updateApptStatus(a.id, 'completed')}>Complete</DropdownMenuItem>}{(a.status === 'scheduled' || a.status === 'confirmed') && can('UpdateStatus', 'appointments') && <DropdownMenuItem onClick={() => updateApptStatus(a.id, 'no_show')}>Mark no-show</DropdownMenuItem>}{a.status !== 'completed' && a.status !== 'cancelled' && a.status !== 'no_show' && can('UpdateStatus', 'appointments') && <DropdownMenuItem onClick={() => updateApptStatus(a.id, 'cancelled')}>Cancel appointment</DropdownMenuItem>}{a.status !== 'completed' && can('Delete', 'appointments') && <DropdownMenuItem onClick={() => deleteAppt(a.id)}>Delete appointment</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -1011,6 +1012,10 @@ export default function ServiceBusinessPage({ initialTab }: { initialTab?: strin
         <DialogContent>
           <DialogHeader><DialogTitle>{apptForm.bookingType === 'walk_in' ? 'Start Walk-in Service' : 'New Appointment'}</DialogTitle><DialogDescription>{apptForm.bookingType === 'walk_in' ? 'Record a customer who arrived without an appointment. The service starts now.' : 'Schedule a customer and assign the service team.'}</DialogDescription></DialogHeader>
           <div className="space-y-3">
+            {hasPermission('canViewCustomer') && <div><Label>Existing customer (optional)</Label><select value={apptForm.customerId || 'none'} onChange={event => {
+              const selected = billingCustomers.find(customer => customer.id === event.target.value)
+              setApptForm(previous => ({ ...previous, customerId: selected?.id || '', customerName: selected?.name || previous.customerName, customerPhone: selected?.phone || previous.customerPhone, customerEmail: selected?.email || previous.customerEmail }))
+            }} className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="none">Enter a new or walk-in customer</option>{billingCustomers.map(customer => <option key={customer.id} value={customer.id}>{customer.name}{customer.phone ? ` · ${customer.phone}` : ''}</option>)}</select>{!billingCustomers.length && <p className="mt-1 text-xs text-muted-foreground">No customer records are available; you can still enter walk-in details below.</p>}</div>}
             <div><Label>Customer Name {apptForm.bookingType === 'walk_in' ? '(optional)' : ''}</Label><Input value={apptForm.customerName} onChange={e => setApptForm({ ...apptForm, customerName: e.target.value })} placeholder={apptForm.bookingType === 'walk_in' ? 'Walk-in customer' : 'Customer name'} /></div>
             {apptForm.bookingType !== 'walk_in' && <div className="grid grid-cols-2 gap-3">
               <div><Label>Phone</Label><Input value={apptForm.customerPhone} onChange={e => setApptForm({ ...apptForm, customerPhone: e.target.value })} /></div>

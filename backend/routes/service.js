@@ -325,6 +325,7 @@ router.put("/appointments/:id", authenticateToken, requireServiceUpdate('appoint
     const existing = await prisma.appointment.findFirst({ where: { id: req.params.id, tenantId: t(req) } });
     if (!existing) return res.status(404).json({ error: 'Appointment not found' });
     const { status, technicianId, salonStylistId: requestedStylistId, salonAssistantId: requestedAssistantId, scheduledDate, scheduledTime, endTime, duration, price, actualPrice, notes, cancelledReason } = req.body;
+    if (status !== undefined && !['scheduled', 'confirmed', 'in_progress', 'completed', 'cancelled', 'no_show'].includes(status)) return res.status(400).json({ error: 'Invalid appointment status' });
     if (existing.status === 'completed' && status !== undefined && status !== 'completed') return res.status(409).json({ error: 'Completed appointments are retained for reporting and cannot be reopened or cancelled.' });
     const effectivePermissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
     const platformAdmin = req.user?.isPlatformUser || ['saas_admin', 'platform_admin', 'super_admin'].includes(req.user?.role);

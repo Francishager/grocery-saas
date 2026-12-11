@@ -133,6 +133,22 @@ test('Salon appointments can credit a shampoo assistant independently of the sty
   assert.match(salonPage, /Salon assistant/);
 });
 
+test('Salon appointment booking links existing customers for authorized users and preserves walk-in entry', async () => {
+  const serviceRoutes = await read('../routes/service.js');
+  const servicePage = await read('../../frontend/src/pages/ServiceBusinessPage.tsx');
+  assert.match(servicePage, /const canLinkCustomers = tab === 'appointments' && hasPermission\('canViewCustomer'\)/);
+  assert.match(servicePage, /apiFetch\('\/api\/receivables\/customers\?limit=1000'\)/);
+  assert.match(servicePage, /customerId: selected\?\.id \|\| ''/);
+  assert.match(servicePage, /customerPhone: selected\?\.phone \|\| previous\.customerPhone/);
+  assert.match(servicePage, /bookingType: 'walk_in'/);
+  assert.match(servicePage, /JSON\.stringify\(apptForm\)/);
+  assert.match(serviceRoutes, /const references = \{ customerId: 'customer'/);
+  assert.match(serviceRoutes, /const data = \{ customerId: customerId \|\| null, customerName/);
+  assert.match(serviceRoutes, /\['scheduled', 'confirmed', 'in_progress', 'completed', 'cancelled', 'no_show'\]\.includes\(status\)/);
+  assert.match(servicePage, /updateApptStatus\(a\.id, 'no_show'\)/);
+  assert.match(servicePage, /Mark no-show/);
+});
+
 test('direct stylist commission payouts are permission checked, idempotent GL postings and excluded from payroll', async () => {
   const salonRoutes = await read('../routes/salon.js');
   const permissions = await read('../src/utils/servicePermissions.js');
