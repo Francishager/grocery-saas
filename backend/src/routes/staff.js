@@ -5,6 +5,7 @@ import { Prisma } from "@prisma/client";
 import prisma from "../db.js";
 import { authenticateToken, requirePermission } from "../../middleware/auth.js";
 import { tenantIdFromUser } from "../utils/branchAccess.js";
+import { buildStaffDirectoryWhere, isCrossBusinessOwner } from "../utils/staffDirectory.js";
 import { checkUsageLimit } from "../utils/usageLimits.js";
 import { validateWorkingHours, workingHoursAdmin } from "../utils/workingHours.js";
 import { auditLog } from "../utils/audit.js";
@@ -47,12 +48,15 @@ function splitName(name = "") {
   };
 }
 
-function staffResponse(user) {
-  const primaryBranch = user.branches?.find((item) => item.isPrimary) || user.branches?.[0] || null;
-  const { password: _, branches, ...safe } = user;
+function staffResponse(user, tenantId) {
+  const crossBusinessOwner = isCrossBusinessOwner(user, tenantId);
+  const branches = crossBusinessOwner ? [] : user.branches;
+  const primaryBranch = branches?.find((item) => item.isPrimary) || branches?.[0] || null;
+  const { password: _, branches: _userBranches, ...safe } = user;
   return {
     ...safe,
     name: `${user.fname || ""} ${user.lname || ""}`.trim() || user.email,
+    isCrossBusinessOwner: crossBusinessOwner,
     branchId: primaryBranch?.branchId || null,
     branch: primaryBranch?.branch || null,
     branches: branches?.map((item) => ({
@@ -96,7 +100,7 @@ router.get("/", authenticateToken, requirePermission("canViewStaff"), async (req
     if (!tenantId) return res.status(403).json({ error: "Tenant access required" });
 
     const staff = await prisma.user.findMany({
-      where: { tenantId, id: { notIn: await trashedRecordIds('user', tenantId) }, role: { in: [...Array.from(staffRoles), "owner"] } },
+      where: buildStaffDirectoryWhere(tenantId, await trashedRecordIds('user', tenantId), [...staffRoles, "owner"]),
       include: {
         branches: {
           include: { branch: { select: { id: true, name: true, isActive: true } } },
@@ -107,7 +111,7 @@ router.get("/", authenticateToken, requirePermission("canViewStaff"), async (req
       orderBy: [{ isActive: "desc" }, { createdAt: "desc" }],
     });
 
-    res.json({ staff: staff.map(staffResponse) });
+    res.json({ staff: staff.map((user) => staffResponse(user, tenantId)) });
   } catch (err) {
     console.error("List staff error:", err);
     res.status(500).json({ error: "Failed to load staff" });
@@ -253,7 +257,7 @@ router.post("/", authenticateToken, requirePermission("canCreateStaff"), async (
       ip: req.ip || req.connection?.remoteAddress,
     });
 
-    res.status(201).json({ message: "Staff created", staff: staffResponse(user), password: String(password) });
+    res.status(201).json({ message: "Staff created", staff: staffResponse(user, tenantId), password: String(password) });
   } catch (err) {
     if (err?.statusCode) return res.status(err.statusCode).json({ error: err.message });
     if (err?.code === "P2002") return res.status(409).json({ error: "User already exists" });
@@ -342,7 +346,7 @@ router.patch("/:id", authenticateToken, requirePermission("canEditStaffDetails")
       });
     });
 
-    res.json({ message: "Staff updated", staff: staffResponse(user) });
+    res.json({ message: "Staff updated", staff: staffResponse(user, tenantId) });
   } catch (err) {
     if (err?.statusCode) return res.status(err.statusCode).json({ error: err.message });
     if (err instanceof RangeError) return res.status(400).json({ error: err.message });
@@ -372,7 +376,7 @@ router.delete("/:id", authenticateToken, requirePermission("canDeleteStaff"), as
       },
     });
 
-    res.json({ message: "Staff moved to Trash for 30 days", staff: staffResponse(user) });
+    res.json({ message: "Staff moved to Trash for 30 days", staff: staffResponse(user, tenantId) });
   } catch (err) {
     if (err?.statusCode) return res.status(err.statusCode).json({ error: err.message });
     console.error("Deactivate staff error:", err);

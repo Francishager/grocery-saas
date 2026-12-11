@@ -855,23 +855,27 @@ export default function RolesPermissionsPage() {
                         <div>
                           <p className="font-medium">{s.name || s.email}</p>
                           <p className="text-sm text-muted-foreground">{s.email} {s.branch?.name && `· ${s.branch.name}`}</p>
-                          <div className="flex items-center gap-1.5 mt-1">
-                            {s.cashAccount ? (
-                              <span className="text-xs px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 inline-flex items-center gap-1">
-                                <Wallet className="h-3 w-3" /> {s.cashAccount.name}
-                              </span>
-                            ) : (
-                              <span className="text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-700 inline-flex items-center gap-1">
-                                <Wallet className="h-3 w-3" /> No cash account
-                              </span>
-                            )}
-                          </div>
+                          {s.isCrossBusinessOwner ? (
+                            <p className="mt-1 text-xs font-medium text-muted-foreground">Business owner · Full access</p>
+                          ) : (
+                            <div className="flex items-center gap-1.5 mt-1">
+                              {s.cashAccount ? (
+                                <span className="text-xs px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 inline-flex items-center gap-1">
+                                  <Wallet className="h-3 w-3" /> {s.cashAccount.name}
+                                </span>
+                              ) : (
+                                <span className="text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-700 inline-flex items-center gap-1">
+                                  <Wallet className="h-3 w-3" /> No cash account
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className={`text-xs px-2 py-1 rounded-full ${roleBadgeColor[s.role] || 'bg-gray-100 text-gray-700'}`}>{s.role}</span>
                         <span className={`text-xs px-2 py-1 rounded-full ${s.isActive ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>{s.isActive ? 'Active' : 'Inactive'}</span>
-                        <div className="relative" ref={dropdownId === s.id ? dropdownRef : undefined}>
+                        {!s.isCrossBusinessOwner && <div className="relative" ref={dropdownId === s.id ? dropdownRef : undefined}>
                           <button
                             onClick={() => setDropdownId(dropdownId === s.id ? null : s.id)}
                             className="p-1.5 rounded-md hover:bg-muted opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
@@ -894,7 +898,7 @@ export default function RolesPermissionsPage() {
                               </button>
                             </div>
                           )}
-                        </div>
+                        </div>}
                       </div>
                     </div>
                   )}
