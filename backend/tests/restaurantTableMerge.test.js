@@ -38,3 +38,8 @@ test('joined table links cannot be changed through generic edit or deletion', as
   assert.ok(!update.includes('mergedWith } = req.body'));
   assert.ok(remove.includes('table.mergedWith || children || activeOrders'));
 });
+
+test('expected table conflicts are not logged as server errors', async () => {
+  const branchAccess = await read('../src/utils/branchAccess.js');
+  assert.ok(branchAccess.includes('if (!error?.statusCode || error.statusCode >= 500)'));
+});

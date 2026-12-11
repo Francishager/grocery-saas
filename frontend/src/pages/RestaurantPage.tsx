@@ -1058,6 +1058,8 @@ export default function RestaurantPage() {
           <div className="grid gap-4 md:grid-cols-3 lg:grid-cols-4">
             {tables.map(t => {
               const capacity = t.combinedCapacity ?? t.capacity
+              const mergedParent = t.mergedWith ? tables.find(parent => parent.id === t.mergedWith) : null
+              const groupHasActiveOrders = Boolean(mergedParent?.seatedParties?.length)
               const isFull = (t.seatedCount ?? 0) >= capacity
               const displayStatus = t.mergedWith ? 'merged' : t.status === 'reserved' || t.status === 'cleaning' ? t.status : isFull ? 'occupied' : (t.seatedCount ?? 0) > 0 ? 'partly seated' : 'available'
               return <Card key={t.id} className={t.isActive ? '' : 'opacity-50'}>
@@ -1067,7 +1069,7 @@ export default function RestaurantPage() {
                   {t.mergedWith && <p className="mt-1 text-xs text-muted-foreground">Joined to {tables.find(parent => parent.id === t.mergedWith)?.name || 'another table'}</p>}
                   {!!t.mergedTables?.length && <p className="mt-1 text-xs text-muted-foreground">Joined tables: {t.mergedTables.map(table => table.name).join(', ')}</p>}
                   <div className="mt-2 space-y-1">{(t.seatedParties || []).map(party => <div key={party.id} className="flex flex-wrap justify-between gap-x-2 text-xs text-muted-foreground"><span>{party.customer?.name || 'Walk-in'} · {party.orderNo}{party.waiter?.name ? ` · ${party.waiter.name}` : ''}</span><span>{party.guestCount} guest{party.guestCount === 1 ? '' : 's'} · {party.status}</span></div>)}{!t.seatedParties?.length && <div className="text-xs text-muted-foreground">No active seated orders</div>}</div>
-                  {(canEditRestaurant || canDeleteRestaurant) && <div className="mt-3 flex justify-end"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for ${t.name}`} title="Table actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canManageTableMerges && t.mergedWith && <DropdownMenuItem onClick={() => void unmergeTable(t.id)}>Unmerge from {tables.find(parent => parent.id === t.mergedWith)?.name || 'table'}</DropdownMenuItem>}{canEditRestaurant && !t.mergedWith && <DropdownMenuItem onClick={() => openEditTable(t)}>Edit table</DropdownMenuItem>}{canDeleteRestaurant && <DropdownMenuItem onClick={() => deleteTable(t.id)}>Delete table</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></div>}
+                  {(canEditRestaurant || canDeleteRestaurant) && <div className="mt-3 flex justify-end"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for ${t.name}`} title="Table actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canManageTableMerges && t.mergedWith && <DropdownMenuItem disabled={groupHasActiveOrders} title={groupHasActiveOrders ? 'Complete or move the group’s active orders before separating tables.' : undefined} onClick={() => void unmergeTable(t.id)}>Unmerge from {mergedParent?.name || 'table'}</DropdownMenuItem>}{canEditRestaurant && !t.mergedWith && <DropdownMenuItem onClick={() => openEditTable(t)}>Edit table</DropdownMenuItem>}{canDeleteRestaurant && <DropdownMenuItem onClick={() => deleteTable(t.id)}>Delete table</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></div>}
                 </CardContent>
               </Card>
             })}

@@ -157,11 +157,13 @@ export function ensureSameBranch(record, scope, label = "Record") {
 }
 
 export function handleBranchError(res, error, fallback = "Internal server error") {
-  // Log the error for server-side diagnosis
-  try {
-    console.error('Branch access error:', error && (error.stack || error));
-  } catch (logErr) {
-    // ignore logging errors
+  // Expected client errors (for example an active-order table conflict) are not server faults.
+  if (!error?.statusCode || error.statusCode >= 500) {
+    try {
+      console.error('Branch access error:', error && (error.stack || error));
+    } catch (logErr) {
+      // ignore logging errors
+    }
   }
 
   if (error?.statusCode) {
