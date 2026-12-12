@@ -36,7 +36,7 @@ interface Recipe { id: string; name: string; yield: string | null; isActive: boo
 interface Delivery { id: string; customerName: string; customerPhone: string; address: string; riderName: string | null; riderPhone: string | null; deliveryFee: number; status: string; order?: { id: string; orderNo: string } | null }
 interface Product { id: string; name: string; price: number; quantity: number; image?: string | null; itemType?: string; minStock?: number; baseUnit?: string; contentsUnit?: string | null; contentsPerBaseUnit?: number | null; units?: Array<{ unitName: string; conversionFactor?: number }>; expiryDate?: string | null; branchId?: string | null; cost?: number | null }
 interface RestaurantMenuEntry { id: string; productId: string; category: string; description: string | null; station: string; price: number; effectivePrice?: number; activePromotion?: BarPromotion; activePromotions?: BarPromotion[]; isAvailable: boolean; sortOrder: number; product: Product & { category?: { id: string; name: string } | null } }
-interface DashboardStats { ordersToday: number; openTables: number; occupiedTables: number; kitchenOrders: number; barOrders: number; todaySales: number; avgBill: number; completedCount: number }
+interface DashboardStats { ordersToday: number; openTables: number; occupiedTables: number; kitchenOrders: number; barOrders: number; todaySales: number | null; avgBill: number | null; completedCount: number | null }
 interface HappyHourRule { id: string; name: string; productId: string | null; product: { id: string; name: string } | null; promoUnit?: string | null; promoType?: string | null; discountPercent?: number | null; promoPrice?: number | null; bundleSize?: number | null; bundlePrice?: number | null; minQuantity?: number; startTime: string; endTime: string; daysOfWeek: string | null; discountType: string; discountValue: number; startDate?: string | null; endDate?: string | null; isActive: boolean }
 interface ComboMeal { id: string; name: string; description: string | null; price: number; isActive: boolean; items: { id: string; productId: string; product: { id: string; name: string }; quantity: number }[] }
 interface Tip { id: string; amount: number; createdAt: string; waiter: { id: string; name: string }; order: { id: string; orderNo: string } | null }
@@ -99,6 +99,7 @@ export default function RestaurantPage() {
   const canCreateRestaurant = hasPermission('canCreateRestaurant') || (barWorkspace && hasPermission('canCreateBarOrders'))
   const canCreateMenuItem = hasPermission('canCreateRestaurant') || (barWorkspace && hasPermission('canCreateBarMenu'))
   const canEditRestaurant = hasPermission('canEditRestaurant') || (barWorkspace && hasPermission('canEditBarOrders'))
+  const canViewRestaurantSales = hasPermission('canViewSale') || hasPermission('canViewReportSalesSummary')
   const canManageTableMerges = canEditRestaurant && (barWorkspace ? hasFeature('bar.tables') : hasFeature('restaurant.merge_tables'))
   const canInvoiceOrders = hasFeature('receivables') && hasPermission('canCreateReceivable')
   const canInvoiceOrder = (order: Order) => canInvoiceOrders && (Boolean(order.customerId || order.customer?.id) || hasPermission('canViewCustomer'))
@@ -992,7 +993,7 @@ export default function RestaurantPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold flex items-center gap-2">{barWorkspace ? <Wine className="h-6 w-6" /> : <UtensilsCrossed className="h-6 w-6" />} {barWorkspace ? 'Bar' : 'Restaurant'}</h1>
         {waiters.some(waiter => waiter.isActive) && <div className="flex items-center gap-2 text-sm">
           <span className="text-muted-foreground">Serving as</span>
@@ -1031,46 +1032,49 @@ export default function RestaurantPage() {
               <p className="text-sm text-muted-foreground">{barWorkspace ? 'Today’s bar sales, active orders, and service status.' : 'Today’s restaurant activity and live service status.'}</p>
             </div>
             <div className="flex flex-wrap gap-2">
+              <Button variant="outline" onClick={() => void fetchData()} disabled={loading} aria-label="Refresh service overview"><RefreshCw className={`mr-2 h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh</Button>
               {canAccessTab('tables') && <Button variant="outline" onClick={() => setTab('tables')}><Table2 className="mr-2 h-4 w-4" /> Floor</Button>}
               {!barWorkspace && canAccessTab('kitchen') && <Button variant="outline" onClick={() => setTab('kitchen')}><ChefHat className="mr-2 h-4 w-4" /> Kitchen</Button>}
               {canCreateOrder && <Button disabled={!canStartOrder} title={!canStartOrder ? 'Confirm Serving as before starting an order' : undefined} onClick={() => { setOrderForm({ tableId: '', waiterId: activeWaiterId, orderType: barOrderFlow ? 'bar' : 'dine_in', guestCount: 1, specialInstructions: '' }); setOrderItems([]); setShowOrderModal(true) }}><Plus className="mr-2 h-4 w-4" /> Start order</Button>}
             </div>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <Card role="button" tabIndex={0} className="cursor-pointer transition-colors hover:bg-muted/40" onClick={() => setTab('orders')} onKeyDown={event => { if (event.key === 'Enter') setTab('orders') }}>
-              <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">Sales today</CardTitle></CardHeader>
-              <CardContent><div className="text-2xl font-semibold">{(stats?.todaySales || 0).toLocaleString()}</div><p className="mt-1 text-xs text-muted-foreground">{stats?.completedCount || 0} completed checks · Avg. {(stats?.avgBill || 0).toLocaleString()}</p></CardContent>
+          <div className={`grid gap-3 sm:grid-cols-2 ${canAccessTab('tables') && canViewRestaurantSales ? 'xl:grid-cols-4' : 'xl:grid-cols-3'}`}>
+            {canViewRestaurantSales && <Card className="min-w-0">
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">Sales today</CardTitle><TrendingUp className="h-4 w-4 text-emerald-600" /></CardHeader>
+              <CardContent><div className="break-words text-xl font-semibold tabular-nums sm:text-2xl">{stats?.todaySales == null ? '—' : Number(stats.todaySales).toLocaleString()}</div><p className="mt-1 text-xs text-muted-foreground">{stats?.completedCount == null ? 'Sales summary unavailable' : `${stats.completedCount} completed checks · Avg. ${stats.avgBill == null ? '—' : Number(stats.avgBill).toLocaleString()}`}</p></CardContent>
+            </Card>}
+            <Card className="min-w-0">
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">{barWorkspace ? 'Bar orders today' : 'Orders today'}</CardTitle><UtensilsCrossed className="h-4 w-4 text-primary" /></CardHeader>
+              <CardContent><div className="text-2xl font-semibold tabular-nums">{stats?.ordersToday == null ? '—' : stats.ordersToday.toLocaleString()}</div><p className="mt-1 text-xs text-muted-foreground">{barWorkspace ? 'All bar service orders' : 'Dine-in, takeaway and delivery'}</p></CardContent>
             </Card>
-            <Card role="button" tabIndex={0} className="cursor-pointer transition-colors hover:bg-muted/40" onClick={() => setTab('orders')} onKeyDown={event => { if (event.key === 'Enter') setTab('orders') }}>
-              <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">{barWorkspace ? 'Bar orders today' : 'Orders today'}</CardTitle></CardHeader>
-              <CardContent><div className="text-2xl font-semibold">{stats?.ordersToday ?? 0}</div><p className="mt-1 text-xs text-muted-foreground">{barWorkspace ? 'All bar service orders' : 'All dine-in, takeaway and delivery orders'}</p></CardContent>
-            </Card>
-            <Card role="button" tabIndex={0} className="cursor-pointer transition-colors hover:bg-muted/40" onClick={() => setTab(barWorkspace ? 'bar' : 'kitchen')} onKeyDown={event => { if (event.key === 'Enter') setTab(barWorkspace ? 'bar' : 'kitchen') }}>
-              <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">{barWorkspace ? 'Bar tickets in progress' : 'In preparation'}</CardTitle></CardHeader>
-              <CardContent><div className="text-2xl font-semibold">{barWorkspace ? stats?.barOrders ?? 0 : stats?.kitchenOrders ?? 0}</div><p className="mt-1 text-xs text-muted-foreground">{barWorkspace ? 'Bar orders being prepared' : 'Kitchen orders in progress'}</p></CardContent>
-            </Card>
-            {canAccessTab('tables') && <Card role="button" tabIndex={0} className="cursor-pointer transition-colors hover:bg-muted/40" onClick={() => setTab('tables')} onKeyDown={event => { if (event.key === 'Enter') setTab('tables') }}>
-              <CardHeader className="pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">Table availability</CardTitle></CardHeader>
-              <CardContent><div className="text-2xl font-semibold">{stats?.openTables ?? 0}<span className="ml-1 text-base font-normal text-muted-foreground">available</span></div><p className="mt-1 text-xs text-muted-foreground">{stats?.occupiedTables ?? 0} occupied · {tables.filter(table => table.status === 'reserved' && table.isActive).length} reserved</p></CardContent>
+            {canAccessTab(barWorkspace ? 'bar' : 'kitchen') && <Card className="min-w-0">
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">{barWorkspace ? 'Bar tickets in progress' : 'Kitchen in progress'}</CardTitle><Clock className="h-4 w-4 text-amber-600" /></CardHeader>
+              <CardContent><div className="text-2xl font-semibold tabular-nums">{(barWorkspace ? stats?.barOrders : stats?.kitchenOrders) == null ? '—' : (barWorkspace ? stats!.barOrders : stats!.kitchenOrders).toLocaleString()}</div><p className="mt-1 text-xs text-muted-foreground">{barWorkspace ? 'Awaiting service completion' : 'Pending or being prepared'}</p></CardContent>
+            </Card>}
+            {canAccessTab('tables') && <Card className="min-w-0">
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2"><CardTitle className="text-sm font-medium text-muted-foreground">Table availability</CardTitle><Table2 className="h-4 w-4 text-sky-600" /></CardHeader>
+              <CardContent><div className="text-2xl font-semibold tabular-nums">{stats?.openTables == null ? '—' : stats.openTables.toLocaleString()}<span className="ml-1 text-base font-normal text-muted-foreground">available</span></div><p className="mt-1 text-xs text-muted-foreground">{stats?.occupiedTables == null ? '—' : stats.occupiedTables.toLocaleString()} full · {tables.filter(table => table.status === 'reserved' && table.isActive).length} reserved</p></CardContent>
             </Card>}
           </div>
           <div className="grid gap-4 lg:grid-cols-2">
-            <Card>
+            {(canAccessTab('kitchen') || canAccessTab('bar')) && <Card>
               <CardHeader><CardTitle className="text-base">Service queues</CardTitle></CardHeader>
               <CardContent className="grid gap-3 sm:grid-cols-2">
-                <button className="flex items-center justify-between rounded-md border p-4 text-left hover:bg-muted/40" onClick={() => setTab('kitchen')}><span className="flex items-center gap-3"><ChefHat className="h-5 w-5 text-orange-600" /><span><span className="block font-medium">Kitchen</span><span className="text-xs text-muted-foreground">Open kitchen tickets</span></span></span><Badge>{stats?.kitchenOrders ?? 0}</Badge></button>
-                {canAccessTab('bar') && <button className="flex items-center justify-between rounded-md border p-4 text-left hover:bg-muted/40" onClick={() => setTab('bar')}><span className="flex items-center gap-3"><Wine className="h-5 w-5 text-rose-600" /><span><span className="block font-medium">Bar</span><span className="text-xs text-muted-foreground">Open bar tickets</span></span></span><Badge>{stats?.barOrders ?? 0}</Badge></button>}
+                {canAccessTab('kitchen') && <button className="flex min-h-20 items-center justify-between gap-3 rounded-md border p-4 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setTab('kitchen')}><span className="flex items-center gap-3"><ChefHat className="h-5 w-5 shrink-0 text-orange-600" /><span><span className="block font-medium">Kitchen</span><span className="text-xs text-muted-foreground">Open kitchen tickets</span></span></span><Badge>{stats?.kitchenOrders ?? '—'}</Badge></button>}
+                {canAccessTab('bar') && <button className="flex min-h-20 items-center justify-between gap-3 rounded-md border p-4 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setTab('bar')}><span className="flex items-center gap-3"><Wine className="h-5 w-5 shrink-0 text-rose-600" /><span><span className="block font-medium">Bar</span><span className="text-xs text-muted-foreground">Open bar tickets</span></span></span><Badge>{stats?.barOrders ?? '—'}</Badge></button>}
               </CardContent>
             </Card>
-            <Card>
+            }
+            {(canAccessTab('menu') || canAccessTab('reservations') || canAccessTab('delivery') || canAccessTab('tips')) && <Card>
               <CardHeader><CardTitle className="text-base">Quick access</CardTitle></CardHeader>
               <CardContent className="grid gap-2 sm:grid-cols-2">
-                <Button variant="outline" className="justify-start" onClick={() => setTab('menu')}><UtensilsCrossed className="mr-2 h-4 w-4" /> Menu &amp; pricing</Button>
-                <Button variant="outline" className="justify-start" onClick={() => setTab('reservations')}><CalendarClock className="mr-2 h-4 w-4" /> Reservations</Button>
-                <Button variant="outline" className="justify-start" onClick={() => setTab('delivery')}><Bike className="mr-2 h-4 w-4" /> Deliveries</Button>
-                <Button variant="outline" className="justify-start" onClick={() => setTab('tips')}><DollarSign className="mr-2 h-4 w-4" /> Waiter tips</Button>
+                {canAccessTab('menu') && <Button variant="outline" className="justify-start" onClick={() => setTab('menu')}><UtensilsCrossed className="mr-2 h-4 w-4" /> Menu &amp; pricing</Button>}
+                {canAccessTab('reservations') && <Button variant="outline" className="justify-start" onClick={() => setTab('reservations')}><CalendarClock className="mr-2 h-4 w-4" /> Reservations</Button>}
+                {canAccessTab('delivery') && <Button variant="outline" className="justify-start" onClick={() => setTab('delivery')}><Bike className="mr-2 h-4 w-4" /> Deliveries</Button>}
+                {canAccessTab('tips') && <Button variant="outline" className="justify-start" onClick={() => setTab('tips')}><DollarSign className="mr-2 h-4 w-4" /> Waiter tips</Button>}
               </CardContent>
             </Card>
+            }
           </div>
           {!stats && !loading && <div className="text-sm text-muted-foreground">Restaurant summary is not available right now. Refresh to try again.</div>}
         </TabsContent>
