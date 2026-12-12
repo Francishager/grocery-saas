@@ -50,12 +50,15 @@ export function isApprovedCrossTenantLookup(model, operation, args, context) {
   }
 
   // Push tokens are keyed by a globally-unique browser endpoint; endpoint-based
-  // dedup and per-user token management legitimately span tenants.
+  // dedup, per-user delivery, and platform-admin broadcasts legitimately span tenants.
   if (model === 'PushToken') {
     const tokenFilter = where.token;
     const endpointScoped = tokenFilter && typeof tokenFilter === 'object'
       && (typeof tokenFilter.contains === 'string' || Array.isArray(tokenFilter.in));
-    if ((endpointScoped || (context?.userId && where.userId === context.userId)) && !where.OR && !where.NOT) return true;
+    const userScoped = typeof where.userId === 'string';
+    const platformBroadcast = Array.isArray(where.user?.role?.in)
+      && where.user.role.in.every((role) => ['saas_admin', 'platform_admin', 'super_admin', 'platform_staff'].includes(role));
+    if ((endpointScoped || userScoped || platformBroadcast) && !where.OR && !where.NOT) return true;
   }
 
   if (model !== 'User' || operation !== 'findFirst') return false;

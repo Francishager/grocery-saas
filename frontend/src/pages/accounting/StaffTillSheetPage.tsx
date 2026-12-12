@@ -28,7 +28,7 @@ interface StaffTill {
   staffId: string
   staff: { id: string; fname: string; lname: string; email: string; role: string }
   branch?: { id: string; name: string } | null
-  cashAccount?: { id: string; name: string; type: string; balance: number; currency: string; accountNumber?: string | null } | null
+  cashAccount?: { id: string; name: string; type: string; balance: number; currency: string; accountNumber?: string | null; shared?: boolean } | null
   currentBalance: number
   totalCredited: number
   totalDebited: number
@@ -254,8 +254,8 @@ export default function StaffTillSheetPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Staff Till Sheet</h1>
-        <p className="text-muted-foreground">Track each staff's cash account: sales credited, expenses debited, payments in/out</p>
+        <h1 className="text-2xl font-bold tracking-tight">Staff & Server Till Sheet</h1>
+        <p className="text-muted-foreground">Track staff and server cash accounts: money in, money out, and current balances</p>
       </div>
 
       {/* Filters */}
@@ -305,7 +305,7 @@ export default function StaffTillSheetPage() {
                       <p className="font-semibold text-sm">{till.staff.fname} {till.staff.lname}</p>
                       <p className="text-xs text-muted-foreground">
                         {till.staff.role} • {till.branch?.name || 'No branch'}
-                        {till.cashAccount && ` • ${till.cashAccount.name}`}
+                        {till.cashAccount && ` • ${till.cashAccount.name}${till.cashAccount.shared ? ' (shared)' : ''}`}
                       </p>
                     </div>
                   </div>

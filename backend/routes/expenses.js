@@ -10,6 +10,8 @@ import { syncLinkedTransactionAccountBalance } from '../src/utils/accountingSync
 import { resolveTenantTransactionCurrency, toBaseCurrency } from '../src/services/currencyRates.js'
 import { outstandingCustomerSummary } from '../src/utils/customerBalance.js'
 import { assignCashAccount, resolveCashAccountAssignee } from '../src/services/cashAccountAssignments.js'
+import { resolveStaffTillAccounts } from '../src/utils/staffTill.js'
+import { buildServerTillRows } from '../src/utils/serverTill.js'
 
 const router = express.Router()
 
@@ -894,6 +896,7 @@ const STAFF_TILL_DEBIT_TYPES = new Set(['expense', 'payment', 'transfer', 'journ
 router.get('/staff-till-sheets', authenticateToken, requirePermission('canViewStaffTillSheet'), requireFeature('accounting'), requireTenant, async (req, res) => {
   try {
     const { startDate, endDate, staffId, branchId } = req.query
+    const tenantId = req.tenant.id
 
     const dateFilter = startDate && endDate ? {
       createdAt: {
@@ -902,12 +905,25 @@ router.get('/staff-till-sheets', authenticateToken, requirePermission('canViewSt
       }
     } : {}
 
-    // Get all users with cash accounts assigned
+    // Shared owners may have access through a tenant membership and a
+    // tenant-specific cash-account assignment rather than User.tenantId.
+    const [tenant, ownerMemberships] = await Promise.all([
+      prisma.tenant.findUnique({ where: { id: tenantId }, select: { ownerId: true } }),
+      prisma.tenantMembership.findMany({
+        where: { tenantId, role: 'owner', isActive: true },
+        select: { userId: true },
+      }),
+    ])
+    const ownerIds = [...new Set([tenant?.ownerId, ...ownerMemberships.map(row => row.userId)].filter(Boolean))]
+
+    // Get business staff and owners with a collection account for this business.
     const users = await prisma.user.findMany({
       where: {
-        tenantId: req.tenant.id,
         isActive: true,
-        cashAccountId: { not: null },
+        OR: [
+          { tenantId, cashAccountId: { not: null } },
+          ...(ownerIds.length ? [{ id: { in: ownerIds } }] : []),
+        ],
         ...(staffId && { id: staffId })
       },
       select: {
@@ -918,24 +934,64 @@ router.get('/staff-till-sheets', authenticateToken, requirePermission('canViewSt
         role: true,
         cashAccountId: true,
         cashAccount: {
-          select: { id: true, name: true, type: true, balance: true, currency: true, accountNumber: true }
+          select: { id: true, tenantId: true, branchId: true, isActive: true, name: true, type: true, balance: true, currency: true, accountNumber: true, branch: { select: { id: true, name: true } } }
         },
         branches: {
+          where: { branch: { tenantId } },
           include: { branch: { select: { id: true, name: true } } }
         }
       }
     })
 
-    const assignedCashAccountIds = [...new Set(users.map(u => u.cashAccountId).filter(Boolean))]
-    const userIds = users.map(u => u.id)
+    const tenantAssignments = users.length
+      ? await prisma.userCashAccountAssignment.findMany({
+        where: { tenantId, userId: { in: users.map(user => user.id) } },
+        include: { cashAccount: { select: { id: true, tenantId: true, branchId: true, isActive: true, name: true, type: true, balance: true, currency: true, accountNumber: true, branch: { select: { id: true, name: true } } } } },
+      })
+      : []
+    const tillUsers = resolveStaffTillAccounts(users, tenantAssignments, tenantId)
+
+    const waiters = await prisma.waiter.findMany({
+      where: {
+        tenantId,
+        isActive: true,
+        cashAccountId: { not: null },
+        ...(branchId ? { branchId: String(branchId) } : {}),
+      },
+      select: {
+        id: true,
+        name: true,
+        branchId: true,
+        cashAccountId: true,
+        cashAccount: {
+          select: { id: true, tenantId: true, branchId: true, isActive: true, name: true, type: true, balance: true, currency: true, accountNumber: true, branch: { select: { id: true, name: true } } },
+        },
+      },
+    })
+    const waiterBranches = waiters.length
+      ? await prisma.branch.findMany({
+        where: { tenantId, id: { in: waiters.map(waiter => waiter.branchId).filter(Boolean) } },
+        select: { id: true, name: true },
+      })
+      : []
+    const waiterBranchById = new Map(waiterBranches.map(branch => [branch.id, branch]))
+    const tillWaiters = waiters
+      .filter(waiter => waiter.cashAccount?.tenantId === tenantId && waiter.cashAccount.isActive)
+      .map(waiter => ({ ...waiter, branch: waiterBranchById.get(waiter.branchId) || null }))
+
+    const assignedCashAccountIds = [...new Set(tillUsers.map(u => u.cashAccountId).filter(Boolean))]
+    const waiterCashAccountIds = [...new Set(tillWaiters.map(waiter => waiter.cashAccountId).filter(Boolean))]
+    const userIds = tillUsers.map(u => u.id)
+    const waiterIds = tillWaiters.map(waiter => waiter.id)
 
     // Get cash transactions made by these users or affecting their assigned cash accounts.
     const transactions = await prisma.cashTransaction.findMany({
       where: {
-        tenantId: req.tenant.id,
+        tenantId,
         OR: [
           { userId: { in: userIds } },
-          { accountId: { in: assignedCashAccountIds } }
+          { accountId: { in: [...new Set([...assignedCashAccountIds, ...waiterCashAccountIds])] } },
+          { waiterId: { in: waiterIds } },
         ],
         ...dateFilter
       },
@@ -946,9 +1002,9 @@ router.get('/staff-till-sheets', authenticateToken, requirePermission('canViewSt
     })
 
     // Group transactions by user
-    const tillSheets = users.map(user => {
-      const userTxns = transactions.filter(t => t.accountId === user.cashAccountId || t.userId === user.id)
-      const primaryBranch = user.branches?.find(b => b.isPrimary)?.branch || user.branches?.[0]?.branch || null
+    const tillSheets = tillUsers.map(user => {
+      const userTxns = transactions.filter(t => !t.waiterId && (t.accountId === user.cashAccountId || t.userId === user.id))
+      const primaryBranch = user.branches?.find(b => b.isPrimary)?.branch || user.branches?.[0]?.branch || user.cashAccount?.branch || null
 
       // Credited (money in): sales, receipts, income, journal increases
       const credited = userTxns.filter(t => STAFF_TILL_CREDIT_TYPES.has(t.type))
@@ -995,11 +1051,13 @@ router.get('/staff-till-sheets', authenticateToken, requirePermission('canViewSt
         breakdown: byType
       }
     })
+    const serverTillSheets = buildServerTillRows(tillWaiters, transactions, new Set(assignedCashAccountIds))
+    const allTillSheets = [...tillSheets, ...serverTillSheets]
 
     // Filter by branch if specified
     const filtered = branchId
-      ? tillSheets.filter(ts => ts.branch?.id === branchId)
-      : tillSheets
+      ? allTillSheets.filter(ts => ts.branch?.id === branchId)
+      : allTillSheets
 
     res.json({
       tillSheets: filtered,
@@ -1007,7 +1065,7 @@ router.get('/staff-till-sheets', authenticateToken, requirePermission('canViewSt
         totalStaff: filtered.length,
         totalCredited: filtered.reduce((s, t) => s + t.totalCredited, 0),
         totalDebited: filtered.reduce((s, t) => s + t.totalDebited, 0),
-        totalBalance: filtered.reduce((s, t) => s + t.currentBalance, 0)
+        totalBalance: [...new Map(filtered.filter(t => t.cashAccount?.id).map(t => [t.cashAccount.id, t.cashAccount.balance])).values()].reduce((sum, balance) => sum + balance, 0)
       }
     })
   } catch (error) {
