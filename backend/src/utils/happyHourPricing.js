@@ -106,6 +106,7 @@ function bestHappyHourForItem(item, rules, product) {
   let best = null
   for (const source of rules) {
     const rule = normalizedRule(source)
+    if (!rule.productId && rule.promoType === 'bulk_price') continue
     if (rule.productId && rule.productId !== item.productId) continue
     const saving = promotionSaving(item, rule, product)
     if (saving > (best?.saving || 0)) best = { rule, saving }
@@ -113,12 +114,59 @@ function bestHappyHourForItem(item, rules, product) {
   return best
 }
 
+function allProductBundleAllocations(items, rules) {
+  const barLines = items
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => item.station === 'bar' && Number(item.quantity) > 0 && Number(item.price) >= 0)
+  if (!barLines.length) return []
+
+  return rules
+    .map(normalizedRule)
+    .filter(rule => !rule.productId && rule.promoType === 'bulk_price' && Number(rule.bundleSize) >= 1 && Number(rule.bundlePrice) >= 0)
+    .map(rule => {
+      const bundleSize = Number(rule.bundleSize)
+      const totalQuantity = barLines.reduce((sum, { item }) => sum + Number(item.quantity), 0)
+      if (totalQuantity < Number(rule.minQuantity || 1)) return { rule, allocations: new Map(), savingTotal: 0 }
+      const bundleCount = Math.floor(totalQuantity / bundleSize)
+      const allocations = new Map()
+      let remaining = barLines.map(({ item, index }) => ({ index, quantity: Number(item.quantity), price: Number(item.price) }))
+      let savingTotal = 0
+
+      for (let bundle = 0; bundle < bundleCount; bundle += 1) {
+        let need = bundleSize
+        const segments = []
+        for (const line of remaining) {
+          if (need <= 0) break
+          const quantity = Math.min(line.quantity, need)
+          if (quantity > 0) segments.push({ index: line.index, quantity, price: line.price })
+          line.quantity -= quantity
+          need -= quantity
+        }
+        remaining = remaining.filter(line => line.quantity > 0)
+        const gross = money(segments.reduce((sum, segment) => sum + segment.price * segment.quantity, 0))
+        const saving = money(Math.min(gross, Math.max(0, gross - Number(rule.bundlePrice))))
+        if (!saving || !gross) continue
+        savingTotal = money(savingTotal + saving)
+        let allocated = 0
+        segments.forEach((segment, position) => {
+          const share = position === segments.length - 1
+            ? money(saving - allocated)
+            : money(saving * (segment.price * segment.quantity) / gross)
+          allocated = money(allocated + share)
+          allocations.set(segment.index, money((allocations.get(segment.index) || 0) + share))
+        })
+      }
+      return { rule, allocations, savingTotal }
+    })
+    .sort((a, b) => b.savingTotal - a.savingTotal)
+}
+
 export function happyHourSaving(unitPrice, quantity, rule, product = null) {
   return promotionSaving({ price: unitPrice, quantity, productId: rule?.productId }, normalizedRule(rule || {}), product)
 }
 
 export function applyHappyHourToItems(items, rules, productById = new Map()) {
-  return items.map(item => {
+  const priced = items.map(item => {
     if (item.station !== 'bar') return item
     const product = productById.get(item.productId)
     const match = bestHappyHourForItem(item, rules, product)
@@ -132,6 +180,28 @@ export function applyHappyHourToItems(items, rules, productById = new Map()) {
       discount: money(existingDiscount + saving),
       total: money(Math.max(0, base - existingDiscount - saving)),
       promotionName: match.rule.name,
+    }
+  })
+
+  const bundleOffers = allProductBundleAllocations(items, rules)
+  const bestBundle = bundleOffers[0]
+  if (!bestBundle) return priced
+  const currentPromotionSavings = priced.reduce((sum, item, index) => {
+    const original = Math.max(0, Number(items[index].discount) || 0)
+    return sum + Math.max(0, Number(item.discount || 0) - original)
+  }, 0)
+  if (bestBundle.savingTotal <= currentPromotionSavings) return priced
+
+  return items.map((item, index) => {
+    const base = money(Number(item.price) * Number(item.quantity))
+    const originalDiscount = Math.max(0, Number(item.discount) || 0)
+    const saving = Math.min(bestBundle.allocations.get(index) || 0, Math.max(0, base - originalDiscount))
+    if (item.station !== 'bar' || saving <= 0) return { ...item, discount: originalDiscount, total: money(Math.max(0, base - originalDiscount)), ...(item.promotionName ? { promotionName: item.promotionName } : {}) }
+    return {
+      ...item,
+      discount: money(originalDiscount + saving),
+      total: money(Math.max(0, base - originalDiscount - saving)),
+      promotionName: bestBundle.rule.name,
     }
   })
 }
@@ -148,6 +218,8 @@ export function annotateHappyHourEntries(entries, rules) {
       .sort((a, b) => b.saving - a.saving)
     if (!applicable.length) return entry
     const summary = ({ rule }) => ({
+      id: rule.id,
+      productId: rule.productId || null,
       name: rule.name,
       promoType: rule.promoType,
       discountType: rule.discountType,

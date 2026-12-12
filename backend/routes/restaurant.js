@@ -90,7 +90,7 @@ function validHappyHourRule(rule) {
       : promoType === 'price_override'
         ? Number.isFinite(Number(rule.promoPrice)) && Number(rule.promoPrice) >= 0
         : promoType === 'bulk_price'
-          ? Number.isFinite(Number(rule.bundleSize)) && Number(rule.bundleSize) > 0 && Number.isFinite(Number(rule.bundlePrice)) && Number(rule.bundlePrice) >= 0
+          ? Number.isFinite(Number(rule.bundleSize)) && Number(rule.bundleSize) > 0 && (rule.productId || Number.isInteger(Number(rule.bundleSize))) && Number.isFinite(Number(rule.bundlePrice)) && Number(rule.bundlePrice) >= 0
           : false
   const validDate = value => !value || Number.isFinite(new Date(value).getTime())
   const datesInOrder = !rule.startDate || !rule.endDate || new Date(rule.startDate) <= new Date(rule.endDate)

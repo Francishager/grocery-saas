@@ -67,6 +67,30 @@ test('all-product bar promotions apply only to bar lines', () => {
   assert.equal(items[2].total, 10000)
 })
 
+test('all-product Bar bundles combine different products and leave extras at regular price', () => {
+  const bundle = rule({ productId: null, promoType: 'bulk_price', bundleSize: 3, bundlePrice: 2500, minQuantity: 1 })
+  const items = applyHappyHourToItems([
+    { productId: 'drink-a', station: 'bar', price: 1200, quantity: 1, discount: 0, total: 1200 },
+    { productId: 'drink-b', station: 'bar', price: 1000, quantity: 1, discount: 0, total: 1000 },
+    { productId: 'drink-c', station: 'bar', price: 800, quantity: 1, discount: 0, total: 800 },
+    { productId: 'drink-d', station: 'bar', price: 700, quantity: 1, discount: 0, total: 700 },
+  ], [bundle])
+
+  assert.equal(items.reduce((sum, item) => sum + item.total, 0), 3200)
+  assert.equal(items.reduce((sum, item) => sum + item.discount, 0), 500)
+  assert.deepEqual(items.map(item => item.promotionName || null), [bundle.name, bundle.name, bundle.name, null])
+})
+
+test('all-product Bar bundles do not discount a mixed basket below the configured bundle size', () => {
+  const bundle = rule({ productId: null, promoType: 'bulk_price', bundleSize: 3, bundlePrice: 2500, minQuantity: 1 })
+  const items = applyHappyHourToItems([
+    { productId: 'drink-a', station: 'bar', price: 1200, quantity: 1, discount: 0, total: 1200 },
+    { productId: 'drink-b', station: 'bar', price: 1000, quantity: 1, discount: 0, total: 1000 },
+  ], [bundle])
+  assert.equal(items.reduce((sum, item) => sum + item.total, 0), 2200)
+  assert.equal(items.reduce((sum, item) => sum + item.discount, 0), 0)
+})
+
 test('Bar unit-price promotions convert package quantity into the configured inner deal unit', () => {
   const product = { baseUnit: 'Case', contentsUnit: 'Bottle', contentsPerBaseUnit: 24, units: [{ unitName: 'Bottle', conversionFactor: 1 / 24 }] }
   const saved = happyHourSaving(2400, 1, { promoType: 'price_override', promoUnit: 'Bottle', promoPrice: 80, minQuantity: 1 }, product)

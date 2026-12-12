@@ -22,8 +22,25 @@ test('bundle unit conversions use the configured selling-unit factor', () => {
   assert.equal(pricing.calculateBarLineTotal(2400, 1, product, [promo]), 1800)
 })
 
+test('all-products bundle estimate pools mixed menu items and charges leftover items normally', () => {
+  const promotion = { id: 'mix-bundle', name: 'Mix 3 for 2,500', productId: null, promoType: 'bulk_price', bundleSize: 3, bundlePrice: 2500, minQuantity: 1 }
+  const lines = [1200, 1000, 800, 700].map((price, index) => ({
+    price,
+    quantity: 1,
+    promotions: index < 3 || index === 3 ? [promotion] : [],
+  }))
+  assert.equal(pricing.calculateBarOrderTotal(lines), 3200)
+  assert.equal(pricing.calculateBarOrderTotal(lines.slice(0, 2)), 2200)
+})
+
 test('threshold wording explains both the minimum and regular-price remainder', () => {
-  const note = pricing.barPromotionThresholdNote({ promoType: 'bulk_price', bundleSize: 6, promoUnit: 'Bottle' })
+  const note = pricing.barPromotionThresholdNote({ productId: 'drink-1', promoType: 'bulk_price', bundleSize: 6, promoUnit: 'Bottle' })
   assert.match(note, /complete bundle of 6 Bottle/)
   assert.match(note, /Extra items stay at regular price/)
+})
+
+test('all-products bundle wording explains mixed menu item counting', () => {
+  const note = pricing.barPromotionThresholdNote({ productId: null, promoType: 'bulk_price', bundleSize: 3 })
+  assert.match(note, /Mix eligible Bar items/)
+  assert.match(note, /bundle of 3 items/)
 })

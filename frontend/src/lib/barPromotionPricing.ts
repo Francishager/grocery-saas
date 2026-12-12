@@ -1,4 +1,6 @@
 export interface BarPromotion {
+  id?: string
+  productId?: string | null
   name: string
   startTime?: string | null
   endTime?: string | null
@@ -76,6 +78,56 @@ export function calculateBarLineTotal(price: number, quantity: number, product: 
   return roundMoney(Math.max(0, gross - bestSaving))
 }
 
+export function calculateBarOrderTotal(lines: Array<{ price: number; quantity: number; product?: BarPromotionProduct; promotions?: BarPromotion[] }>) {
+  const gross = roundMoney(lines.reduce((sum, line) => sum + Math.max(0, Number(line.price) || 0) * Math.max(0, Number(line.quantity) || 0), 0))
+  const lineSavings = roundMoney(lines.reduce((sum, line) => {
+    const nonBasketBundles = (line.promotions || []).filter(promotion => !(promotion.promoType === 'bulk_price' && !promotion.productId))
+    const lineGross = roundMoney(Math.max(0, Number(line.price) || 0) * Math.max(0, Number(line.quantity) || 0))
+    return sum + Math.max(0, lineGross - calculateBarLineTotal(line.price, line.quantity, line.product, nonBasketBundles))
+  }, 0))
+
+  const rules = new Map<string, BarPromotion>()
+  for (const line of lines) {
+    for (const promotion of line.promotions || []) {
+      if (promotion.promoType !== 'bulk_price' || promotion.productId) continue
+      const key = promotion.id || JSON.stringify([promotion.name, promotion.bundleSize, promotion.bundlePrice, promotion.startTime, promotion.endTime])
+      rules.set(key, promotion)
+    }
+  }
+
+  let bestBasketSaving = 0
+  for (const promotion of rules.values()) {
+    const size = Number(promotion.bundleSize)
+    const bundlePrice = Number(promotion.bundlePrice)
+    if (!Number.isFinite(size) || size < 1 || !Number.isFinite(bundlePrice) || bundlePrice < 0) continue
+    const eligible = lines.map(line => ({ quantity: Math.max(0, Number(line.quantity) || 0), price: Math.max(0, Number(line.price) || 0) }))
+      .map((line, index) => {
+        const matches = (lines[index].promotions || []).some(candidate => candidate.id && promotion.id
+          ? candidate.id === promotion.id
+          : candidate.name === promotion.name && candidate.promoType === 'bulk_price' && !candidate.productId)
+        return matches ? line : { ...line, quantity: 0 }
+      })
+    if (eligible.reduce((sum, line) => sum + line.quantity, 0) < (Number(promotion.minQuantity) || 1)) continue
+    const bundleCount = Math.floor(eligible.reduce((sum, line) => sum + line.quantity, 0) / size)
+    let saving = 0
+    for (let bundle = 0; bundle < bundleCount; bundle += 1) {
+      let need = size
+      let bundleGross = 0
+      for (const line of eligible) {
+        if (need <= 0) break
+        const used = Math.min(line.quantity, need)
+        bundleGross += used * line.price
+        line.quantity -= used
+        need -= used
+      }
+      saving += Math.max(0, bundleGross - bundlePrice)
+    }
+    bestBasketSaving = Math.max(bestBasketSaving, roundMoney(Math.min(gross, saving)))
+  }
+
+  return roundMoney(Math.max(0, gross - Math.max(lineSavings, bestBasketSaving)))
+}
+
 export function barPromotionLabel(promotion: BarPromotion) {
   const type = promotion.promoType || (promotion.discountType === 'percentage' ? 'percent_off' : 'fixed_off')
   const unit = promotion.promoUnit ? ` ${promotion.promoUnit}` : ''
@@ -88,6 +140,7 @@ export function barPromotionLabel(promotion: BarPromotion) {
 
 export function barPromotionThresholdNote(promotion: BarPromotion) {
   if (promotion.promoType === 'bulk_price' && Number(promotion.bundleSize) > 0) {
+    if (!promotion.productId) return `Mix eligible Bar items to complete a bundle of ${Number(promotion.bundleSize).toLocaleString()} items. Extra items stay at regular price.`
     return `Regular price applies until a complete bundle of ${Number(promotion.bundleSize).toLocaleString()} ${promotion.promoUnit || 'items'} is selected. Extra items stay at regular price.`
   }
   if (Number(promotion.minQuantity) > 1) {
