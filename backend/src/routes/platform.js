@@ -6,6 +6,7 @@ import { invalidateFeatureCache } from "../../middleware/featureCheck.js";
 import { platformRuntimeMetrics } from "../utils/platformRuntimeMetrics.js";
 import { getRailwayStatus, getCloudflareStatus } from "../utils/externalStatus.js";
 import { buildTopUsersByActivity } from "../utils/platformAuditUserRanking.js";
+import { normalizeHRAuditEvent } from "../utils/platformAuditInsights.js";
 
 const router = Router();
 
@@ -35,18 +36,73 @@ router.get("/audit", authenticateToken, requirePlatformAdmin, async (req, res) =
       if (to) where.createdAt.lte = new Date(to);
     }
 
-    const [logs, total] = await Promise.all([
+    const skip = (Number(page) - 1) * Number(limit);
+    const [auditLogs, total, hrLogs, hrTotal] = await Promise.all([
       prisma.auditLog.findMany({
         where,
         orderBy: { createdAt: "desc" },
-        skip: (Number(page) - 1) * Number(limit),
-        take: Number(limit),
+        take: skip + Number(limit),
         include: {
           tenant: { select: { id: true, name: true, slug: true } },
         },
       }),
       prisma.auditLog.count({ where }),
+      prisma.hRAuditLog.findMany({
+        where: {
+          ...(tenantId ? { tenantId: String(tenantId) } : {}),
+          ...(branchId ? { branchId: String(branchId) } : {}),
+          ...(userId ? { userId: String(userId) } : {}),
+          ...(severity && String(severity) !== "info" ? { tenantId: "__no_hr_match__" } : {}),
+          ...(action ? { action: { contains: String(action).replace(/^hr_/, ""), mode: "insensitive" } } : {}),
+          ...(model ? { recordType: { contains: String(model).replace(/^hr:?/i, ""), mode: "insensitive" } } : {}),
+          ...(from || to ? { createdAt: { ...(from ? { gte: new Date(String(from)) } : {}), ...(to ? { lte: new Date(String(to)) } : {}) } } : {}),
+          ...(search ? { OR: [
+            { action: { contains: String(search), mode: "insensitive" } },
+            { recordType: { contains: String(search), mode: "insensitive" } },
+            { description: { contains: String(search), mode: "insensitive" } },
+            { recordId: { contains: String(search), mode: "insensitive" } },
+          ] } : {}),
+        },
+        orderBy: { createdAt: "desc" },
+        take: skip + Number(limit),
+        select: { id: true, tenantId: true, userId: true, branchId: true, recordType: true, recordId: true, employeeId: true, action: true, description: true, journalEntryId: true, createdAt: true },
+      }).catch(err => {
+        console.error("Platform HR audit list query failed:", err?.code || err?.message);
+        return [];
+      }),
+      prisma.hRAuditLog.count({
+        where: {
+          ...(tenantId ? { tenantId: String(tenantId) } : {}),
+          ...(branchId ? { branchId: String(branchId) } : {}),
+          ...(userId ? { userId: String(userId) } : {}),
+          ...(severity && String(severity) !== "info" ? { tenantId: "__no_hr_match__" } : {}),
+          ...(action ? { action: { contains: String(action).replace(/^hr_/, ""), mode: "insensitive" } } : {}),
+          ...(model ? { recordType: { contains: String(model).replace(/^hr:?/i, ""), mode: "insensitive" } } : {}),
+          ...(from || to ? { createdAt: { ...(from ? { gte: new Date(String(from)) } : {}), ...(to ? { lte: new Date(String(to)) } : {}) } } : {}),
+          ...(search ? { OR: [
+            { action: { contains: String(search), mode: "insensitive" } },
+            { recordType: { contains: String(search), mode: "insensitive" } },
+            { description: { contains: String(search), mode: "insensitive" } },
+            { recordId: { contains: String(search), mode: "insensitive" } },
+          ] } : {}),
+        },
+      }).catch(err => {
+        console.error("Platform HR audit count query failed:", err?.code || err?.message);
+        return 0;
+      }),
     ]);
+
+    const hrTenantIds = [...new Set(hrLogs.map(log => log.tenantId).filter(Boolean))];
+    const hrTenants = hrTenantIds.length
+      ? await prisma.tenant.findMany({ where: { id: { in: hrTenantIds } }, select: { id: true, name: true } })
+      : [];
+    const hrTenantNames = new Map(hrTenants.map(tenant => [tenant.id, tenant.name]));
+    const logs = [...auditLogs, ...hrLogs.map(log => ({
+      ...normalizeHRAuditEvent(log),
+      tenant: { id: log.tenantId, name: hrTenantNames.get(log.tenantId) || "Business unavailable" },
+    }))]
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .slice(skip, skip + Number(limit));
 
     const enrichedLogs = await Promise.all(logs.map(async (log) => {
       let tenantName = log.tenant?.name || "Platform";
@@ -68,7 +124,7 @@ router.get("/audit", authenticateToken, requirePlatformAdmin, async (req, res) =
           where: { id: log.userId },
           select: { fname: true, lname: true },
         });
-        actor = user ? [user.fname, user.lname].filter(Boolean).join(" ") || null : null;
+        actor = user ? [user.fname, user.lname].filter(Boolean).join(" ") || log.userEmail || null : log.userEmail || null;
       }
 
       return {
@@ -84,8 +140,8 @@ router.get("/audit", authenticateToken, requirePlatformAdmin, async (req, res) =
       pagination: {
         page: Number(page),
         limit: Number(limit),
-        total,
-        pages: Math.ceil(total / Number(limit)),
+        total: total + hrTotal,
+        pages: Math.ceil((total + hrTotal) / Number(limit)),
       },
       refreshedAt: new Date().toISOString(),
     });
@@ -101,18 +157,52 @@ router.get("/audit/insights", authenticateToken, requirePlatformAdmin, async (re
     const days = Math.min(Math.max(Number(req.query.days) || 30, 1), 365);
     const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 
-    const [logs, tenantActivity] = await Promise.all([prisma.auditLog.findMany({
-      where: { createdAt: { gte: since } },
-      include: {
-        tenant: { select: { id: true, name: true } },
-      },
-    }), prisma.tenantActivityLog.findMany({
-      where: { createdAt: { gte: since } },
-      select: { userId: true, userEmail: true, action: true, createdAt: true },
-    })]);
+    const businessAuditWhere = { tenantId: { not: "platform" }, createdAt: { gte: since } };
+    const hrWhere = { createdAt: { gte: since } };
+    const [auditLogs, tenantActivity, hrLogs, auditTotal, hrTotal] = await Promise.all([
+      prisma.auditLog.findMany({
+        where: businessAuditWhere,
+        orderBy: { createdAt: "desc" },
+        take: 20000,
+        include: { tenant: { select: { id: true, name: true } } },
+      }),
+      prisma.tenantActivityLog.findMany({
+        where: { tenantId: { not: "platform" }, createdAt: { gte: since } },
+        select: { userId: true, userEmail: true, action: true, createdAt: true },
+      }),
+      prisma.hRAuditLog.findMany({
+        where: hrWhere,
+        orderBy: { createdAt: "desc" },
+        take: 20000,
+        select: { id: true, tenantId: true, userId: true, branchId: true, recordType: true, recordId: true, employeeId: true, action: true, description: true, journalEntryId: true, createdAt: true },
+      }).catch(err => {
+        console.error("Platform HR audit insights query failed:", err?.code || err?.message);
+        return [];
+      }),
+      prisma.auditLog.count({ where: businessAuditWhere }),
+      prisma.hRAuditLog.count({ where: hrWhere }).catch(err => {
+        console.error("Platform HR audit insights count failed:", err?.code || err?.message);
+        return 0;
+      }),
+    ]);
+    const hrTenantIds = [...new Set(hrLogs.map(log => log.tenantId).filter(Boolean))];
+    const hrTenants = hrTenantIds.length
+      ? await prisma.tenant.findMany({ where: { id: { in: hrTenantIds } }, select: { id: true, name: true } })
+      : [];
+    const hrTenantNames = new Map(hrTenants.map(tenant => [tenant.id, tenant.name]));
+    const logs = [...auditLogs, ...hrLogs.map(log => ({
+      ...normalizeHRAuditEvent(log),
+      tenant: { id: log.tenantId, name: hrTenantNames.get(log.tenantId) || "Business unavailable" },
+    }))].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    const userIdsWithoutEmail = [...new Set(logs.filter(log => !log.userEmail && log.userId && !String(log.userId).startsWith("system")).map(log => log.userId))];
+    const actorUsers = userIdsWithoutEmail.length
+      ? await prisma.user.findMany({ where: { id: { in: userIdsWithoutEmail } }, select: { id: true, email: true } })
+      : [];
+    const actorEmails = new Map(actorUsers.map(user => [user.id, user.email]));
+    for (const log of logs) if (!log.userEmail) log.userEmail = actorEmails.get(log.userId) || "";
 
     // Total events
-    const totalEvents = logs.length;
+    const totalEvents = auditTotal + hrTotal;
 
     // By branch
     const byBranchMap = new Map();
@@ -263,9 +353,10 @@ router.get("/audit/insights", authenticateToken, requirePlatformAdmin, async (re
     // By severity
     const bySeverityMap = new Map();
     logs.forEach(log => {
-      if (!bySeverityMap.has(log.severity)) {
-        bySeverityMap.set(log.severity, {
-          severity: log.severity,
+      const severity = log.severity || "info";
+      if (!bySeverityMap.has(severity)) {
+        bySeverityMap.set(severity, {
+          severity,
           count: 0,
         });
       }
@@ -276,7 +367,7 @@ router.get("/audit/insights", authenticateToken, requirePlatformAdmin, async (re
 
     res.json({
       totalEvents,
-      sampledEvents: totalEvents,
+      sampledEvents: logs.length,
       byBranch,
       byFeature,
       byHour,
@@ -285,8 +376,8 @@ router.get("/audit/insights", authenticateToken, requirePlatformAdmin, async (re
       byUser,
       byAction,
       bySeverity,
-      featureRankingRule: "count",
-      truncated: false,
+      featureRankingRule: "Activity metrics use recorded feature views, measured time and interactions; action activity is ranked separately.",
+      truncated: totalEvents > logs.length,
       refreshedAt: new Date().toISOString(),
     });
   } catch (err) {

@@ -1,6 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attributeAuditBranches, summarizePlatformAudit } from '../src/utils/platformAuditInsights.js';
+import { attributeAuditBranches, normalizeHRAuditEvent, summarizePlatformAudit } from '../src/utils/platformAuditInsights.js';
+
+test('HR audit events normalize into the platform audit stream with actor and branch attribution', () => {
+  const event = normalizeHRAuditEvent({
+    id: 'hr-1', tenantId: 'business-1', userId: 'staff-1', branchId: 'branch-2',
+    employeeId: 'employee-3', recordType: 'payroll', recordId: 'payroll-4', action: 'approved',
+    description: 'Payroll approved', journalEntryId: 'journal-5', createdAt: new Date('2026-12-12T08:00:00Z'),
+  });
+  assert.equal(event.model, 'HR:payroll');
+  assert.equal(event.action, 'hr_approved');
+  assert.equal(event.userId, 'staff-1');
+  assert.equal(event.branchId, 'branch-2');
+  assert.equal(event.changes.journalEntryId, 'journal-5');
+  const [attributed] = attributeAuditBranches([event], []);
+  assert.equal(attributed.branchId, 'branch-2');
+});
+
+test('platform insights expose populated user and severity summaries for business actions', () => {
+  const summary = summarizePlatformAudit([
+    { tenantId: 'business-1', userId: 'staff-1', userEmail: 'staff@example.com', model: 'Sale', action: 'create', severity: 'warning', createdAt: new Date('2026-12-12T08:00:00Z') },
+    { tenantId: 'business-1', userId: 'staff-1', userEmail: 'staff@example.com', model: 'Inventory', action: 'update', severity: 'info', createdAt: new Date('2026-12-12T08:01:00Z') },
+  ]);
+  assert.deepEqual(summary.bySeverity, [{ severity: 'info', count: 1 }, { severity: 'warning', count: 1 }]);
+  assert.equal(summary.byUser[0].userId, 'staff-1');
+  assert.equal(summary.byUser[0].userEmail, 'staff@example.com');
+  assert.equal(summary.byUser[0].actionCount, 2);
+});
 
 test('feature ranking includes Dashboard but ranks measured time and counts one active day per business-user-feature', () => {
   const summary = summarizePlatformAudit([

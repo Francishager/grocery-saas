@@ -2,7 +2,7 @@ import express from "express";
 import prisma from "../db.js";
 import { authenticateToken, requirePlatformAdmin } from "../../middleware/auth.js";
 import hrFeatureService from "../services/hrFeatureService.js";
-import { attributeAuditBranches, summarizePlatformAudit } from "../utils/platformAuditInsights.js";
+import { attributeAuditBranches, normalizeHRAuditEvent, summarizePlatformAudit } from "../utils/platformAuditInsights.js";
 import { platformRuntimeMetrics } from "../utils/platformRuntimeMetrics.js";
 import { getRailwayStatus } from "../services/railwayStatusService.js";
 import { getCloudflareStatus } from "../services/cloudflareStatusService.js";
@@ -119,6 +119,8 @@ router.get('/audit', authenticateToken, requirePlatformAdmin, async (req, res) =
     const branchId = String(req.query.branchId || '').trim();
     const action = String(req.query.action || '').trim().toLowerCase();
     const model = String(req.query.model || '').trim().slice(0, 80);
+    const severity = String(req.query.severity || '').trim().toLowerCase();
+    const userId = String(req.query.userId || '').trim();
     const search = String(req.query.search || '').trim().slice(0, 100);
     const from = req.query.from ? new Date(String(req.query.from)) : null;
     const to = req.query.to ? new Date(String(req.query.to)) : null;
@@ -127,6 +129,8 @@ router.get('/audit', authenticateToken, requirePlatformAdmin, async (req, res) =
     if (branchId) where.branchId = branchId;
     if (action) where.action = { contains: action, mode: 'insensitive' };
     if (model) where.model = { contains: model, mode: 'insensitive' };
+    if (severity) where.severity = severity;
+    if (userId) where.userId = userId;
     if (from || to) {
       where.createdAt = {};
       if (from && !Number.isNaN(from.getTime())) where.createdAt.gte = from;
@@ -160,18 +164,68 @@ router.get('/audit', authenticateToken, requirePlatformAdmin, async (req, res) =
       where.AND = [...(where.AND || []), searchClause];
     }
 
-    const [logs, total] = await Promise.all([
+    const hrWhere = {
+      ...(tenantId ? { tenantId } : {}),
+      ...(branchId ? { branchId } : {}),
+      ...(userId ? { userId } : {}),
+      ...(severity && severity !== 'info' ? { tenantId: '__no_hr_match__' } : {}),
+      ...(action ? { action: { contains: action.replace(/^hr_/, ''), mode: 'insensitive' } } : {}),
+      ...(model ? { recordType: { contains: model.replace(/^hr:?/i, ''), mode: 'insensitive' } } : {}),
+      ...(from || to ? { createdAt: { ...(from && !Number.isNaN(from.getTime()) ? { gte: from } : {}), ...(to && !Number.isNaN(to.getTime()) ? { lte: to } : {}) } } : {}),
+    };
+    if (search) {
+      const matchedHrUsers = await prisma.user.findMany({
+        where: { email: { contains: search, mode: 'insensitive' } },
+        select: { id: true },
+        take: 100,
+      });
+      hrWhere.OR = [
+        { action: { contains: search, mode: 'insensitive' } },
+        { recordType: { contains: search, mode: 'insensitive' } },
+        { description: { contains: search, mode: 'insensitive' } },
+        { recordId: { contains: search, mode: 'insensitive' } },
+        { userId: { in: matchedHrUsers.map(user => user.id) } },
+      ];
+    }
+
+    const [logs, total, hrLogs, hrTotal] = await Promise.all([
       prisma.auditLog.findMany({
         where,
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        skip: (page - 1) * limit,
-        take: limit,
+        take: (page - 1) * limit + limit,
         select: { id: true, tenantId: true, targetTenantId: true, userId: true, userEmail: true, subjectUserId: true, subjectEmail: true, branchId: true, branchName: true, ip: true, action: true, model: true, changes: true, statusCode: true, severity: true, createdAt: true },
       }),
       prisma.auditLog.count({ where }),
+      prisma.hRAuditLog.findMany({
+        where: hrWhere,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: (page - 1) * limit + limit,
+        select: { id: true, tenantId: true, userId: true, branchId: true, recordType: true, recordId: true, employeeId: true, action: true, description: true, journalEntryId: true, createdAt: true },
+      }).catch(error => {
+        console.error('Platform audit HR activity query failed:', error?.code || error?.message);
+        return [];
+      }),
+      prisma.hRAuditLog.count({ where: hrWhere }).catch(error => {
+        console.error('Platform audit HR activity count failed:', error?.code || error?.message);
+        return 0;
+      }),
     ]);
-    const relatedTenantIds = [...new Set(logs.flatMap(log => [log.tenantId === 'platform' ? log.targetTenantId : log.tenantId].filter(Boolean)))];
-    const relatedBranchIds = [...new Set(logs.map(log => log.branchId).filter(Boolean))];
+    const normalizedHrLogs = hrLogs.map(normalizeHRAuditEvent);
+    const skip = (page - 1) * limit;
+    const mergedLogs = [...logs, ...normalizedHrLogs]
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || String(b.id).localeCompare(String(a.id)))
+      .slice(skip, skip + limit);
+    const relatedTenantIds = [...new Set(mergedLogs.flatMap(log => [log.tenantId === 'platform' ? log.targetTenantId : log.tenantId].filter(Boolean)))];
+    const missingBranchUserIds = [...new Set(mergedLogs.filter(log => !log.branchId && log.userId && !log.userId.startsWith('system')).map(log => log.userId))];
+    const branchAssignments = missingBranchUserIds.length && relatedTenantIds.length
+      ? await prisma.userBranch.findMany({
+          where: { userId: { in: missingBranchUserIds }, branch: { tenantId: { in: relatedTenantIds }, isActive: true } },
+          orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+          select: { userId: true, branchId: true, isPrimary: true, branch: { select: { tenantId: true, name: true } } },
+        })
+      : [];
+    const attributedLogs = attributeAuditBranches(mergedLogs, branchAssignments);
+    const relatedBranchIds = [...new Set(attributedLogs.map(log => log.branchId).filter(Boolean))];
     const tenants = relatedTenantIds.length
       ? await prisma.tenant.findMany({ where: { id: { in: relatedTenantIds } }, select: { id: true, name: true } })
       : [];
@@ -180,15 +234,15 @@ router.get('/audit', authenticateToken, requirePlatformAdmin, async (req, res) =
       : [];
     const tenantNames = new Map(tenants.map(tenant => [tenant.id, tenant.name]));
     const branchNames = new Map(branches.map(branch => [branch.id, branch.name]));
-    const missingEmailUserIds = [...new Set(logs.filter(log => !log.userEmail && log.userId && !log.userId.startsWith('system')).map(log => log.userId))];
+    const missingEmailUserIds = [...new Set(mergedLogs.filter(log => !log.userEmail && log.userId && !log.userId.startsWith('system')).map(log => log.userId))];
     const usersWithEmail = missingEmailUserIds.length
       ? await prisma.user.findMany({ where: { id: { in: missingEmailUserIds } }, select: { id: true, email: true } })
       : [];
     const userEmails = new Map(usersWithEmail.filter(user => user.email).map(user => [user.id, user.email]));
 
     res.json({
-      logs: logs.map(log => toPlatformAuditEntry(log, tenantNames, userEmails, branchNames)),
-      pagination: { page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) },
+      logs: attributedLogs.map(log => toPlatformAuditEntry(log, tenantNames, userEmails, branchNames)),
+      pagination: { page, limit, total: total + hrTotal, pages: Math.max(1, Math.ceil((total + hrTotal) / limit)) },
       refreshedAt: new Date().toISOString(),
     });
   } catch (error) {
@@ -202,12 +256,37 @@ router.get('/audit/insights', authenticateToken, requirePlatformAdmin, async (re
     const days = parsePositiveInt(req.query.days, 30, 90);
     const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
     const where = { tenantId: { not: 'platform' }, createdAt: { gte: since } };
-    const logs = await prisma.auditLog.findMany({
+    const hrWhere = { createdAt: { gte: since } };
+    const [auditLogs, hrLogs, auditCount, hrCount] = await Promise.all([
+      prisma.auditLog.findMany({
       where,
       orderBy: { createdAt: 'desc' },
       take: 20000,
-      select: { tenantId: true, userId: true, branchId: true, branchName: true, model: true, action: true, changes: true, createdAt: true },
-    });
+      select: { tenantId: true, userId: true, userEmail: true, branchId: true, branchName: true, model: true, action: true, changes: true, severity: true, createdAt: true },
+      }),
+      prisma.hRAuditLog.findMany({
+        where: hrWhere,
+        orderBy: { createdAt: 'desc' },
+        take: 20000,
+        select: { id: true, tenantId: true, userId: true, branchId: true, recordType: true, recordId: true, employeeId: true, action: true, description: true, journalEntryId: true, createdAt: true },
+      }).catch(error => {
+        console.error('Platform HR audit insights query failed:', error?.code || error?.message);
+        return [];
+      }),
+      prisma.auditLog.count({ where }),
+      prisma.hRAuditLog.count({ where: hrWhere }).catch(error => {
+        console.error('Platform HR audit insights count failed:', error?.code || error?.message);
+        return 0;
+      }),
+    ]);
+    const logs = [...auditLogs, ...hrLogs.map(normalizeHRAuditEvent)]
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    const missingActorIds = [...new Set(logs.filter(log => !log.userEmail && log.userId && !String(log.userId).startsWith('system')).map(log => log.userId))];
+    const actorRows = missingActorIds.length
+      ? await prisma.user.findMany({ where: { id: { in: missingActorIds } }, select: { id: true, email: true } })
+      : [];
+    const actorEmails = new Map(actorRows.map(user => [user.id, user.email]));
+    for (const log of logs) if (!log.userEmail) log.userEmail = actorEmails.get(log.userId) || '';
     const missingBranchUserIds = [...new Set(logs.filter(log => !log.branchId && log.userId && !log.userId.startsWith('system')).map(log => log.userId))];
     const tenantIds = [...new Set(logs.map(log => log.tenantId).filter(Boolean))];
     const branchAssignments = missingBranchUserIds.length && tenantIds.length
@@ -235,7 +314,7 @@ router.get('/audit/insights', authenticateToken, requirePlatformAdmin, async (re
       branchName: item.branchName || branchNames.get(item.branchId) || (item.branchId ? 'Branch unavailable' : 'Tenant-wide / no branch context'),
       tenantName: usageTenantNames.get(item.tenantId) || 'Business unavailable',
     }));
-    const totalEvents = await prisma.auditLog.count({ where });
+    const totalEvents = auditCount + hrCount;
     res.json({
       days,
       totalEvents,

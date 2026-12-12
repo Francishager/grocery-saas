@@ -2,6 +2,7 @@ import { Router } from "express";
 import prisma from "../db.js";
 import { authenticateToken, requirePermission } from "../../middleware/auth.js";
 import { requireFeature } from "../../middleware/featureCheck.js";
+import { resolveAuditBranch } from "../utils/audit.js";
 
 const router = Router();
 
@@ -13,8 +14,19 @@ const ALLOWED_FEATURE_VIEWS = new Set([
   'Data Importer', 'Refer & Earn', 'Other',
 ]);
 
+function authenticateTelemetry(req, res, next) {
+  const silentResponse = {
+    status() { return this; },
+    json() {
+      if (!res.headersSent) res.status(204).end();
+      return this;
+    },
+  };
+  return authenticateToken(req, silentResponse, next);
+}
+
 // Usage events store aggregate engagement metrics only, never page content or typed input.
-router.post("/feature-view", authenticateToken, async (req, res) => {
+router.post("/feature-view", authenticateTelemetry, async (req, res) => {
   try {
     const tenantId = req.user?.tenantId;
     const feature = String(req.body?.feature || '').trim().slice(0, 80);
@@ -38,12 +50,15 @@ router.post("/feature-view", authenticateToken, async (req, res) => {
       where: { id: req.user.id, tenantId },
       select: { email: true },
     });
+    const branch = await resolveAuditBranch(req);
 
     await prisma.auditLog.create({
       data: {
         tenantId,
         userId: req.user.id,
         userEmail: req.user.email || actor?.email || "",
+        branchId: branch?.branchId || null,
+        branchName: branch?.branchName || null,
         ip: req.ip || req.connection?.remoteAddress || null,
         action: kind,
         model: feature,

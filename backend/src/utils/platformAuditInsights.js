@@ -33,10 +33,33 @@ export function attributeAuditBranches(logs, assignments) {
   });
 }
 
+export function normalizeHRAuditEvent(log) {
+  return {
+    id: `hr:${log.id}`,
+    tenantId: log.tenantId,
+    targetTenantId: null,
+    userId: log.userId,
+    userEmail: '',
+    subjectUserId: log.employeeId || null,
+    subjectEmail: null,
+    branchId: log.branchId || null,
+    branchName: null,
+    ip: null,
+    action: `hr_${log.action}`,
+    model: `HR:${log.recordType}`,
+    changes: { description: log.description || null, journalEntryId: log.journalEntryId || null },
+    statusCode: 200,
+    severity: 'info',
+    createdAt: log.createdAt,
+  };
+}
+
 export function summarizePlatformAudit(logs) {
   const featureVisits = new Set();
   const featureStats = new Map();
   const byAction = new Map();
+  const byUser = new Map();
+  const bySeverity = new Map();
   const byHour = Array.from({ length: 24 }, (_, hour) => ({ hour, count: 0, pageViews: 0, activeMs: 0, interactionCount: 0 }));
   const pageViews = new Map();
   const pagesByHour = Array.from({ length: 24 }, () => new Map());
@@ -97,7 +120,32 @@ export function summarizePlatformAudit(logs) {
       tenantFeatureStats.set(tenantFeatureKey, tenantStats);
     }
 
-    byAction.set(log.action, (byAction.get(log.action) || 0) + 1);
+    const actionStats = byAction.get(log.action) || { action: log.action, count: 0, severity: 'info' };
+    actionStats.count += 1;
+    if (log.severity === 'critical' || (log.severity === 'warning' && actionStats.severity !== 'critical')) {
+      actionStats.severity = log.severity;
+    }
+    byAction.set(log.action, actionStats);
+    bySeverity.set(log.severity || 'info', (bySeverity.get(log.severity || 'info') || 0) + 1);
+
+    if (log.userId && !String(log.userId).startsWith('system')) {
+      const userStats = byUser.get(log.userId) || {
+        userId: log.userId,
+        userEmail: log.userEmail || '',
+        actionCount: 0,
+        activeMs: 0,
+        lastAction: log.action,
+        lastActionAt: log.createdAt,
+      };
+      userStats.actionCount += 1;
+      userStats.activeMs += isFeatureUsage ? Math.max(0, Number(log.changes?.activeMs) || 0) : 0;
+      if (!userStats.userEmail && log.userEmail) userStats.userEmail = log.userEmail;
+      if (log.createdAt > userStats.lastActionAt) {
+        userStats.lastAction = log.action;
+        userStats.lastActionAt = log.createdAt;
+      }
+      byUser.set(log.userId, userStats);
+    }
     const hour = byHour[Number(localTime.hour)];
     hour.count += 1;
     if (isFeatureUsage) {
@@ -117,7 +165,9 @@ export function summarizePlatformAudit(logs) {
   return {
     featureRankingRule: 'All features, including Dashboard; rank by visible active time, then interactions, then distinct business-user-days. Time pauses while hidden or idle.',
     byFeature: [...featureStats.values()].sort((a, b) => b.activeMs - a.activeMs || b.interactionCount - a.interactionCount || b.count - a.count).slice(0, 12),
-    byAction: [...byAction].map(([action, count]) => ({ action, count })).sort((a, b) => b.count - a.count),
+    byAction: [...byAction.values()].sort((a, b) => b.count - a.count),
+    bySeverity: [...bySeverity].map(([severity, count]) => ({ severity, count })).sort((a, b) => b.count - a.count || a.severity.localeCompare(b.severity)),
+    byUser: [...byUser.values()].sort((a, b) => b.actionCount - a.actionCount || b.activeMs - a.activeMs || a.userEmail.localeCompare(b.userEmail)).slice(0, 20),
     byHour: byHour.map((item, hour) => ({
       ...item,
       topPages: [...pagesByHour[hour]].map(([page, views]) => ({ page, views })).sort((a, b) => b.views - a.views || a.page.localeCompare(b.page)).slice(0, 8),

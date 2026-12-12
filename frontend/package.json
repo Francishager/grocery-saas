@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "test:reports": "node --test tests/report-regressions.test.mjs tests/translation-regressions.test.mjs tests/sales-report-chart.test.mjs",
+    "test:reports": "node --test tests/report-regressions.test.mjs tests/translation-regressions.test.mjs tests/sales-report-chart.test.mjs tests/bar-queue-promotions.test.mjs tests/bar-promotion-pricing.test.mjs",
     "test:sales": "node --test tests/credit-sale-units.test.mjs",
     "test:currency": "node --test tests/currency-rates-panel.test.mjs",
     "test:auth": "node --test tests/auth-network-regressions.test.mjs tests/api-proxy-regressions.test.mjs tests/customer-payment-branch.test.mjs tests/customer-profile-payment-flow.test.mjs tests/business-switch-security.test.mjs tests/business-switch-data-isolation.test.mjs tests/waiter-signin.test.mjs",

@@ -23,6 +23,7 @@ import { Pagination } from '@/components/Pagination'
 import { discoverPrintAgent, getPrintAgentPrinters, printReceiptViaAgent, type PrintAgentPrinter } from '@/lib/printAgent'
 import { hasNativePrinterBridge, listNativePrinters, printWithNativePrinter } from '@/lib/nativePrinter'
 import { FormSelectSearch } from '@/components/forms/FormSelectSearch'
+import { barPromotionLabel, barPromotionThresholdNote, calculateBarLineTotal, type BarPromotion } from '@/lib/barPromotionPricing'
 
 interface Table { id: string; name: string; capacity: number; combinedCapacity?: number; mergedWith?: string | null; mergedTables?: Array<{ id: string; name: string; capacity: number }>; status: string; area: string | null; isActive: boolean; seatedCount?: number; remainingSeats?: number; seatedParties?: Array<{ id: string; orderNo: string; status: string; guestCount: number; customer?: { name: string } | null; waiter?: { name: string } | null }>; _count?: { orders: number } }
 interface Waiter { id: string; name: string; phone: string | null; code: string | null; businessSlug?: string; isActive: boolean; canManageTables?: boolean; employeeId?: string | null; cashAccountId?: string | null; cashAccount?: { id: string; name: string; type: string } | null; hasPin?: boolean; _count?: { orders: number; tips: number } }
@@ -34,7 +35,7 @@ interface Reservation { id: string; customerName: string; customerPhone: string 
 interface Recipe { id: string; name: string; yield: string | null; isActive: boolean; product: { id: string; name: string }; ingredients: { id: string; productId: string; product: { id: string; name: string }; quantity: number; unit: string }[] }
 interface Delivery { id: string; customerName: string; customerPhone: string; address: string; riderName: string | null; riderPhone: string | null; deliveryFee: number; status: string; order?: { id: string; orderNo: string } | null }
 interface Product { id: string; name: string; price: number; quantity: number; image?: string | null; itemType?: string; minStock?: number; baseUnit?: string; contentsUnit?: string | null; contentsPerBaseUnit?: number | null; units?: Array<{ unitName: string; conversionFactor?: number }>; expiryDate?: string | null; branchId?: string | null; cost?: number | null }
-interface RestaurantMenuEntry { id: string; productId: string; category: string; description: string | null; station: string; price: number; effectivePrice?: number; activePromotion?: { name: string; promoType?: string; discountType: string; discountValue: number; promoUnit?: string | null; discountPercent?: number | null; promoPrice?: number | null; bundleSize?: number | null; bundlePrice?: number | null }; isAvailable: boolean; sortOrder: number; product: Product & { category?: { id: string; name: string } | null } }
+interface RestaurantMenuEntry { id: string; productId: string; category: string; description: string | null; station: string; price: number; effectivePrice?: number; activePromotion?: BarPromotion; activePromotions?: BarPromotion[]; isAvailable: boolean; sortOrder: number; product: Product & { category?: { id: string; name: string } | null } }
 interface DashboardStats { ordersToday: number; openTables: number; occupiedTables: number; kitchenOrders: number; barOrders: number; todaySales: number; avgBill: number; completedCount: number }
 interface HappyHourRule { id: string; name: string; productId: string | null; product: { id: string; name: string } | null; promoUnit?: string | null; promoType?: string | null; discountPercent?: number | null; promoPrice?: number | null; bundleSize?: number | null; bundlePrice?: number | null; minQuantity?: number; startTime: string; endTime: string; daysOfWeek: string | null; discountType: string; discountValue: number; startDate?: string | null; endDate?: string | null; isActive: boolean }
 interface ComboMeal { id: string; name: string; description: string | null; price: number; isActive: boolean; items: { id: string; productId: string; product: { id: string; name: string }; quantity: number }[] }
@@ -275,16 +276,6 @@ export default function RestaurantPage() {
 
   useEffect(() => { fetchData() }, [fetchData])
 
-  useEffect(() => {
-    if (!barWorkspace || !hasFeature('bar.happy_hour')) return
-    const timer = window.setInterval(() => {
-      void apiFetch('/api/restaurant/menu').then(async response => {
-        if (response.ok) setMenuEntries(await response.json())
-      }).catch(error => console.error('Could not refresh active bar offers:', error))
-    }, 30000)
-    return () => window.clearInterval(timer)
-  }, [barWorkspace, hasFeature])
-
   const refreshTableOccupancy = async () => {
     try {
       const response = await apiFetch('/api/restaurant/tables')
@@ -415,6 +406,13 @@ export default function RestaurantPage() {
     try { const res = await apiFetch('/api/restaurant/happy-hour'); if (res.ok) setHappyHours(await res.json()) } catch (e) { console.error(e) }
   }, [])
 
+  const refreshMenuOffers = useCallback(async () => {
+    try {
+      const response = await apiFetch('/api/restaurant/menu')
+      if (response.ok) setMenuEntries(await response.json())
+    } catch (error) { console.error('Could not refresh Bar menu offers:', error) }
+  }, [])
+
   const fetchCombos = useCallback(async () => {
     try { const res = await apiFetch('/api/restaurant/combos'); if (res.ok) setCombos(await res.json()) } catch (e) { console.error(e) }
   }, [])
@@ -425,7 +423,7 @@ export default function RestaurantPage() {
 
   useEffect(() => {
     if (tab === 'orders') fetchOrders()
-    if (tab === 'kitchen') fetchKitchen()
+    if (tab === 'kitchen' || tab === 'bar') fetchKitchen()
     if (tab === 'reservations') fetchReservations()
     if (tab === 'recipes') fetchRecipes()
     if (tab === 'stockroom') fetchRecipes()
@@ -434,6 +432,18 @@ export default function RestaurantPage() {
     if (tab === 'combos') fetchCombos()
     if (tab === 'tips') fetchTips()
   }, [tab, fetchOrders, fetchKitchen, fetchReservations, fetchRecipes, fetchDeliveries, fetchHappyHours, fetchCombos, fetchTips])
+
+  useEffect(() => {
+    if (tab !== 'kitchen' && tab !== 'bar') return
+    const timer = window.setInterval(() => void fetchKitchen(), 10000)
+    return () => window.clearInterval(timer)
+  }, [tab, fetchKitchen])
+
+  useEffect(() => {
+    if (!barWorkspace || !hasFeature('bar.happy_hour') || !['menu', 'orders'].includes(tab)) return
+    const timer = window.setInterval(() => void refreshMenuOffers(), 10000)
+    return () => window.clearInterval(timer)
+  }, [barWorkspace, hasFeature, refreshMenuOffers, tab])
 
   // === Table handlers ===
   const createTable = async () => {
@@ -535,7 +545,7 @@ export default function RestaurantPage() {
     } catch (e) { console.error(e) }
   }
   const updateOrderStatus = async (id: string, status: string) => {
-    try { const res = await apiFetch(`/api/restaurant/orders/${id}/status`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) }); if (res.ok) { toast({ title: `Order ${status}` }); fetchOrders(); void refreshTableOccupancy(); if (tab === 'kitchen') fetchKitchen() } } catch (e) { console.error(e) }
+    try { const res = await apiFetch(`/api/restaurant/orders/${id}/status`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) }); if (res.ok) { toast({ title: `Order ${status}` }); fetchOrders(); void refreshTableOccupancy(); if (tab === 'kitchen' || tab === 'bar') fetchKitchen() } } catch (e) { console.error(e) }
   }
   const completeOrder = async () => {
     if (!completeOrderData) return
@@ -738,14 +748,14 @@ export default function RestaurantPage() {
       const res = await apiFetch('/api/restaurant/happy-hour', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...happyHourForm, discountPercent: happyHourForm.discountPercent === '' ? null : Number(happyHourForm.discountPercent), discountValue: Number(happyHourForm.discountValue || 0), promoPrice: happyHourForm.promoPrice === '' ? null : Number(happyHourForm.promoPrice), bundleSize: happyHourForm.bundleSize === '' ? null : Number(happyHourForm.bundleSize), bundlePrice: happyHourForm.bundlePrice === '' ? null : Number(happyHourForm.bundlePrice), minQuantity: Number(happyHourForm.minQuantity || 1), productId: happyHourForm.productId || null, promoUnit: happyHourForm.promoUnit || null }) })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'Could not create promotion.')
-      toast({ title: 'Bar promotion created' }); setShowHappyHourModal(false); setHappyHourForm({ name: '', productId: '', promoUnit: '', startTime: '16:00', endTime: '18:00', daysOfWeek: '', promoType: 'percent_off', discountPercent: '20', discountValue: '', promoPrice: '', bundleSize: '', bundlePrice: '', minQuantity: '1', startDate: '', endDate: '' }); fetchHappyHours()
+      toast({ title: 'Bar promotion created' }); setShowHappyHourModal(false); setHappyHourForm({ name: '', productId: '', promoUnit: '', startTime: '16:00', endTime: '18:00', daysOfWeek: '', promoType: 'percent_off', discountPercent: '20', discountValue: '', promoPrice: '', bundleSize: '', bundlePrice: '', minQuantity: '1', startDate: '', endDate: '' }); void fetchHappyHours(); void refreshMenuOffers()
     } catch (e: any) { toast({ variant: 'destructive', title: 'Promotion could not be saved', description: e?.message || 'Try again.' }) }
   }
   const updateHappyHour = async (id: string, data: Partial<HappyHourRule>) => {
-    try { const res = await apiFetch(`/api/restaurant/happy-hour/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }); if (res.ok) { toast({ title: 'Happy hour rule updated' }); fetchHappyHours() } } catch (e) { console.error(e) }
+    try { const res = await apiFetch(`/api/restaurant/happy-hour/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }); if (res.ok) { toast({ title: 'Happy hour rule updated' }); void fetchHappyHours(); void refreshMenuOffers() } } catch (e) { console.error(e) }
   }
   const deleteHappyHour = async (id: string) => {
-    try { const res = await apiFetch(`/api/restaurant/happy-hour/${id}`, { method: 'DELETE' }); if (res.ok) { toast({ title: 'Happy hour rule deleted' }); fetchHappyHours() } } catch (e) { console.error(e) }
+    try { const res = await apiFetch(`/api/restaurant/happy-hour/${id}`, { method: 'DELETE' }); if (res.ok) { toast({ title: 'Happy hour rule deleted' }); void fetchHappyHours(); void refreshMenuOffers() } } catch (e) { console.error(e) }
   }
 
   // === Combo handlers ===
@@ -784,6 +794,12 @@ export default function RestaurantPage() {
     return !query || entry.product.name.toLowerCase().includes(query) || entry.category.toLowerCase().includes(query) || (entry.description || '').toLowerCase().includes(query)
   }), [menuEntries, menuCategoryFilter, menuSearchQuery])
   const menuCategories = useMemo(() => [...new Set(menuEntries.map(entry => entry.category).filter(Boolean))].sort(), [menuEntries])
+  const estimateMenuLine = (productId: string, quantity: number) => {
+    const entry = menuEntries.find(candidate => candidate.productId === productId)
+    if (!entry) return 0
+    if (entry.station !== 'bar') return Number(entry.price) * quantity
+    return calculateBarLineTotal(Number(entry.price), quantity, entry.product, entry.activePromotions || (entry.activePromotion ? [entry.activePromotion] : []))
+  }
   const barMenuCategoryOptions = useMemo(() => [...new Set([
     ...BAR_STARTER_MENU_CATEGORIES,
     ...productCategories.map(category => category.name),
@@ -1130,8 +1146,8 @@ export default function RestaurantPage() {
                   {entry.product.image ? <img src={entry.product.image} alt={entry.product.name} className="h-full w-full object-contain p-2" loading="lazy" /> : <div className="flex h-full items-center justify-center text-muted-foreground"><ImagePlus className="h-8 w-8" /></div>}
                 </div>
                 <CardContent className="space-y-3 p-3">
-                  <div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="truncate font-medium" title={entry.product.name}>{entry.product.name}</p><p className="text-sm text-muted-foreground">{entry.category} · {entry.station === 'bar' ? 'Bar' : 'Kitchen'}</p>{entry.activePromotion && <Badge className="mt-1 bg-emerald-700 text-white">{entry.activePromotion.name} · {happyHourOfferLabel(entry.activePromotion)}</Badge>}{entry.description && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{entry.description}</p>}</div><div className="flex flex-col items-end gap-1"><Badge variant="outline">{entry.product.quantity} in stock</Badge>{!entry.isAvailable && <Badge variant="secondary">Paused</Badge>}</div></div>
-                    <div className="flex items-center justify-between gap-2"><span className="font-semibold">{entry.activePromotion ? <><span className="mr-2 text-sm font-normal text-muted-foreground line-through">{entry.price.toLocaleString()}</span>{Number(entry.effectivePrice).toLocaleString()}</> : entry.price.toLocaleString()}</span>{canCreateOrder && <Button size="sm" disabled={!entry.isAvailable || !canStartOrder} title={!canStartOrder ? 'Confirm Serving as before adding items to an order' : undefined} onClick={() => addMenuEntryToCart(entry)}><Plus className="mr-1 h-4 w-4" /> Add</Button>}</div>
+                  <div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="truncate font-medium" title={entry.product.name}>{entry.product.name}</p><p className="text-sm text-muted-foreground">{entry.category} · {entry.station === 'bar' ? 'Bar' : 'Kitchen'}</p>{(entry.activePromotions || (entry.activePromotion ? [entry.activePromotion] : [])).map((promotion, index) => <div key={`${promotion.name}-${index}`} className="mt-1"><Badge className="bg-emerald-700 text-white">{promotion.name} · {barPromotionLabel(promotion)}</Badge>{barPromotionThresholdNote(promotion) && <p className="mt-1 text-xs text-muted-foreground">{barPromotionThresholdNote(promotion)}</p>}</div>)}{entry.description && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{entry.description}</p>}</div><div className="flex flex-col items-end gap-1"><Badge variant="outline">{entry.product.quantity} in stock</Badge>{!entry.isAvailable && <Badge variant="secondary">Paused</Badge>}</div></div>
+                    <div className="flex items-center justify-between gap-2"><span className="font-semibold">{Number(entry.effectivePrice) < Number(entry.price) ? <><span className="mr-2 text-sm font-normal text-muted-foreground line-through">{entry.price.toLocaleString()}</span>{Number(entry.effectivePrice).toLocaleString()}</> : entry.price.toLocaleString()}</span>{canCreateOrder && <Button size="sm" disabled={!entry.isAvailable || !canStartOrder} title={!canStartOrder ? 'Confirm Serving as before adding items to an order' : undefined} onClick={() => addMenuEntryToCart(entry)}><Plus className="mr-1 h-4 w-4" /> Add</Button>}</div>
                   <div className="flex flex-wrap items-center gap-2 border-t pt-2">
                     {canEditMenuItem && !waiterMode && <label className="inline-flex h-8 cursor-pointer items-center justify-center gap-2 rounded-md border px-2 text-xs font-medium hover:bg-accent">
                       <ImagePlus className="h-3.5 w-3.5" /> {entry.product.image ? 'Change photo' : 'Add photo'}
@@ -1143,7 +1159,7 @@ export default function RestaurantPage() {
               </Card>)}
             </div>}
           {canCreateRestaurant && orderItems.length > 0 && <div className="sticky bottom-3 z-10 mt-5 flex flex-wrap items-center justify-between gap-3 rounded-md border bg-background p-3 shadow-lg">
-            <div><p className="font-medium">Order cart · {orderItems.reduce((count, item) => count + item.quantity, 0)} items</p><p className="text-sm text-muted-foreground">Estimated total: {orderItems.reduce((sum, item) => { const entry = menuEntries.find(candidate => candidate.productId === item.productId); return sum + item.quantity * Number(entry?.effectivePrice ?? entry?.price ?? 0) }, 0).toLocaleString()}</p></div>
+            <div><p className="font-medium">Order cart · {orderItems.reduce((count, item) => count + item.quantity, 0)} items</p><p className="text-sm text-muted-foreground">Estimated total: {orderItems.reduce((sum, item) => sum + estimateMenuLine(item.productId, item.quantity), 0).toLocaleString()}</p></div>
             <div className="flex gap-2"><Button variant="outline" onClick={() => setOrderItems([])}>Clear cart</Button><Button disabled={!canStartOrder} title={!canStartOrder ? 'Confirm Serving as before continuing' : undefined} onClick={() => { setOrderForm({ tableId: '', waiterId: activeWaiterId, orderType: barOrderFlow ? 'bar' : 'takeaway', guestCount: 1, specialInstructions: '' }); setShowOrderModal(true) }}>Continue to order</Button></div>
           </div>}
         </TabsContent>
@@ -1448,7 +1464,7 @@ export default function RestaurantPage() {
               <Input value={menuSearchQuery} onChange={event => setMenuSearchQuery(event.target.value)} placeholder="Search food and drinks" className="mb-2" />
               <div className="space-y-2">{orderItems.map((item, idx) => (
                 <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                  <div className={barOrderFlow ? 'col-span-9' : 'col-span-6'}><Select value={item.productId} onValueChange={v => updateOrderItem(idx, 'productId', v)}><SelectTrigger><SelectValue placeholder="Select menu item" /></SelectTrigger><SelectContent>{menuEntries.filter(entry => entry.isAvailable && entry.product.name.toLowerCase().includes(menuSearchQuery.toLowerCase()) && (!barOrderFlow || entry.station === 'bar')).map(entry => <SelectItem key={entry.productId} value={entry.productId}>{entry.product.name} · {entry.activePromotion ? `${Number(entry.effectivePrice).toLocaleString()} · ${entry.activePromotion.name}` : entry.price.toLocaleString()}</SelectItem>)}</SelectContent></Select></div>
+                  <div className={barOrderFlow ? 'col-span-9' : 'col-span-6'}><Select value={item.productId} onValueChange={v => updateOrderItem(idx, 'productId', v)}><SelectTrigger><SelectValue placeholder="Select menu item" /></SelectTrigger><SelectContent>{menuEntries.filter(entry => entry.isAvailable && entry.product.name.toLowerCase().includes(menuSearchQuery.toLowerCase()) && (!barOrderFlow || entry.station === 'bar')).map(entry => <SelectItem key={entry.productId} value={entry.productId}>{entry.product.name} · {entry.price.toLocaleString()}{entry.activePromotion ? ` · ${entry.activePromotion.name} (${barPromotionLabel(entry.activePromotion)})` : ''}</SelectItem>)}</SelectContent></Select></div>
                   <div className="col-span-2"><Input type="number" min={1} value={item.quantity} onChange={e => updateOrderItem(idx, 'quantity', e.target.value)} /></div>
                   {!barOrderFlow && <div className="col-span-3"><Select value={item.station} onValueChange={v => updateOrderItem(idx, 'station', v)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="kitchen">Kitchen</SelectItem><SelectItem value="bar">Bar</SelectItem></SelectContent></Select></div>}
                   <div className="col-span-1"><Button size="sm" variant="ghost" onClick={() => removeOrderItem(idx)}>✕</Button></div>
@@ -1456,7 +1472,7 @@ export default function RestaurantPage() {
               ))}</div>
               <Button size="sm" variant="outline" onClick={addOrderItem} className="mt-2"><Plus className="h-3 w-3 mr-1" /> Add Item</Button>
             </div>
-            {barWorkspace && hasFeature('bar.happy_hour') && <p className="rounded-md border border-emerald-700/25 bg-emerald-700/5 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-200">Active Happy Hour prices apply automatically when this order is created. Offers refresh while this page is open.</p>}
+            {barWorkspace && hasFeature('bar.happy_hour') && <div className="space-y-2 rounded-md border border-emerald-700/25 bg-emerald-700/5 px-3 py-2 text-sm text-emerald-900 dark:text-emerald-100"><p>Choose any menu items you want. Eligible offers apply only when their quantity requirement is met; below that, the regular price is charged.</p>{orderItems.length > 0 && <p className="flex justify-between border-t border-emerald-700/20 pt-2"><span>Estimated total</span><strong>{orderItems.reduce((sum, item) => sum + estimateMenuLine(item.productId, item.quantity), 0).toLocaleString()}</strong></p>}</div>}
             <div><Label>Special Instructions</Label><Input value={orderForm.specialInstructions} onChange={e => setOrderForm({ ...orderForm, specialInstructions: e.target.value })} placeholder="No onions, extra spicy..." /></div>
           </div>
           <DialogFooter><Button variant="outline" onClick={() => setShowOrderModal(false)}>Cancel</Button><Button onClick={createOrder} disabled={!canStartOrder || orderItems.length === 0}>Create Order</Button></DialogFooter>

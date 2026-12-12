@@ -33,6 +33,12 @@ export function getAuthToken(): string | null {
   return localStorage.getItem('token')
 }
 
+function addSelectedBranchHeader(headers: Record<string, string>) {
+  const branchId = localStorage.getItem('selectedBranchId')
+  if (branchId && branchId !== 'all') headers['X-JibuSales-Branch'] = branchId
+  return headers
+}
+
 function clearStoredAuth(): string | null {
   let role: string | null = null
   try {
@@ -111,6 +117,7 @@ async function request<T>(
     ...(method !== 'GET' ? { 'Content-Type': 'application/json' } : {}),
     ...headers,
   }
+  if (!skipAuth) addSelectedBranchHeader(fetchHeaders)
 
   if (token && !skipAuth) {
     fetchHeaders['Authorization'] = `Bearer ${token}`
@@ -212,6 +219,7 @@ async function tryRefreshToken(): Promise<string | null> {
 export function apiFetch(path: string, init?: RequestInit): Promise<Response> {
   const token = getAuthToken()
   const headers: Record<string, string> = { ...((init?.headers as Record<string, string>) || {}) }
+  addSelectedBranchHeader(headers)
   const currentPath = typeof window !== 'undefined' ? window.location.pathname : ''
   if (path.startsWith('/api/restaurant/') && (currentPath.startsWith('/tenant/bar/') || currentPath === '/tenant/bar')) {
     headers['X-JibuSales-Module'] = 'bar'
@@ -255,6 +263,38 @@ export function apiFetch(path: string, init?: RequestInit): Promise<Response> {
     }
     return res
   })
+}
+
+export async function apiFetchTelemetry(path: string, init?: RequestInit): Promise<Response | null> {
+  let token = getAuthToken()
+  if (!token) return null
+
+  try {
+    const encodedPayload = token.split('.')[1]?.replace(/-/g, '+').replace(/_/g, '/')
+    const payload = encodedPayload?.padEnd(Math.ceil(encodedPayload.length / 4) * 4, '=')
+    const expiresAt = payload ? Number(JSON.parse(atob(payload)).exp) * 1000 : 0
+    if (!expiresAt || expiresAt <= Date.now() + 90_000) {
+      const refreshed = await tryRefreshToken()
+      if (!refreshed) return null
+      token = refreshed
+    }
+  } catch {
+    return null
+  }
+
+  const headers = new Headers(init?.headers)
+  headers.set('Authorization', `Bearer ${token}`)
+  const branchId = localStorage.getItem('selectedBranchId')
+  if (branchId && branchId !== 'all') headers.set('X-JibuSales-Branch', branchId)
+  if (init?.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json')
+  }
+  const url = path.startsWith('http') ? path : `${API_URL}${path.startsWith('/') ? '' : '/'}${path}`
+  try {
+    return await fetch(url, { ...init, headers })
+  } catch {
+    return null
+  }
 }
 
 export const api = {

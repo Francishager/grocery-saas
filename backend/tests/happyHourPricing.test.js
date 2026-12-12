@@ -80,6 +80,28 @@ test('Bar bundle promotions support fractional package conversions and cap disco
   assert.equal(happyHourSaving(2400, 1, { promoType: 'fixed_off', promoUnit: 'Bottle', discountValue: 200, minQuantity: 1 }, product), 2400)
 })
 
+test('bundle offers remain visible below threshold and discount complete bundles only', () => {
+  const bundle = rule({
+    promoType: 'bulk_price', promoUnit: 'Bottle', bundleSize: 6, bundlePrice: 5000,
+    minQuantity: 1, discountType: 'fixed', discountValue: 0,
+  })
+  const product = { baseUnit: 'Bottle', units: [] }
+  const annotated = annotateHappyHourEntries([
+    { productId: 'drink-1', station: 'bar', price: 1000, product },
+  ], [bundle])[0]
+
+  assert.equal(annotated.activePromotion.name, bundle.name)
+  assert.equal(annotated.activePromotions.length, 1)
+  assert.equal(annotated.effectivePrice, 1000)
+
+  const lineFor = quantity => applyHappyHourToItems([{
+    productId: 'drink-1', station: 'bar', price: 1000, quantity, discount: 0, total: quantity * 1000,
+  }], [bundle], new Map([['drink-1', product]]))[0]
+  assert.equal(lineFor(5).total, 5000)
+  assert.equal(lineFor(6).total, 5000)
+  assert.equal(lineFor(7).total, 6000)
+})
+
 test('Bar promotion date windows are inclusive on their selected local dates', () => {
   const dated = rule({ daysOfWeek: '0,1', startDate: new Date('2026-12-13T00:00:00.000Z'), endDate: new Date('2026-12-14T00:00:00.000Z') })
   assert.equal(isHappyHourActive(dated, new Date('2026-12-13T14:00:00.000Z'), 'Africa/Kampala'), true)

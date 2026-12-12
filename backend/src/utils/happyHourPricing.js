@@ -139,22 +139,34 @@ export function applyHappyHourToItems(items, rules, productById = new Map()) {
 export function annotateHappyHourEntries(entries, rules) {
   return entries.map(entry => {
     if (entry.station !== 'bar') return entry
-    const match = bestHappyHourForItem({ productId: entry.productId, price: entry.price, quantity: 1 }, rules, entry.product)
-    if (!match) return entry
+    const applicable = (rules || [])
+      .filter(rule => !rule.productId || rule.productId === entry.productId)
+      .map(source => {
+        const rule = normalizedRule(source)
+        return { rule, saving: promotionSaving({ productId: entry.productId, price: entry.price, quantity: 1 }, rule, entry.product) }
+      })
+      .sort((a, b) => b.saving - a.saving)
+    if (!applicable.length) return entry
+    const summary = ({ rule }) => ({
+      name: rule.name,
+      promoType: rule.promoType,
+      discountType: rule.discountType,
+      discountValue: Number(rule.discountValue),
+      promoUnit: rule.promoUnit || null,
+      discountPercent: rule.discountPercent,
+      promoPrice: rule.promoPrice,
+      bundleSize: rule.bundleSize,
+      bundlePrice: rule.bundlePrice,
+      minQuantity: rule.minQuantity,
+      startTime: rule.startTime,
+      endTime: rule.endTime,
+    })
+    const best = applicable[0]
     return {
       ...entry,
-      effectivePrice: money(Math.max(0, Number(entry.price) - match.saving)),
-      activePromotion: {
-        name: match.rule.name,
-        promoType: match.rule.promoType,
-        discountType: match.rule.discountType,
-        discountValue: Number(match.rule.discountValue),
-        promoUnit: match.rule.promoUnit || null,
-        discountPercent: match.rule.discountPercent,
-        promoPrice: match.rule.promoPrice,
-        bundleSize: match.rule.bundleSize,
-        bundlePrice: match.rule.bundlePrice,
-      },
+      effectivePrice: money(Math.max(0, Number(entry.price) - best.saving)),
+      activePromotion: summary(best),
+      activePromotions: applicable.map(summary),
     }
   })
 }

@@ -81,6 +81,31 @@ export async function logTenantActivity(opts) {
   }
 }
 
+export async function resolveAuditBranch(req) {
+  const explicitBranchId = req.body?.branchId || req.body?.branch_id || req.params?.branchId
+    || req.query?.branchId || req.headers?.['x-jibusales-branch'];
+  const fallbackBranchId = req.user?.branchId || req.user?.cashAccount?.branchId || null;
+  const candidateId = explicitBranchId || fallbackBranchId;
+  const tenantId = req.user?.tenantId;
+  if (!candidateId || !tenantId || candidateId === 'all') return null;
+
+  const branch = await prisma.branch.findFirst({
+    where: { id: String(candidateId), tenantId },
+    select: { id: true, name: true },
+  });
+  if (!branch) return null;
+
+  if (!['owner', 'admin'].includes(String(req.user?.role || '').toLowerCase())) {
+    const assignment = await prisma.userBranch.findUnique({
+      where: { userId_branchId: { userId: req.user.id, branchId: branch.id } },
+      select: { id: true },
+    });
+    if (!assignment) return null;
+  }
+
+  return { branchId: branch.id, branchName: branch.name };
+}
+
 function changedFieldNames(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return [];
   return Object.keys(body).filter(key => /^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(key)).slice(0, 20);
@@ -113,7 +138,7 @@ export function auditMiddleware() {
     res.end = function (chunk, ...args) {
       if (typeof chunk === "string") responseBody += chunk;
 
-      // Audit all mutating requests (both success and failure) if user is authenticated
+      // Audit all mutating requests (both success and failure) if user is authenticated.
       if (req.user) {
         const action = req.method === "POST" ? "create"
           : req.method === "PUT" || req.method === "PATCH" ? "update"
@@ -127,36 +152,38 @@ export function auditMiddleware() {
         const severity = res.statusCode >= 500 ? "critical" : (res.statusCode >= 400 || isSensitiveOperation ? "warning" : "info");
 
         // Log with high priority for SaaS admin, failed operations, or sensitive operations
-        auditLog({
-          tenantId: isSaaSAdmin || isPlatformRoute ? "platform" : (req.user?.tenantId || "unknown"),
-          targetTenantId: isPlatformRoute
-            ? (req.params?.tenantId || req.body?.tenantId || (req.originalUrl.includes("/subscriptions/") ? req.params?.id : null))
-            : null,
-          userId: req.user?.id || "unknown",
-          userEmail: req.user?.email || "",
-          branchId: req.body?.branchId || req.body?.branch_id || req.params?.branchId || req.query?.branchId || req.user?.branchId || req.user?.cashAccount?.branchId || null,
-          branchName: req.body?.branchName || req.body?.branch_name || null,
-          action: isSensitiveOperation ? action + "_sensitive" : action,
-          model,
-          recordId,
-          changes: { statusCode: res.statusCode, changedFields: changedFieldNames(req.body) },
-          ip: req.ip || req.connection?.remoteAddress,
-          statusCode: res.statusCode,
-          severity: isSensitiveOperation || isSaaSAdmin ? "critical" : severity,
-        }).catch(() => {});
-
-        // Also log successful business operations to tenant activity log
-        if (res.statusCode < 400 && !isSaaSAdmin && !isPlatformRoute && req.user?.tenantId) {
-          logTenantActivity({
-            tenantId: req.user.tenantId,
-            userId: req.user.id,
-            userEmail: req.user.email,
-            action: action,
+        void (async () => {
+          const branch = isSaaSAdmin || isPlatformRoute ? null : await resolveAuditBranch(req);
+          await auditLog({
+            tenantId: isSaaSAdmin || isPlatformRoute ? "platform" : (req.user?.tenantId || "unknown"),
+            targetTenantId: isPlatformRoute
+              ? (req.params?.tenantId || req.body?.tenantId || (req.originalUrl.includes("/subscriptions/") ? req.params?.id : null))
+              : null,
+            userId: req.user?.id || "unknown",
+            userEmail: req.user?.email || "",
+            branchId: branch?.branchId || null,
+            branchName: branch?.branchName || null,
+            action: isSensitiveOperation ? action + "_sensitive" : action,
             model,
             recordId,
-            details: { source: 'api', statusCode: res.statusCode, changedFields: changedFieldNames(req.body) },
-          }).catch(() => {});
-        }
+            changes: { statusCode: res.statusCode, changedFields: changedFieldNames(req.body) },
+            ip: req.ip || req.connection?.remoteAddress,
+            statusCode: res.statusCode,
+            severity: isSensitiveOperation || isSaaSAdmin ? "critical" : severity,
+          });
+
+          if (res.statusCode < 400 && !isSaaSAdmin && !isPlatformRoute && req.user?.tenantId) {
+            await logTenantActivity({
+              tenantId: req.user.tenantId,
+              userId: req.user.id,
+              userEmail: req.user.email,
+              action,
+              model,
+              recordId,
+              details: { source: 'api', statusCode: res.statusCode, branchId: branch?.branchId || null, changedFields: changedFieldNames(req.body) },
+            });
+          }
+        })().catch(() => {});
       }
 
       return originalEnd(chunk, ...args);

@@ -18,7 +18,7 @@ import { NotificationBell } from '@/components/NotificationBell'
 import { WidgetLauncher } from '@/components/widgets/WidgetLauncher'
 import { PlannerReminderWatcher } from '@/components/PlannerReminderWatcher'
 import { useFeatureAccess } from '@/services/featureAccessService'
-import { apiFetch } from '@/lib/api'
+import { apiFetch, apiFetchTelemetry } from '@/lib/api'
 import OnboardingGuideCard from '@/components/OnboardingGuideCard'
 import OnboardingGuideModal from '@/components/OnboardingGuideModal'
 import UserGuideMenu from '@/components/UserGuideMenu'
@@ -620,11 +620,11 @@ export function TenantLayout() {
     } catch { /* telemetry should never block navigation */ }
 
     const report = (kind: 'view' | 'engagement', metrics: { activeMs: number; interactionCount: number; maxScrollDepth: number }) => {
-      void apiFetch('/api/audit/feature-view', {
+      void apiFetchTelemetry('/api/audit/feature-view', {
         method: 'POST',
         keepalive: true,
         body: JSON.stringify({ feature, kind, ...metrics }),
-      }).catch(() => {})
+      })
     }
     const idleTimeoutMs = 60_000
     let lastActivityAt = Date.now()

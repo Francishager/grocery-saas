@@ -5,6 +5,7 @@ import jwt from 'jsonwebtoken'
 import { authenticateToken, requirePlatformAdmin, tenantAccountAccessPayload } from '../middleware/auth.js'
 import { filterPlanFeaturesByPlanList, invalidateFeatureCache, planFeatureIsAllowedByPlanList } from '../middleware/featureCheck.js'
 import { ensureTenantAccountingSetup } from '../src/services/tenantAccountingSetupService.js'
+import { attributeAuditBranches, normalizeHRAuditEvent } from '../src/utils/platformAuditInsights.js'
 
 const router = express.Router()
 const VALID_TENANT_STATUSES = new Set(['active', 'suspended', 'cancelled', 'trial'])
@@ -1062,47 +1063,102 @@ router.delete('/tenants/:tenantId', authenticateToken, requirePlatformAdmin, asy
 // Get all audit logs across all tenants (with filtering)
 router.get('/audit', authenticateToken, requirePlatformAdmin, async (req, res) => {
   try {
-    const { page = 1, limit = 50, tenantId, action, model, search, startDate, endDate } = req.query
-    const skip = (Number(page) - 1) * Number(limit)
-
+    const page = Math.max(1, Math.min(100000, Number.parseInt(String(req.query.page || '1'), 10) || 1))
+    const limit = Math.max(1, Math.min(100, Number.parseInt(String(req.query.limit || '25'), 10) || 25))
+    const skip = (page - 1) * limit
+    const { tenantId, branchId, action, model, search, severity, userId, from, to } = req.query
+    const range = {}
+    if (from && !Number.isNaN(new Date(String(from)).getTime())) range.gte = new Date(String(from))
+    if (to && !Number.isNaN(new Date(String(to)).getTime())) range.lte = new Date(String(to))
     const where = {
-      ...(tenantId && { tenantId }),
-      ...(action && { action }),
-      ...(model && { model }),
-      ...(search && {
-        OR: [
-          { userEmail: { contains: search, mode: 'insensitive' } },
-          { action: { contains: search, mode: 'insensitive' } },
-          { model: { contains: search, mode: 'insensitive' } },
-          { ip: { contains: search, mode: 'insensitive' } },
-        ]
-      }),
-      ...(startDate && endDate && {
-        createdAt: { gte: new Date(startDate), lte: new Date(endDate) }
-      })
+      ...(tenantId ? { OR: [{ tenantId: String(tenantId) }, { targetTenantId: String(tenantId) }] } : {}),
+      ...(branchId ? { branchId: String(branchId) } : {}),
+      ...(action ? { action: { contains: String(action), mode: 'insensitive' } } : {}),
+      ...(model ? { model: { contains: String(model), mode: 'insensitive' } } : {}),
+      ...(severity ? { severity: String(severity) } : {}),
+      ...(userId ? { userId: String(userId) } : {}),
+      ...(Object.keys(range).length ? { createdAt: range } : {}),
+      ...(search ? { AND: [{ OR: [
+        { userEmail: { contains: String(search), mode: 'insensitive' } },
+        { subjectEmail: { contains: String(search), mode: 'insensitive' } },
+        { action: { contains: String(search), mode: 'insensitive' } },
+        { model: { contains: String(search), mode: 'insensitive' } },
+        { branchName: { contains: String(search), mode: 'insensitive' } },
+        { branchId: { contains: String(search), mode: 'insensitive' } },
+        { ip: { contains: String(search), mode: 'insensitive' } },
+      ] }] } : {}),
+    }
+    const hrWhere = {
+      ...(tenantId ? { tenantId: String(tenantId) } : {}),
+      ...(branchId ? { branchId: String(branchId) } : {}),
+      ...(userId ? { userId: String(userId) } : {}),
+      ...(severity && String(severity) !== 'info' ? { tenantId: '__no_hr_match__' } : {}),
+      ...(action ? { action: { contains: String(action).replace(/^hr_/, ''), mode: 'insensitive' } } : {}),
+      ...(model ? { recordType: { contains: String(model).replace(/^hr:?/i, ''), mode: 'insensitive' } } : {}),
+      ...(Object.keys(range).length ? { createdAt: range } : {}),
+      ...(search ? { OR: [
+        { action: { contains: String(search), mode: 'insensitive' } },
+        { recordType: { contains: String(search), mode: 'insensitive' } },
+        { description: { contains: String(search), mode: 'insensitive' } },
+        { recordId: { contains: String(search), mode: 'insensitive' } },
+      ] } : {}),
     }
 
-    const [logs, total] = await Promise.all([
+    const [auditLogs, total, hrLogs, hrTotal] = await Promise.all([
       prisma.auditLog.findMany({
         where,
         orderBy: { createdAt: 'desc' },
-        skip,
-        take: Number(limit),
+        take: skip + limit,
+        include: { tenant: { select: { id: true, name: true } } },
       }),
-      prisma.auditLog.count({ where })
+      prisma.auditLog.count({ where }),
+      prisma.hRAuditLog.findMany({
+        where: hrWhere,
+        orderBy: { createdAt: 'desc' },
+        take: skip + limit,
+        select: { id: true, tenantId: true, userId: true, branchId: true, recordType: true, recordId: true, employeeId: true, action: true, description: true, journalEntryId: true, createdAt: true },
+      }).catch(error => {
+        console.error('Platform HR audit list query failed:', error?.code || error?.message)
+        return []
+      }),
+      prisma.hRAuditLog.count({ where: hrWhere }).catch(error => {
+        console.error('Platform HR audit count query failed:', error?.code || error?.message)
+        return 0
+      }),
     ])
 
-    // Get tenant names for the logs
-    const tenantIds = [...new Set(logs.map(log => log.tenantId))]
-    const tenants = await prisma.tenant.findMany({
-      where: { id: { in: tenantIds } },
-      select: { id: true, name: true }
-    })
-    const tenantMap = tenants.reduce((map, t) => { map[t.id] = t.name; return map }, {})
+    const relatedTenantIds = [...new Set([...auditLogs.map(log => log.tenantId === 'platform' ? log.targetTenantId : log.tenantId), ...hrLogs.map(log => log.tenantId)].filter(Boolean))]
+    const tenants = relatedTenantIds.length ? await prisma.tenant.findMany({ where: { id: { in: relatedTenantIds } }, select: { id: true, name: true } }) : []
+    const tenantMap = new Map(tenants.map(tenant => [tenant.id, tenant.name]))
+    const normalizedHr = hrLogs.map(normalizeHRAuditEvent)
+    const merged = [...auditLogs, ...normalizedHr]
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() || String(b.id).localeCompare(String(a.id)))
+      .slice(skip, skip + limit)
+    const missingBranchUsers = [...new Set(merged.filter(log => !log.branchId && log.userId && !String(log.userId).startsWith('system')).map(log => log.userId))]
+    const branchAssignments = missingBranchUsers.length && relatedTenantIds.length
+      ? await prisma.userBranch.findMany({
+        where: { userId: { in: missingBranchUsers }, branch: { tenantId: { in: relatedTenantIds }, isActive: true } },
+        orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+        select: { userId: true, branchId: true, isPrimary: true, branch: { select: { tenantId: true, name: true } } },
+      })
+      : []
+    const attributed = attributeAuditBranches(merged, branchAssignments)
+    const actorIds = [...new Set(attributed.filter(log => !log.userEmail && log.userId && !String(log.userId).startsWith('system')).map(log => log.userId))]
+    const actors = actorIds.length ? await prisma.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, email: true } }) : []
+    const actorEmail = new Map(actors.map(actor => [actor.id, actor.email]))
+    const branchIds = [...new Set(attributed.map(log => log.branchId).filter(Boolean))]
+    const branches = branchIds.length ? await prisma.branch.findMany({ where: { id: { in: branchIds } }, select: { id: true, name: true } }) : []
+    const branchName = new Map(branches.map(branch => [branch.id, branch.name]))
 
     res.json({
-      logs: logs.map(log => ({ ...log, tenantName: tenantMap[log.tenantId] || 'Unknown' })),
-      pagination: { page: Number(page), limit: Number(limit), total, pages: Math.ceil(total / Number(limit)) }
+      logs: attributed.map(log => ({
+        ...log,
+        userEmail: log.userEmail || actorEmail.get(log.userId) || '',
+        tenantName: tenantMap.get(log.tenantId === 'platform' ? log.targetTenantId : log.tenantId) || (log.tenantId === 'platform' ? 'Platform' : 'Business unavailable'),
+        branchName: log.branchName || branchName.get(log.branchId) || null,
+      })),
+      pagination: { page, limit, total: total + hrTotal, pages: Math.ceil((total + hrTotal) / limit) },
+      refreshedAt: new Date().toISOString(),
     })
   } catch (error) {
     console.error('Get platform audit logs error:', error)

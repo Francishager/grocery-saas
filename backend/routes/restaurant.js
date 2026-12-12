@@ -803,7 +803,7 @@ router.delete('/menu/:productId/image', authenticateToken, requireAnyPermission(
 // =====================================================
 // ORDERS
 // =====================================================
-router.get('/menu', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarMenu', 'canCreateBarOrders']), requireModuleFeature('restaurant', 'bar'), async (req, res) => {
+router.get('/menu', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarMenu', 'canViewBarOrders', 'canViewBarQueue', 'canCreateBarOrders']), requireModuleFeature('restaurant', 'bar'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const standaloneBar = hasBarOnlyAccess(req)
@@ -1450,7 +1450,7 @@ router.delete('/recipes/:id', authenticateToken, requireAnyPermission(['canDelet
 // =====================================================
 // HAPPY HOUR
 // =====================================================
-router.get('/happy-hour', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarMenu']), requireModuleFeature('restaurant.happy_hour', 'bar.happy_hour'), async (req, res) => {
+router.get('/happy-hour', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarMenu', 'canViewBarOrders', 'canViewBarQueue']), requireModuleFeature('restaurant.happy_hour', 'bar.happy_hour'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const rules = await prisma.happyHourRule.findMany({ where: { tenantId: scope.tenantId } })
