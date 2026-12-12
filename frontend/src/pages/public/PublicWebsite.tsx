@@ -51,7 +51,7 @@ function upsertMeta(selector: string, attribute: 'name' | 'property', key: strin
   element.content = content
 }
 
-function Header() {
+export function Header() {
   const [menuOpen, setMenuOpen] = useState(false)
   const links = [['Features', '/features'], ['Solutions', '/solutions'], ['Pricing', '/pricing'], ['About', '/about'], ['Contact', '/contact']] as const
   return <header className="public-header"><div className="public-nav-wrap">
@@ -65,7 +65,7 @@ function Header() {
   </div></header>
 }
 
-function Footer() {
+export function Footer() {
   return <footer className="public-footer"><div className="public-footer-inner">
     <Link to="/" className="public-brand"><img src="/jibusales_logo.svg" alt="" /><span>jibuSales</span></Link><p>Business operations and financial management, connected.</p>
     <div className="public-footer-links"><Link to="/features">Features</Link><Link to="/solutions">Solutions</Link><Link to="/pricing">Pricing</Link><Link to="/about">About</Link><Link to="/contact">Contact</Link><a href="https://core.jibusales.app/login">Log in</a></div>

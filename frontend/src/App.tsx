@@ -79,6 +79,9 @@ const SalonPage = lazy(() => import('@/pages/SalonPage'))
 const SalonStylistsPage = lazy(() => import('@/pages/SalonStylistsPage'))
 const PublicServiceFeedbackPage = lazy(() => import('@/pages/PublicServiceFeedbackPage'))
 const PublicWebsite = lazy(() => import('@/pages/public/PublicWebsite'))
+const CountryLandingPage = lazy(() => import('@/pages/public/country/CountryLandingPage'))
+import { countries as countryContents } from '@/pages/public/country/countryContent'
+import type { CountryLang } from '@/pages/public/country/countryContent'
 const DemoRequestsPage = lazy(() => import('@/pages/SaaSAdmin/DemoRequestsPage'))
 const PublicAIConversationsPage = lazy(() => import('@/pages/SaaSAdmin/PublicAIConversationsPage'))
 const PublicTestimonialsPage = lazy(() => import('@/pages/SaaSAdmin/PublicTestimonialsPage'))
@@ -124,6 +127,12 @@ function PublicRoute({ children, redirectTo = '/tenant/dashboard' }: { children:
 
 function PublicWebsiteRoute({ page }: { page: 'home' | 'features' | 'solutions' | 'industry' | 'pricing' | 'about' | 'contact' | 'demo' }) {
   return <PublicWebsite page={page} />
+}
+
+function CountryRoute({ slug, lang = 'en' }: { slug: string; lang?: CountryLang }) {
+  const country = countryContents[slug]
+  if (!country) return <Navigate to="/" replace />
+  return <CountryLandingPage country={country} lang={lang} />
 }
 
 function SecurityEnrollmentGate({ children }: { children: ReactNode }) {
@@ -209,6 +218,13 @@ function App() {
         <Route path="/about" element={<PublicWebsiteRoute page="about" />} />
         <Route path="/contact" element={<PublicWebsiteRoute page="contact" />} />
         <Route path="/book-a-demo" element={<PublicWebsiteRoute page="demo" />} />
+        <Route path="/ghana" element={<CountryRoute slug="ghana" />} />
+        <Route path="/zambia" element={<CountryRoute slug="zambia" />} />
+        <Route path="/south-africa" element={<CountryRoute slug="south-africa" />} />
+        <Route path="/malawi" element={<CountryRoute slug="malawi" />} />
+        <Route path="/morocco" element={<CountryRoute slug="morocco" />} />
+        <Route path="/morocco/fr" element={<CountryRoute slug="morocco" lang="fr" />} />
+        <Route path="/morocco/ar" element={<CountryRoute slug="morocco" lang="ar" />} />
         <Route path="/waiter/login" element={<WaiterPortalPage />} />
         <Route path="/waiter/orders" element={<WaiterPortalPage />} />
         <Route path="/waiter/*" element={<Navigate to="/waiter/login" replace />} />
