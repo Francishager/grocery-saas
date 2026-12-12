@@ -329,6 +329,200 @@ router.get('/audit/insights', authenticateToken, requirePlatformAdmin, async (re
   }
 });
 
+// Deep platform analytics - algorithmic metrics over the audit event stream
+router.get('/audit/analytics', authenticateToken, requirePlatformAdmin, async (req, res) => {
+  try {
+    const days = Math.min(Math.max(Number(req.query.days) || 30, 1), 365);
+    const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+    const where = { tenantId: { not: 'platform' }, createdAt: { gte: since } };
+
+    const [logs, totalEvents] = await Promise.all([
+      prisma.auditLog.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        take: 30000,
+        select: {
+          id: true, tenantId: true, userId: true, userEmail: true, branchId: true,
+          ip: true, action: true, model: true, severity: true, createdAt: true, changes: true,
+          tenant: { select: { id: true, name: true } },
+        },
+      }),
+      prisma.auditLog.count({ where }),
+    ]);
+
+    const isEngagement = (action) => action === 'view' || action === 'engagement';
+    const dayKey = (d) => new Date(d).toISOString().slice(0, 10);
+
+    // Daily series (zero-filled across the whole window)
+    const dailyMap = new Map();
+    for (let i = days - 1; i >= 0; i--) {
+      const date = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
+      dailyMap.set(date, { date, events: 0, pageViews: 0, activeMinutes: 0, interactions: 0, users: new Set(), tenants: new Set(), logins: 0, failedLogins: 0, deletes: 0, errors: 0 });
+    }
+    const heatmap = Array.from({ length: 7 }, () => Array(24).fill(0));
+
+    const actionCategories = {
+      engagement: new Set(['view', 'engagement']),
+      creates: new Set(['create', 'create_sensitive', 'staff_account_created', 'user_account_created']),
+      updates: new Set(['update', 'update_sensitive']),
+      deletes: new Set(['delete', 'delete_sensitive']),
+      signins: new Set(['login']),
+      failedSignins: new Set(['login_failed']),
+      blockedSignins: new Set(['login_requires_reset', 'login_blocked_subscription', 'login_blocked_schedule']),
+    };
+    const actionMixMap = new Map();
+    const severityMap = new Map();
+    const tenantMap = new Map();
+    const featureMap = new Map();
+    const userMap = new Map();
+    const failedIpMap = new Map();
+
+    for (const log of logs) {
+      const date = dayKey(log.createdAt);
+      const d = dailyMap.get(date);
+      const activeMs = Number(log.changes?.activeMs || 0);
+      const interactions = Number(log.changes?.interactionCount || 0);
+      const dt = new Date(log.createdAt);
+
+      if (d) {
+        d.events++;
+        if (isEngagement(log.action)) { d.pageViews++; d.activeMinutes += activeMs / 60000; d.interactions += interactions; }
+        if (log.userId) d.users.add(log.userId);
+        if (log.tenantId) d.tenants.add(log.tenantId);
+        if (log.action === 'login') d.logins++;
+        if (log.action === 'login_failed') d.failedLogins++;
+        if (log.action?.startsWith('delete')) d.deletes++;
+        if (log.severity && log.severity !== 'info') d.errors++;
+      }
+      heatmap[(dt.getUTCDay() + 6) % 7][dt.getUTCHours()]++;
+
+      let category = 'other';
+      for (const [name, set] of Object.entries(actionCategories)) if (set.has(log.action)) { category = name; break; }
+      actionMixMap.set(category, (actionMixMap.get(category) || 0) + 1);
+      const sev = log.severity || 'info';
+      severityMap.set(sev, (severityMap.get(sev) || 0) + 1);
+
+      let t = tenantMap.get(log.tenantId);
+      if (!t) {
+        t = { tenantId: log.tenantId, tenantName: log.tenant?.name || 'Unknown', events: 0, pageViews: 0, activeMs: 0, interactions: 0, users: new Set(), features: new Set(), logins: 0, failedLogins: 0, deletes: 0, sensitiveActions: 0, lastActiveAt: null, dailyEvents: new Map() };
+        tenantMap.set(log.tenantId, t);
+      }
+      t.events++;
+      t.dailyEvents.set(date, (t.dailyEvents.get(date) || 0) + 1);
+      if (isEngagement(log.action)) { t.pageViews++; t.activeMs += activeMs; t.interactions += interactions; }
+      if (log.userId) t.users.add(log.userId);
+      if (log.model) t.features.add(log.model);
+      if (log.action === 'login') t.logins++;
+      if (log.action === 'login_failed') t.failedLogins++;
+      if (log.action?.startsWith('delete')) t.deletes++;
+      if (String(log.action).endsWith('_sensitive') || String(log.action).startsWith('delete')) t.sensitiveActions++;
+      const ts = new Date(log.createdAt).getTime();
+      if (!t.lastActiveAt || ts > new Date(t.lastActiveAt).getTime()) t.lastActiveAt = log.createdAt;
+
+      let f = featureMap.get(log.model);
+      if (!f) { f = { feature: log.model, events: 0, activeMs: 0, interactions: 0, tenants: new Set(), users: new Set(), lastUsedAt: null }; featureMap.set(log.model, f); }
+      f.events++;
+      f.activeMs += activeMs; f.interactions += interactions;
+      if (log.tenantId) f.tenants.add(log.tenantId);
+      if (log.userId) f.users.add(log.userId);
+      const fts = new Date(log.createdAt).getTime();
+      if (!f.lastUsedAt || fts > new Date(f.lastUsedAt).getTime()) f.lastUsedAt = log.createdAt;
+
+      const uKey = log.userId || 'unknown';
+      let u = userMap.get(uKey);
+      if (!u) { u = { userId: log.userId, userEmail: log.userEmail || '', tenantId: log.tenantId, tenantName: log.tenant?.name || '', events: 0, activeMs: 0, lastActionAt: null }; userMap.set(uKey, u); }
+      u.events++; u.activeMs += activeMs;
+      const uts = new Date(log.createdAt).getTime();
+      if (!u.lastActionAt || uts > new Date(u.lastActionAt).getTime()) { u.lastActionAt = log.createdAt; u.lastAction = log.action; }
+
+      if (log.action === 'login_failed' && log.ip) failedIpMap.set(log.ip, (failedIpMap.get(log.ip) || 0) + 1);
+    }
+
+    const daily = Array.from(dailyMap.values()).map(d => ({
+      ...d,
+      activeMinutes: Math.round(d.activeMinutes * 10) / 10,
+      users: d.users.size, tenants: d.tenants.size,
+    }));
+
+    const actionMix = Array.from(actionMixMap.entries())
+      .map(([category, count]) => ({ category, count, share: logs.length ? Math.round((count / logs.length) * 1000) / 10 : 0 }))
+      .sort((a, b) => b.count - a.count);
+
+    const scoreRule = 'score = 45% active-time (cap 10h) + 25% page views (cap 500) + 20% distinct users (cap 5) + 10% feature breadth (cap 8)';
+    const tenants = Array.from(tenantMap.values()).map(t => {
+      const activeMinutes = t.activeMs / 60000;
+      const score = Math.round(100 * (
+        0.45 * Math.min(activeMinutes / 600, 1)
+        + 0.25 * Math.min(t.pageViews / 500, 1)
+        + 0.20 * Math.min(t.users.size / 5, 1)
+        + 0.10 * Math.min(t.features.size / 8, 1)
+      ));
+      const counts = Array.from(t.dailyEvents.values());
+      const mean = counts.length ? counts.reduce((a, b) => a + b, 0) / counts.length : 0;
+      const variance = counts.length ? counts.reduce((a, b) => a + (b - mean) ** 2, 0) / counts.length : 0;
+      const std = Math.sqrt(variance);
+      const latest = counts.length ? counts[counts.length - 1] : 0;
+      const zScore = std > 0 ? Math.round(((latest - mean) / std) * 100) / 100 : 0;
+      return {
+        tenantId: t.tenantId, tenantName: t.tenantName, events: t.events, pageViews: t.pageViews,
+        activeMinutes: Math.round(activeMinutes * 10) / 10, interactions: t.interactions,
+        users: t.users.size, featuresUsed: t.features.size, logins: t.logins, failedLogins: t.failedLogins,
+        deletes: t.deletes, sensitiveActions: t.sensitiveActions,
+        lastActiveAt: t.lastActiveAt, engagementScore: score, activityZScore: zScore,
+      };
+    }).sort((a, b) => b.engagementScore - a.engagementScore || b.events - a.events);
+
+    const features = Array.from(featureMap.values()).map(f => ({
+      feature: f.feature, events: f.events, activeMinutes: Math.round((f.activeMs / 60000) * 10) / 10,
+      interactions: f.interactions, tenants: f.tenants.size, users: f.users.size, lastUsedAt: f.lastUsedAt,
+    })).sort((a, b) => b.activeMinutes - a.activeMinutes || b.events - a.events);
+
+    const users = Array.from(userMap.values())
+      .sort((a, b) => b.events - a.events).slice(0, 50)
+      .map(u => ({ ...u, activeMinutes: Math.round((u.activeMs / 60000) * 10) / 10 }));
+
+    const anomalies = tenants
+      .filter(t => t.activityZScore >= 2 && t.events >= 10)
+      .map(t => ({ tenantId: t.tenantId, tenantName: t.tenantName, kind: 'activity_spike', zScore: t.activityZScore, events: t.events }))
+      .concat(
+        tenants.filter(t => t.failedLogins >= 5)
+          .map(t => ({ tenantId: t.tenantId, tenantName: t.tenantName, kind: 'failed_login_surge', failedLogins: t.failedLogins }))
+      )
+      .concat(
+        tenants.filter(t => t.sensitiveActions >= 10)
+          .map(t => ({ tenantId: t.tenantId, tenantName: t.tenantName, kind: 'sensitive_action_volume', sensitiveActions: t.sensitiveActions }))
+      )
+      .sort((a, b) => (b.zScore || 0) - (a.zScore || 0));
+
+    const authMetrics = {
+      logins: daily.reduce((s, d) => s + d.logins, 0),
+      failedLogins: daily.reduce((s, d) => s + d.failedLogins, 0),
+      uniqueUsers: new Set(logs.filter(l => l.action === 'login' && l.userId).map(l => l.userId)).size,
+      topFailedIps: Array.from(failedIpMap.entries()).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([ip, count]) => ({ ip, count })),
+    };
+    authMetrics.failureRate = authMetrics.logins + authMetrics.failedLogins > 0
+      ? Math.round((authMetrics.failedLogins / (authMetrics.logins + authMetrics.failedLogins)) * 1000) / 10 : 0;
+
+    res.json({
+      meta: {
+        days, sampledEvents: logs.length, totalEvents, truncated: totalEvents > logs.length,
+        scoreRule, generatedAt: new Date().toISOString(),
+      },
+      totals: {
+        events: logs.length, pageViews: daily.reduce((s, d) => s + d.pageViews, 0),
+        activeMinutes: Math.round(daily.reduce((s, d) => s + d.activeMinutes, 0) * 10) / 10,
+        tenants: tenantMap.size, users: userMap.size,
+      },
+      daily, heatmap, dayLabels: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+      actionMix, severity: Array.from(severityMap.entries()).map(([severity, count]) => ({ severity, count })).sort((a, b) => b.count - a.count),
+      tenants, features, users: users.slice(0, 20), anomalies, authMetrics,
+    });
+  } catch (error) {
+    console.error('Platform audit analytics error:', error);
+    res.status(500).json({ error: 'Failed to load platform analytics' });
+  }
+});
+
 router.get("/hr-features/catalog", authenticateToken, requirePlatformAdmin, async (_req, res) => {
   res.json({ features: HR_FEATURE_CATALOG });
 });
