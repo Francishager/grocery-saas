@@ -49,6 +49,15 @@ export function isApprovedCrossTenantLookup(model, operation, args, context) {
     return Boolean(context?.userId && where.userId === context.userId && !where.OR && !where.NOT);
   }
 
+  // Push tokens are keyed by a globally-unique browser endpoint; endpoint-based
+  // dedup and per-user token management legitimately span tenants.
+  if (model === 'PushToken') {
+    const tokenFilter = where.token;
+    const endpointScoped = tokenFilter && typeof tokenFilter === 'object'
+      && (typeof tokenFilter.contains === 'string' || Array.isArray(tokenFilter.in));
+    if ((endpointScoped || (context?.userId && where.userId === context.userId)) && !where.OR && !where.NOT) return true;
+  }
+
   if (model !== 'User' || operation !== 'findFirst') return false;
   if (context?.userId && where.id === context.userId && !where.OR && !where.NOT) return true;
 

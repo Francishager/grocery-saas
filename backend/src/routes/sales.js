@@ -564,7 +564,7 @@ router.post("/", authenticateToken, blockPlatformStaffFromTenantData, requirePer
     const activePromos = await loadActivePromotions(prisma, scope.tenantId, scope.branchId, promoTenant?.timezone);
     const promoProductIds = [...new Set(saleItems.map((i) => i.productId).filter(Boolean))];
     const promoProducts = promoProductIds.length ? await prisma.product.findMany({
-      where: { id: { in: promoProductIds } },
+      where: { tenantId: scope.tenantId, id: { in: promoProductIds } },
       select: { id: true, baseUnit: true, contentsUnit: true, contentsPerBaseUnit: true, units: { select: { unitName: true, conversionFactor: true } } },
     }) : [];
     applyPromotionsToItems(saleItems, activePromos, new Map(promoProducts.map((p) => [p.id, p])));
@@ -735,7 +735,7 @@ router.post("/checkout", authenticateToken, blockPlatformStaffFromTenantData, re
     const activePromos = await loadActivePromotions(prisma, scope.tenantId, scope.branchId, promoTenant?.timezone);
     const promoProductIds = [...new Set(saleItems.map((i) => i.productId).filter(Boolean))];
     const promoProducts = promoProductIds.length ? await prisma.product.findMany({
-      where: { id: { in: promoProductIds } },
+      where: { tenantId: scope.tenantId, id: { in: promoProductIds } },
       select: { id: true, baseUnit: true, contentsUnit: true, contentsPerBaseUnit: true, units: { select: { unitName: true, conversionFactor: true } } },
     }) : [];
     applyPromotionsToItems(saleItems, activePromos, new Map(promoProducts.map((p) => [p.id, p])));

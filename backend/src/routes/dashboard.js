@@ -772,7 +772,7 @@ router.get("/top-products", authenticateToken, requireAnyPermission(["canViewSal
 
     const topItems = mergeGroupedTotals([saleItems, saleRecordItems]).slice(0, 5);
     const productIds = topItems.map((t) => t.productId).filter(Boolean);
-    const products = await prisma.product.findMany({ where: { id: { in: productIds } }, select: { id: true, name: true } });
+    const products = await prisma.product.findMany({ where: scopedWhere(scope, { id: { in: productIds } }), select: { id: true, name: true } });
     const byId = new Map(products.map((p) => [p.id, p.name]));
 
     res.json(topItems.map((t) => ({
