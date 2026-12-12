@@ -1109,7 +1109,6 @@ router.get('/audit', authenticateToken, requirePlatformAdmin, async (req, res) =
         where,
         orderBy: { createdAt: 'desc' },
         take: skip + limit,
-        include: { tenant: { select: { id: true, name: true } } },
       }),
       prisma.auditLog.count({ where }),
       prisma.hRAuditLog.findMany({
