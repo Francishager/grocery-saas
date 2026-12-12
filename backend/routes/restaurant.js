@@ -14,6 +14,7 @@ import { createRateLimiter } from '../src/middleware/rateLimit.js'
 import { ensureTransactionAccounts, syncLinkedTransactionAccountBalance, linkedCashAccountId } from '../src/utils/accountingSync.js'
 import { cashSaleRecognitionLines, getReceivablesAccountingConfig, postReceivablesJournal } from '../src/services/receivablesAccountingService.js'
 import { deductRestaurantOrderInventory } from '../src/services/restaurantOrderInventoryService.js'
+import { annotateHappyHourEntries, applyHappyHourToItems, loadActiveHappyHourRules } from '../src/utils/happyHourPricing.js'
 
 const router = express.Router()
 const ACTIVE_TABLE_ORDER_STATUSES = ['pending', 'preparing', 'ready', 'served']
@@ -74,6 +75,16 @@ async function updateTableAfterOrderChange(tx, tableId, tenantId, branchId, empt
 }
 
 const HR_WAITER_LINK_PERMISSIONS = ['canViewHR', 'canCreateHREmployee', 'canEditHREmployee']
+function validHappyHourRule(rule) {
+  const start = /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(rule.startTime || ''))
+  const end = /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(rule.endTime || ''))
+  const discountValue = Number(rule.discountValue)
+  const days = String(rule.daysOfWeek || '').trim()
+  const validDays = !days || days.split(',').every(day => /^[0-6]$/.test(day.trim()))
+  return Boolean(String(rule.name || '').trim() && rule.productId && start && end && validDays &&
+    ['percentage', 'fixed'].includes(rule.discountType) && Number.isFinite(discountValue) && discountValue > 0 &&
+    (rule.discountType !== 'percentage' || discountValue <= 100))
+}
 function requireModuleFeature(restaurantFeature, barFeature = restaurantFeature) {
   return async (req, res, next) => {
     if (!req.user) return res.status(401).json({ message: 'Authentication required' })
@@ -182,7 +193,7 @@ async function readWaiterSession(req) {
   try { claims = jwt.verify(String(req.headers['x-jibusales-waiter-session'] || ''), getJwtSecret()) } catch { return null }
   if (claims?.typ !== 'restaurant_waiter_only' || !claims.tenantId || !claims.waiterId) return null
   const [tenant, waiter, features] = await Promise.all([
-    prisma.tenant.findFirst({ where: { id: claims.tenantId, status: 'active' }, select: { id: true, name: true, slug: true, address: true, phone: true, email: true, logo: true, currency: true, receiptFooter: true, businessType: true } }),
+    prisma.tenant.findFirst({ where: { id: claims.tenantId, status: 'active' }, select: { id: true, name: true, slug: true, address: true, phone: true, email: true, logo: true, currency: true, receiptFooter: true, businessType: true, timezone: true } }),
     prisma.waiter.findFirst({ where: { id: claims.waiterId, tenantId: claims.tenantId, isActive: true }, select: { id: true, tenantId: true, branchId: true, name: true, code: true, canManageTables: true, pinHash: true, pinUpdatedAt: true } }),
     getTenantFeatures(claims.tenantId),
   ])
@@ -443,6 +454,10 @@ router.get('/waiter-session/menu', waiterSessionRequired, async (req, res) => {
       select: { id: true, productId: true, category: true, station: true, price: true, product: { select: { id: true, name: true, image: true } } },
       orderBy: [{ category: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }],
     })
+    const happyHourFeature = hasFeatureAccess(features, 'bar.happy_hour') ? 'bar.happy_hour' : 'restaurant.happy_hour'
+    const happyHourRules = hasFeatureAccess(features, happyHourFeature)
+      ? await loadActiveHappyHourRules(prisma, { tenantId: tenant.id, branchId: waiter.branchId, timezone: tenant.timezone })
+      : []
     const tables = hasFeatureAccess(features, 'restaurant.tables') || hasFeatureAccess(features, 'bar.tables')
       ? await prisma.restaurantTable.findMany({
         where: { tenantId: tenant.id, branchId: waiter.branchId, isActive: true, status: { notIn: ['reserved', 'cleaning'] } },
@@ -465,7 +480,7 @@ router.get('/waiter-session/menu', waiterSessionRequired, async (req, res) => {
       hasActiveOrders: table.orders.length > 0 || tables.some(child => child.mergedWith === table.id && child.orders.length > 0),
       mergedTables: tables.filter(child => child.mergedWith === table.id).map(({ id, name, capacity }) => ({ id, name, capacity })),
     })) : []
-    res.json({ entries, tables: availableTables, tableManagement, barOnly, business: { name: tenant.name, address: tenant.address, phone: tenant.phone, email: tenant.email, logo: tenant.logo, currency: tenant.currency, receiptFooter: tenant.receiptFooter } })
+    res.json({ entries: annotateHappyHourEntries(entries, happyHourRules), tables: availableTables, tableManagement, barOnly, happyHourEnabled: hasFeatureAccess(features, 'bar.happy_hour'), business: { name: tenant.name, address: tenant.address, phone: tenant.phone, email: tenant.email, logo: tenant.logo, currency: tenant.currency, receiptFooter: tenant.receiptFooter } })
   } catch (error) { handleBranchError(res, error) }
 })
 
@@ -520,7 +535,7 @@ router.get('/waiter-session/orders', waiterSessionRequired, async (req, res) => 
     const { tenant, waiter } = req.waiterSession
     const orders = await prisma.restaurantOrder.findMany({
       where: { tenantId: tenant.id, branchId: waiter.branchId, waiterId: waiter.id },
-      select: { id: true, orderNo: true, orderType: true, status: true, guestCount: true, subtotal: true, total: true, specialInstructions: true, createdAt: true, table: { select: { name: true } }, items: { select: { id: true, quantity: true, price: true, total: true, station: true, specialInstructions: true, product: { select: { name: true } } } } },
+      select: { id: true, orderNo: true, orderType: true, status: true, guestCount: true, subtotal: true, discount: true, total: true, specialInstructions: true, createdAt: true, table: { select: { name: true } }, items: { select: { id: true, quantity: true, price: true, discount: true, total: true, promotionName: true, station: true, specialInstructions: true, product: { select: { name: true } } } } },
       orderBy: { createdAt: 'desc' }, take: 100,
     })
     res.json(orders)
@@ -546,13 +561,20 @@ router.post('/waiter-session/orders', waiterSessionRequired, async (req, res) =>
     const menuEntries = await prisma.restaurantMenuEntry.findMany({ where: { tenantId: tenant.id, branchId: waiter.branchId, productId: { in: productIds }, isAvailable: true, product: { isActive: true } }, select: { productId: true, price: true, station: true, product: { select: { name: true } } } })
     const menu = new Map(menuEntries.map(entry => [entry.productId, entry]))
     if (menu.size !== productIds.length || (barOnly && menuEntries.some(entry => entry.station !== 'bar')) || (effectiveOrderType === 'bar' && menuEntries.some(entry => entry.station !== 'bar'))) return res.status(400).json({ error: 'One or more selected items are unavailable for this service.' })
-    const orderItems = items.map(item => {
+    const baseOrderItems = items.map(item => {
       const entry = menu.get(String(item.productId))
       const quantity = Number(item.quantity)
       const total = Number(entry.price) * quantity
       return { productId: entry.productId, quantity, price: Number(entry.price), discount: 0, total, station: entry.station, specialInstructions: String(item.specialInstructions || '').trim().slice(0, 250) || null }
     })
-    const subtotal = orderItems.reduce((sum, item) => sum + item.total, 0)
+    const happyHourFeature = barOnly ? 'bar.happy_hour' : 'restaurant.happy_hour'
+    const happyHourRules = hasFeatureAccess(features, happyHourFeature)
+      ? await loadActiveHappyHourRules(prisma, { tenantId: tenant.id, branchId: waiter.branchId, timezone: tenant.timezone })
+      : []
+    const orderItems = applyHappyHourToItems(baseOrderItems, happyHourRules)
+    const subtotal = baseOrderItems.reduce((sum, item) => sum + item.total, 0)
+    const total = orderItems.reduce((sum, item) => sum + item.total, 0)
+    const discount = orderItems.reduce((sum, item) => sum + item.discount, 0)
     const orderNo = `ORD-${Date.now()}-${randomUUID().slice(0, 8).toUpperCase()}`
     const order = await prisma.$transaction(async tx => {
       let tableState = null
@@ -563,11 +585,11 @@ router.post('/waiter-session/orders', waiterSessionRequired, async (req, res) =>
         if (tableState.groupIds.length > 1) await tx.restaurantTable.updateMany({ where: { id: { in: tableState.groupIds.slice(1) }, tenantId: tenant.id }, data: { status: 'occupied' } })
       }
       return tx.restaurantOrder.create({
-        data: { orderNo, tenantId: tenant.id, branchId: waiter.branchId, tableId: tableId || null, guestCount, waiterId: waiter.id, userId: null, orderType: effectiveOrderType, status: 'pending', subtotal, total: subtotal, specialInstructions: String(specialInstructions || '').trim().slice(0, 500) || null, items: { create: orderItems } },
+        data: { orderNo, tenantId: tenant.id, branchId: waiter.branchId, tableId: tableId || null, guestCount, waiterId: waiter.id, userId: null, orderType: effectiveOrderType, status: 'pending', subtotal, discount, total, specialInstructions: String(specialInstructions || '').trim().slice(0, 500) || null, items: { create: orderItems } },
         select: {
           id: true, orderNo: true, orderType: true, status: true, guestCount: true, subtotal: true, total: true, specialInstructions: true, createdAt: true,
           table: { select: { name: true } },
-          items: { select: { id: true, quantity: true, price: true, total: true, station: true, specialInstructions: true, product: { select: { name: true } } } },
+          items: { select: { id: true, quantity: true, price: true, discount: true, total: true, promotionName: true, station: true, specialInstructions: true, product: { select: { name: true } } } },
         },
       })
     })
@@ -778,7 +800,13 @@ router.get('/menu', authenticateToken, requireAnyPermission(['canViewRestaurant'
       include: { product: { include: { category: { select: { id: true, name: true } } } } },
       orderBy: [{ sortOrder: 'asc' }, { category: 'asc' }, { createdAt: 'asc' }],
     })
-    res.json(entries)
+    const features = req.tenantFeatures || await getTenantFeatures(scope.tenantId)
+    const happyHourFeature = standaloneBar || isBarModuleRequest(req) ? 'bar.happy_hour' : 'restaurant.happy_hour'
+    const tenant = await prisma.tenant.findUnique({ where: { id: scope.tenantId }, select: { timezone: true } })
+    const happyHourRules = hasFeatureAccess(features, happyHourFeature)
+      ? await loadActiveHappyHourRules(prisma, { tenantId: scope.tenantId, branchId: scope.branchId, timezone: tenant?.timezone })
+      : []
+    res.json(annotateHappyHourEntries(entries, happyHourRules))
   } catch (error) { handleBranchError(res, error) }
 })
 
@@ -948,21 +976,31 @@ router.post('/orders', authenticateToken, requireAnyPermission(['canCreateRestau
 
     // Calculate totals
     let subtotal = 0
-    const orderItems = items.map(item => {
+    const baseOrderItems = items.map(item => {
       const menuEntry = menuByProductId.get(item.productId)
       const price = Number(menuEntry.price)
-      const total = price * item.quantity - (item.discount || 0)
-      subtotal += total
+      const total = price * item.quantity
       return {
         productId: item.productId,
         quantity: item.quantity,
         price,
-        discount: item.discount || 0,
+        discount: 0,
         total,
         station: menuEntry.station,
         specialInstructions: item.specialInstructions,
       }
     })
+    const features = req.tenantFeatures || await getTenantFeatures(scope.tenantId)
+    const usesBarHappyHour = effectiveOrderType === 'bar' && (standaloneBar || isBarModuleRequest(req))
+    const happyHourFeature = usesBarHappyHour ? 'bar.happy_hour' : 'restaurant.happy_hour'
+    const tenant = await prisma.tenant.findUnique({ where: { id: scope.tenantId }, select: { timezone: true } })
+    const happyHourRules = hasFeatureAccess(features, happyHourFeature)
+      ? await loadActiveHappyHourRules(prisma, { tenantId: scope.tenantId, branchId: scope.branchId, timezone: tenant?.timezone })
+      : []
+    const pricedItems = applyHappyHourToItems(baseOrderItems, happyHourRules)
+    subtotal = baseOrderItems.reduce((sum, item) => sum + item.total, 0)
+    const total = pricedItems.reduce((sum, item) => sum + item.total, 0)
+    const discount = pricedItems.reduce((sum, item) => sum + item.discount, 0)
 
     const order = await prisma.$transaction(async tx => {
       let tableState = null
@@ -974,9 +1012,10 @@ router.post('/orders', authenticateToken, requireAnyPermission(['canCreateRestau
           orderType: effectiveOrderType,
           status: 'pending',
           subtotal,
-          total: subtotal,
+          discount,
+          total,
           specialInstructions,
-          items: { create: orderItems }
+          items: { create: pricedItems }
         },
         include: { items: { include: { product: true } }, table: true, waiter: { select: { id: true, name: true, phone: true, code: true, isActive: true } }, customer: true, user: { select: { fname: true, lname: true } } }
       })
@@ -1126,7 +1165,10 @@ router.post('/orders/:id/complete', authenticateToken, requireAnyPermission(['ca
 
       const finalDiscount = Number(discount) || 0
       const finalTip = Number(tipAmount) || 0
-      const total = order.subtotal - finalDiscount + finalTip
+      if (!Number.isFinite(finalDiscount) || finalDiscount < 0 || finalDiscount > Number(order.total)) throw Object.assign(new Error('Discount must be between zero and the remaining order total.'), { statusCode: 400 })
+      if (!Number.isFinite(finalTip) || finalTip < 0) throw Object.assign(new Error('Tip must be zero or greater.'), { statusCode: 400 })
+      const promotionDiscount = order.items.reduce((sum, item) => sum + Number(item.discount || 0), 0)
+      const total = Number(order.total) - finalDiscount + finalTip
       const receiptNo = `RCP-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
       const saleItems = await Promise.all(order.items.map(async item => {
         const recipe = await tx.recipe.findFirst({
@@ -1145,7 +1187,7 @@ router.post('/orders/:id/complete', authenticateToken, requireAnyPermission(['ca
           servedBy: order.waiter?.name || [req.user.fname, req.user.lname].filter(Boolean).join(' ').trim() || req.user.email || 'Server not recorded',
           customerName: order.customer?.name || null,
           subtotal: order.subtotal,
-          discount: finalDiscount,
+          discount: promotionDiscount + finalDiscount,
           tax: 0,
           total,
           paymentMethod: method,
@@ -1171,7 +1213,7 @@ router.post('/orders/:id/complete', authenticateToken, requireAnyPermission(['ca
       }
       const updatedOrder = await tx.restaurantOrder.update({
         where: { id: order.id },
-        data: { status: 'completed', paymentStatus: 'paid', paymentMethod, discount: finalDiscount, tipAmount: finalTip, total, saleId: sale.id }
+        data: { status: 'completed', paymentStatus: 'paid', paymentMethod, discount: promotionDiscount + finalDiscount, tipAmount: finalTip, total, saleId: sale.id }
       })
       if (order.tableId) await updateTableAfterOrderChange(tx, order.tableId, order.tenantId, order.branchId, 'cleaning')
       return { order: updatedOrder, sale }
@@ -1215,16 +1257,17 @@ router.post('/orders/:id/split', authenticateToken, requireAnyPermission(['canEd
       for (const split of splits) {
         const splitItems = order.items.filter(item => split.itemIds.includes(item.id))
         if (!splitItems.length) throw Object.assign(new Error('Each bill split must contain at least one order item.'), { statusCode: 400 })
-        const subtotal = splitItems.reduce((sum, item) => sum + item.total, 0)
+        const subtotal = splitItems.reduce((sum, item) => sum + item.price * item.quantity, 0)
+        const discount = splitItems.reduce((sum, item) => sum + Number(item.discount || 0), 0)
         const tip = Number(split.tipAmount) || 0
         if (!Number.isFinite(tip) || tip < 0) throw Object.assign(new Error('Tip amount must be zero or greater.'), { statusCode: 400 })
-        const total = subtotal + tip
+        const total = subtotal - discount + tip
         const method = String(split.paymentMethod || 'cash').toLowerCase()
         const receiptNo = `RCP-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
         const sale = await tx.sale.create({
           data: {
             receiptNo, tenantId: order.tenantId, branchId: order.branchId,
-            userId: req.user.id, servedBy: order.waiter?.name || [req.user.fname, req.user.lname].filter(Boolean).join(' ').trim() || req.user.email || 'Server not recorded', customerName: order.customer?.name || null, subtotal, discount: 0, tax: 0, total,
+            userId: req.user.id, servedBy: order.waiter?.name || [req.user.fname, req.user.lname].filter(Boolean).join(' ').trim() || req.user.email || 'Server not recorded', customerName: order.customer?.name || null, subtotal, discount, tax: 0, total,
             paymentMethod: method, status: 'completed',
             items: { create: splitItems.map(item => ({ productId: item.productId, quantity: item.quantity, price: item.price, cost: item.product.cost, discount: item.discount, total: item.total })) }
           }
@@ -1418,12 +1461,12 @@ router.post('/happy-hour', authenticateToken, requireAnyPermission(['canCreateRe
   try {
     const scope = await resolveBranchScope(prisma, req)
     const { name, productId, startTime, endTime, daysOfWeek, discountType, discountValue } = req.body
-    if (!name || !name.trim()) return res.status(400).json({ error: 'Rule name is required' })
-    if (!productId) return res.status(400).json({ error: 'Product is required' })
-    if (!startTime || !endTime) return res.status(400).json({ error: 'Start and end times are required' })
-    if (discountValue === undefined || discountValue <= 0) return res.status(400).json({ error: 'Discount value must be greater than 0' })
+    const draft = { name, productId, startTime, endTime, daysOfWeek, discountType, discountValue: Number(discountValue) }
+    if (!validHappyHourRule(draft)) return res.status(400).json({ error: 'Enter a name, product, valid time range and days, plus a positive fixed discount or percentage from 1 to 100.' })
+    const product = await prisma.product.findFirst({ where: scopedWhere(scope, { id: productId, isActive: true }), select: { id: true } })
+    if (!product) return res.status(404).json({ error: 'Choose an active product from this business and branch.' })
     const rule = await prisma.happyHourRule.create({
-      data: { tenantId: scope.tenantId, branchId: scope.branchId, name, productId, startTime, endTime, daysOfWeek, discountType, discountValue }
+      data: { tenantId: scope.tenantId, branchId: scope.branchId, name: name.trim(), productId, startTime, endTime, daysOfWeek: daysOfWeek || null, discountType, discountValue: Number(discountValue) }
     })
     res.status(201).json(rule)
   } catch (error) { handleBranchError(res, error) }
@@ -1431,9 +1474,16 @@ router.post('/happy-hour', authenticateToken, requireAnyPermission(['canCreateRe
 
 router.put('/happy-hour/:id', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarMenu']), requireModuleFeature('restaurant.happy_hour', 'bar.happy_hour'), async (req, res) => {
   try {
-    const { name, productId, startTime, endTime, daysOfWeek, discountType, discountValue, isActive } = req.body
+    const scope = await resolveBranchScope(prisma, req)
+    const current = await prisma.happyHourRule.findFirst({ where: scopedWhere(scope, { id: req.params.id }) })
+    if (!current) return res.status(404).json({ error: 'Happy Hour rule not found in this business and branch.' })
+    const draft = { ...current, ...req.body, discountValue: Number(req.body.discountValue ?? current.discountValue) }
+    if (!validHappyHourRule(draft)) return res.status(400).json({ error: 'Enter a name, product, valid time range and days, plus a positive fixed discount or percentage from 1 to 100.' })
+    const product = await prisma.product.findFirst({ where: scopedWhere(scope, { id: draft.productId, isActive: true }), select: { id: true } })
+    if (!product) return res.status(404).json({ error: 'Choose an active product from this business and branch.' })
+    const { name, productId, startTime, endTime, daysOfWeek, discountType, isActive } = draft
     const rule = await prisma.happyHourRule.update({
-      where: { id: req.params.id }, data: { name, productId, startTime, endTime, daysOfWeek, discountType, discountValue, isActive }
+      where: { id: current.id }, data: { name: name.trim(), productId, startTime, endTime, daysOfWeek: daysOfWeek || null, discountType, discountValue: draft.discountValue, ...(typeof isActive === 'boolean' ? { isActive } : {}) }
     })
     res.json(rule)
   } catch (error) { handleBranchError(res, error) }
@@ -1441,7 +1491,9 @@ router.put('/happy-hour/:id', authenticateToken, requireAnyPermission(['canEditR
 
 router.delete('/happy-hour/:id', authenticateToken, requireAnyPermission(['canDeleteRestaurant', 'canDeleteBarMenu']), requireModuleFeature('restaurant.happy_hour', 'bar.happy_hour'), async (req, res) => {
   try {
-    await prisma.happyHourRule.delete({ where: { id: req.params.id } })
+    const scope = await resolveBranchScope(prisma, req)
+    const result = await prisma.happyHourRule.deleteMany({ where: scopedWhere(scope, { id: req.params.id }) })
+    if (!result.count) return res.status(404).json({ error: 'Happy Hour rule not found in this business and branch.' })
     res.json({ message: 'Happy hour rule deleted' })
   } catch (error) { handleBranchError(res, error) }
 })

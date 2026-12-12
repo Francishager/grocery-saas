@@ -16,6 +16,7 @@ import { SupportContactLinks } from '@/components/SupportContactLinks'
 import { FeatureGate } from '@/components/FeatureGuard'
 import { CurrencyRatesPanel } from '@/components/CurrencyRatesPanel'
 import EmailSenderSettings from '@/components/EmailSenderSettings'
+import TwoFactorSettings from '@/components/TwoFactorSettings'
 import { useFeatureAccess } from '@/services/featureAccessService'
 
 export default function BusinessSettingsPage() {
@@ -374,6 +375,8 @@ export default function BusinessSettingsPage() {
       )}
 
       {hasFeature('crm') && (user?.role === 'owner' || hasPermission('canViewSettings')) && <EmailSenderSettings />}
+
+      {(user?.role === 'owner' || hasPermission('canViewSettings')) && <TwoFactorSettings />}
 
       {settings && !canViewBusinessSettings && canPaySubscriptionInvoice && (
         <Card>

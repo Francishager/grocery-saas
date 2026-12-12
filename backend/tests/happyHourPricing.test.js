@@ -1,0 +1,50 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { annotateHappyHourEntries, applyHappyHourToItems, happyHourSaving, isHappyHourActive } from '../src/utils/happyHourPricing.js'
+
+const rule = overrides => ({
+  id: 'rule-1', productId: 'drink-1', name: 'Weekday offer', isActive: true,
+  startTime: '16:00', endTime: '18:00', daysOfWeek: '1,2,3,4,5',
+  discountType: 'percentage', discountValue: 20, ...overrides,
+})
+
+test('happy-hour schedules use the business timezone and only run within the configured days and window', () => {
+  assert.equal(isHappyHourActive(rule(), new Date('2026-12-14T13:30:00.000Z'), 'Africa/Kampala'), true)
+  assert.equal(isHappyHourActive(rule(), new Date('2026-12-14T15:30:00.000Z'), 'Africa/Kampala'), false)
+  assert.equal(isHappyHourActive(rule(), new Date('2026-12-13T14:00:00.000Z'), 'Africa/Kampala'), false)
+})
+
+test('overnight schedule attributes after-midnight time to the previous configured day', () => {
+  const overnight = rule({ startTime: '22:00', endTime: '02:00', daysOfWeek: '5' })
+  assert.equal(isHappyHourActive(overnight, new Date('2026-12-11T22:30:00.000Z'), 'Africa/Kampala'), true)
+  assert.equal(isHappyHourActive(overnight, new Date('2026-12-11T23:30:00.000Z'), 'Africa/Kampala'), false)
+})
+
+test('percentage and fixed discounts are capped at the item line total', () => {
+  assert.equal(happyHourSaving(10000, 2, rule()), 4000)
+  assert.equal(happyHourSaving(100, 1, rule({ discountType: 'fixed', discountValue: 150 })), 100)
+})
+
+test('order lines snapshot the best matching promotion without changing the menu price', () => {
+  const items = applyHappyHourToItems([{ productId: 'drink-1', station: 'bar', price: 10000, quantity: 2, discount: 0, total: 20000 }], [rule()])
+  assert.deepEqual(items[0], { productId: 'drink-1', station: 'bar', price: 10000, quantity: 2, discount: 4000, total: 16000, promotionName: 'Weekday offer' })
+})
+
+test('server menu annotations expose only active bar item offers', () => {
+  const entries = annotateHappyHourEntries([
+    { productId: 'drink-1', station: 'bar', price: 10000 },
+    { productId: 'food-1', station: 'kitchen', price: 10000 },
+  ], [rule()])
+  assert.equal(entries[0].effectivePrice, 8000)
+  assert.equal(entries[0].activePromotion.name, 'Weekday offer')
+  assert.equal(entries[1].activePromotion, undefined)
+})
+
+test('bar promotions do not discount food or other non-bar order lines', () => {
+  const items = applyHappyHourToItems([
+    { productId: 'drink-1', station: 'bar', price: 10000, quantity: 1, discount: 0, total: 10000 },
+    { productId: 'food-1', station: 'kitchen', price: 10000, quantity: 1, discount: 0, total: 10000 },
+  ], [rule({ productId: null })])
+  assert.equal(items[0].total, 8000)
+  assert.equal(items[1].total, 10000)
+})

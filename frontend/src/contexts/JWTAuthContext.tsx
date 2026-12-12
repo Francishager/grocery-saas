@@ -63,6 +63,8 @@ export interface LoginResult {
   user?: User
   tokens?: AuthTokens
   forceReset?: boolean
+  requiresTwoFactor?: boolean
+  twoFactorToken?: string
   email?: string
   message?: string
 }
@@ -80,6 +82,10 @@ export interface JWTAuthContextValue {
   error: string | null
   /** Login */
   login: (email: string, password: string, portal?: 'tenant' | 'saas_admin') => Promise<LoginResult>
+  /** Complete a login that requires a two-factor email code */
+  verifyTwoFactor: (twoFactorToken: string, code: string) => Promise<LoginResult>
+  /** Resend the two-factor email code */
+  resendTwoFactorCode: (twoFactorToken: string) => Promise<void>
   /** Logout */
   logout: () => Promise<void>
   /** Register */
@@ -272,6 +278,11 @@ export const JWTAuthProvider: React.FC<JWTAuthProviderProps> = ({
         return data
       }
 
+      // Handle two-factor challenge — no session is issued until the code is verified
+      if (data.requiresTwoFactor) {
+        return data
+      }
+
       const { user: userData, tokens: tokenData } = data
 
       const isPlatformAccount = userData?.isPlatformUser || ['saas_admin', 'platform_staff', 'platform_admin', 'super_admin'].includes(userData?.role)
@@ -369,6 +380,53 @@ export const JWTAuthProvider: React.FC<JWTAuthProviderProps> = ({
       setLoading(false)
     }
   }, [resolvedApiEndpoint, onLogin, tokenStorageKey, userStorageKey, refreshOnboardingStatus])
+
+  const completeAuthenticatedSession = useCallback(async (data: any): Promise<LoginResult> => {
+    const { user: userData, tokens: tokenData } = data
+    setUser(userData)
+    setTokens(tokenData)
+    persistAuth(userData, tokenData)
+    localStorage.setItem(SESSION_ACTIVITY_STORAGE_KEY, String(Date.now()))
+    await refreshOnboardingStatus(tokenData?.accessToken)
+    featureAccessService.reset()
+    onLogin?.(userData, tokenData)
+    return { user: userData, tokens: tokenData }
+  }, [onLogin, refreshOnboardingStatus])
+
+  const verifyTwoFactor = useCallback(async (twoFactorToken: string, code: string): Promise<LoginResult> => {
+    setLoading(true)
+    setError(null)
+    try {
+      const response = await fetch(`${resolvedApiEndpoint}/login/verify-2fa`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ twoFactorToken, code }),
+      })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) {
+        throw new Error(data.message || data.error || 'Verification failed')
+      }
+      if (data.forceReset) return data
+      return await completeAuthenticatedSession(data)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Verification failed')
+      throw err
+    } finally {
+      setLoading(false)
+    }
+  }, [resolvedApiEndpoint, completeAuthenticatedSession])
+
+  const resendTwoFactorCode = useCallback(async (twoFactorToken: string): Promise<void> => {
+    const response = await fetch(`${resolvedApiEndpoint}/login/2fa/resend`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ twoFactorToken }),
+    })
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      throw new Error(data.message || data.error || 'Could not resend the code')
+    }
+  }, [resolvedApiEndpoint])
 
   const logout = useCallback(async () => {
     setLoading(true)
@@ -797,6 +855,8 @@ export const JWTAuthProvider: React.FC<JWTAuthProviderProps> = ({
     loading,
     error,
     login,
+    verifyTwoFactor,
+    resendTwoFactorCode,
     logout,
     register,
     refreshTokens,

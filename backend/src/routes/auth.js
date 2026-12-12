@@ -81,6 +81,7 @@ async function userPayload(user, userPerm, tenantFeatures = null) {
     cashAccount: user.cashAccount || null,
     isPlatformUser,
     securitySetupRequired,
+    twoFactorEnabled: user.twoFactorEnabled === true,
     securityScopeVersion: BUSINESS_SWITCH_SECURITY_SCOPE_VERSION,
     businessSwitchSecurityMethod: user.businessSwitchSecurityMethod || null,
     permissions,
@@ -127,6 +128,80 @@ async function getTenantSessionContext(user, tenantId) {
   };
 }
 
+// Issues the session response shared by password login and the 2FA verify step.
+async function completeLogin(req, res, user, portal) {
+  const targetTenantId = user.tenantId;
+  const context = await getTenantSessionContext(user, targetTenantId);
+  if (!context) return res.status(403).json({ message: 'Business access has been removed.', code: 'TENANT_ACCESS_REVOKED' });
+  const tenantBlock = await enforceTenantSubscriptionAccess(context.tenant, context.sessionUser);
+  const subscriptionPaymentAccess = tenantBlock?.code === 'SUBSCRIPTION_PAYMENT_REQUIRED';
+  if (tenantBlock && !subscriptionPaymentAccess) {
+    await logAuthenticationEvent(req, "login_blocked_subscription", user, 403);
+    return res.status(403).json(tenantBlock);
+  }
+  const hoursBlock = workingHoursAccessPayload(context.sessionUser, context.tenant);
+  if (hoursBlock && !subscriptionPaymentAccess) {
+    await logAuthenticationEvent(req, "login_blocked_schedule", user, 403);
+    return res.status(403).json(hoursBlock);
+  }
+
+  // Force password reset if otpCode is present (first login after admin invite)
+  if (user.otpCode && user.otpExpires && new Date(user.otpExpires) > new Date()) {
+    await logLogin(req, user, true, "Password reset required");
+    return res.json({
+      forceReset: true,
+      email: user.email,
+      message: "Please reset your password using the OTP sent to your email",
+    });
+  }
+
+  const userPerm = context.crossTenantOwner ? null : await prisma.userPermission.findUnique({ where: { userId: user.id } });
+  const tenantFeatures = targetTenantId ? await getTenantFeatures(targetTenantId) : new Set();
+
+  const tokens = createSessionTokens(
+    { id: user.id, email: user.email, role: context.sessionUser.role, tenantId: targetTenantId, activeTenantId: targetTenantId, branchId: context.crossTenantOwner ? null : primaryBranchId(user), isPlatformUser: user.role === "saas_admin" || user.role === "platform_staff" },
+    getJwtSecret()
+  );
+
+  await prisma.user.update({ where: { id: user.id }, data: { lastLogin: new Date(), loginOtpCode: null, loginOtpExpires: null } });
+  await logLogin(req, user, true);
+
+  return res.json({
+    user: await userPayload(context.sessionUser, userPerm, tenantFeatures),
+    tokens,
+  });
+}
+
+const TWO_FACTOR_OTP_TTL_MS = 10 * 60 * 1000;
+
+function twoFactorToken(user, portal) {
+  return jwt.sign(
+    { id: user.id, email: user.email, portal, purpose: 'login-2fa' },
+    getJwtSecret(),
+    { expiresIn: '10m' }
+  );
+}
+
+async function sendLoginOtp(req, res, user, portal) {
+  const otp = String(randomInt(100000, 1000000));
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { loginOtpCode: otp, loginOtpExpires: new Date(Date.now() + TWO_FACTOR_OTP_TTL_MS) },
+  });
+  try {
+    await sendMail(
+      user.email,
+      'Your JibuSales sign-in code',
+      `<p>Hello ${user.fname || ''},</p><p>Your two-factor sign-in code is <b>${otp}</b>.</p><p>It expires in 10 minutes. If you did not try to sign in, change your password immediately.</p>`
+    );
+  } catch (mailError) {
+    console.error('2FA code email failed:', mailError?.message || mailError);
+    return res.status(503).json({ message: 'Could not send the verification code. Check the email delivery configuration.' });
+  }
+  await logAuthenticationEvent(req, 'login_2fa_code_sent', user);
+  return res.json({ requiresTwoFactor: true, twoFactorToken: twoFactorToken(user, portal), email: user.email });
+}
+
 // Login
 router.post("/login", loginIpLimiter, loginIdentityLimiter, async (req, res) => {
   try {
@@ -164,49 +239,129 @@ router.post("/login", loginIpLimiter, loginIdentityLimiter, async (req, res) => 
       return res.status(401).json({ message: 'These credentials cannot sign in to this portal.' });
     }
 
-    const targetTenantId = user.tenantId;
-    const context = await getTenantSessionContext(user, targetTenantId);
-    if (!context) return res.status(403).json({ message: 'Business access has been removed.', code: 'TENANT_ACCESS_REVOKED' });
-    const tenantBlock = await enforceTenantSubscriptionAccess(context.tenant, context.sessionUser);
-    const subscriptionPaymentAccess = tenantBlock?.code === 'SUBSCRIPTION_PAYMENT_REQUIRED';
-    if (tenantBlock && !subscriptionPaymentAccess) {
-      await logAuthenticationEvent(req, "login_blocked_subscription", user, 403);
-      return res.status(403).json(tenantBlock);
-    }
-    const hoursBlock = workingHoursAccessPayload(context.sessionUser, context.tenant);
-    if (hoursBlock && !subscriptionPaymentAccess) {
-      await logAuthenticationEvent(req, "login_blocked_schedule", user, 403);
-      return res.status(403).json(hoursBlock);
+    if (user.twoFactorEnabled) {
+      return await sendLoginOtp(req, res, user, portal);
     }
 
-    // Force password reset if otpCode is present (first login after admin invite)
-    if (user.otpCode && user.otpExpires && new Date(user.otpExpires) > new Date()) {
-      await logLogin(req, user, true, "Password reset required");
-      return res.json({
-        forceReset: true,
-        email: user.email,
-        message: "Please reset your password using the OTP sent to your email",
-      });
-    }
-
-    const userPerm = context.crossTenantOwner ? null : await prisma.userPermission.findUnique({ where: { userId: user.id } });
-    const tenantFeatures = targetTenantId ? await getTenantFeatures(targetTenantId) : new Set();
-
-    const tokens = createSessionTokens(
-      { id: user.id, email: user.email, role: context.sessionUser.role, tenantId: targetTenantId, activeTenantId: targetTenantId, branchId: context.crossTenantOwner ? null : primaryBranchId(user), isPlatformUser: user.role === "saas_admin" || user.role === "platform_staff" },
-      getJwtSecret()
-    );
-
-    await prisma.user.update({ where: { id: user.id }, data: { lastLogin: new Date() } });
-    await logLogin(req, user, true);
-
-    res.json({
-      user: await userPayload(context.sessionUser, userPerm, tenantFeatures),
-      tokens,
-    });
+    return await completeLogin(req, res, user, portal);
   } catch (err) {
     console.error("Login error:", err?.code || err?.name || "UNKNOWN_ERROR");
     res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+const twoFactorVerifyLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 20, keyGenerator: identityKey, countStatusCodes: [400, 401], policyName: 'login-2fa' });
+
+async function userForTwoFactor(req, res) {
+  const token = String(req.body?.twoFactorToken || '');
+  if (!token) {
+    res.status(400).json({ message: 'Verification session missing. Sign in again.' });
+    return null;
+  }
+  let decoded;
+  try {
+    decoded = jwt.verify(token, getJwtSecret());
+  } catch {
+    res.status(401).json({ message: 'Verification session expired. Sign in again.' });
+    return null;
+  }
+  if (decoded?.purpose !== 'login-2fa' || !decoded?.id) {
+    res.status(401).json({ message: 'Invalid verification session.' });
+    return null;
+  }
+  const user = await prisma.user.findUnique({
+    where: { id: decoded.id },
+    include: {
+      tenant: true,
+      cashAccount: { select: { id: true, name: true, type: true } },
+      branches: { orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }] },
+    },
+  });
+  if (!user || !user.isActive || !user.twoFactorEnabled) {
+    res.status(401).json({ message: 'Account is not available for verification.' });
+    return null;
+  }
+  return { user, portal: ['tenant', 'saas_admin'].includes(decoded.portal) ? decoded.portal : 'tenant' };
+}
+
+router.post("/login/verify-2fa", twoFactorVerifyLimiter, async (req, res) => {
+  try {
+    const context = await userForTwoFactor(req, res);
+    if (!context) return;
+    const { user, portal } = context;
+    const code = String(req.body?.code || '').trim();
+    if (!code) return res.status(400).json({ message: 'Enter the verification code.' });
+    if (!user.loginOtpCode || !user.loginOtpExpires || new Date(user.loginOtpExpires) < new Date() || String(user.loginOtpCode) !== code) {
+      await logAuthenticationEvent(req, 'login_2fa_failed', user, 401);
+      return res.status(401).json({ message: 'Invalid or expired verification code.' });
+    }
+    return await completeLogin(req, res, user, portal);
+  } catch (err) {
+    console.error("2FA verify error:", err?.code || err?.name || "UNKNOWN_ERROR");
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+router.post("/login/2fa/resend", twoFactorVerifyLimiter, async (req, res) => {
+  try {
+    const context = await userForTwoFactor(req, res);
+    if (!context) return;
+    return await sendLoginOtp(req, res, context.user, context.portal);
+  } catch (err) {
+    console.error("2FA resend error:", err?.code || err?.name || "UNKNOWN_ERROR");
+    res.status(500).json({ message: "Internal server error" });
+  }
+});
+
+// Opt-in two-factor management (authenticated)
+router.get('/2fa/status', authenticateToken, async (req, res) => {
+  try {
+    const user = await prisma.user.findUnique({ where: { id: req.user.id }, select: { twoFactorEnabled: true, email: true } });
+    res.json({ enabled: Boolean(user?.twoFactorEnabled), email: user?.email || null });
+  } catch (error) {
+    console.error('2FA status lookup failed:', error.code || error.message);
+    res.status(503).json({ error: 'Two-factor status could not be verified.' });
+  }
+});
+
+async function verifyAccountPassword(req, res) {
+  const password = String(req.body?.password || '');
+  if (!password) {
+    res.status(400).json({ error: 'Enter your account password to confirm.' });
+    return null;
+  }
+  const user = await prisma.user.findUnique({ where: { id: req.user.id }, select: { id: true, password: true } });
+  if (!user || !(await bcrypt.compare(password, user.password))) {
+    await logAuthenticationEvent(req, '2fa_setting_failed', { id: req.user.id, email: req.user.email, tenantId: req.user.tenantId }, 401);
+    res.status(401).json({ error: 'Password confirmation failed.' });
+    return null;
+  }
+  return user;
+}
+
+router.post('/2fa/enable', authenticateToken, securityActionLimiter, async (req, res) => {
+  try {
+    const user = await verifyAccountPassword(req, res);
+    if (!user) return;
+    await prisma.user.update({ where: { id: user.id }, data: { twoFactorEnabled: true, loginOtpCode: null, loginOtpExpires: null } });
+    await logAuthenticationEvent(req, '2fa_enabled', { id: user.id, email: req.user.email, tenantId: req.user.tenantId });
+    res.json({ enabled: true });
+  } catch (error) {
+    console.error('2FA enable failed:', error.code || error.message);
+    res.status(500).json({ error: 'Could not enable two-factor sign-in.' });
+  }
+});
+
+router.post('/2fa/disable', authenticateToken, securityActionLimiter, async (req, res) => {
+  try {
+    const user = await verifyAccountPassword(req, res);
+    if (!user) return;
+    await prisma.user.update({ where: { id: user.id }, data: { twoFactorEnabled: false, loginOtpCode: null, loginOtpExpires: null } });
+    await logAuthenticationEvent(req, '2fa_disabled', { id: user.id, email: req.user.email, tenantId: req.user.tenantId });
+    res.json({ enabled: false });
+  } catch (error) {
+    console.error('2FA disable failed:', error.code || error.message);
+    res.status(500).json({ error: 'Could not disable two-factor sign-in.' });
   }
 });
 

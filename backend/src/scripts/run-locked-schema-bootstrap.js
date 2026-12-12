@@ -66,6 +66,7 @@ const requiredScripts = [
   'ensure-customer-groups-schema.js',
   'ensure-customer-email-consent-schema.js',
   'ensure-rate-limit-buckets-schema.js',
+  'ensure-user-two-factor-schema.js',
 ];
 
 const optionalScripts = [

@@ -35,6 +35,16 @@ try {
     }, { timeout: 30000 });
     console.log('Restaurant menu catalog schema ready.');
   }
+
+  const orderItemsTable = await prisma.$queryRawUnsafe(`
+    SELECT EXISTS (
+      SELECT FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_name = 'restaurant_order_items'
+    );
+  `);
+  if (orderItemsTable[0]?.exists) {
+    await prisma.$executeRawUnsafe('ALTER TABLE "restaurant_order_items" ADD COLUMN IF NOT EXISTS "promotionName" TEXT');
+  }
 } catch (error) {
   // Log error but don't exit - allow server to start
   console.error('Unable to prepare restaurant menu catalog schema.', error.code || '');

@@ -22,9 +22,18 @@ export default function LoginPage() {
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
   const [currentSlide, setCurrentSlide] = useState(0)
-  const { login } = useJWTAuth()
+  const [twoFactorToken, setTwoFactorToken] = useState<string | null>(null)
+  const [otpCode, setOtpCode] = useState('')
+  const [resendCooldown, setResendCooldown] = useState(0)
+  const { login, verifyTwoFactor, resendTwoFactorCode } = useJWTAuth()
   const navigate = useNavigate()
   const { toast } = useToast()
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return
+    const timer = setTimeout(() => setResendCooldown((value) => value - 1), 1000)
+    return () => clearTimeout(timer)
+  }, [resendCooldown])
 
   useEffect(() => {
     const message = sessionStorage.getItem('tenant_account_blocked_message')
@@ -55,22 +64,16 @@ export default function LoginPage() {
         return
       }
 
-      // Route based on the actual login response (not stale React state)
-      if (result.user?.isPlatformUser || result.user?.role === 'saas_admin') {
-        toast({
-          variant: 'destructive',
-          title: 'Wrong Login Page',
-          description: 'JibuSales Admin should login at /saas/login',
-        })
+      // Handle two-factor email code challenge
+      if (result.requiresTwoFactor && result.twoFactorToken) {
+        setTwoFactorToken(result.twoFactorToken)
+        setOtpCode('')
+        setResendCooldown(30)
+        toast({ title: 'Two-factor verification', description: `We emailed a sign-in code to ${result.email || email}.` })
         return
       }
 
-      toast({
-        title: loginGreeting(result.user),
-        description: 'Logged in successfully',
-      })
-
-      navigate('/tenant/dashboard')
+      completeLoginNavigation(result)
     } catch (error: any) {
       toast({
         variant: 'destructive',
@@ -79,6 +82,60 @@ export default function LoginPage() {
       })
     } finally {
       setLoading(false)
+    }
+  }
+
+  const completeLoginNavigation = (result: any) => {
+    // Route based on the actual login response (not stale React state)
+    if (result.user?.isPlatformUser || result.user?.role === 'saas_admin') {
+      toast({
+        variant: 'destructive',
+        title: 'Wrong Login Page',
+        description: 'JibuSales Admin should login at /saas/login',
+      })
+      return
+    }
+
+    toast({
+      title: loginGreeting(result.user),
+      description: 'Logged in successfully',
+    })
+
+    navigate('/tenant/dashboard')
+  }
+
+  const handleVerifyTwoFactor = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!twoFactorToken || !otpCode.trim()) return
+    setLoading(true)
+    try {
+      const result = await verifyTwoFactor(twoFactorToken, otpCode.trim())
+      if (result.forceReset) {
+        toast({ title: 'Password Reset Required', description: result.message || 'Please reset your password' })
+        navigate(`/forgot-password?email=${encodeURIComponent(result.email || email)}&mode=reset`)
+        return
+      }
+      setTwoFactorToken(null)
+      completeLoginNavigation(result)
+    } catch (error: any) {
+      toast({
+        variant: 'destructive',
+        title: 'Verification failed',
+        description: error.message || 'Invalid or expired code',
+      })
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleResendCode = async () => {
+    if (!twoFactorToken || resendCooldown > 0) return
+    try {
+      await resendTwoFactorCode(twoFactorToken)
+      setResendCooldown(30)
+      toast({ title: 'Code resent', description: 'Check your email for the new sign-in code.' })
+    } catch (error: any) {
+      toast({ variant: 'destructive', title: 'Could not resend', description: error.message || 'Try again shortly.' })
     }
   }
 
@@ -124,10 +181,44 @@ export default function LoginPage() {
       <div className="w-full lg:w-[41.67%] flex items-center justify-center p-8 bg-white">
         <div className="w-full max-w-md">
           <div className="text-center mb-8">
-            <h1 className="text-2xl font-semibold text-gray-900 mb-2">Welcome back</h1>
-            <p className="text-gray-500">Sign in to continue</p>
+            <h1 className="text-2xl font-semibold text-gray-900 mb-2">{twoFactorToken ? 'Two-factor verification' : 'Welcome back'}</h1>
+            <p className="text-gray-500">{twoFactorToken ? `Enter the 6-digit code sent to ${email}` : 'Sign in to continue'}</p>
           </div>
 
+          {twoFactorToken ? (
+            <form onSubmit={handleVerifyTwoFactor} className="space-y-5">
+              <div className="space-y-2">
+                <Label htmlFor="otpCode">Verification code</Label>
+                <Input
+                  id="otpCode"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  placeholder="123456"
+                  maxLength={6}
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
+                  required
+                  disabled={loading}
+                  className="h-11 text-center text-lg tracking-[0.5em]"
+                  autoFocus
+                />
+              </div>
+
+              <Button type="submit" className="w-full h-11 bg-blue-600 hover:bg-blue-700" disabled={loading || otpCode.length !== 6}>
+                {loading ? 'Verifying...' : 'Verify & sign in'}
+              </Button>
+
+              <div className="flex items-center justify-between text-sm">
+                <button type="button" onClick={() => { setTwoFactorToken(null); setOtpCode('') }} className="text-gray-500 hover:underline">
+                  ← Back to sign in
+                </button>
+                <button type="button" onClick={handleResendCode} disabled={resendCooldown > 0} className="text-blue-600 hover:underline disabled:text-gray-400">
+                  {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend code'}
+                </button>
+              </div>
+            </form>
+          ) : (
           <form onSubmit={handleSubmit} className="space-y-5">
             <div className="space-y-2">
               <Label htmlFor="email">Email</Label>
@@ -180,6 +271,7 @@ export default function LoginPage() {
               <SupportContactLinks compact className="justify-center" message="Hello JibuSales Support Team, I need help accessing my business account." />
             </div>
           </form>
+          )}
         </div>
       </div>
     </div>

@@ -614,6 +614,9 @@ model User {
   teamMessagingLastSeenAt             DateTime?
   otpCode                             String?
   otpExpires                          DateTime?
+  twoFactorEnabled                    Boolean                       @default(false) // User opted in to email-OTP second factor at login
+  loginOtpCode                        String?
+  loginOtpExpires                     DateTime?
   hasCompletedOnboarding              Boolean                       @default(false) // Tenant onboarding guide completion status
   onboardingCompletedAt               DateTime? // When user completed the onboarding guide
   cashAccountId                       String? // Assigned cash account for cash handling accountability
@@ -5190,6 +5193,7 @@ model RestaurantOrderItem {
   price               Float           @default(0)
   discount            Float           @default(0)
   total               Float           @default(0)
+  promotionName       String?
   station             String? // "kitchen" or "bar" — determines KOT vs BOT
   status              ItemStatus      @default(pending)
   specialInstructions String?
