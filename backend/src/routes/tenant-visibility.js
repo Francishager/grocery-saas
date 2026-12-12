@@ -344,11 +344,15 @@ router.get('/audit/analytics', authenticateToken, requirePlatformAdmin, async (r
         select: {
           id: true, tenantId: true, userId: true, userEmail: true, branchId: true,
           ip: true, action: true, model: true, severity: true, createdAt: true, changes: true,
-          tenant: { select: { id: true, name: true } },
         },
       }),
       prisma.auditLog.count({ where }),
     ]);
+    const tenantIds = [...new Set(logs.map(l => l.tenantId).filter(Boolean))];
+    const tenantRows = tenantIds.length
+      ? await prisma.tenant.findMany({ where: { id: { in: tenantIds } }, select: { id: true, name: true } })
+      : [];
+    const tenantNames = new Map(tenantRows.map(t => [t.id, t.name]));
 
     const isEngagement = (action) => action === 'view' || action === 'engagement';
     const dayKey = (d) => new Date(d).toISOString().slice(0, 10);
@@ -404,7 +408,7 @@ router.get('/audit/analytics', authenticateToken, requirePlatformAdmin, async (r
 
       let t = tenantMap.get(log.tenantId);
       if (!t) {
-        t = { tenantId: log.tenantId, tenantName: log.tenant?.name || 'Unknown', events: 0, pageViews: 0, activeMs: 0, interactions: 0, users: new Set(), features: new Set(), logins: 0, failedLogins: 0, deletes: 0, sensitiveActions: 0, lastActiveAt: null, dailyEvents: new Map() };
+        t = { tenantId: log.tenantId, tenantName: tenantNames.get(log.tenantId) || 'Unknown', events: 0, pageViews: 0, activeMs: 0, interactions: 0, users: new Set(), features: new Set(), logins: 0, failedLogins: 0, deletes: 0, sensitiveActions: 0, lastActiveAt: null, dailyEvents: new Map() };
         tenantMap.set(log.tenantId, t);
       }
       t.events++;
@@ -430,7 +434,7 @@ router.get('/audit/analytics', authenticateToken, requirePlatformAdmin, async (r
 
       const uKey = log.userId || 'unknown';
       let u = userMap.get(uKey);
-      if (!u) { u = { userId: log.userId, userEmail: log.userEmail || '', tenantId: log.tenantId, tenantName: log.tenant?.name || '', events: 0, activeMs: 0, lastActionAt: null }; userMap.set(uKey, u); }
+      if (!u) { u = { userId: log.userId, userEmail: log.userEmail || '', tenantId: log.tenantId, tenantName: tenantNames.get(log.tenantId) || '', events: 0, activeMs: 0, lastActionAt: null }; userMap.set(uKey, u); }
       u.events++; u.activeMs += activeMs;
       const uts = new Date(log.createdAt).getTime();
       if (!u.lastActionAt || uts > new Date(u.lastActionAt).getTime()) { u.lastActionAt = log.createdAt; u.lastAction = log.action; }
