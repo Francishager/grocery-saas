@@ -961,7 +961,7 @@ export default function RestaurantPage() {
           <TabsTrigger value="recipes">Recipes</TabsTrigger>
           <TabsTrigger value="delivery">Delivery</TabsTrigger>
           <TabsTrigger value="waiters">Waiters</TabsTrigger>
-          <TabsTrigger value="happy-hour"><Timer className="h-3 w-3 mr-1" /> Happy Hour</TabsTrigger>
+          <TabsTrigger value="happy-hour"><Timer className="h-3 w-3 mr-1" /> {barWorkspace ? 'Promotions & Happy Hour' : 'Happy Hour'}</TabsTrigger>
           <TabsTrigger value="combos"><Tag className="h-3 w-3 mr-1" /> Combos</TabsTrigger>
           <TabsTrigger value="tips"><DollarSign className="h-3 w-3 mr-1" /> Tips</TabsTrigger>
         </TabsList>
@@ -1279,7 +1279,7 @@ export default function RestaurantPage() {
 
         {/* Happy Hour */}
         <TabsContent value="happy-hour">
-          <div className="flex justify-end mb-4">{(barWorkspace ? hasPermission('canCreateBarMenu') : canCreateRestaurant) && <Button onClick={() => setShowHappyHourModal(true)}><Plus className="h-4 w-4 mr-1" /> Add Rule</Button>}</div>
+          <div className="flex justify-end mb-4">{(barWorkspace ? hasPermission('canCreateBarMenu') : canCreateRestaurant) && <Button onClick={() => setShowHappyHourModal(true)}><Plus className="h-4 w-4 mr-1" /> {barWorkspace ? 'Create promotion' : 'Add Rule'}</Button>}</div>
           <div className="space-y-3">
             {happyHours.map(h => (
               <Card key={h.id} className={h.isActive ? '' : 'opacity-50'}>
@@ -1291,7 +1291,7 @@ export default function RestaurantPage() {
               </Card>
             ))}
           </div>
-          {happyHours.length === 0 && <div className="text-center text-muted-foreground py-8">No happy hour rules yet. Create time-based discounts for products.</div>}
+          {happyHours.length === 0 && <div className="text-center text-muted-foreground py-8">{barWorkspace ? 'No bar promotions yet. Create an offer with a schedule and discount; it will apply automatically to eligible bar orders.' : 'No happy hour rules yet. Create time-based discounts for products.'}</div>}
         </TabsContent>
 
         {/* Combos */}
@@ -1640,7 +1640,7 @@ export default function RestaurantPage() {
 
       {/* Happy Hour Modal */}
       <Dialog open={showHappyHourModal} onOpenChange={setShowHappyHourModal}>
-        <DialogContent><DialogHeader><DialogTitle>Add Happy Hour Rule</DialogTitle><DialogDescription>Set the time window and discount for the selected item.</DialogDescription></DialogHeader>
+        <DialogContent><DialogHeader><DialogTitle>{barWorkspace ? 'Create bar promotion' : 'Add Happy Hour Rule'}</DialogTitle><DialogDescription>Set the time window and discount for the selected item.</DialogDescription></DialogHeader>
           <div className="space-y-3">
             <div><Label>Rule Name</Label><Input value={happyHourForm.name} onChange={e => setHappyHourForm({ ...happyHourForm, name: e.target.value })} placeholder="Friday Cocktails 50% off" /></div>
             <div><Label>Product</Label><Select value={happyHourForm.productId} onValueChange={v => setHappyHourForm({ ...happyHourForm, productId: v })}><SelectTrigger><SelectValue placeholder="Select product" /></SelectTrigger><SelectContent>{products.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent></Select></div>

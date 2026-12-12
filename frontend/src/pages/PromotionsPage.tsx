@@ -186,8 +186,8 @@ export default function PromotionsPage() {
     <div className="space-y-6 p-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight flex items-center gap-2"><Tag className="h-7 w-7" />Promotions</h1>
-          <p className="text-muted-foreground">Basket deals and promo pricing applied automatically at the point of sale</p>
+          <h1 className="text-3xl font-bold tracking-tight flex items-center gap-2"><Tag className="h-7 w-7" />Sales Promotions</h1>
+          <p className="text-muted-foreground">General basket deals and product discounts applied automatically at checkout. Bar time-based offers are managed in Bar Promotions &amp; Happy Hour.</p>
         </div>
         {canManage && online && (
           <Button onClick={openCreate}><Plus className="mr-1 h-4 w-4" />New promotion</Button>

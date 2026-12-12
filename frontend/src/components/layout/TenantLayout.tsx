@@ -408,7 +408,7 @@ const settingsSubItems = [
   { to: '/tenant/settings', label: 'Business Profile', icon: Building2, feature: 'settings', permission: 'canViewSettings' },
   { to: '/tenant/branches', label: 'Branches', icon: GitBranch, feature: 'multi_branch', permission: 'canViewBranch' },
   { to: '/tenant/tax', label: 'Tax Management', icon: DollarSign, feature: 'settings.taxes', permission: 'canViewTax' },
-  { to: '/tenant/promotions', label: 'Promotions', icon: Tags, feature: 'settings', permission: 'canViewSettings' },
+  { to: '/tenant/promotions', label: 'Sales Promotions', icon: Tags, feature: 'settings', permission: 'canViewSettings' },
   { to: '/tenant/receipt-settings', label: 'Receipt Settings', icon: FileText, feature: 'settings', permission: 'canViewReceipt' },
   { to: '/tenant/roles', label: 'Roles & Permissions', icon: Shield, feature: 'settings.roles', permission: 'canViewStaff' },
 ]

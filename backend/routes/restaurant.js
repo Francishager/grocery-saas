@@ -1445,13 +1445,13 @@ router.get('/happy-hour', authenticateToken, requireAnyPermission(['canViewResta
     const productIds = [...new Set(rules.map(rule => rule.productId).filter(Boolean))]
     const products = productIds.length ? await prisma.product.findMany({
       where: { tenantId: scope.tenantId, id: { in: productIds } },
-      select: { id: true, product_name: true },
+      select: { id: true, name: true },
     }) : []
     const productsById = new Map(products.map(product => [product.id, product]))
     res.json(rules.map(rule => ({
       ...rule,
       product: rule.productId && productsById.has(rule.productId)
-        ? { id: rule.productId, name: productsById.get(rule.productId).product_name }
+        ? { id: rule.productId, name: productsById.get(rule.productId).name }
         : null,
     })))
   } catch (error) { handleBranchError(res, error) }

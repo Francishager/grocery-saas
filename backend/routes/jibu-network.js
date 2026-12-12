@@ -204,7 +204,7 @@ router.post('/contacts', requirePermission('canSendTeamMessages'), async (req, r
 router.delete('/contacts/:jibuId', requirePermission('canSendTeamMessages'), async (req, res) => {
   const id = networkId(req.params.jibuId);
   if (!validNetworkId(id)) return fail(res, 400, 'Enter a complete JibuSales ID including its country code.');
-  const target = await prisma.user.findFirst({ where: { jibuId: id }, select: { id: true } });
+  const target = await prisma.user.findFirst({ where: { jibuId: id, jibuNetworkEnabled: true, isActive: true }, select: { id: true } });
   if (target) await prisma.jibuNetworkContact.deleteMany({ where: { ownerId: req.user.id, contactUserId: target.id } });
   res.json({ saved: false });
 });

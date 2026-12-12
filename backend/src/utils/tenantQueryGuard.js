@@ -43,6 +43,29 @@ function containsTenantId(node, depth = 0) {
   return Object.values(node).some((value) => containsTenantId(value, depth + 1));
 }
 
+export function isApprovedCrossTenantLookup(model, operation, args, context) {
+  const where = args?.where || {};
+  if (model === 'TenantMembership' && operation === 'findMany') {
+    return Boolean(context?.userId && where.userId === context.userId && !where.OR && !where.NOT);
+  }
+
+  if (model !== 'User' || operation !== 'findFirst') return false;
+  if (context?.userId && where.id === context.userId && !where.OR && !where.NOT) return true;
+
+  const publicProfileFields = new Set(['id', 'fname', 'lname', 'avatar', 'jibuId']);
+  const selectedFields = Object.entries(args?.select || {});
+  return Boolean(
+    typeof where.jibuId === 'string'
+    && where.jibuNetworkEnabled === true
+    && where.isActive === true
+    && selectedFields.length > 0
+    && selectedFields.every(([field, selected]) => publicProfileFields.has(field) && selected === true)
+    && !args?.include
+    && !where.OR
+    && !where.NOT
+  );
+}
+
 function guard(model, operation, args) {
   if (MODE === 'off' || !GUARDED_ACTIONS.has(operation)) return;
   if (!model || !tenantModels.has(model)) return;
@@ -53,6 +76,7 @@ function guard(model, operation, args) {
 
   const where = args?.where;
   if (where && containsTenantId(where)) return;
+  if (isApprovedCrossTenantLookup(model, operation, args, ctx)) return;
 
   const fingerprint = `${model}.${operation}`;
   const detail = { model, action: operation, tenantId, where: where ? 'present-without-tenantId' : 'absent' };

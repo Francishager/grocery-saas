@@ -297,7 +297,8 @@ export const authenticateToken = async (req, res, next) => {
 const nextWithTenantContext = (req, res, next) => {
   const tenantId = req.user?.tenantId || req.user?.activeTenantId || req.user?.tenant_id || null;
   const role = req.user?.role || null;
-  runWithRequestContext({ tenantId, role }, () => next());
+  const userId = req.user?.id || null;
+  runWithRequestContext({ tenantId, role, userId }, () => next());
 };
 
 /**
