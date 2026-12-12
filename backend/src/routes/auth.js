@@ -159,7 +159,7 @@ async function completeLogin(req, res, user, portal) {
   const tenantFeatures = targetTenantId ? await getTenantFeatures(targetTenantId) : new Set();
 
   const tokens = createSessionTokens(
-    { id: user.id, email: user.email, role: context.sessionUser.role, tenantId: targetTenantId, activeTenantId: targetTenantId, branchId: context.crossTenantOwner ? null : primaryBranchId(user), isPlatformUser: user.role === "saas_admin" || user.role === "platform_staff" },
+    { id: user.id, email: user.email, role: context.sessionUser.role, tenantId: targetTenantId, activeTenantId: targetTenantId, branchId: context.crossTenantOwner ? null : primaryBranchId(user), isPlatformUser: user.role === "saas_admin" || user.role === "platform_staff", authTokenVersion: user.authTokenVersion || 0 },
     getJwtSecret()
   );
 
@@ -545,6 +545,7 @@ router.post('/switch-business', authenticateToken, securityActionLimiter, async 
       tenantId: targetTenantId, activeTenantId: targetTenantId,
       branchId: context.crossTenantOwner ? null : primaryBranchId(baseUser),
       isPlatformUser: false,
+      authTokenVersion: baseUser.authTokenVersion || 0,
     }, getJwtSecret());
     const responseUser = {
       ...(await userPayload(context.sessionUser, userPerm, tenantFeatures)),
@@ -591,6 +592,9 @@ router.post("/refresh", refreshLimiter, async (req, res) => {
     if (!user || !user.isActive) {
       return res.status(401).json({ message: "User not found or inactive" });
     }
+    if (Number(decoded.authTokenVersion || 0) !== Number(user.authTokenVersion || 0)) {
+      return res.status(401).json({ message: 'Session has been revoked. Sign in again.', code: 'SESSION_REVOKED' });
+    }
 
     const targetTenantId = decoded.activeTenantId || decoded.tenantId || user.tenantId;
     const context = await getTenantSessionContext(user, targetTenantId);
@@ -605,7 +609,7 @@ router.post("/refresh", refreshLimiter, async (req, res) => {
     const tenantFeatures = targetTenantId ? await getTenantFeatures(targetTenantId) : new Set();
 
     const tokens = createSessionTokens(
-      { id: user.id, email: user.email, role: context.sessionUser.role, tenantId: targetTenantId, activeTenantId: targetTenantId, branchId: context.crossTenantOwner ? null : primaryBranchId(user), isPlatformUser: user.role === "saas_admin" || user.role === "platform_staff" },
+      { id: user.id, email: user.email, role: context.sessionUser.role, tenantId: targetTenantId, activeTenantId: targetTenantId, branchId: context.crossTenantOwner ? null : primaryBranchId(user), isPlatformUser: user.role === "saas_admin" || user.role === "platform_staff", authTokenVersion: user.authTokenVersion || 0 },
       getJwtSecret()
     );
 
@@ -687,7 +691,7 @@ router.post("/reset-password", resetIpLimiter, resetIdentityLimiter, async (req,
     }
 
     const hashed = await bcrypt.hash(newPassword, 12);
-    await prisma.user.update({ where: { id: user.id }, data: { password: hashed, otpCode: null, otpExpires: null } });
+    await prisma.user.update({ where: { id: user.id }, data: { password: hashed, otpCode: null, otpExpires: null, authTokenVersion: { increment: 1 } } });
     res.json({ message: "Password updated" });
   } catch (err) {
     console.error("Reset password error:", err?.code || err?.name || "UNKNOWN_ERROR");
@@ -749,7 +753,7 @@ router.put("/change-password", authenticateToken, async (req, res) => {
     if (!match) return res.status(400).json({ error: "Current password is incorrect" });
 
     const hashed = await bcrypt.hash(String(newPassword), 12);
-    await prisma.user.update({ where: { id: req.user.id }, data: { password: hashed } });
+    await prisma.user.update({ where: { id: req.user.id }, data: { password: hashed, authTokenVersion: { increment: 1 } } });
     res.json({ message: "Password changed successfully" });
   } catch (err) {
     console.error("Change password error:", err?.code || err?.name || "UNKNOWN_ERROR");
@@ -791,6 +795,7 @@ router.post("/avatar", authenticateToken, upload.single("avatar"), async (req, r
 
 // Logout
 router.post("/logout", authenticateToken, async (req, res) => {
+  await prisma.user.update({ where: { id: req.user.id }, data: { authTokenVersion: { increment: 1 } } });
   await logLogout(req, req.user);
   res.json({ message: "Logged out" });
 });

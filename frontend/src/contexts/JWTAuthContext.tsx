@@ -446,6 +446,7 @@ export const JWTAuthProvider: React.FC<JWTAuthProviderProps> = ({
       setUser(null)
       setTokens(null)
       persistAuth(null, null)
+      localStorage.removeItem(offlineCacheKey)
       localStorage.removeItem(SESSION_ACTIVITY_STORAGE_KEY)
       // Reset feature access service on logout
       featureAccessService.reset()

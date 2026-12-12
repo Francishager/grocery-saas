@@ -4,6 +4,7 @@ try {
   const statements = [
     `ALTER TABLE IF EXISTS users ADD COLUMN IF NOT EXISTS "securitySetupCompletedAt" TIMESTAMP(3)`,
     `ALTER TABLE IF EXISTS users ADD COLUMN IF NOT EXISTS "businessSwitchSecurityMethod" TEXT`,
+    `ALTER TABLE IF EXISTS users ADD COLUMN IF NOT EXISTS "authTokenVersion" INTEGER NOT NULL DEFAULT 0`,
     `CREATE TABLE IF NOT EXISTS security_passkeys (
       id TEXT PRIMARY KEY,
       "userId" TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

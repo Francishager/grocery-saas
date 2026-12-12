@@ -54,7 +54,7 @@ function invitationPublicFields(inv, plan = null) {
 
 function createTokens(user) {
   return createSessionTokens(
-    { id: user.id, email: user.email, role: user.role, tenantId: user.tenantId, isPlatformUser: user.role === "saas_admin" },
+    { id: user.id, email: user.email, role: user.role, tenantId: user.tenantId, isPlatformUser: user.role === "saas_admin", authTokenVersion: user.authTokenVersion || 0 },
     getJwtSecret()
   );
 }

@@ -81,7 +81,7 @@ function validHappyHourRule(rule) {
   const discountValue = Number(rule.discountValue)
   const days = String(rule.daysOfWeek || '').trim()
   const validDays = !days || days.split(',').every(day => /^[0-6]$/.test(day.trim()))
-  return Boolean(String(rule.name || '').trim() && rule.productId && start && end && validDays &&
+  return Boolean(String(rule.name || '').trim() && start && end && validDays &&
     ['percentage', 'fixed'].includes(rule.discountType) && Number.isFinite(discountValue) && discountValue > 0 &&
     (rule.discountType !== 'percentage' || discountValue <= 100))
 }
@@ -1463,10 +1463,11 @@ router.post('/happy-hour', authenticateToken, requireAnyPermission(['canCreateRe
     const { name, productId, startTime, endTime, daysOfWeek, discountType, discountValue } = req.body
     const draft = { name, productId, startTime, endTime, daysOfWeek, discountType, discountValue: Number(discountValue) }
     if (!validHappyHourRule(draft)) return res.status(400).json({ error: 'Enter a name, product, valid time range and days, plus a positive fixed discount or percentage from 1 to 100.' })
-    const product = await prisma.product.findFirst({ where: scopedWhere(scope, { id: productId, isActive: true }), select: { id: true } })
-    if (!product) return res.status(404).json({ error: 'Choose an active product from this business and branch.' })
+    const product = productId ? await prisma.product.findFirst({ where: scopedWhere(scope, { id: productId, isActive: true }), select: { id: true } }) : null
+    const menuItem = product ? await prisma.restaurantMenuEntry.findFirst({ where: scopedWhere(scope, { productId, station: 'bar', isAvailable: true }), select: { id: true } }) : null
+    if (productId && (!product || !menuItem)) return res.status(404).json({ error: 'Choose an active product on the Bar menu, or select all bar products.' })
     const rule = await prisma.happyHourRule.create({
-      data: { tenantId: scope.tenantId, branchId: scope.branchId, name: name.trim(), productId, startTime, endTime, daysOfWeek: daysOfWeek || null, discountType, discountValue: Number(discountValue) }
+      data: { tenantId: scope.tenantId, branchId: scope.branchId, name: name.trim(), productId: productId || null, startTime, endTime, daysOfWeek: daysOfWeek || null, discountType, discountValue: Number(discountValue) }
     })
     res.status(201).json(rule)
   } catch (error) { handleBranchError(res, error) }
@@ -1479,11 +1480,12 @@ router.put('/happy-hour/:id', authenticateToken, requireAnyPermission(['canEditR
     if (!current) return res.status(404).json({ error: 'Happy Hour rule not found in this business and branch.' })
     const draft = { ...current, ...req.body, discountValue: Number(req.body.discountValue ?? current.discountValue) }
     if (!validHappyHourRule(draft)) return res.status(400).json({ error: 'Enter a name, product, valid time range and days, plus a positive fixed discount or percentage from 1 to 100.' })
-    const product = await prisma.product.findFirst({ where: scopedWhere(scope, { id: draft.productId, isActive: true }), select: { id: true } })
-    if (!product) return res.status(404).json({ error: 'Choose an active product from this business and branch.' })
+    const product = draft.productId ? await prisma.product.findFirst({ where: scopedWhere(scope, { id: draft.productId, isActive: true }), select: { id: true } }) : null
+    const menuItem = product ? await prisma.restaurantMenuEntry.findFirst({ where: scopedWhere(scope, { productId: draft.productId, station: 'bar', isAvailable: true }), select: { id: true } }) : null
+    if (draft.productId && (!product || !menuItem)) return res.status(404).json({ error: 'Choose an active product on the Bar menu, or select all bar products.' })
     const { name, productId, startTime, endTime, daysOfWeek, discountType, isActive } = draft
     const rule = await prisma.happyHourRule.update({
-      where: { id: current.id }, data: { name: name.trim(), productId, startTime, endTime, daysOfWeek: daysOfWeek || null, discountType, discountValue: draft.discountValue, ...(typeof isActive === 'boolean' ? { isActive } : {}) }
+      where: { id: current.id }, data: { name: name.trim(), productId: productId || null, startTime, endTime, daysOfWeek: daysOfWeek || null, discountType, discountValue: draft.discountValue, ...(typeof isActive === 'boolean' ? { isActive } : {}) }
     })
     res.json(rule)
   } catch (error) { handleBranchError(res, error) }

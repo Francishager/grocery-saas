@@ -34,6 +34,13 @@ test('legacy sessions without a selected tenant remain compatible', () => {
   assert.equal(claims.activeTenantId, null)
 })
 
+test('access and refresh tokens carry the server-checked session version', () => {
+  const secret = 'test-session-secret-with-enough-entropy'
+  const tokens = createSessionTokens({ id: 'user-1', authTokenVersion: 4 }, secret)
+  assert.equal(jwt.verify(tokens.accessToken, secret).authTokenVersion, 4)
+  assert.equal(jwt.verify(tokens.refreshToken, secret).authTokenVersion, 4)
+})
+
 test('access tokens omit the growing effective-permission catalog to stay within header limits', () => {
   const secret = 'test-session-secret-with-enough-entropy'
   const tokens = createSessionTokens({

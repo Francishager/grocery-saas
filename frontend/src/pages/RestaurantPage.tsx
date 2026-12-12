@@ -33,10 +33,10 @@ interface Order { id: string; orderNo: string; status: string; orderType: string
 interface Reservation { id: string; customerName: string; customerPhone: string | null; date: string; time: string; guests: number; status: string; specialRequests: string | null; table?: Table | null }
 interface Recipe { id: string; name: string; yield: string | null; isActive: boolean; product: { id: string; name: string }; ingredients: { id: string; productId: string; product: { id: string; name: string }; quantity: number; unit: string }[] }
 interface Delivery { id: string; customerName: string; customerPhone: string; address: string; riderName: string | null; riderPhone: string | null; deliveryFee: number; status: string; order?: { id: string; orderNo: string } | null }
-interface Product { id: string; name: string; price: number; quantity: number; image?: string | null; itemType?: string; minStock?: number; baseUnit?: string; expiryDate?: string | null; branchId?: string | null; cost?: number | null }
+interface Product { id: string; name: string; price: number; quantity: number; image?: string | null; itemType?: string; minStock?: number; baseUnit?: string; units?: Array<{ unitName: string }>; expiryDate?: string | null; branchId?: string | null; cost?: number | null }
 interface RestaurantMenuEntry { id: string; productId: string; category: string; description: string | null; station: string; price: number; effectivePrice?: number; activePromotion?: { name: string; discountType: string; discountValue: number }; isAvailable: boolean; sortOrder: number; product: Product & { category?: { id: string; name: string } | null } }
 interface DashboardStats { ordersToday: number; openTables: number; occupiedTables: number; kitchenOrders: number; barOrders: number; todaySales: number; avgBill: number; completedCount: number }
-interface HappyHourRule { id: string; name: string; productId: string | null; product: { id: string; name: string } | null; startTime: string; endTime: string; daysOfWeek: string; discountType: string; discountValue: number; isActive: boolean }
+interface HappyHourRule { id: string; name: string; productId: string | null; product: { id: string; name: string } | null; startTime: string; endTime: string; daysOfWeek: string | null; discountType: string; discountValue: number; isActive: boolean }
 interface ComboMeal { id: string; name: string; description: string | null; price: number; isActive: boolean; items: { id: string; productId: string; product: { id: string; name: string }; quantity: number }[] }
 interface Tip { id: string; amount: number; createdAt: string; waiter: { id: string; name: string }; order: { id: string; orderNo: string } | null }
 
@@ -50,6 +50,12 @@ const BAR_STARTER_MENU_CATEGORIES = [
   'Water & Mixers',
   'Wine',
 ]
+
+const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+function happyHourDaysLabel(days: string | null | undefined) {
+  const selected = String(days || '').split(',').map(value => Number(value.trim())).filter(value => Number.isInteger(value) && value >= 0 && value <= 6)
+  return selected.length ? [...new Set(selected)].sort((a, b) => a - b).map(day => WEEKDAY_NAMES[day]).join(', ') : 'Every day'
+}
 
 const statusColors: Record<string, string> = {
   available: 'bg-green-100 text-green-700',
@@ -191,7 +197,7 @@ export default function RestaurantPage() {
   const [orderForm, setOrderForm] = useState({ tableId: '', waiterId: '', orderType: 'dine_in', guestCount: 1, specialInstructions: '' })
   const [orderItems, setOrderItems] = useState<{ productId: string; quantity: number; station: string }[]>([])
   const [recipeForm, setRecipeForm] = useState({ productId: '', name: '', yield: '', ingredients: [{ productId: '', quantity: 0, unit: 'Piece' }] })
-  const [happyHourForm, setHappyHourForm] = useState({ name: '', productId: '', startTime: '16:00', endTime: '18:00', daysOfWeek: '1,2,3,4,5', discountType: 'percentage', discountValue: 20 })
+  const [happyHourForm, setHappyHourForm] = useState({ name: '', productId: '', startTime: '16:00', endTime: '18:00', daysOfWeek: '0,1,2,3,4,5,6', discountType: 'percentage', discountValue: 20 })
   const [comboForm, setComboForm] = useState({ name: '', description: '', price: 0, items: [{ productId: '', quantity: 1 }] })
   const [completeForm, setCompleteForm] = useState({ paymentMethod: 'cash', discount: 0, tipAmount: 0, tipWaiterId: '' })
   const [splitForm, setSplitForm] = useState<{ itemIds: string[]; paymentMethod: string; tipAmount: number }[]>([])
@@ -709,10 +715,9 @@ export default function RestaurantPage() {
   // === Happy Hour handlers ===
   const createHappyHour = async () => {
     if (!happyHourForm.name.trim()) { toast({ variant: 'destructive', title: 'Rule name is required' }); return }
-    if (!happyHourForm.productId) { toast({ variant: 'destructive', title: 'Select a product' }); return }
     if (!happyHourForm.startTime || !happyHourForm.endTime) { toast({ variant: 'destructive', title: 'Start and end times are required' }); return }
     if (happyHourForm.discountValue <= 0) { toast({ variant: 'destructive', title: 'Discount value must be greater than 0' }); return }
-    try { const res = await apiFetch('/api/restaurant/happy-hour', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(happyHourForm) }); if (res.ok) { toast({ title: 'Happy hour rule created' }); setShowHappyHourModal(false); setHappyHourForm({ name: '', productId: '', startTime: '16:00', endTime: '18:00', daysOfWeek: '1,2,3,4,5', discountType: 'percentage', discountValue: 20 }); fetchHappyHours() } } catch (e) { console.error(e) }
+    try { const res = await apiFetch('/api/restaurant/happy-hour', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...happyHourForm, productId: happyHourForm.productId || null }) }); if (res.ok) { toast({ title: 'Bar promotion created' }); setShowHappyHourModal(false); setHappyHourForm({ name: '', productId: '', startTime: '16:00', endTime: '18:00', daysOfWeek: '0,1,2,3,4,5,6', discountType: 'percentage', discountValue: 20 }); fetchHappyHours() } } catch (e) { console.error(e) }
   }
   const updateHappyHour = async (id: string, data: Partial<HappyHourRule>) => {
     try { const res = await apiFetch(`/api/restaurant/happy-hour/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }); if (res.ok) { toast({ title: 'Happy hour rule updated' }); fetchHappyHours() } } catch (e) { console.error(e) }
@@ -1283,9 +1288,9 @@ export default function RestaurantPage() {
           <div className="space-y-3">
             {happyHours.map(h => (
               <Card key={h.id} className={h.isActive ? '' : 'opacity-50'}>
-                <CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-sm"><span className="flex items-center gap-2"><Timer className="h-4 w-4" /> {h.name} <Badge variant="outline">{h.product?.name || 'Unavailable item'}</Badge></span><Badge className={h.isActive ? 'bg-green-100 text-green-700' : 'bg-gray-100'}>{h.isActive ? 'Active' : 'Inactive'}</Badge></CardTitle></CardHeader>
+                <CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-sm"><span className="flex items-center gap-2"><Timer className="h-4 w-4" /> {h.name} <Badge variant="outline">{h.product?.name || (h.productId ? 'Unavailable item' : 'All bar products')}</Badge></span><Badge className={h.isActive ? 'bg-green-100 text-green-700' : 'bg-gray-100'}>{h.isActive ? 'Active' : 'Inactive'}</Badge></CardTitle></CardHeader>
                 <CardContent>
-                  <div className="text-sm text-muted-foreground">{h.startTime} - {h.endTime} · Days: {h.daysOfWeek} · {h.discountType === 'percentage' ? `${h.discountValue}%` : h.discountValue} off</div>
+                  <div className="text-sm text-muted-foreground">{h.startTime} - {h.endTime} · {happyHourDaysLabel(h.daysOfWeek)} · {h.discountType === 'percentage' ? `${h.discountValue}%` : h.discountValue} off</div>
                   {(barWorkspace ? hasPermission('canEditBarMenu') || hasPermission('canDeleteBarMenu') : canEditRestaurant || canDeleteRestaurant) && <div className="mt-3 flex justify-end"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for happy hour ${h.name}`} title="Promotion actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{(barWorkspace ? hasPermission('canEditBarMenu') : canEditRestaurant) && <DropdownMenuItem onClick={() => updateHappyHour(h.id, { isActive: !h.isActive })}>{h.isActive ? 'Disable rule' : 'Enable rule'}</DropdownMenuItem>}{(barWorkspace ? hasPermission('canDeleteBarMenu') : canDeleteRestaurant) && <DropdownMenuItem onClick={() => deleteHappyHour(h.id)}>Delete rule</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></div>}
                 </CardContent>
               </Card>
@@ -1640,15 +1645,18 @@ export default function RestaurantPage() {
 
       {/* Happy Hour Modal */}
       <Dialog open={showHappyHourModal} onOpenChange={setShowHappyHourModal}>
-        <DialogContent><DialogHeader><DialogTitle>{barWorkspace ? 'Create bar promotion' : 'Add Happy Hour Rule'}</DialogTitle><DialogDescription>Set the time window and discount for the selected item.</DialogDescription></DialogHeader>
+        <DialogContent><DialogHeader><DialogTitle>{barWorkspace ? 'Create bar promotion' : 'Add Happy Hour Rule'}</DialogTitle><DialogDescription>Choose one product or all bar products, select the active days, and set the discount schedule.</DialogDescription></DialogHeader>
           <div className="space-y-3">
             <div><Label>Rule Name</Label><Input value={happyHourForm.name} onChange={e => setHappyHourForm({ ...happyHourForm, name: e.target.value })} placeholder="Friday Cocktails 50% off" /></div>
-            <div><Label>Product</Label><Select value={happyHourForm.productId} onValueChange={v => setHappyHourForm({ ...happyHourForm, productId: v })}><SelectTrigger><SelectValue placeholder="Select product" /></SelectTrigger><SelectContent>{products.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent></Select></div>
+            <div><Label>Product</Label><Select value={happyHourForm.productId || '__all_bar__'} onValueChange={v => setHappyHourForm({ ...happyHourForm, productId: v === '__all_bar__' ? '' : v })}><SelectTrigger><SelectValue placeholder="Choose products" /></SelectTrigger><SelectContent><SelectItem value="__all_bar__">All bar products</SelectItem>{products.filter(p => menuEntries.some(entry => entry.productId === p.id && entry.station === 'bar')).slice().sort((a, b) => a.name.localeCompare(b.name)).map(p => <SelectItem key={p.id} value={p.id}>{p.name}{p.baseUnit ? ` · ${p.baseUnit}` : ''}</SelectItem>)}</SelectContent></Select>
+              {happyHourForm.productId && (() => { const selected = products.find(p => p.id === happyHourForm.productId); const units = [...new Set([selected?.baseUnit, ...(selected?.units || []).map(unit => unit.unitName)].filter(Boolean))]; return units.length > 0 ? <p className="mt-1 text-xs text-muted-foreground">Inventory units: {units.join(', ')}. The promotion applies to this product’s Bar menu price; Bar orders currently record one menu price per product, not separate selling-unit prices.</p> : null })()}
+              {!happyHourForm.productId && <p className="mt-1 text-xs text-muted-foreground">Applies to every eligible Bar menu item while this schedule is active.</p>}
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div><Label>Start Time</Label><Input type="time" value={happyHourForm.startTime} onChange={e => setHappyHourForm({ ...happyHourForm, startTime: e.target.value })} /></div>
               <div><Label>End Time</Label><Input type="time" value={happyHourForm.endTime} onChange={e => setHappyHourForm({ ...happyHourForm, endTime: e.target.value })} /></div>
             </div>
-            <div><Label>Days of Week</Label><Input value={happyHourForm.daysOfWeek} onChange={e => setHappyHourForm({ ...happyHourForm, daysOfWeek: e.target.value })} placeholder="1,2,3,4,5 (Mon-Fri)" /></div>
+            <fieldset><legend className="mb-2 text-sm font-medium">Days of week</legend><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{[{ value: 1, label: 'Monday' }, { value: 2, label: 'Tuesday' }, { value: 3, label: 'Wednesday' }, { value: 4, label: 'Thursday' }, { value: 5, label: 'Friday' }, { value: 6, label: 'Saturday' }, { value: 0, label: 'Sunday' }].map(day => { const selectedDays = new Set(happyHourForm.daysOfWeek ? happyHourForm.daysOfWeek.split(',').map(Number) : [0, 1, 2, 3, 4, 5, 6]); return <label key={day.value} className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm"><input type="checkbox" checked={selectedDays.has(day.value)} onChange={event => { const days = new Set(happyHourForm.daysOfWeek ? happyHourForm.daysOfWeek.split(',').map(Number) : [0, 1, 2, 3, 4, 5, 6]); if (event.target.checked) days.add(day.value); else if (days.size > 1) days.delete(day.value); setHappyHourForm({ ...happyHourForm, daysOfWeek: days.size === 7 ? '' : [...days].sort((a, b) => a - b).join(',') }) }} />{day.label}</label> })}</div><p className="mt-1 text-xs text-muted-foreground">Choose any days of the week, including Saturday and Sunday. All seven selected means every day.</p></fieldset>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div><Label>Discount Type</Label><Select value={happyHourForm.discountType} onValueChange={v => setHappyHourForm({ ...happyHourForm, discountType: v })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="percentage">Percentage</SelectItem><SelectItem value="fixed">Fixed Amount</SelectItem></SelectContent></Select></div>
               <div><Label>Discount Value</Label><Input type="number" value={happyHourForm.discountValue} onChange={e => setHappyHourForm({ ...happyHourForm, discountValue: Number(e.target.value) })} /></div>

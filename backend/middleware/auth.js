@@ -181,9 +181,12 @@ export const authenticateToken = async (req, res, next) => {
     // - other roles: explicit grants from the UserPermission table plus any inherited permissions.
     const currentUser = await prisma.user.findUnique({
       where: { id: decoded.id },
-      select: { id: true, email: true, role: true, tenantId: true, isActive: true, cashAccountId: true, workingHours: true, securitySetupCompletedAt: true, businessSwitchSecurityMethod: true, securityScopeVersion: true },
+      select: { id: true, email: true, role: true, tenantId: true, isActive: true, cashAccountId: true, workingHours: true, securitySetupCompletedAt: true, businessSwitchSecurityMethod: true, securityScopeVersion: true, authTokenVersion: true },
     });
     if (!currentUser?.isActive) return res.status(401).json({ message: 'User not found or inactive', code: 'USER_INACTIVE' });
+    if (Number(decoded.authTokenVersion || 0) !== Number(currentUser.authTokenVersion || 0)) {
+      return res.status(401).json({ message: 'Session has been revoked. Sign in again.', code: 'SESSION_REVOKED' });
+    }
     const isSecurityEndpoint = req.baseUrl === '/api/auth' && String(req.path || '').startsWith('/security/');
     const securityRequired = await isBusinessSwitchSecurityEnabled() && await requiresBusinessSwitchSecurity(currentUser) && !hasBusinessSwitchSecuritySetup(currentUser);
     if (securityRequired && !isSecurityEndpoint) {
@@ -277,16 +280,11 @@ export const authenticateToken = async (req, res, next) => {
     req.tenantFeatures = tenantFeatures;
   } catch (fetchErr) {
     console.error('Permission lookup error:', fetchErr);
-    const tenantId = decoded.tenantId || decoded.tenant_id || decoded.business_id;
-    if (tenantId && !isPlatformAdminUser(decoded)) {
-      return res.status(503).json({
-        message: 'Unable to verify business account status. Please try again.',
-        error: 'Unable to verify business account status',
-        code: 'TENANT_STATUS_UNAVAILABLE',
-      });
-    }
-    // Fall back to decoded token permissions if available
-    req.user = decoded;
+    return res.status(503).json({
+      message: 'Unable to verify account access. Please try again.',
+      error: 'Unable to verify account access',
+      code: 'ACCOUNT_ACCESS_UNAVAILABLE',
+    });
   }
 
   nextWithTenantContext(req, res, next);

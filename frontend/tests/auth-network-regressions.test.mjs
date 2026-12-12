@@ -82,3 +82,18 @@ test('expired SaaS Admin sessions return to the SaaS login page, not business lo
   assert.match(apiSource, /platformRoles = new Set\(\['saas_admin', 'platform_admin', 'super_admin', 'platform_staff'\]\)/);
   assert.match(apiSource, /redirectToTenantLogin\(clearStoredAuth\(\)\)/);
 });
+
+test('authentication fails closed when live account verification fails, including SaaS admins', () => {
+  const backendAuth = readFileSync(fileURLToPath(new URL('../../backend/middleware/auth.js', import.meta.url)), 'utf8');
+  const failurePath = backendAuth.slice(backendAuth.indexOf('} catch (fetchErr) {'), backendAuth.indexOf('// Run downstream handlers inside the request-scoped tenant context'));
+  assert.match(failurePath, /status\(503\)/);
+  assert.match(failurePath, /ACCOUNT_ACCESS_UNAVAILABLE/);
+  assert.doesNotMatch(failurePath, /req\.user\s*=\s*decoded/);
+});
+
+test('explicit logout clears the offline credential cache as well as active tokens', () => {
+  const context = readFileSync(sourceRoot + '/contexts/JWTAuthContext.tsx', 'utf8');
+  const logout = context.slice(context.indexOf('const logout = useCallback'), context.indexOf('// Keep active sessions usable'));
+  assert.match(logout, /persistAuth\(null, null\)/);
+  assert.match(logout, /localStorage\.removeItem\(offlineCacheKey\)/);
+});

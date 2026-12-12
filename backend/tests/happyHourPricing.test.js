@@ -20,6 +20,13 @@ test('overnight schedule attributes after-midnight time to the previous configur
   assert.equal(isHappyHourActive(overnight, new Date('2026-12-11T23:30:00.000Z'), 'Africa/Kampala'), false)
 })
 
+test('weekend days are selectable and an empty day list means every day', () => {
+  const weekend = rule({ daysOfWeek: '0,6' })
+  assert.equal(isHappyHourActive(weekend, new Date('2026-12-13T14:00:00.000Z'), 'Africa/Kampala'), true)
+  assert.equal(isHappyHourActive(weekend, new Date('2026-12-12T14:00:00.000Z'), 'Africa/Kampala'), true)
+  assert.equal(isHappyHourActive(rule({ daysOfWeek: '' }), new Date('2026-12-13T14:00:00.000Z'), 'Africa/Kampala'), true)
+})
+
 test('percentage and fixed discounts are capped at the item line total', () => {
   assert.equal(happyHourSaving(10000, 2, rule()), 4000)
   assert.equal(happyHourSaving(100, 1, rule({ discountType: 'fixed', discountValue: 150 })), 100)
@@ -47,4 +54,15 @@ test('bar promotions do not discount food or other non-bar order lines', () => {
   ], [rule({ productId: null })])
   assert.equal(items[0].total, 8000)
   assert.equal(items[1].total, 10000)
+})
+
+test('all-product bar promotions apply only to bar lines', () => {
+  const items = applyHappyHourToItems([
+    { productId: 'drink-1', station: 'bar', price: 10000, quantity: 1, discount: 0, total: 10000 },
+    { productId: 'drink-2', station: 'bar', price: 5000, quantity: 1, discount: 0, total: 5000 },
+    { productId: 'food-1', station: 'kitchen', price: 10000, quantity: 1, discount: 0, total: 10000 },
+  ], [rule({ productId: null })])
+  assert.equal(items[0].total, 8000)
+  assert.equal(items[1].total, 4000)
+  assert.equal(items[2].total, 10000)
 })

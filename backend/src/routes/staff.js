@@ -153,7 +153,7 @@ router.post("/:id/reset-password", authenticateToken, staffPasswordResetLimiter,
     const password = String(req.body?.password || '');
     if (password.length < 12) return res.status(400).json({ error: 'Password must be at least 12 characters.' });
     const hashedPassword = await bcrypt.hash(password, 12);
-    await prisma.user.update({ where: { id: staff.id }, data: { password: hashedPassword, otpCode: null, otpExpires: null } });
+    await prisma.user.update({ where: { id: staff.id }, data: { password: hashedPassword, otpCode: null, otpExpires: null, authTokenVersion: { increment: 1 } } });
     await auditLog({
       tenantId,
       userId: req.user.id,
