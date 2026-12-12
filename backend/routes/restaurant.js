@@ -78,12 +78,24 @@ const HR_WAITER_LINK_PERMISSIONS = ['canViewHR', 'canCreateHREmployee', 'canEdit
 function validHappyHourRule(rule) {
   const start = /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(rule.startTime || ''))
   const end = /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(rule.endTime || ''))
-  const discountValue = Number(rule.discountValue)
+  const promoType = rule.promoType || (rule.discountType === 'percentage' ? 'percent_off' : 'fixed_off')
+  const value = Number(promoType === 'percent_off' ? (rule.discountPercent ?? rule.discountValue) : rule.discountValue)
+  const minQuantity = Number(rule.minQuantity ?? 1)
   const days = String(rule.daysOfWeek || '').trim()
   const validDays = !days || days.split(',').every(day => /^[0-6]$/.test(day.trim()))
-  return Boolean(String(rule.name || '').trim() && start && end && validDays &&
-    ['percentage', 'fixed'].includes(rule.discountType) && Number.isFinite(discountValue) && discountValue > 0 &&
-    (rule.discountType !== 'percentage' || discountValue <= 100))
+  const validValue = promoType === 'percent_off'
+    ? Number.isFinite(value) && value > 0 && value <= 100
+    : promoType === 'fixed_off'
+      ? Number.isFinite(value) && value > 0
+      : promoType === 'price_override'
+        ? Number.isFinite(Number(rule.promoPrice)) && Number(rule.promoPrice) >= 0
+        : promoType === 'bulk_price'
+          ? Number.isFinite(Number(rule.bundleSize)) && Number(rule.bundleSize) > 0 && Number.isFinite(Number(rule.bundlePrice)) && Number(rule.bundlePrice) >= 0
+          : false
+  const validDate = value => !value || Number.isFinite(new Date(value).getTime())
+  const datesInOrder = !rule.startDate || !rule.endDate || new Date(rule.startDate) <= new Date(rule.endDate)
+  return Boolean(String(rule.name || '').trim() && start && end && validDays && validValue &&
+    Number.isFinite(minQuantity) && minQuantity > 0 && validDate(rule.startDate) && validDate(rule.endDate) && datesInOrder)
 }
 function requireModuleFeature(restaurantFeature, barFeature = restaurantFeature) {
   return async (req, res, next) => {
@@ -451,7 +463,7 @@ router.get('/waiter-session/menu', waiterSessionRequired, async (req, res) => {
     const barOnly = hasFeatureAccess(features, 'bar') && !hasFeatureAccess(features, 'restaurant')
     const entries = await prisma.restaurantMenuEntry.findMany({
       where: { tenantId: tenant.id, branchId: waiter.branchId, isAvailable: true, ...(barOnly ? { station: 'bar' } : {}), product: { isActive: true } },
-      select: { id: true, productId: true, category: true, station: true, price: true, product: { select: { id: true, name: true, image: true } } },
+      select: { id: true, productId: true, category: true, station: true, price: true, product: { select: { id: true, name: true, image: true, baseUnit: true, contentsUnit: true, contentsPerBaseUnit: true, units: { select: { unitName: true, conversionFactor: true } } } } },
       orderBy: [{ category: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }],
     })
     const happyHourFeature = hasFeatureAccess(features, 'bar.happy_hour') ? 'bar.happy_hour' : 'restaurant.happy_hour'
@@ -558,7 +570,7 @@ router.post('/waiter-session/orders', waiterSessionRequired, async (req, res) =>
     if (tableId && effectiveOrderType === 'bar' && !hasFeatureAccess(features, 'bar.tables')) return res.status(403).json({ error: 'Bar floor and table service is not enabled.' })
     if (!Array.isArray(items) || items.length < 1 || items.length > 60 || items.some(item => !item.productId || !Number.isInteger(Number(item.quantity)) || Number(item.quantity) < 1 || Number(item.quantity) > 999)) return res.status(400).json({ error: 'Add valid menu items and quantities.' })
     const productIds = [...new Set(items.map(item => String(item.productId)))]
-    const menuEntries = await prisma.restaurantMenuEntry.findMany({ where: { tenantId: tenant.id, branchId: waiter.branchId, productId: { in: productIds }, isAvailable: true, product: { isActive: true } }, select: { productId: true, price: true, station: true, product: { select: { name: true } } } })
+    const menuEntries = await prisma.restaurantMenuEntry.findMany({ where: { tenantId: tenant.id, branchId: waiter.branchId, productId: { in: productIds }, isAvailable: true, product: { isActive: true } }, select: { productId: true, price: true, station: true, product: { select: { name: true, baseUnit: true, contentsUnit: true, contentsPerBaseUnit: true, units: { select: { unitName: true, conversionFactor: true } } } } } })
     const menu = new Map(menuEntries.map(entry => [entry.productId, entry]))
     if (menu.size !== productIds.length || (barOnly && menuEntries.some(entry => entry.station !== 'bar')) || (effectiveOrderType === 'bar' && menuEntries.some(entry => entry.station !== 'bar'))) return res.status(400).json({ error: 'One or more selected items are unavailable for this service.' })
     const baseOrderItems = items.map(item => {
@@ -571,7 +583,7 @@ router.post('/waiter-session/orders', waiterSessionRequired, async (req, res) =>
     const happyHourRules = hasFeatureAccess(features, happyHourFeature)
       ? await loadActiveHappyHourRules(prisma, { tenantId: tenant.id, branchId: waiter.branchId, timezone: tenant.timezone })
       : []
-    const orderItems = applyHappyHourToItems(baseOrderItems, happyHourRules)
+    const orderItems = applyHappyHourToItems(baseOrderItems, happyHourRules, new Map(menuEntries.map(entry => [entry.productId, entry.product])))
     const subtotal = baseOrderItems.reduce((sum, item) => sum + item.total, 0)
     const total = orderItems.reduce((sum, item) => sum + item.total, 0)
     const discount = orderItems.reduce((sum, item) => sum + item.discount, 0)
@@ -797,7 +809,7 @@ router.get('/menu', authenticateToken, requireAnyPermission(['canViewRestaurant'
     const standaloneBar = hasBarOnlyAccess(req)
     const entries = await prisma.restaurantMenuEntry.findMany({
       where: scopedWhere(scope, { product: { isActive: true }, ...(standaloneBar ? { station: 'bar' } : {}) }),
-      include: { product: { include: { category: { select: { id: true, name: true } } } } },
+      include: { product: { include: { category: { select: { id: true, name: true } }, units: { select: { unitName: true, conversionFactor: true } } } } },
       orderBy: [{ sortOrder: 'asc' }, { category: 'asc' }, { createdAt: 'asc' }],
     })
     const features = req.tenantFeatures || await getTenantFeatures(scope.tenantId)
@@ -943,7 +955,7 @@ router.post('/orders', authenticateToken, requireAnyPermission(['canCreateRestau
     const menuProductIds = [...new Set(items.map(item => item.productId))]
     const menuEntries = await prisma.restaurantMenuEntry.findMany({
       where: scopedWhere(scope, { productId: { in: menuProductIds }, isAvailable: true, product: { isActive: true } }),
-      select: { productId: true, price: true, station: true },
+      select: { productId: true, price: true, station: true, product: { select: { baseUnit: true, contentsUnit: true, contentsPerBaseUnit: true, units: { select: { unitName: true, conversionFactor: true } } } } },
     })
     const menuByProductId = new Map(menuEntries.map(entry => [entry.productId, entry]))
     if (menuEntries.length !== menuProductIds.length) return res.status(400).json({ error: 'One or more selected items are unavailable or not on the restaurant menu.' })
@@ -997,7 +1009,7 @@ router.post('/orders', authenticateToken, requireAnyPermission(['canCreateRestau
     const happyHourRules = hasFeatureAccess(features, happyHourFeature)
       ? await loadActiveHappyHourRules(prisma, { tenantId: scope.tenantId, branchId: scope.branchId, timezone: tenant?.timezone })
       : []
-    const pricedItems = applyHappyHourToItems(baseOrderItems, happyHourRules)
+    const pricedItems = applyHappyHourToItems(baseOrderItems, happyHourRules, new Map(menuEntries.map(entry => [entry.productId, entry.product])))
     subtotal = baseOrderItems.reduce((sum, item) => sum + item.total, 0)
     const total = pricedItems.reduce((sum, item) => sum + item.total, 0)
     const discount = pricedItems.reduce((sum, item) => sum + item.discount, 0)
@@ -1445,7 +1457,7 @@ router.get('/happy-hour', authenticateToken, requireAnyPermission(['canViewResta
     const productIds = [...new Set(rules.map(rule => rule.productId).filter(Boolean))]
     const products = productIds.length ? await prisma.product.findMany({
       where: { tenantId: scope.tenantId, id: { in: productIds } },
-      select: { id: true, name: true },
+      select: { id: true, name: true, baseUnit: true, contentsUnit: true, units: { select: { unitName: true } } },
     }) : []
     const productsById = new Map(products.map(product => [product.id, product]))
     res.json(rules.map(rule => ({
@@ -1460,14 +1472,18 @@ router.get('/happy-hour', authenticateToken, requireAnyPermission(['canViewResta
 router.post('/happy-hour', authenticateToken, requireAnyPermission(['canCreateRestaurant', 'canCreateBarMenu']), requireModuleFeature('restaurant.happy_hour', 'bar.happy_hour'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
-    const { name, productId, startTime, endTime, daysOfWeek, discountType, discountValue } = req.body
-    const draft = { name, productId, startTime, endTime, daysOfWeek, discountType, discountValue: Number(discountValue) }
-    if (!validHappyHourRule(draft)) return res.status(400).json({ error: 'Enter a name, product, valid time range and days, plus a positive fixed discount or percentage from 1 to 100.' })
-    const product = productId ? await prisma.product.findFirst({ where: scopedWhere(scope, { id: productId, isActive: true }), select: { id: true } }) : null
+    const { name, productId, promoUnit, startTime, endTime, daysOfWeek, promoType, discountPercent, discountValue, promoPrice, bundleSize, bundlePrice, minQuantity, startDate, endDate } = req.body
+    const draft = { name, productId, promoUnit, startTime, endTime, daysOfWeek, promoType, discountPercent, discountValue: Number(discountValue), promoPrice, bundleSize, bundlePrice, minQuantity, startDate, endDate }
+    if (!validHappyHourRule(draft)) return res.status(400).json({ error: 'Enter a valid promotion name, schedule, minimum quantity, and deal values.' })
+    const product = productId ? await prisma.product.findFirst({ where: scopedWhere(scope, { id: productId, isActive: true }), select: { id: true, baseUnit: true, contentsUnit: true, units: { select: { unitName: true } } } }) : null
     const menuItem = product ? await prisma.restaurantMenuEntry.findFirst({ where: scopedWhere(scope, { productId, station: 'bar', isAvailable: true }), select: { id: true } }) : null
     if (productId && (!product || !menuItem)) return res.status(404).json({ error: 'Choose an active product on the Bar menu, or select all bar products.' })
+    const validUnits = new Set([product?.baseUnit, product?.contentsUnit, ...(product?.units || []).map(unit => unit.unitName)].filter(Boolean).map(unit => unit.toLowerCase()))
+    if (promoUnit && (!productId || !validUnits.has(String(promoUnit).toLowerCase()))) return res.status(400).json({ error: 'Choose a selling unit configured for the selected product.' })
+    const effectiveType = promoType || (req.body.discountType === 'percentage' ? 'percent_off' : 'fixed_off')
+    const legacyDiscount = effectiveType === 'percent_off' ? Number(discountPercent ?? discountValue) : Number(discountValue || 0)
     const rule = await prisma.happyHourRule.create({
-      data: { tenantId: scope.tenantId, branchId: scope.branchId, name: name.trim(), productId: productId || null, startTime, endTime, daysOfWeek: daysOfWeek || null, discountType, discountValue: Number(discountValue) }
+      data: { tenantId: scope.tenantId, branchId: scope.branchId, name: name.trim(), productId: productId || null, startTime, endTime, daysOfWeek: daysOfWeek || null, discountType: effectiveType === 'percent_off' ? 'percentage' : 'fixed', discountValue: legacyDiscount, promoUnit: promoUnit || null, promoType: effectiveType, discountPercent: effectiveType === 'percent_off' ? Number(discountPercent ?? discountValue) : null, promoPrice: effectiveType === 'price_override' ? Number(promoPrice) : null, bundleSize: effectiveType === 'bulk_price' ? Number(bundleSize) : null, bundlePrice: effectiveType === 'bulk_price' ? Number(bundlePrice) : null, minQuantity: Number(minQuantity) || 1, startDate: startDate ? new Date(startDate) : null, endDate: endDate ? new Date(endDate) : null }
     })
     res.status(201).json(rule)
   } catch (error) { handleBranchError(res, error) }
@@ -1479,13 +1495,17 @@ router.put('/happy-hour/:id', authenticateToken, requireAnyPermission(['canEditR
     const current = await prisma.happyHourRule.findFirst({ where: scopedWhere(scope, { id: req.params.id }) })
     if (!current) return res.status(404).json({ error: 'Happy Hour rule not found in this business and branch.' })
     const draft = { ...current, ...req.body, discountValue: Number(req.body.discountValue ?? current.discountValue) }
-    if (!validHappyHourRule(draft)) return res.status(400).json({ error: 'Enter a name, product, valid time range and days, plus a positive fixed discount or percentage from 1 to 100.' })
-    const product = draft.productId ? await prisma.product.findFirst({ where: scopedWhere(scope, { id: draft.productId, isActive: true }), select: { id: true } }) : null
+    if (!validHappyHourRule(draft)) return res.status(400).json({ error: 'Enter a valid promotion name, schedule, minimum quantity, and deal values.' })
+    const product = draft.productId ? await prisma.product.findFirst({ where: scopedWhere(scope, { id: draft.productId, isActive: true }), select: { id: true, baseUnit: true, contentsUnit: true, units: { select: { unitName: true } } } }) : null
     const menuItem = product ? await prisma.restaurantMenuEntry.findFirst({ where: scopedWhere(scope, { productId: draft.productId, station: 'bar', isAvailable: true }), select: { id: true } }) : null
     if (draft.productId && (!product || !menuItem)) return res.status(404).json({ error: 'Choose an active product on the Bar menu, or select all bar products.' })
-    const { name, productId, startTime, endTime, daysOfWeek, discountType, isActive } = draft
+    const validUnits = new Set([product?.baseUnit, product?.contentsUnit, ...(product?.units || []).map(unit => unit.unitName)].filter(Boolean).map(unit => unit.toLowerCase()))
+    if (draft.promoUnit && (!draft.productId || !validUnits.has(String(draft.promoUnit).toLowerCase()))) return res.status(400).json({ error: 'Choose a selling unit configured for the selected product.' })
+    const { name, productId, promoUnit, startTime, endTime, daysOfWeek, isActive } = draft
+    const effectiveType = draft.promoType || (draft.discountType === 'percentage' ? 'percent_off' : 'fixed_off')
+    const legacyDiscount = effectiveType === 'percent_off' ? Number(draft.discountPercent ?? draft.discountValue) : Number(draft.discountValue || 0)
     const rule = await prisma.happyHourRule.update({
-      where: { id: current.id }, data: { name: name.trim(), productId: productId || null, startTime, endTime, daysOfWeek: daysOfWeek || null, discountType, discountValue: draft.discountValue, ...(typeof isActive === 'boolean' ? { isActive } : {}) }
+      where: { id: current.id }, data: { name: name.trim(), productId: productId || null, promoUnit: promoUnit || null, startTime, endTime, daysOfWeek: daysOfWeek || null, discountType: effectiveType === 'percent_off' ? 'percentage' : 'fixed', discountValue: legacyDiscount, promoType: effectiveType, discountPercent: effectiveType === 'percent_off' ? Number(draft.discountPercent ?? draft.discountValue) : null, promoPrice: effectiveType === 'price_override' ? Number(draft.promoPrice) : null, bundleSize: effectiveType === 'bulk_price' ? Number(draft.bundleSize) : null, bundlePrice: effectiveType === 'bulk_price' ? Number(draft.bundlePrice) : null, minQuantity: Number(draft.minQuantity) || 1, startDate: draft.startDate ? new Date(draft.startDate) : null, endDate: draft.endDate ? new Date(draft.endDate) : null, ...(typeof isActive === 'boolean' ? { isActive } : {}) }
     })
     res.json(rule)
   } catch (error) { handleBranchError(res, error) }

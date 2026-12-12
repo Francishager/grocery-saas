@@ -5392,6 +5392,15 @@ model HappyHourRule {
   daysOfWeek    String? // "1,2,3,4,5" (Mon-Fri), null = every day
   discountType  String   @default("percentage") // "percentage" or "fixed"
   discountValue Float    @default(0) // 25 = 25% off, or 1500 = UGX 1500 off
+  promoUnit     String?
+  promoType     String?
+  discountPercent Float?
+  promoPrice    Float?
+  bundleSize    Float?
+  bundlePrice   Float?
+  minQuantity   Float    @default(1)
+  startDate     DateTime?
+  endDate       DateTime?
   isActive      Boolean  @default(true)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt

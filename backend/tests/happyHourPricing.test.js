@@ -66,3 +66,22 @@ test('all-product bar promotions apply only to bar lines', () => {
   assert.equal(items[1].total, 4000)
   assert.equal(items[2].total, 10000)
 })
+
+test('Bar unit-price promotions convert package quantity into the configured inner deal unit', () => {
+  const product = { baseUnit: 'Case', contentsUnit: 'Bottle', contentsPerBaseUnit: 24, units: [{ unitName: 'Bottle', conversionFactor: 1 / 24 }] }
+  const saved = happyHourSaving(2400, 1, { promoType: 'price_override', promoUnit: 'Bottle', promoPrice: 80, minQuantity: 1 }, product)
+  assert.equal(saved, 480)
+})
+
+test('Bar bundle promotions support fractional package conversions and cap discounts at line total', () => {
+  const product = { baseUnit: 'Case', units: [{ unitName: 'Bottle', conversionFactor: 1 / 24 }] }
+  const saved = happyHourSaving(2400, 1, { promoType: 'bulk_price', promoUnit: 'Bottle', bundleSize: 6, bundlePrice: 450, minQuantity: 1 }, product)
+  assert.equal(saved, 600)
+  assert.equal(happyHourSaving(2400, 1, { promoType: 'fixed_off', promoUnit: 'Bottle', discountValue: 200, minQuantity: 1 }, product), 2400)
+})
+
+test('Bar promotion date windows are inclusive on their selected local dates', () => {
+  const dated = rule({ daysOfWeek: '0,1', startDate: new Date('2026-12-13T00:00:00.000Z'), endDate: new Date('2026-12-14T00:00:00.000Z') })
+  assert.equal(isHappyHourActive(dated, new Date('2026-12-13T14:00:00.000Z'), 'Africa/Kampala'), true)
+  assert.equal(isHappyHourActive(dated, new Date('2026-12-15T14:00:00.000Z'), 'Africa/Kampala'), false)
+})

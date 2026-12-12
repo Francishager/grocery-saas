@@ -88,7 +88,7 @@ function guard(model, operation, args) {
   }
   if (!reported.has(fingerprint)) {
     reported.add(fingerprint);
-    console.warn('[tenant-guard] Query on tenant-scoped model without tenantId filter', detail);
+    console.warn(`[tenant-guard] Query on tenant-scoped model without tenantId filter: model=${model} action=${operation} tenant=${tenantId} where=${detail.where}`);
   }
 }
 
