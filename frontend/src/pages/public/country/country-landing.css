@@ -13,7 +13,7 @@
   radial-gradient(700px 420px at 85% -10%,rgba(255,255,255,.14),transparent 60%),
   radial-gradient(560px 380px at -10% 110%,rgba(86,196,178,.18),transparent 60%);pointer-events:none}
 .cl-hero::after{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.045) 1px,transparent 1px);background-size:44px 44px;mask-image:radial-gradient(ellipse 90% 80% at 50% 0%,#000 30%,transparent 100%);pointer-events:none}
-.cl-hero-inner{position:relative;display:grid;grid-template-columns:1.05fr .95fr;gap:clamp(28px,4vw,60px);align-items:center;max-width:1240px;margin:auto}
+.cl-hero-inner{position:relative;z-index:1;display:grid;grid-template-columns:1.05fr .95fr;gap:clamp(28px,4vw,60px);align-items:center;max-width:1240px;margin:auto}
 .cl-eyebrow{color:#8fe3d9!important}
 .cl-hero h1{color:#fff;font-size:clamp(34px,4.6vw,56px);line-height:1.08;font-weight:800;margin:18px 0 16px;letter-spacing:-.01em}
 .cl-subtitle{color:#cfe6e2;font-size:clamp(15px,1.6vw,18px);line-height:1.65;max-width:540px;margin:0}
@@ -28,10 +28,15 @@
 .cl-country-meta span{display:flex;align-items:center;gap:7px}
 .cl-country-meta svg{color:#7fe0d0}
 
-/* Dashboard mock */
+/* Dashboard deck — rotating mock cards */
 .cl-hero-visual{position:relative}
-.cl-mock{background:#fff;border-radius:14px;padding:18px;box-shadow:0 34px 80px rgba(0,0,0,.35),0 0 0 1px rgba(255,255,255,.08);color:#152534;transform:rotate(1.2deg);transition:transform .4s ease}
-.cl-hero-visual:hover .cl-mock{transform:rotate(0deg) translateY(-4px)}
+.cl-deck{position:relative}
+.cl-mock{position:absolute;inset-inline:0;top:0;width:100%;background:#fff;border-radius:14px;padding:18px;box-shadow:0 34px 80px rgba(0,0,0,.35),0 0 0 1px rgba(255,255,255,.08);color:#152534;transition:transform .7s cubic-bezier(.2,.7,.2,1),opacity .7s ease,translate .3s ease;animation:cl-sway 7s ease-in-out infinite alternate;will-change:transform}
+.cl-mock.cl-front{position:relative}
+.cl-deck:hover .cl-mock.cl-front{translate:0 -4px}
+.cl-deck-dots{display:flex;justify-content:center;gap:8px;margin-top:16px}
+.cl-deck-dots button{width:8px;height:8px;border-radius:50%;border:0;background:rgba(255,255,255,.35);cursor:pointer;transition:background .25s,width .25s}
+.cl-deck-dots button.on{background:#fff;width:22px;border-radius:6px}
 .cl-mock-top{display:flex;align-items:center;gap:6px;margin-bottom:16px}
 .cl-mock-dot{width:10px;height:10px;border-radius:50%;background:#e3ece9}
 .cl-mock-dot:first-child{background:#f0a08e}.cl-mock-dot:nth-child(2){background:#f2d38a}.cl-mock-dot:nth-child(3){background:#9fd8b4}
@@ -48,6 +53,7 @@
 .cl-mock-chart span:nth-child(3n){background:linear-gradient(180deg,#f0b48e,#e56c50)}
 @keyframes cl-bar{from{transform:scaleY(0)}to{transform:scaleY(1)}}
 .cl-mock-rows{display:grid;gap:9px;margin-top:16px}
+.cl-flat{color:#60717d;font-style:normal}
 .cl-mock-rows>div{display:flex;align-items:center;gap:9px;font-size:12px;color:#435760}
 .cl-mock-rows svg{color:var(--teal);flex:none}
 .cl-mock-rows span{flex:1}
@@ -80,9 +86,9 @@
 
 /* Features */
 .cl-feature-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
-.cl-feature{position:relative;background:#fff;border:1px solid var(--line);border-radius:12px;padding:26px 24px 24px;transition:transform .2s ease,box-shadow .2s ease,border-color .2s ease}
-.cl-feature:hover{transform:translateY(-4px);box-shadow:0 18px 40px rgba(14,74,82,.12);border-color:#bcd8d4}
-.cl-feature-icon{width:44px;height:44px;border-radius:11px;background:linear-gradient(135deg,#e7f4f2,#d3ece8);color:var(--teal);display:flex;align-items:center;justify-content:center;margin-bottom:16px}
+.cl-feature{position:relative;background:#fff;border:1px solid var(--line);border-radius:12px;padding:26px 24px 24px;transition:translate .25s ease,box-shadow .25s ease,border-color .25s ease;animation:cl-sway var(--fu,6s) ease-in-out var(--fd,0s) infinite alternate}
+.cl-feature:hover{translate:0 -5px;box-shadow:0 22px 46px rgba(14,74,82,.16);border-color:#9cc4be}
+.cl-feature-icon{width:44px;height:44px;border-radius:11px;background:linear-gradient(135deg,#e7f4f2,#d3ece8);color:var(--teal);display:flex;align-items:center;justify-content:center;margin-bottom:16px;animation:cl-icon-bob 4.2s ease-in-out var(--fd2,0s) infinite alternate}
 .cl-feature h3{font-size:17px;margin:0 0 8px;color:#17343a}
 .cl-feature p{font-size:13.5px;color:var(--muted);line-height:1.65;margin:0}
 .cl-feature-num{position:absolute;top:22px;inset-inline-end:22px;font-size:11px;font-weight:800;color:#c6d8d5;letter-spacing:.08em}
@@ -122,6 +128,36 @@
 .cl-country-link strong{font-size:16px;color:#17343a}
 .cl-country-link span{font-size:12px;color:var(--muted);font-weight:600}
 
+/* Continuous sway — uses rotate/translate props so hover lift still works */
+@keyframes cl-sway{from{rotate:-1.4deg;translate:0 0}to{rotate:1.4deg;translate:0 -9px}}
+@keyframes cl-icon-bob{from{translate:0 0}to{translate:0 -4px}}
+
+/* Ambient background lighting */
+.cl-ambient-section{position:relative;overflow:hidden}
+.cl-ambient{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.cl-ambient-section>.public-section-heading,.cl-ambient-section>.cl-feature-grid{position:relative;z-index:1}
+.cl-blob{position:absolute;border-radius:50%;filter:blur(80px);opacity:.5}
+.cl-blob-a{width:460px;height:460px;background:#8fe3d9;top:-160px;inset-inline-start:-120px;animation:cl-drift 15s ease-in-out infinite alternate}
+.cl-blob-b{width:420px;height:420px;background:#f4b795;bottom:-160px;inset-inline-end:-100px;animation:cl-drift 19s ease-in-out -6s infinite alternate-reverse}
+.cl-blob-c{width:340px;height:340px;background:#a9c8ff;top:34%;inset-inline-start:36%;animation:cl-drift 17s ease-in-out -3s infinite alternate}
+@keyframes cl-drift{from{transform:translate(0,0) scale(1)}to{transform:translate(56px,34px) scale(1.14)}}
+
+/* Hero ambient lighting — glow blobs on the dark hero */
+.cl-hero-ambient{opacity:.55}
+.cl-hero-ambient .cl-blob{filter:blur(90px)}
+.cl-hero-ambient .cl-blob-a{background:#2dd4bf}
+.cl-hero-ambient .cl-blob-b{background:#fb923c}
+.cl-hero-ambient .cl-blob-c{background:#38bdf8}
+
+/* Scroll reveal — gated behind .cl-motion so no-JS content stays visible */
+.cl-motion .cl-reveal{opacity:0;transform:translateY(28px) scale(.985);transition:opacity .6s ease,transform .6s cubic-bezier(.2,.7,.2,1)}
+.cl-motion .cl-reveal.cl-in{opacity:1;transform:none}
+.cl-motion .cl-faq-item.cl-reveal{transition:opacity .6s ease,transform .6s cubic-bezier(.2,.7,.2,1),border-color .2s ease}
+
+/* Live hero bullets — pulsing check icons, staggered */
+.cl-bullets svg{animation:cl-pulse 2.8s ease-out var(--pulse-delay,0s) infinite}
+@keyframes cl-pulse{0%{box-shadow:0 0 0 0 rgba(127,224,208,.6)}70%{box-shadow:0 0 0 11px rgba(127,224,208,0)}100%{box-shadow:0 0 0 0 rgba(127,224,208,0)}}
+
 /* Responsive */
 @media(max-width:960px){
   .cl-hero-inner{grid-template-columns:1fr}
@@ -140,6 +176,8 @@
   .cl-faq-item>button{font-size:14px;padding:16px 18px}
 }
 @media(prefers-reduced-motion:reduce){
-  .cl-mock-chart span{animation:none}
+  .cl-mock-chart span,.cl-feature,.cl-feature-icon,.cl-blob,.cl-bullets svg,.cl-mock{animation:none}
+  .cl-mock{transition:opacity .3s ease}
+  .cl-motion .cl-reveal{opacity:1;transform:none;transition:none}
   .cl-feature,.cl-country-link,.cl-mock{transition:none}
 }
