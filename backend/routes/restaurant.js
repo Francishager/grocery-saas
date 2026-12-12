@@ -364,6 +364,25 @@ router.put('/tables/:id', authenticateToken, requireAnyPermission(['canEditResta
   } catch (error) { handleBranchError(res, error) }
 })
 
+router.put('/tables/:id/status', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarOrders']), requireModuleFeature('restaurant.tables', 'bar.tables'), async (req, res) => {
+  try {
+    if (req.body?.status !== 'available') return res.status(400).json({ error: 'A cleaned table can only be returned to available status.' })
+    const scope = await resolveBranchScope(prisma, req)
+    const table = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM restaurant_tables WHERE id = ${req.params.id} AND "tenantId" = ${scope.tenantId} FOR UPDATE`
+      const current = await tx.restaurantTable.findFirst({ where: scopedWhere(scope, { id: req.params.id }) })
+      if (!current) throw Object.assign(new Error('Table not found in the selected business or branch.'), { statusCode: 404 })
+      if (current.mergedWith) throw Object.assign(new Error('Update the primary table for this joined seating group.'), { statusCode: 409 })
+      if (current.status !== 'cleaning') throw Object.assign(new Error('This table is no longer marked for cleaning. Refresh the table list.'), { statusCode: 409 })
+      const groupIds = [current.id, ...(await tx.restaurantTable.findMany({ where: { tenantId: scope.tenantId, branchId: scope.branchId, mergedWith: current.id, isActive: true }, select: { id: true } })).map(row => row.id)]
+      const activeOrders = await tx.restaurantOrder.count({ where: scopedWhere(scope, { tableId: { in: groupIds }, status: { in: ACTIVE_TABLE_ORDER_STATUSES } }) })
+      if (activeOrders) throw Object.assign(new Error('Complete or move the active table orders before marking it clean.'), { statusCode: 409 })
+      return tx.restaurantTable.update({ where: { id: current.id }, data: { status: 'available' } })
+    }, { isolationLevel: 'Serializable' })
+    res.json(table)
+  } catch (error) { handleBranchError(res, error) }
+})
+
 router.delete('/tables/:id', authenticateToken, requireAnyPermission(['canDeleteRestaurant', 'canCancelBarOrders']), requireModuleFeature('restaurant.tables', 'bar.tables'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)

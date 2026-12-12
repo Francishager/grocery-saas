@@ -39,6 +39,16 @@ test('joined table links cannot be changed through generic edit or deletion', as
   assert.ok(remove.includes('table.mergedWith || children || activeOrders'));
 });
 
+test('cleaning tables have a branch-scoped release action that refuses active orders', async () => {
+  const source = await read('../routes/restaurant.js');
+  const release = source.match(/router\.put\('\/tables\/:id\/status'[\s\S]*?\n\}\)/)?.[0] || '';
+  assert.ok(release.includes("requireAnyPermission(['canEditRestaurant', 'canEditBarOrders'])"));
+  assert.ok(release.includes('resolveBranchScope(prisma, req)'));
+  assert.ok(release.includes("current.status !== 'cleaning'"));
+  assert.ok(release.includes('status: { in: ACTIVE_TABLE_ORDER_STATUSES }'));
+  assert.ok(release.includes("data: { status: 'available' }"));
+});
+
 test('expected table conflicts are not logged as server errors', async () => {
   const branchAccess = await read('../src/utils/branchAccess.js');
   assert.ok(branchAccess.includes('if (!error?.statusCode || error.statusCode >= 500)'));

@@ -1,4 +1,5 @@
 import { apiFetch } from '../../lib/api'
+import { PlatformAuditAnalytics } from './PlatformAuditAnalytics'
 import React, { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Activity, Search, Loader2, RefreshCw, ChevronLeft, ChevronRight, Clock3, Eye, ShieldCheck, Server, Database, Gauge, CircleAlert, CheckCircle2, TrendingDown, TrendingUp, ExternalLink } from 'lucide-react'
@@ -87,6 +88,7 @@ export const PlatformAuditPage: React.FC = () => {
   const [refreshedAt, setRefreshedAt] = useState('')
   const [page, setPage] = useState(1)
   const [insightDays, setInsightDays] = useState(30)
+  const [view, setView] = useState<'live' | 'analytics'>('live')
   const [selectedHour, setSelectedHour] = useState<number | null>(null)
   const [filters, setFilters] = useState({ search: '', tenantId: '', branchId: '', action: '', model: '', severity: '', userId: '', from: '', to: '' })
   const [appliedFilters, setAppliedFilters] = useState({ search: '', tenantId: '', branchId: '', action: '', model: '', severity: '', userId: '', from: '', to: '' })
@@ -216,7 +218,7 @@ export const PlatformAuditPage: React.FC = () => {
     create: 'Created', update: 'Updated', delete: 'Deleted', view: 'Opened page', engagement: 'Active use', staff_account_created: 'Staff account created', user_account_created: 'User account created',
     create_sensitive: 'Created (sensitive)', update_sensitive: 'Updated (sensitive)', delete_sensitive: 'Deleted (sensitive)',
     login: 'Signed in', login_failed: 'Sign-in failed', login_requires_reset: 'Password reset required', login_blocked_subscription: 'Sign-in blocked · subscription', login_blocked_schedule: 'Sign-in blocked · schedule',
-  }[action] || action.replaceAll('_', ' '))
+  }[action] || action.replace(/_/g, ' '))
   const mostUsed = insights?.byFeature?.[0]
   const hourValue = (item: AuditInsights['byHour'][number]) => item.pageViews
   const busiestHour = insights?.byHour?.reduce((best, item) => hourValue(item) > (best ? hourValue(best) : 0) ? item : best, null as AuditInsights['byHour'][number] | null)
@@ -261,6 +263,21 @@ export const PlatformAuditPage: React.FC = () => {
         </div>
       </header>
 
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex rounded-md border bg-white p-1">
+          {([['live', 'Live activity'], ['analytics', 'Analytics']] as const).map(([key, label]) => (
+            <button key={key} onClick={() => setView(key)} className={`rounded px-4 py-1.5 text-sm font-medium transition-colors ${view === key ? 'bg-teal-700 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>{label}</button>
+          ))}
+        </div>
+        <label className="flex items-center gap-2 text-xs font-medium text-gray-600">Include last
+          <select value={insightDays} onChange={event => { setInsightDays(Number(event.target.value)); setSelectedHour(null) }} className="h-9 rounded-md border bg-white px-2 text-sm text-gray-900">
+            <option value={7}>7 days</option><option value={30}>30 days</option><option value={90}>90 days</option>
+          </select>
+        </label>
+      </div>
+
+      {view === 'analytics' ? <PlatformAuditAnalytics days={insightDays} /> : <>
+
       <section className="space-y-3" aria-label="Platform health and capacity">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div><h2 className="text-sm font-semibold">Platform health</h2><p className="mt-1 text-xs text-gray-500">API and database signals · refreshes every 15 seconds</p></div>
@@ -303,7 +320,7 @@ export const PlatformAuditPage: React.FC = () => {
               {railwayStatus?.stale ? ' · last known status' : ''}
             </div>
             {railwayStatus?.incidents.slice(0, 2).map((incident, index) => <div key={`${incident.name}-${index}`} className="mt-2 truncate text-xs text-gray-700" title={incident.name}>{incident.name}</div>)}
-            {railwayStatus?.affectedComponents.slice(0, 2).map(component => <div key={component.name} className="mt-2 truncate text-xs text-amber-800" title={`${component.name}: ${component.status}`}>{component.name}: {component.status.replaceAll('_', ' ')}</div>)}
+            {railwayStatus?.affectedComponents.slice(0, 2).map(component => <div key={component.name} className="mt-2 truncate text-xs text-amber-800" title={`${component.name}: ${component.status}`}>{component.name}: {component.status.replace(/_/g, ' ')}</div>)}
             <a href="https://status.railway.com/" target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-teal-800 hover:underline">Railway status page <ExternalLink size={12} /></a>
           </div>
           <div className="rounded-md border bg-white p-4">
@@ -317,7 +334,7 @@ export const PlatformAuditPage: React.FC = () => {
             </div>
             {cloudflareStatus && (cloudflareStatus.incidents.length || cloudflareStatus.affectedComponents.length) ? <div className="mt-2 space-y-1 text-xs text-amber-800">
               {cloudflareStatus.incidents.slice(0, 2).map((incident, index) => <div key={`${incident.name}-${index}`} className="truncate" title={incident.name}>{incident.name}</div>)}
-              {cloudflareStatus.affectedComponents.slice(0, 2).map(component => <div key={component.name} className="truncate" title={`${component.name}: ${component.status}`}>{component.name}: {component.status.replaceAll('_', ' ')}</div>)}
+              {cloudflareStatus.affectedComponents.slice(0, 2).map(component => <div key={component.name} className="truncate" title={`${component.name}: ${component.status}`}>{component.name}: {component.status.replace(/_/g, ' ')}</div>)}
             </div> : <div className="mt-2 text-xs text-gray-500">{cloudflareStatus?.description || 'Cloudflare platform status'}</div>}
             <a href="https://www.cloudflarestatus.com/" target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-teal-800 hover:underline">Cloudflare status page <ExternalLink size={12} /></a>
           </div>
@@ -335,15 +352,6 @@ export const PlatformAuditPage: React.FC = () => {
         </div>
         {runtimeHealth?.limitations.map((limitation, index) => <p key={index} className="flex items-start gap-2 text-[11px] text-gray-500"><TrendingDown size={13} className="mt-px shrink-0" />{limitation}</p>)}
       </section>
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm font-medium text-gray-700">Usage window</p>
-        <label className="flex items-center gap-2 text-xs font-medium text-gray-600">Include last
-          <select value={insightDays} onChange={event => { setInsightDays(Number(event.target.value)); setSelectedHour(null) }} className="h-9 rounded-md border bg-white px-2 text-sm text-gray-900">
-            <option value={7}>7 days</option><option value={30}>30 days</option><option value={90}>90 days</option>
-          </select>
-        </label>
-      </div>
 
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-3" aria-label="Platform usage overview">
         <div className="rounded-md border bg-white p-4">
@@ -542,6 +550,7 @@ export const PlatformAuditPage: React.FC = () => {
           </div>}
         </>}
       </section>
+      </>}
     </div>
   )
 }

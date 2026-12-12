@@ -460,6 +460,17 @@ export default function RestaurantPage() {
     if (editTableForm.capacity < 1) { toast({ variant: 'destructive', title: 'Capacity must be at least 1' }); return }
     try { const res = await apiFetch(`/api/restaurant/tables/${editingTable.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(editTableForm) }); if (res.ok) { toast({ title: 'Table updated' }); setShowEditTableModal(false); setEditingTable(null); fetchData() } } catch (e) { console.error(e) }
   }
+  const markTableCleaned = async (table: Table) => {
+    try {
+      const res = await apiFetch(`/api/restaurant/tables/${table.id}/status`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'available' }) })
+      const result = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(result.error || 'Could not update table status.')
+      toast({ title: `${table.name} is available` })
+      await fetchData()
+    } catch (error) {
+      toast({ variant: 'destructive', title: error instanceof Error ? error.message : 'Could not update table status.' })
+    }
+  }
   const mergeTables = async () => {
     if (mergeTableIds.length < 2 || !mergePrimaryId) return toast({ variant: 'destructive', title: 'Select at least 2 tables and a primary' })
     try { const res = await apiFetch('/api/restaurant/tables/merge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tableIds: mergeTableIds, primaryTableId: mergePrimaryId }) }); if (!res.ok) { const result = await res.json().catch(() => ({})); throw new Error(result.error || 'Tables could not be merged.') } toast({ title: 'Tables merged' }); setShowMergeModal(false); setMergeTableIds([]); setMergePrimaryId(''); fetchData() } catch (e) { toast({ variant: 'destructive', title: e instanceof Error ? e.message : 'Tables could not be merged.' }) }
@@ -1125,7 +1136,7 @@ export default function RestaurantPage() {
                   {t.mergedWith && <p className="mt-1 text-xs text-muted-foreground">Joined to {tables.find(parent => parent.id === t.mergedWith)?.name || 'another table'}</p>}
                   {!!t.mergedTables?.length && <p className="mt-1 text-xs text-muted-foreground">Joined tables: {t.mergedTables.map(table => table.name).join(', ')}</p>}
                   <div className="mt-2 space-y-1">{(t.seatedParties || []).map(party => <div key={party.id} className="flex flex-wrap justify-between gap-x-2 text-xs text-muted-foreground"><span>{party.customer?.name || 'Walk-in'} · {party.orderNo}{party.waiter?.name ? ` · ${party.waiter.name}` : ''}</span><span>{party.guestCount} guest{party.guestCount === 1 ? '' : 's'} · {party.status}</span></div>)}{!t.seatedParties?.length && <div className="text-xs text-muted-foreground">No active seated orders</div>}</div>
-                  {(canEditRestaurant || canDeleteRestaurant) && <div className="mt-3 flex justify-end"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for ${t.name}`} title="Table actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canManageTableMerges && t.mergedWith && <DropdownMenuItem disabled={groupHasActiveOrders} title={groupHasActiveOrders ? 'Complete or move the group’s active orders before separating tables.' : undefined} onClick={() => void unmergeTable(t.id)}>Unmerge from {mergedParent?.name || 'table'}</DropdownMenuItem>}{canEditRestaurant && !t.mergedWith && <DropdownMenuItem onClick={() => openEditTable(t)}>Edit table</DropdownMenuItem>}{canDeleteRestaurant && <DropdownMenuItem onClick={() => deleteTable(t.id)}>Delete table</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></div>}
+                  {(canEditRestaurant || canDeleteRestaurant) && <div className="mt-3 flex justify-end"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for ${t.name}`} title="Table actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canEditRestaurant && t.status === 'cleaning' && !t.mergedWith && <DropdownMenuItem onClick={() => void markTableCleaned(t)}>Mark cleaned and available</DropdownMenuItem>}{canManageTableMerges && t.mergedWith && <DropdownMenuItem disabled={groupHasActiveOrders} title={groupHasActiveOrders ? 'Complete or move the group’s active orders before separating tables.' : undefined} onClick={() => void unmergeTable(t.id)}>Unmerge from {mergedParent?.name || 'table'}</DropdownMenuItem>}{canEditRestaurant && !t.mergedWith && <DropdownMenuItem onClick={() => openEditTable(t)}>Edit table</DropdownMenuItem>}{canDeleteRestaurant && <DropdownMenuItem onClick={() => deleteTable(t.id)}>Delete table</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></div>}
                 </CardContent>
               </Card>
             })}
