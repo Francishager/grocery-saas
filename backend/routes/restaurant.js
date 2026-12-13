@@ -488,8 +488,13 @@ router.get('/waiter-session/menu', waiterSessionRequired, async (req, res) => {
   try {
     const { tenant, waiter, features } = req.waiterSession
     const barOnly = hasFeatureAccess(features, 'bar') && !hasFeatureAccess(features, 'restaurant')
+    // Waiters without a branch assignment serve the whole business menu;
+    // branch waiters see their branch plus business-wide (branchId NULL) items.
+    const menuBranchFilter = waiter.branchId
+      ? { OR: [{ branchId: waiter.branchId }, { branchId: null }] }
+      : {}
     const entries = await prisma.restaurantMenuEntry.findMany({
-      where: { tenantId: tenant.id, OR: [{ branchId: waiter.branchId }, { branchId: null }], isAvailable: true, ...(barOnly ? { station: 'bar' } : {}), product: { isActive: true } },
+      where: { tenantId: tenant.id, ...menuBranchFilter, isAvailable: true, ...(barOnly ? { station: 'bar' } : {}), product: { isActive: true } },
       select: { id: true, productId: true, category: true, station: true, price: true, product: { select: { id: true, name: true, image: true, baseUnit: true, contentsUnit: true, contentsPerBaseUnit: true, units: { select: { unitName: true, conversionFactor: true } } } } },
       orderBy: [{ category: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }],
     })
@@ -597,7 +602,10 @@ router.post('/waiter-session/orders', waiterSessionRequired, async (req, res) =>
     if (tableId && effectiveOrderType === 'bar' && !hasFeatureAccess(features, 'bar.tables')) return res.status(403).json({ error: 'Bar floor and table service is not enabled.' })
     if (!Array.isArray(items) || items.length < 1 || items.length > 60 || items.some(item => !item.productId || !Number.isInteger(Number(item.quantity)) || Number(item.quantity) < 1 || Number(item.quantity) > 999)) return res.status(400).json({ error: 'Add valid menu items and quantities.' })
     const productIds = [...new Set(items.map(item => String(item.productId)))]
-    const menuEntries = await prisma.restaurantMenuEntry.findMany({ where: { tenantId: tenant.id, OR: [{ branchId: waiter.branchId }, { branchId: null }], productId: { in: productIds }, isAvailable: true, product: { isActive: true } }, select: { productId: true, price: true, station: true, product: { select: { name: true, baseUnit: true, contentsUnit: true, contentsPerBaseUnit: true, units: { select: { unitName: true, conversionFactor: true } } } } } })
+    const menuBranchFilter = waiter.branchId
+      ? { OR: [{ branchId: waiter.branchId }, { branchId: null }] }
+      : {}
+    const menuEntries = await prisma.restaurantMenuEntry.findMany({ where: { tenantId: tenant.id, ...menuBranchFilter, productId: { in: productIds }, isAvailable: true, product: { isActive: true } }, select: { productId: true, price: true, station: true, product: { select: { name: true, baseUnit: true, contentsUnit: true, contentsPerBaseUnit: true, units: { select: { unitName: true, conversionFactor: true } } } } } })
     const menu = new Map(menuEntries.map(entry => [entry.productId, entry]))
     if (menu.size !== productIds.length || (barOnly && menuEntries.some(entry => entry.station !== 'bar')) || (effectiveOrderType === 'bar' && menuEntries.some(entry => entry.station !== 'bar'))) return res.status(400).json({ error: 'One or more selected items are unavailable for this service.' })
     const baseOrderItems = items.map(item => {
