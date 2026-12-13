@@ -94,6 +94,7 @@ const slugify = (value = "") =>
 const normalizeProductName = (value = "") => String(value).trim().replace(/\s+/g, " ");
 const normalizeUnitLabel = (value = "") => String(value).trim().toLocaleLowerCase().replace(/\s+/g, " ").replace(/s$/, "");
 const packagedBaseUnits = new Set(["box", "carton", "dose", "packet", "pack", "case", "crate"]);
+const hospitalityBusinessTypes = new Set(["restaurant", "bar", "restaurant_bar", "cafe", "coffee_shop", "fast_food", "hotel_restaurant", "bakery"]);
 const requiresPackageContents = (value) => packagedBaseUnits.has(normalizeUnitLabel(value));
 const normalizeProductAttribute = (value) => {
   if (value === undefined) return undefined;
@@ -1133,13 +1134,21 @@ router.post("/", authenticateToken, blockPlatformStaffFromTenantData, requireIte
       return res.status(400).json({ error: "Item type is required and must be product, service, or rental" });
     }
 
+    const normalizedItemType = String(itemType).toLowerCase();
+    const tenantType = await prisma.tenant.findUnique({ where: { id: scope.tenantId }, select: { businessType: true } });
+    const hospitalityStockProduct = normalizedItemType === "product" && hospitalityBusinessTypes.has(String(tenantType?.businessType || "").trim().toLowerCase());
+
     const normalizedName = normalizeProductName(body.name);
     if (!normalizedName) {
       return res.status(400).json({ error: "Product name is required" });
     }
-    if (body.price === undefined || body.price === null || Number(body.price) <= 0) {
-      return res.status(400).json({ error: "Selling price must be greater than 0" });
+    const priceValue = body.price === undefined || body.price === null || body.price === ""
+      ? (hospitalityStockProduct ? 0 : Number.NaN)
+      : Number(body.price);
+    if (!Number.isFinite(priceValue) || priceValue < 0 || (!hospitalityStockProduct && priceValue <= 0)) {
+      return res.status(400).json({ error: hospitalityStockProduct ? "Inventory price must be zero or greater" : "Selling price must be greater than 0" });
     }
+    body.price = priceValue;
 
     // Set itemType (default to product, allow rental)
     const itemTypeValue = ["service", "rental"].includes(itemType) ? itemType : "product";
@@ -1745,6 +1754,8 @@ router.post("/import", authenticateToken, blockPlatformStaffFromTenantData, requ
     const categoryMap = new Map(existingCategories.map(c => [`${c.categoryType}:${categoryNameKey(c.name)}`, c.id]));
     const importFeatures = await getTenantFeatures(scope.tenantId);
     const importAllowedTypes = ['product', 'service', 'rental'].filter((t) => hasFeatureAccess(importFeatures, ITEM_TYPE_FEATURES[t]));
+    const importTenant = await prisma.tenant.findUnique({ where: { id: scope.tenantId }, select: { businessType: true } });
+    const hospitalityStockBusiness = hospitalityBusinessTypes.has(String(importTenant?.businessType || "").trim().toLowerCase());
 
     // Fetch existing names and barcodes for duplicate check
     const existingProducts = await prisma.product.findMany({
@@ -1770,9 +1781,14 @@ router.post("/import", authenticateToken, blockPlatformStaffFromTenantData, requ
       const name = normalizeProductName(String(row.name || row["Product Name"] || ""));
       if (!name) rowErrors.push("Product Name is required");
 
-      // Required: selling price
-      const price = parseFloat(row.price || row["Selling Price"]);
-      if (isNaN(price) || price <= 0) rowErrors.push("Selling Price must be a number greater than 0");
+      // Restaurant and Bar stock can be ingredients/supplies; their menu price is set separately.
+      const rawPrice = row.price ?? row["Selling Price"];
+      const hospitalityStockProduct = itemType === 'product' && hospitalityStockBusiness;
+      const hasPrice = rawPrice !== undefined && rawPrice !== null && String(rawPrice).trim() !== '';
+      const price = hasPrice ? Number(rawPrice) : hospitalityStockProduct ? 0 : Number.NaN;
+      if (!Number.isFinite(price) || price < 0 || (!hospitalityStockProduct && price <= 0)) {
+        rowErrors.push(hospitalityStockProduct ? "Inventory price must be zero or greater" : "Selling Price must be a number greater than 0");
+      }
 
       // Required: cost price
       const costValue = row.cost ?? row["Cost Price"];

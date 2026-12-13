@@ -227,6 +227,7 @@ const unitFactorFromPackageContents = (unitName: string, contentsUnit: string, c
     : null
 const requiresPackageContents = (unitName: string) => ['box', 'carton', 'dose', 'packet', 'pack', 'case', 'crate'].includes(normalizeUnitKey(unitName))
 const canDefinePackageContents = (unitName: string) => requiresPackageContents(unitName) || normalizeUnitKey(unitName) !== 'piece'
+const HOSPITALITY_BUSINESS_TYPES = new Set(['restaurant', 'bar', 'restaurant_bar', 'cafe', 'coffee_shop', 'fast_food', 'hotel_restaurant', 'bakery'])
 
 export default function InventoryPage() {
   const { hasFeature, usageLimits } = useFeatureAccess()
@@ -309,6 +310,10 @@ export default function InventoryPage() {
   const openingStockFactor = Number(inferredOpeningFactor || openingStockUnit?.conversionFactor || 1)
   const openingStockBaseQuantity = toStockPrecision(Number(formData.quantity || 0) * openingStockFactor)
   const canViewRestaurant = hasPermission('canViewRestaurant')
+  const hospitalityBusinessTypeFromUser = String(user?.businessType || '').toLowerCase()
+  const isHospitalityBusiness = HOSPITALITY_BUSINESS_TYPES.has(hospitalityBusinessTypeFromUser) || (hospitalityBusiness && HOSPITALITY_BUSINESS_TYPES.has(hospitalityBusinessType))
+  const isHospitalityStock = formData.itemType === 'product' && isHospitalityBusiness
+  const hideHospitalityStockPrice = isHospitalityBusiness && lockedType === 'product'
   const hospitalityView = searchParams.get('hospitalityView') || 'all'
   const canViewHospitalityMenu = canViewRestaurant || hasPermission('canViewBarMenu')
   const showHospitalityInventory = hospitalityBusiness && (restaurantFeatureEnabled || barFeatureEnabled) && canViewHospitalityMenu && lockedType === 'product'
@@ -322,8 +327,7 @@ export default function InventoryPage() {
     settingsApi.getBusinessProfile().then(async (profile: any) => {
       if (!active) return
       const type = String(profile?.businessType || '').toLowerCase()
-      const hospitalityTypes = new Set(['restaurant', 'bar', 'restaurant_bar', 'cafe', 'coffee_shop', 'fast_food', 'hotel_restaurant', 'bakery'])
-      const isHospitality = hospitalityTypes.has(type)
+      const isHospitality = HOSPITALITY_BUSINESS_TYPES.has(type)
       setHospitalityBusinessType(type)
       setHospitalityBusiness(isHospitality)
       const canLoadMenu = (restaurantFeatureEnabled || barFeatureEnabled) && canViewHospitalityMenu
@@ -653,7 +657,7 @@ export default function InventoryPage() {
       toast({ variant: 'destructive', title: 'Cost price is required and must be a non-negative number' })
       return
     }
-    if (!Number.isFinite(formData.unit_price) || formData.unit_price <= 0) {
+    if (!isHospitalityStock && (!Number.isFinite(formData.unit_price) || formData.unit_price <= 0)) {
       toast({ variant: 'destructive', title: 'Selling price must be greater than 0' })
       return
     }
@@ -1549,8 +1553,7 @@ export default function InventoryPage() {
                 />
               </div>
 
-              {/* Common: Selling Price */}
-              <div className="space-y-2">
+              {!isHospitalityStock && <div className="space-y-2">
                 <Label htmlFor="unit_price">{isServicesPage ? 'Service Price' : 'Current Selling Price'}</Label>
                 <Input
                   id="unit_price"
@@ -1566,7 +1569,8 @@ export default function InventoryPage() {
                   }
                   required
                 />
-              </div>
+              </div>}
+              {isHospitalityStock && <p className="rounded-md border bg-muted/30 p-3 text-sm text-muted-foreground sm:col-span-2">This is stock for ingredients, menu items or supplies. Set customer-facing menu prices in Restaurant → Menu; your inventory cost and stock levels stay here.</p>}
 
               {isServicesPage && (
                 <>
@@ -1920,7 +1924,7 @@ export default function InventoryPage() {
               )}
 
               {/* Selling Units - product only */}
-              {formData.itemType === 'product' && multiUnitEnabled && (
+              {formData.itemType === 'product' && multiUnitEnabled && !isHospitalityStock && (
               <div className="sm:col-span-2 space-y-3 border rounded-lg p-4">
                 <Label className="text-base font-semibold">Selling Units (Multi-UOM)</Label>
                 <p className="text-xs text-muted-foreground">Add the unit customers buy, such as a piece, litre, or kilogram, and its price. Stock remains tracked in {formData.baseUnit || 'Piece'}; the conversion is applied automatically.</p>
@@ -2054,7 +2058,7 @@ export default function InventoryPage() {
                     {batchNumbersEnabled && <th className="pb-3 pr-4 font-medium whitespace-nowrap">Batch</th>}
                     {expiryTrackingEnabled && <th className="pb-3 pr-4 font-medium whitespace-nowrap">Expiry</th>}
                     <th className="pb-3 pr-4 font-medium text-right whitespace-nowrap">Cost</th>
-                    <th className="pb-3 pr-4 font-medium text-right whitespace-nowrap">Price</th>
+                    {!hideHospitalityStockPrice && <th className="pb-3 pr-4 font-medium text-right whitespace-nowrap">Price</th>}
                     <th className="pb-3 pr-4 font-medium whitespace-nowrap">Status</th>
                     <th className="pb-3 pr-4 font-medium text-right whitespace-nowrap">Actions</th>
                   </tr>
@@ -2157,9 +2161,9 @@ export default function InventoryPage() {
                       <td className="py-3 pr-4 text-right whitespace-nowrap">
                         {formatCurrency(item.cost_price)}
                       </td>
-                      <td className="py-3 pr-4 text-right whitespace-nowrap">
+                      {!hideHospitalityStockPrice && <td className="py-3 pr-4 text-right whitespace-nowrap">
                         {formatCurrency(item.unit_price)}
-                      </td>
+                      </td>}
                       <td className="py-3 pr-4 whitespace-nowrap">
                         <span className={cn(
                           "inline-block rounded px-2 py-0.5 text-xs font-semibold",
@@ -2424,10 +2428,10 @@ export default function InventoryPage() {
                         <span className="text-muted-foreground">Expiry: </span>
                         {(item as any).expiryDate ? new Date((item as any).expiryDate).toLocaleDateString() : '-'}
                       </div>
-                      <div>
+                      {!hideHospitalityStockPrice && <div>
                         <span className="text-muted-foreground">Price: </span>
                         {formatCurrency(item.unit_price)}
-                      </div>
+                      </div>}
                     </div>
                     {(item as any).isUncategorized && (
                       <span className="inline-block px-2 py-0.5 bg-yellow-200 text-yellow-800 text-xs font-semibold rounded">
