@@ -17,6 +17,7 @@ import { createSessionTokens } from "../utils/sessionTokens.js";
 import { authenticationOptions, BUSINESS_SWITCH_SECURITY_SCOPE_VERSION, hasBusinessSwitchSecuritySetup, isBusinessSwitchSecurityEnabled, registrationOptions, requiresBusinessSwitchSecurity, selectAuthenticationCredentials, verifyBusinessSwitch, verifyRegistration, webAuthnContext } from '../services/userSecurity.js';
 import { loginPortalMatchesUser } from '../utils/loginPortal.js';
 import { hasTenantOwnerAccess } from '../utils/businessMembership.js';
+import { resolveBusinessProfile } from '../utils/businessProfile.js';
 
 const router = Router();
 const ipKey = (req) => req.headers?.['cf-connecting-ip'] || req.ip || req.socket?.remoteAddress || 'unknown';
@@ -75,6 +76,7 @@ async function userPayload(user, userPerm, tenantFeatures = null) {
     role: user.role,
     tenantId: user.tenantId,
     businessType: user.tenant?.businessType || null,
+    businessProfile: resolveBusinessProfile(user.tenant),
     tenantStatus: user.tenant?.status || null,
     branchId: primaryBranchId(user),
     cashAccountId: user.cashAccountId || null,

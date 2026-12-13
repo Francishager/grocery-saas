@@ -374,6 +374,45 @@ export default function BusinessSettingsPage() {
         </Card>
       )}
 
+      {settings && canViewBusinessSettings && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Business Capabilities</CardTitle>
+            <p className="text-sm text-muted-foreground">Choose what your business does. This controls which dashboard cards, reports, and menu items are shown — it does not change how anything is calculated. Defaults were set from your business type; adjust them if needed.</p>
+          </CardHeader>
+          <CardContent>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {([
+                ['sellsGoods', 'Sells physical products', 'Shows inventory, stock, COGS, gross profit, and product reports'],
+                ['offersServices', 'Offers services', 'Shows services, appointments, and service reports'],
+                ['managesProperty', 'Manages property / rentals', 'Shows property management, rent roll, and tenancy tools'],
+                ['sellsFuel', 'Sells fuel', 'Shows pumps, tanks, and fuel station tools'],
+                ['hospitality', 'Runs a restaurant / bar / cafe', 'Shows tables, orders, menu, and kitchen tools'],
+                ['clinic', 'Runs a clinic', 'Shows patients, appointments, and clinic tools'],
+                ['pharmacy', 'Runs a pharmacy', 'Shows batches, prescriptions, and pharmacy tools'],
+              ] as const).map(([key, label, hint]) => (
+                <label key={key} className="flex cursor-pointer items-start gap-3 rounded-lg border p-3 hover:bg-muted/40">
+                  <input
+                    type="checkbox"
+                    className="mt-1 h-4 w-4"
+                    checked={settings.businessProfile?.[key] !== false}
+                    onChange={e => setSettings((s: any) => ({ ...s, businessProfile: { ...(s.businessProfile || {}), [key]: e.target.checked } }))}
+                  />
+                  <span>
+                    <span className="block text-sm font-medium">{label}</span>
+                    <span className="block text-xs text-muted-foreground">{hint}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+            <div className="mt-4 flex items-center gap-3">
+              <Button onClick={handleSave} disabled={saving || !online}>{saving ? 'Saving...' : 'Save Changes'}</Button>
+              <p className="text-xs text-muted-foreground">Applies to dashboard cards, reports, and menu items for everyone in this business.</p>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {hasFeature('crm') && (user?.role === 'owner' || hasPermission('canViewSettings')) && <EmailSenderSettings />}
 
       {(user?.role === 'owner' || hasPermission('canViewSettings')) && <TwoFactorSettings />}

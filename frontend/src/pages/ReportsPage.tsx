@@ -32,12 +32,14 @@ import WeeklySalesCharts from '@/components/WeeklySalesCharts'
 import RentalReportView from '@/components/RentalReportView'
 import { canViewReportItem } from '@/lib/reportPermissions'
 import { getBusinessNouns, type BusinessNouns } from '@/lib/businessNouns'
+import { useBusinessProfile, type BusinessProfile } from '@/lib/businessProfile'
 
 type IconType = React.ComponentType<{ className?: string }>
 
 interface ReportItem {
   feature?: string
   permission?: string
+  capability?: keyof BusinessProfile
   dataKey?: string
   id: string
   label: string
@@ -56,6 +58,7 @@ interface ReportCategory {
   icon: IconType
   permission: string
   feature?: string
+  capability?: keyof BusinessProfile
   items: ReportItem[]
 }
 
@@ -132,10 +135,10 @@ const CATEGORIES: ReportCategory[] = [
           { key: 'totalTax', label: 'Tax', format: 'currency' },
         ]
       },
-      { id: 'salesByProduct', label: 'Sales by Product', apiFn: reportsApiV2.salesByProduct, renderType: 'table',
+      { id: 'salesByProduct', label: 'Sales by Product', apiFn: reportsApiV2.salesByProduct, renderType: 'table', capability: 'sellsGoods',
         columns: [textCol('product', 'Product'), numberCol('quantity', 'Quantity'), currencyCol('revenue', 'Revenue'), currencyCol('cost', 'Cost'), currencyCol('profit', 'Profit')]
       },
-      { id: 'salesByCategory', label: 'Sales by Category', apiFn: reportsApiV2.salesByCategory, renderType: 'table',
+      { id: 'salesByCategory', label: 'Sales by Category', apiFn: reportsApiV2.salesByCategory, renderType: 'table', capability: 'sellsGoods',
         columns: [textCol('category', 'Category'), numberCol('quantity', 'Quantity'), currencyCol('revenue', 'Revenue')]
       },
       { id: 'salesByCustomer', label: 'Sales by Customer', apiFn: reportsApiV2.salesByCustomer, renderType: 'table',
@@ -161,7 +164,7 @@ const CATEGORIES: ReportCategory[] = [
     ]
   },
   {
-    id: 'inventory', label: 'Inventory Reports', icon: Package, permission: 'canViewInventoryReport',
+    id: 'inventory', label: 'Inventory Reports', icon: Package, permission: 'canViewInventoryReport', capability: 'sellsGoods',
     items: [
       { id: 'inventoryStock', label: 'Current Stock Report', apiFn: reportsApiV2.inventoryStock, renderType: 'table', showBranchFilter: true,
         columns: [textCol('name', 'Product'), textCol('category', 'Category'), numberCol('quantity', 'Qty'), textCol('baseUnit', 'Base Unit'), currencyCol('cost', 'Cost'), currencyCol('price', 'Price'), textCol('branch', 'Branch')]
@@ -386,25 +389,25 @@ const CATEGORIES: ReportCategory[] = [
       { id: 'performanceBranch', label: 'Branch Performance Report', apiFn: reportsApiV2.performanceBranch, renderType: 'table',
         columns: [textCol('branch', 'Branch'), numberCol('count', 'Sales'), currencyCol('revenue', 'Revenue'), currencyCol('discount', 'Discount'), currencyCol('avgSale', 'Avg Sale')]
       },
-      { id: 'performanceProduct', label: 'Product Performance Report', apiFn: reportsApiV2.performanceProduct, renderType: 'table',
+      { id: 'performanceProduct', label: 'Product Performance Report', apiFn: reportsApiV2.performanceProduct, renderType: 'table', capability: 'sellsGoods',
         columns: [textCol('product', 'Product'), numberCol('quantity', 'Qty'), currencyCol('revenue', 'Revenue'), currencyCol('profit', 'Profit'), numberCol('transactions', 'Transactions')]
       },
-      { id: 'performanceCategory', label: 'Category Performance Report', apiFn: reportsApiV2.performanceCategory, renderType: 'table',
+      { id: 'performanceCategory', label: 'Category Performance Report', apiFn: reportsApiV2.performanceCategory, renderType: 'table', capability: 'sellsGoods',
         columns: [textCol('category', 'Category'), numberCol('quantity', 'Qty'), currencyCol('revenue', 'Revenue'), currencyCol('profit', 'Profit')]
       },
       { id: 'performanceUserActivity', label: 'User Activity Report', apiFn: reportsApiV2.performanceUserActivity, renderType: 'table',
         columns: [textCol('user', 'User'), numberCol('actions', 'Actions'), textCol('models', 'Models')]
       },
-      { id: 'performanceTopProducts', label: 'Top Selling Products', apiFn: reportsApiV2.performanceTopProducts, renderType: 'table',
+      { id: 'performanceTopProducts', label: 'Top Selling Products', apiFn: reportsApiV2.performanceTopProducts, renderType: 'table', capability: 'sellsGoods',
         columns: [textCol('product', 'Product'), numberCol('quantity', 'Qty Sold'), currencyCol('revenue', 'Revenue'), currencyCol('profit', 'Profit')]
       },
-      { id: 'performanceLeastProducts', label: 'Least Selling Products', apiFn: reportsApiV2.performanceLeastProducts, renderType: 'table',
+      { id: 'performanceLeastProducts', label: 'Least Selling Products', apiFn: reportsApiV2.performanceLeastProducts, renderType: 'table', capability: 'sellsGoods',
         columns: [textCol('product', 'Product'), numberCol('quantity', 'Qty Sold'), currencyCol('revenue', 'Revenue'), currencyCol('profit', 'Profit')]
       },
     ]
   },
   {
-    id: 'services', label: 'Service Reports', icon: Wrench, permission: 'canViewServiceReport',
+    id: 'services', label: 'Service Reports', icon: Wrench, permission: 'canViewServiceReport', capability: 'offersServices',
     items: [
       { id: 'servicesSummary', label: 'Service Summary', apiFn: reportsApiV2.servicesSummary, renderType: 'summary',
         summaryKeys: [
@@ -549,7 +552,7 @@ const CATEGORIES: ReportCategory[] = [
     ]
   },
   {
-    id: 'property-management', label: 'Property Management Reports', icon: Building2, permission: 'canViewPropertyReports',
+    id: 'property-management', label: 'Property Management Reports', icon: Building2, permission: 'canViewPropertyReports', capability: 'managesProperty',
     items: [
       { id: 'propertyRentRoll', label: 'Rent Roll', apiFn: reportsApiV2.propertyManagement, renderType: 'propertyManagement', dataKey: 'rentRoll', summaryKeys: [{ key: 'activeTenancies', label: 'Active Tenancies', format: 'number' }, { key: 'occupiedUnits', label: 'Occupied Units', format: 'number' }, { key: 'vacantUnits', label: 'Vacant Units', format: 'number' }, { key: 'periodOutstanding', label: 'Open Rent Balance', format: 'currency' }], columns: [textCol('tenantName', 'Tenant'), textCol('propertyName', 'Property'), textCol('unitCode', 'Unit'), textCol('ownerName', 'Owner'), textCol('agreementRef', 'Agreement'), dateCol('startDate', 'Start Date'), currencyCol('rentAmount', 'Rent'), currencyCol('openBalance', 'Open Balance'), currencyCol('overdueBalance', 'Overdue')] },
       { id: 'propertyRentArrears', label: 'Rent Arrears & Aging', apiFn: reportsApiV2.propertyManagement, renderType: 'propertyManagement', dataKey: 'arrears', summaryKeys: [{ key: 'arrears', label: 'Total Arrears', format: 'currency' }, { key: 'persistentArrearsCount', label: 'Persistent Arrears', format: 'number' }, { key: 'days1To30', label: '1–30 Days', format: 'currency' }, { key: 'days31To60', label: '31–60 Days', format: 'currency' }, { key: 'days61To90', label: '61–90 Days', format: 'currency' }, { key: 'over90Days', label: 'Over 90 Days', format: 'currency' }], columns: [textCol('tenantName', 'Tenant'), textCol('propertyName', 'Property'), textCol('unitCode', 'Unit'), textCol('ownerName', 'Owner'), currencyCol('rentAmount', 'Monthly Rent'), currencyCol('balance', 'Total Balance'), currencyCol('overdueBalance', 'Overdue'), numberCol('overduePeriods', 'Overdue Periods'), currencyCol('days1To30', '1–30 Days'), currencyCol('days31To60', '31–60 Days'), currencyCol('days61To90', '61–90 Days'), currencyCol('over90Days', 'Over 90 Days'), textCol('persistentArrears', 'Persistent Arrears')] },
@@ -563,7 +566,7 @@ const CATEGORIES: ReportCategory[] = [
     ],
   },
   {
-    id: 'fuel', label: 'Fuel Station Reports', icon: Fuel, permission: 'canViewFuelStationReport', feature: 'fuel_station.reports',
+    id: 'fuel', label: 'Fuel Station Reports', icon: Fuel, permission: 'canViewFuelStationReport', feature: 'fuel_station.reports', capability: 'sellsFuel',
     items: [
       { id: 'fuelSalesSummary', label: 'Fuel Sales Summary', apiFn: reportsApiV2.fuelSalesSummary, renderType: 'summary',
         summaryKeys: [
@@ -630,7 +633,7 @@ const CATEGORIES: ReportCategory[] = [
     ]
   },
   {
-    id: 'clinic', label: 'Clinic Reports', icon: Calendar, permission: 'canViewClinicReports', feature: 'clinic_management',
+    id: 'clinic', label: 'Clinic Reports', icon: Calendar, permission: 'canViewClinicReports', feature: 'clinic_management', capability: 'clinic',
     items: [
       { id: 'clinicOperationsSummary', label: 'Clinic Operations Summary', apiFn: reportsApiV2.clinicOperations, renderType: 'summary',
         summaryKeys: [
@@ -643,7 +646,7 @@ const CATEGORIES: ReportCategory[] = [
     ]
   },
   {
-    id: 'pharmacy', label: 'Pharmacy Reports', icon: Package, permission: 'canViewPharmacyReports', feature: 'pharmacy_management',
+    id: 'pharmacy', label: 'Pharmacy Reports', icon: Package, permission: 'canViewPharmacyReports', feature: 'pharmacy_management', capability: 'pharmacy',
     items: [
       { id: 'pharmacyOperationsSummary', label: 'Pharmacy Operations Summary', apiFn: reportsApiV2.pharmacyOperations, renderType: 'summary',
         summaryKeys: [
@@ -2121,14 +2124,15 @@ export default function ReportsPage() {
   const { canAccessFeature } = useFeatureAccess()
   const online = useOnlineStatus()
   const nouns = useMemo(() => getBusinessNouns(user?.businessType, canAccessFeature), [user?.businessType, canAccessFeature])
+  const profile = useBusinessProfile()
 
   const visibleCategories = useMemo(() => {
     const localize = <T extends { label: string }>(entry: T): T => ({ ...entry, label: localizeReportLabel(entry.label, nouns) })
     return CATEGORIES.flatMap(c => c.id === 'services' ? [
       { ...c, items: c.items.filter(item => !serviceReportPermissions[item.id]) },
       { ...c, id: 'service-business', label: 'Service Business Reports', feature: 'service.reports', items: c.items.filter(item => serviceReportPermissions[item.id]) },
-    ] : [c]).map(c => ({ ...c, items: c.items.filter(item => (!item.feature || canAccessFeature(item.feature)) && canViewReportItem(item.id, item.permission || serviceReportPermissions[item.id] || c.permission, hasPermission)) }))
-      .filter(c => c.items.length > 0 && (c.id !== 'property-management' || canAccessFeature('property_management.landlord') || canAccessFeature('property_management.agent')) && (!c.feature || canAccessFeature(c.feature)))
+    ] : [c]).map(c => ({ ...c, items: c.items.filter(item => (!item.feature || canAccessFeature(item.feature)) && (!item.capability || profile[item.capability]) && canViewReportItem(item.id, item.permission || serviceReportPermissions[item.id] || c.permission, hasPermission)) }))
+      .filter(c => c.items.length > 0 && (!c.capability || profile[c.capability]) && (c.id !== 'property-management' || canAccessFeature('property_management.landlord') || canAccessFeature('property_management.agent')) && (!c.feature || canAccessFeature(c.feature)))
       .map(c => localize({
         ...c,
         items: c.items.map(item => localize({
@@ -2137,7 +2141,7 @@ export default function ReportsPage() {
           summaryKeys: item.summaryKeys?.map(key => localize(key)),
         })),
       }))
-  }, [hasPermission, canAccessFeature, nouns])
+  }, [hasPermission, canAccessFeature, nouns, profile])
   const ALL_VISIBLE_REPORTS = useMemo(() => visibleCategories.flatMap(c => c.items.map(i => ({ ...i, categoryId: c.id, categoryLabel: c.label }))), [visibleCategories])
 
   const currentReport = useMemo(() => ALL_VISIBLE_REPORTS.find(r => r.id === selectedReport), [selectedReport, ALL_VISIBLE_REPORTS])

@@ -9,6 +9,7 @@ import { useToast } from '@/hooks/use-toast'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { useFeatureAccess } from '@/services/featureAccessService'
 import { getBusinessNouns } from '@/lib/businessNouns'
+import { useBusinessProfile } from '@/lib/businessProfile'
 import { AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend, LineChart, Line } from 'recharts'
 import { chartAxisLine, chartAxisTick, chartGrid, chartTooltip } from '@/lib/chartTheme'
 import { useOnlineStatus } from '@/db/hooks'
@@ -69,10 +70,12 @@ export default function DashboardPage() {
   const online = useOnlineStatus()
   const dashboardEnabled = Boolean(user?.tenantId) && hasFeature('dashboard')
   const nouns = getBusinessNouns(user?.businessType, hasFeature)
+  const profile = useBusinessProfile()
   const canViewCustomerWallet = hasFeature('customers.wallet') && hasPermission('canViewCustomerWallet')
   const canViewSalesDashboard = hasAnyFeature(['sales', 'sales.pos', 'sales.orders'])
     && (hasPermission('canViewSale') || hasPermission('canViewReportSalesSummary') || hasPermission('canViewReportSalesDaily'))
-  const canViewTopProductsDashboard = hasAnyFeature(['sales', 'sales.pos', 'sales.orders'])
+  const canViewTopProductsDashboard = profile.sellsGoods
+    && hasAnyFeature(['sales', 'sales.pos', 'sales.orders'])
     && hasAnyFeature(['inventory', 'inventory.products'])
     && hasPermission('canViewProduct')
     && (hasPermission('canViewSale') || hasPermission('canViewReportSalesByProduct'))
@@ -435,7 +438,7 @@ export default function DashboardPage() {
 
         {canViewFinancialDashboard && <DashboardMetricCard title="Net Profit" value={<span className={k.netProfit >= 0 ? 'text-green-700' : 'text-red-600'}>{formatCurrency(k.netProfit)}</span>}
           caption={`${profitMargin}% margin`} icon={<PiggyBank className="size-4 text-green-600" />} accent="border-l-green-500" details={<>
-            <div className="flex justify-between gap-3"><span className="text-muted-foreground">Gross profit</span><span className="font-medium tabular-nums">{formatCurrency(k.grossProfit)}</span></div>
+            {profile.sellsGoods && <div className="flex justify-between gap-3"><span className="text-muted-foreground">Gross profit</span><span className="font-medium tabular-nums">{formatCurrency(k.grossProfit)}</span></div>}
             <div className="flex justify-between gap-3"><span className="text-muted-foreground">Operating expenses</span><span className="font-medium tabular-nums">{formatCurrency(k.expenses)}</span></div>
           </>} />}
 
@@ -451,13 +454,13 @@ export default function DashboardPage() {
 
       {/* KPI Cards Row 2 — only show for enabled features */}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {canViewFinancialDashboard && <DashboardMetricCard title="Gross Profit" value={formatCurrency(k.grossProfit)}
+        {canViewFinancialDashboard && profile.sellsGoods && <DashboardMetricCard title="Gross Profit" value={formatCurrency(k.grossProfit)}
           caption="Revenue less cost of sales" icon={<Banknote className="size-4 text-muted-foreground" />} accent="border-l-slate-400" details={<>
             <div className="flex justify-between gap-3"><span className="text-muted-foreground">Revenue</span><span className="font-medium tabular-nums">{formatCurrency(k.revenue)}</span></div>
             <div className="flex justify-between gap-3"><span className="text-muted-foreground">Cost of sales</span><span className="font-medium tabular-nums">{formatCurrency(k.cogs)}</span></div>
           </>} />}
 
-        {canViewFinancialDashboard && <DashboardMetricCard title="Cost of Sales (COGS)" value={formatCurrency(k.cogs)}
+        {canViewFinancialDashboard && profile.sellsGoods && <DashboardMetricCard title="Cost of Sales (COGS)" value={formatCurrency(k.cogs)}
           caption="Inventory cost recognized on sales" icon={<ShoppingCart className="size-4 text-amber-600" />} accent="border-l-amber-500" details={<div className="flex justify-between gap-3"><span className="text-muted-foreground">Gross profit after cost of sales</span><span className="font-medium tabular-nums">{formatCurrency(k.grossProfit)}</span></div>} />}
 
         {(hasFeature('expenses') && hasPermission('canViewExpense') || canViewFinancialDashboard) && <DashboardMetricCard title="Operating Expenses" value={formatCurrency(k.expenses)}
@@ -485,7 +488,7 @@ export default function DashboardPage() {
               : <span className="font-medium tabular-nums">{Number(k.customerWalletCustomerCount || 0).toLocaleString()}</span>}</div>
           </>} />}
 
-        {hasFeature('inventory') && hasPermission('canViewProduct') && <DashboardMetricCard title="Inventory items" value={k.productCount == null ? '—' : Number(k.productCount).toLocaleString()}
+        {hasFeature('inventory') && hasPermission('canViewProduct') && profile.sellsGoods && <DashboardMetricCard title="Inventory items" value={k.productCount == null ? '—' : Number(k.productCount).toLocaleString()}
           caption={k.lowStockCount == null ? 'Stock alerts unavailable' : `${Number(k.lowStockCount).toLocaleString()} low-stock alerts`}
           icon={<Package className="size-4 text-cyan-600" />} accent="border-l-cyan-500" details={<>
             <div className="flex justify-between gap-3"><span className="text-muted-foreground">Low-stock alerts</span><span className="font-medium tabular-nums">{Number(k.lowStockCount || 0).toLocaleString()}</span></div>
@@ -592,8 +595,8 @@ export default function DashboardPage() {
         </Card>
         )}
 
-        {/* Profit & Loss Chart */}
-        {hasFeature('accounting') && canViewFinancialDashboard && (
+        {/* Profit & Loss Chart — gross profit only applies to goods businesses */}
+        {hasFeature('accounting') && canViewFinancialDashboard && profile.sellsGoods && (
         <Card className="min-w-0">
           <CardHeader>
             <CardTitle>Profit & Loss</CardTitle>

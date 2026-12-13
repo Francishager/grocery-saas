@@ -26,13 +26,14 @@ import { SubscriptionBillingReminder } from '@/components/layout/SubscriptionBil
 import { BusinessChatWidget } from '@/components/BusinessChatWidget'
 import { AppErrorBoundary } from '@/components/AppErrorBoundary'
 import { getBusinessNouns } from '@/lib/businessNouns'
+import { useBusinessProfile, type BusinessProfile } from '@/lib/businessProfile'
 
-const inventorySubItems = [
-  { to: '/tenant/inventory/products', label: 'Products', icon: Package, permission: 'canViewProduct', feature: 'inventory.products' },
-  { to: '/tenant/inventory/services', label: 'Services', icon: Wrench, permission: 'canViewService', feature: 'inventory.services' },
+const inventorySubItems: Array<{ to: string; label: string; icon: ComponentType<{ className?: string }>; permission: string; feature: string; capability?: keyof BusinessProfile }> = [
+  { to: '/tenant/inventory/products', label: 'Products', icon: Package, permission: 'canViewProduct', feature: 'inventory.products', capability: 'sellsGoods' },
+  { to: '/tenant/inventory/services', label: 'Services', icon: Wrench, permission: 'canViewService', feature: 'inventory.services', capability: 'offersServices' },
   { to: '/tenant/inventory/rentals', label: 'Rental Items', icon: Clock, permission: 'canViewRental', feature: 'rentals' },
-  { to: '/tenant/inventory/lubricants', label: 'Lubricants & Dry Stock', icon: Droplet, permission: 'canViewProduct', feature: 'fuel_station.lubricants' },
-  { to: '/tenant/inventory/convenience', label: 'Convenience Shop', icon: ShoppingBag, permission: 'canViewProduct', feature: 'fuel_station.convenience' },
+  { to: '/tenant/inventory/lubricants', label: 'Lubricants & Dry Stock', icon: Droplet, permission: 'canViewProduct', feature: 'fuel_station.lubricants', capability: 'sellsFuel' },
+  { to: '/tenant/inventory/convenience', label: 'Convenience Shop', icon: ShoppingBag, permission: 'canViewProduct', feature: 'fuel_station.convenience', capability: 'sellsFuel' },
 ]
 
 const rentalSubItems = [
@@ -180,8 +181,8 @@ const navItems = [
   { to: '/tenant/referrals', label: 'Refer & Earn', icon: Gift, permission: 'canViewSettings', feature: 'referrals' },
 ]
 
-interface ReportSubItem { id: string; label: string; permission?: string }
-interface ReportCategoryDef { id: string; label: string; icon: ComponentType<{ className?: string }>; permission: string | string[]; feature?: string; items: ReportSubItem[] }
+interface ReportSubItem { id: string; label: string; permission?: string; capability?: keyof BusinessProfile }
+interface ReportCategoryDef { id: string; label: string; icon: ComponentType<{ className?: string }>; permission: string | string[]; feature?: string; capability?: keyof BusinessProfile; items: ReportSubItem[] }
 
 const reportCategories: ReportCategoryDef[] = [
   {
@@ -191,8 +192,8 @@ const reportCategories: ReportCategoryDef[] = [
       { id: 'salesDaily', label: 'Daily Sales Report' },
       { id: 'salesWeekly', label: 'Weekly Sales Report' },
       { id: 'salesMonthly', label: 'Monthly Sales Report' },
-      { id: 'salesByProduct', label: 'Sales by Product' },
-      { id: 'salesByCategory', label: 'Sales by Category' },
+      { id: 'salesByProduct', label: 'Sales by Product', capability: 'sellsGoods' },
+      { id: 'salesByCategory', label: 'Sales by Category', capability: 'sellsGoods' },
       { id: 'salesByCustomer', label: 'Sales by Customer' },
       { id: 'salesByUser', label: 'Sales by User/Cashier' },
       { id: 'salesServiceJobs', label: 'Product & Service Jobs' },
@@ -202,7 +203,7 @@ const reportCategories: ReportCategoryDef[] = [
     ],
   },
   {
-    id: 'inventory', label: 'Inventory Reports', icon: Package, permission: 'canViewInventoryReport', feature: 'reports.inventory',
+    id: 'inventory', label: 'Inventory Reports', icon: Package, permission: 'canViewInventoryReport', feature: 'reports.inventory', capability: 'sellsGoods',
     items: [
       { id: 'inventoryStock', label: 'Current Stock Report' },
       { id: 'inventoryValuation', label: 'Stock Valuation Report' },
@@ -280,15 +281,15 @@ const reportCategories: ReportCategoryDef[] = [
     id: 'performance', label: 'Business Performance Reports', icon: BarChart3, permission: 'canViewPerformanceReport', feature: 'reports.performance',
     items: [
       { id: 'performanceBranch', label: 'Branch Performance Report' },
-      { id: 'performanceProduct', label: 'Product Performance Report' },
-      { id: 'performanceCategory', label: 'Category Performance Report' },
+      { id: 'performanceProduct', label: 'Product Performance Report', capability: 'sellsGoods' },
+      { id: 'performanceCategory', label: 'Category Performance Report', capability: 'sellsGoods' },
       { id: 'performanceUserActivity', label: 'User Activity Report' },
-      { id: 'performanceTopProducts', label: 'Top Selling Products' },
-      { id: 'performanceLeastProducts', label: 'Least Selling Products' },
+      { id: 'performanceTopProducts', label: 'Top Selling Products', capability: 'sellsGoods' },
+      { id: 'performanceLeastProducts', label: 'Least Selling Products', capability: 'sellsGoods' },
     ],
   },
   {
-    id: 'services', label: 'Service Reports', icon: Wrench, permission: 'canViewServiceReport', feature: 'reports.services',
+    id: 'services', label: 'Service Reports', icon: Wrench, permission: 'canViewServiceReport', feature: 'reports.services', capability: 'offersServices',
     items: [
       { id: 'servicesSummary', label: 'Service Summary' },
       { id: 'servicesList', label: 'Service List' },
@@ -314,7 +315,7 @@ const reportCategories: ReportCategoryDef[] = [
     ],
   },
   {
-    id: 'property-management', label: 'Property Management Reports', icon: Building2, permission: 'canViewPropertyReports',
+    id: 'property-management', label: 'Property Management Reports', icon: Building2, permission: 'canViewPropertyReports', capability: 'managesProperty',
     items: [
       { id: 'propertyRentRoll', label: 'Rent Roll' },
       { id: 'propertyRentArrears', label: 'Rent Arrears & Aging' },
@@ -328,7 +329,7 @@ const reportCategories: ReportCategoryDef[] = [
     ],
   },
   {
-    id: 'fuel', label: 'Fuel Station Reports', icon: Fuel, permission: 'canViewFuelStationReport', feature: 'fuel_station.reports',
+    id: 'fuel', label: 'Fuel Station Reports', icon: Fuel, permission: 'canViewFuelStationReport', feature: 'fuel_station.reports', capability: 'sellsFuel',
     items: [
       { id: 'fuelSalesSummary', label: 'Fuel Sales Summary' },
       { id: 'fuelByPump', label: 'Sales by Pump' },
@@ -447,6 +448,7 @@ export function TenantLayout() {
   const [searchParams] = useSearchParams()
   const activeReportId = searchParams.get('report')
   const { user, logout, hasPermission, hasCompletedOnboarding, refreshOnboardingStatus, tokens, switchBusiness } = useJWTAuth()
+  const businessProfile = useBusinessProfile()
   const tenantId = user?.tenantId || (user as any)?.tenant_id
   const [businesses, setBusinesses] = useState<Array<{ id: string; name: string; businessType?: string | null }>>([])
   const [switchingBusiness, setSwitchingBusiness] = useState(false)
@@ -766,7 +768,8 @@ export function TenantLayout() {
     return permissions.some((perm) => hasPermission(perm))
   }
 
-  function subItemVisible(item: { feature?: string | string[] | null; allFeatures?: string[]; permission?: string | string[] }) {
+  function subItemVisible(item: { feature?: string | string[] | null; allFeatures?: string[]; permission?: string | string[]; capability?: keyof BusinessProfile }) {
+    if (item.capability && !businessProfile[item.capability]) return false
     if (item.feature) {
       const features = Array.isArray(item.feature) ? item.feature : [item.feature]
       if (!features.some((feature) => canAccessFeature(feature))) return false
@@ -823,11 +826,13 @@ export function TenantLayout() {
   const visibleProcurementSellerItems = procurementSellerItems.filter(subItemVisible)
   const visibleSettingsSubItems = settingsSubItems.filter(subItemVisible)
   const visibleReportCategories = reportCategories.map(cat => ({ ...cat, items: cat.items.filter(item =>
-    cat.id === 'service'
+    (!item.capability || businessProfile[item.capability]) &&
+    (cat.id === 'service'
       ? hasPermission(serviceReportPermissions[serviceReportIds[item.id]])
-      : canViewReportItem(item.id, item.permission || cat.permission, hasPermission)
+      : canViewReportItem(item.id, item.permission || cat.permission, hasPermission))
   ) })).filter((cat) => {
     if (!cat.items.length) return false
+    if (cat.capability && !businessProfile[cat.capability]) return false
     if (cat.id === 'property-management' && !canAccessFeature('property_management.landlord') && !canAccessFeature('property_management.agent')) return false
     if (cat.feature && !canAccessFeature(cat.feature)) return false
     return true

@@ -70,6 +70,7 @@ const requiredScripts = [
   'ensure-rate-limit-buckets-schema.js',
   'ensure-user-two-factor-schema.js',
   'ensure-transaction-accounts-limit-schema.js',
+  'ensure-business-profile-schema.js',
 ];
 
 const optionalScripts = [

@@ -122,6 +122,9 @@ model Tenant {
   logo                   String?
   status                 TenantStatus @default(active)
   businessType           String? // retail, pharmacy, hardware, supermarket, wholesale, restaurant, bar, restaurant_bar, cafe, coffee_shop, fast_food, hotel_restaurant, bakery, service, salon_spa, repair_shop, manufacturing, property_management, other
+  // Admin-configurable capability flags ({ sellsGoods, offersServices, managesProperty, sellsFuel, hospitality, clinic, pharmacy })
+  // that drive which dashboard/report/accounting UI is shown. Null = derive defaults from businessType.
+  businessProfile        Json?
 
   // =====================
   // PLAN RELATION

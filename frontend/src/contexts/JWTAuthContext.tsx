@@ -4,6 +4,7 @@ import { isLoginTransportError } from '@/lib/authNetworkError'
 import { getApiAuthEndpoint } from '@/lib/apiConfig'
 import { BUSINESS_SWITCH_SECURITY_ENABLED } from '@/lib/businessSwitchSecurity'
 import { clearTenantFormattingSettings } from '@/lib/utils'
+import type { BusinessProfile } from '@/lib/businessProfile'
 import { startAuthentication } from '@simplewebauthn/browser'
 
 async function authenticateWithBusinessPasskey(options: Record<string, unknown>) {
@@ -43,6 +44,7 @@ export interface User {
   /** Tenant ID for business users */
   tenantId?: string
   businessType?: string | null
+  businessProfile?: BusinessProfile | null
   tenantStatus?: string | null
   securitySetupRequired?: boolean
   securityScopeVersion?: number

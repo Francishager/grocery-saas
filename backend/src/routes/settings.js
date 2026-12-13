@@ -9,6 +9,7 @@ import { validateWorkingHours, validateTimezone, workingHoursAdmin } from "../ut
 import { validCoordinates } from "../utils/attendanceLocation.js";
 import { getCountryPreset } from "../utils/countryPresets.js";
 import { resolveTaxConfig } from "../utils/taxEngine.js";
+import { BUSINESS_CAPABILITIES, resolveBusinessProfile } from "../utils/businessProfile.js";
 
 const router = Router();
 const SYSTEM_DATE_FORMAT = "DD/MM/YY";
@@ -32,14 +33,14 @@ router.get("/", authenticateToken, requirePermission("canViewSettings"), async (
     const tenant = await prisma.tenant.findUnique({
       where: { id: tenantId },
       select: {
-        id: true, name: true, slug: true, email: true, phone: true, address: true, businessType: true, attendanceLatitude: true, attendanceLongitude: true, attendanceRadiusMeters: true,
+        id: true, name: true, slug: true, email: true, phone: true, address: true, businessType: true, businessProfile: true, attendanceLatitude: true, attendanceLongitude: true, attendanceRadiusMeters: true,
         logo: true, status: true, currency: true, timezone: true, dateFormat: true, taxRate: true,
         taxEnabled: true, taxId: true, receiptHeader: true, receiptFooter: true,
         createdAt: true, updatedAt: true, workingHours: true,
       },
     });
     if (!tenant) return res.status(404).json({ error: "Tenant not found" });
-    res.json(withSystemDateFormat(tenant));
+    res.json({ ...withSystemDateFormat(tenant), businessProfile: resolveBusinessProfile(tenant) });
   } catch (err) {
     console.error("Get settings error:", err);
     res.status(500).json({ error: "Failed to load settings" });
@@ -56,13 +57,13 @@ router.get("/business-profile", authenticateToken, async (req, res) => {
     const tenant = await prisma.tenant.findUnique({
       where: { id: tenantId },
       select: {
-        id: true, name: true, slug: true, email: true, phone: true, address: true, businessType: true, attendanceLatitude: true, attendanceLongitude: true, attendanceRadiusMeters: true,
+        id: true, name: true, slug: true, email: true, phone: true, address: true, businessType: true, businessProfile: true, attendanceLatitude: true, attendanceLongitude: true, attendanceRadiusMeters: true,
         logo: true, currency: true, timezone: true, dateFormat: true, taxRate: true, taxEnabled: true, taxId: true,
         receiptHeader: true, receiptFooter: true,
       },
     });
     if (!tenant) return res.status(404).json({ error: "Tenant not found" });
-    res.json(withSystemDateFormat(tenant));
+    res.json({ ...withSystemDateFormat(tenant), businessProfile: resolveBusinessProfile(tenant) });
   } catch (err) {
     console.error("Get business profile error:", err);
     res.status(500).json({ error: "Failed to load business profile" });
@@ -75,8 +76,21 @@ router.put("/", authenticateToken, requirePermission("canEditSettings"), async (
     const tenantId = tenantIdFromUser(req.user);
     if (!tenantId) return res.status(403).json({ error: "Tenant access required" });
 
-    const { name, email, phone, address, attendanceLatitude, attendanceLongitude, attendanceRadiusMeters, currency, timezone, dateFormat, taxRate, taxEnabled, taxId, receiptHeader, receiptFooter } = req.body;
+    const { name, email, phone, address, attendanceLatitude, attendanceLongitude, attendanceRadiusMeters, currency, timezone, dateFormat, taxRate, taxEnabled, taxId, receiptHeader, receiptFooter, businessProfile } = req.body;
     const data = {};
+    if (businessProfile !== undefined) {
+      if (businessProfile === null) {
+        data.businessProfile = Prisma.DbNull;
+      } else if (businessProfile && typeof businessProfile === 'object' && !Array.isArray(businessProfile)) {
+        const clean = {};
+        for (const key of BUSINESS_CAPABILITIES) {
+          if (typeof businessProfile[key] === 'boolean') clean[key] = businessProfile[key];
+        }
+        data.businessProfile = Object.keys(clean).length ? clean : Prisma.DbNull;
+      } else {
+        return res.status(400).json({ error: "businessProfile must be an object of boolean flags" });
+      }
+    }
     if (req.body.workingHours !== undefined) {
       if (!workingHoursAdmin(req.user) && !req.user.permissions?.includes('canManageWorkingHours')) {
         return res.status(403).json({ error: 'Staff access management permission is required to change working hours.' });
@@ -126,11 +140,11 @@ router.put("/", authenticateToken, requirePermission("canEditSettings"), async (
       select: {
         id: true, name: true, slug: true, email: true, phone: true, address: true, attendanceLatitude: true, attendanceLongitude: true, attendanceRadiusMeters: true,
         logo: true, status: true, currency: true, timezone: true, dateFormat: true, taxRate: true,
-        taxEnabled: true, taxId: true, receiptHeader: true, receiptFooter: true,
+        taxEnabled: true, taxId: true, receiptHeader: true, receiptFooter: true, businessProfile: true,
         createdAt: true, updatedAt: true, workingHours: true,
       },
     });
-    res.json({ message: "Settings updated", tenant: withSystemDateFormat(tenant) });
+    res.json({ message: "Settings updated", tenant: { ...withSystemDateFormat(tenant), businessProfile: resolveBusinessProfile(tenant) } });
   } catch (err) {
     if (err?.code === "P2002") return res.status(409).json({ error: "Email already in use" });
     if (err instanceof RangeError) return res.status(400).json({ error: err.message });
