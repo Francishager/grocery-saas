@@ -455,7 +455,10 @@ export const SERVICE_PERMISSION_DEFINITIONS = [
   { id: "canViewSalonStylist", name: "View salon stylists", description: "View stylist profiles used for salon appointments and commissions.", category: "salon_stylists", tab: "stylists", action: "View", feature: "salon_spa" },
   { id: "canCreateSalonStylist", name: "Create salon stylists", description: "Add stylist profiles for salon appointments and commissions.", category: "salon_stylists", tab: "stylists", action: "Create", feature: "salon_spa" },
   { id: "canEditSalonStylist", name: "Edit salon stylists", description: "Update stylist details and employee links.", category: "salon_stylists", tab: "stylists", action: "Edit", feature: "salon_spa" },
-  { id: "canDeactivateSalonStylist", name: "Deactivate salon stylists", description: "Deactivate a stylist while preserving their appointment and commission history.", category: "salon_stylists", tab: "stylists", action: "Deactivate", feature: "salon_spa" }
+  { id: "canDeactivateSalonStylist", name: "Deactivate salon stylists", description: "Deactivate a stylist while preserving their appointment and commission history.", category: "salon_stylists", tab: "stylists", action: "Deactivate", feature: "salon_spa" },
+  { id: "canViewSalonPackages", name: "View salon packages", description: "View service packages and customer package purchases.", category: "salon_packages", tab: "salon-packages", action: "View", feature: "salon.packages" },
+  { id: "canManageSalonPackages", name: "Manage salon packages", description: "Create packages, record customer purchases and cancel unused packages.", category: "salon_packages", tab: "salon-packages", action: "Manage", feature: "salon.packages" },
+  { id: "canViewSalonReports", name: "View salon reports", description: "View stylist performance, chair utilization and salon overview reports.", category: "salon_reports", tab: "salon-reports", action: "View", feature: "salon.analytics" }
 ];
 export const SERVICE_PERMISSION_KEYS = SERVICE_PERMISSION_DEFINITIONS.map(item => item.id);
 export const SERVICE_PERMISSION_CATEGORIES = [
@@ -502,6 +505,14 @@ export const SERVICE_PERMISSION_CATEGORIES = [
   {
     "id": "salon_stylists",
     "name": "Salon & Spa - Stylists"
+  },
+  {
+    "id": "salon_packages",
+    "name": "Salon & Spa - Service Packages"
+  },
+  {
+    "id": "salon_reports",
+    "name": "Salon & Spa - Reports"
   }
 ];
 export const SERVICE_REPORT_PERMISSIONS = {

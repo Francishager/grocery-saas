@@ -150,6 +150,40 @@ function publicService(service) {
   };
 }
 
+// Consumes one session from the salon package selected on a completed
+// appointment. Idempotent: the redemption row is unique per appointment.
+async function redeemSalonPackageSession(appointment) {
+  try {
+    if (appointment.status !== 'completed' || !appointment.packagePurchaseId) return;
+    const features = await getTenantFeatures(appointment.tenantId);
+    if (!hasFeatureAccess(features, 'salon_spa') || !hasFeatureAccess(features, 'salon.packages')) return;
+    const purchase = await prisma.salonPackagePurchase.findFirst({
+      where: { id: appointment.packagePurchaseId, tenantId: appointment.tenantId },
+      include: { package: { select: { productId: true } } },
+    });
+    if (!purchase || purchase.package.productId !== appointment.productId) return;
+    const now = new Date();
+    if (purchase.status !== 'active' || purchase.sessionsRemaining <= 0 || (purchase.expiresAt && purchase.expiresAt <= now)) {
+      if (purchase.status === 'active' && (purchase.sessionsRemaining <= 0 || (purchase.expiresAt && purchase.expiresAt <= now))) {
+        await prisma.salonPackagePurchase.update({ where: { id: purchase.id }, data: { status: purchase.sessionsRemaining <= 0 ? 'exhausted' : 'expired' } });
+      }
+      return;
+    }
+    const existing = await prisma.salonPackageRedemption.findUnique({ where: { appointmentId: appointment.id }, select: { id: true } });
+    if (existing) return;
+    await prisma.$transaction(async tx => {
+      await tx.salonPackageRedemption.create({ data: { purchaseId: purchase.id, appointmentId: appointment.id } });
+      const remaining = purchase.sessionsRemaining - 1;
+      await tx.salonPackagePurchase.update({
+        where: { id: purchase.id },
+        data: { sessionsRemaining: remaining, status: remaining <= 0 ? 'exhausted' : purchase.status },
+      });
+    });
+  } catch (error) {
+    console.error('Salon package redemption failed for appointment', appointment?.id, error.code || error.message);
+  }
+}
+
 async function validateServiceLinks(tenantId, body, productId) {
   for (const [field, model] of [['appointmentId', 'appointment'], ['workOrderId', 'workOrder'], ['contractId', 'serviceContract'], ['branchId', 'branch']]) {
     if (!body[field]) continue;
@@ -307,7 +341,16 @@ router.post("/appointments", authenticateToken, requirePermission(servicePermiss
       const salonFeatures = await getTenantFeatures(t(req));
       if (!hasFeatureAccess(salonFeatures, 'salon_spa') || !hasFeatureAccess(salonFeatures, 'salon.chair_scheduling')) return res.status(403).json({ error: 'Chair scheduling is not enabled for this business.' });
     }
-    const data = { customerId: customerId || null, customerName, customerPhone: customerPhone || null, customerEmail: customerEmail || null, productId: productId || null, technicianId: technicianId || null, salonStylistId, salonAssistantId, bookingType, title: String(title || (bookingType === 'walk_in' ? 'Walk-in service' : '')).trim(), description: description || null, scheduledDate: new Date(scheduledDate), scheduledTime, endTime: endTime || null, duration: duration || null, price: Number(price || 0), branchId: branchId || null, salonChairId, notes: notes || null, status: bookingType === 'walk_in' ? 'in_progress' : 'scheduled', tenantId: t(req) };
+    const packagePurchaseId = String(req.body.packagePurchaseId || '').trim() || null;
+    if (packagePurchaseId) {
+      const purchase = await prisma.salonPackagePurchase.findFirst({
+        where: { id: packagePurchaseId, tenantId: t(req), status: 'active', sessionsRemaining: { gt: 0 }, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+        include: { package: { select: { productId: true } } },
+      });
+      if (!purchase || purchase.package.productId !== (productId || null)) return res.status(400).json({ error: 'That package has no remaining sessions for this service.' });
+    }
+    const bookingSource = ['phone', 'online'].includes(req.body.bookingSource) ? req.body.bookingSource : 'staff';
+    const data = { customerId: customerId || null, customerName, customerPhone: customerPhone || null, customerEmail: customerEmail || null, productId: productId || null, technicianId: technicianId || null, salonStylistId, salonAssistantId, bookingType, title: String(title || (bookingType === 'walk_in' ? 'Walk-in service' : '')).trim(), description: description || null, scheduledDate: new Date(scheduledDate), scheduledTime, endTime: endTime || null, duration: duration || null, price: Number(price || 0), branchId: branchId || null, salonChairId, packagePurchaseId, bookingSource, notes: notes || null, status: bookingType === 'walk_in' ? 'in_progress' : 'scheduled', tenantId: t(req) };
     const appt = salonChairId
       ? await prisma.$transaction(async tx => {
           const dayKey = new Date(scheduledDate).toISOString().slice(0, 10);
@@ -324,7 +367,7 @@ router.put("/appointments/:id", authenticateToken, requireServiceUpdate('appoint
   try {
     const existing = await prisma.appointment.findFirst({ where: { id: req.params.id, tenantId: t(req) } });
     if (!existing) return res.status(404).json({ error: 'Appointment not found' });
-    const { status, technicianId, salonStylistId: requestedStylistId, salonAssistantId: requestedAssistantId, scheduledDate, scheduledTime, endTime, duration, price, actualPrice, notes, cancelledReason } = req.body;
+    const { status, technicianId, salonStylistId: requestedStylistId, salonAssistantId: requestedAssistantId, scheduledDate, scheduledTime, endTime, duration, price, actualPrice, notes, cancelledReason, tipAmount, packagePurchaseId } = req.body;
     if (status !== undefined && !['scheduled', 'confirmed', 'in_progress', 'completed', 'cancelled', 'no_show'].includes(status)) return res.status(400).json({ error: 'Invalid appointment status' });
     if (existing.status === 'completed' && status !== undefined && status !== 'completed') return res.status(409).json({ error: 'Completed appointments are retained for reporting and cannot be reopened or cancelled.' });
     const effectivePermissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
@@ -363,6 +406,24 @@ router.put("/appointments/:id", authenticateToken, requireServiceUpdate('appoint
       notes: notes === undefined ? existing.notes : notes,
       cancelledReason: cancelledReason === undefined ? existing.cancelledReason : cancelledReason,
     };
+    if (tipAmount !== undefined) {
+      const tip = Number(tipAmount);
+      if (!Number.isFinite(tip) || tip < 0 || tip > 1000000) return res.status(400).json({ error: 'Enter a valid tip amount.' });
+      next.tipAmount = tip;
+    }
+    if (packagePurchaseId !== undefined) {
+      const purchaseId = String(packagePurchaseId || '').trim() || null;
+      if (purchaseId) {
+        const purchase = await prisma.salonPackagePurchase.findFirst({
+          where: { id: purchaseId, tenantId: t(req), status: 'active', sessionsRemaining: { gt: 0 }, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+          include: { package: { select: { productId: true } } },
+        });
+        if (!purchase) return res.status(400).json({ error: 'That package has no remaining sessions or has expired.' });
+        const effectiveProductId = req.body.productId === undefined ? existing.productId : req.body.productId || null;
+        if (purchase.package.productId !== effectiveProductId) return res.status(400).json({ error: 'That package covers a different service.' });
+      }
+      next.packagePurchaseId = purchaseId;
+    }
     if (next.status === 'completed' && existing.status !== 'completed') next.completedAt = new Date();
     const appt = salonChairId
       ? await prisma.$transaction(async tx => {
@@ -373,6 +434,7 @@ router.put("/appointments/:id", authenticateToken, requireServiceUpdate('appoint
         })
       : await prisma.appointment.update({ where: { id: existing.id }, data: next });
     await saveSalonCommission(appt);
+    await redeemSalonPackageSession(appt);
     res.json(appt);
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });

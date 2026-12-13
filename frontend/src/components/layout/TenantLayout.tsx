@@ -3,7 +3,7 @@ import { canViewReportItem, GRANULAR_REPORT_PERMISSION_KEYS } from '@/lib/report
 import { Outlet, NavLink, useNavigate, useSearchParams, useLocation } from 'react-router-dom'
 import { Fingerprint, MessageSquare, Trash2 } from 'lucide-react'
 import { trashPermissions } from '@/lib/trashPermissions'
-import { LayoutDashboard, ShoppingCart, Package, TrendingUp, LogOut, Menu, Users, ClipboardList, CreditCard, Building2, Wallet, GitBranch, ChevronDown, ChevronRight, DollarSign, FileText, BarChart3, Settings, Shield, Upload, Clock, Wrench, RotateCcw, Calculator, ArrowRightLeft, Bell, Plug, UtensilsCrossed, Sun, Moon, Gift, Fuel, Factory, Sprout, FileSpreadsheet, Gauge, Truck, TrendingUp as TrendingUpIcon, ClipboardList as ClipboardIcon, BadgeDollarSign, CreditCard as CardIcon, Droplet, ClipboardCheck, UserCog, Tags, Award, Leaf, ShoppingBag, Wrench as WrenchIcon, Receipt, CalendarClock, Star, Badge, Calendar, Store, Handshake, Table2, Beaker, ChefHat, Wine, Home, Activity, Globe2 } from 'lucide-react'
+import { LayoutDashboard, ShoppingCart, Package, TrendingUp, LogOut, Menu, Users, ClipboardList, CreditCard, Building2, Wallet, GitBranch, ChevronDown, ChevronRight, DollarSign, FileText, BarChart3, Settings, Shield, Upload, Clock, Wrench, RotateCcw, Calculator, ArrowRightLeft, Bell, Plug, UtensilsCrossed, Sun, Moon, Gift, Fuel, Factory, Sprout, FileSpreadsheet, Gauge, Truck, TrendingUp as TrendingUpIcon, ClipboardList as ClipboardIcon, BadgeDollarSign, CreditCard as CardIcon, Droplet, ClipboardCheck, UserCog, Tags, Award, Leaf, ShoppingBag, Wrench as WrenchIcon, Receipt, CalendarClock, CalendarDays, Star, Badge, Calendar, Store, Handshake, Table2, Beaker, ChefHat, Wine, Home, Activity, Globe2 } from 'lucide-react'
 import { useState, useEffect, useRef, type ComponentType } from 'react'
 import { cacheTenantFormattingSettings, cn } from '@/lib/utils'
 import { getApiBaseUrl } from '@/lib/apiConfig'
@@ -81,6 +81,10 @@ const salonSubItems = [
   { to: '/tenant/salon/stylists', label: 'Salon Team', icon: UserCog, permission: 'canViewSalonStylist', feature: 'salon_spa' },
   { to: '/tenant/salon/chairs', label: 'Chair Schedule', icon: CalendarClock, permission: 'canViewSalonChair', feature: 'salon.chair_scheduling' },
   { to: '/tenant/salon/commissions', label: 'Stylist Commissions', icon: Award, permission: 'canViewSalonCommission', feature: 'salon.stylist_commissions' },
+  { to: '/tenant/salon/schedule', label: 'Team Schedules', icon: CalendarClock, permission: 'canViewSalonStylist', feature: 'salon_spa' },
+  { to: '/tenant/salon/booking', label: 'Online Booking', icon: CalendarDays, permission: 'canViewSalonStylist', feature: 'salon.online_booking' },
+  { to: '/tenant/salon/packages', label: 'Service Packages', icon: Package, permission: 'canViewSalonPackages', feature: 'salon.packages' },
+  { to: '/tenant/salon/reports', label: 'Salon Reports', icon: BarChart3, permission: 'canViewSalonReports', feature: 'salon.analytics' },
 ]
 
 const clinicSubItems = [

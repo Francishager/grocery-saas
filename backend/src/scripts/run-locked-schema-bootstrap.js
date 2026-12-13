@@ -30,6 +30,7 @@ const requiredScripts = [
   'ensure-fuel-fleet-maintenance-schema.js',
   'ensure-advisor-daily-tip-content-schema.js',
   'ensure-salon-spa-schema.js',
+  'ensure-salon-advanced-schema.js',
   'ensure-tenant-memberships-schema.js',
   'ensure-tenant-contact-email-nonunique.js',
   'ensure-bar-feature.js',

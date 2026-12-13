@@ -2,6 +2,7 @@ import { Router } from 'express';
 import prisma from '../src/db.js';
 import { authenticateToken, requirePermission, requireAnyPermission, requireTenant, loadUserPermissions, canUseTransactionAccountForPayment } from '../middleware/auth.js';
 import { requireFeature } from '../middleware/featureCheck.js';
+import { timeToMinutes, minutesToTime, technicianAvailableSlots } from '../src/utils/salonAvailability.js';
 import hrAccountingService from '../src/services/hrAccountingService.js';
 import { cashAccountMarker, linkedCashAccountId } from '../src/utils/accountingSync.js';
 
@@ -289,6 +290,516 @@ router.post('/commissions/:id/pay', loadUserPermissions, requirePermission('canP
   } catch (error) {
     res.status(error.statusCode || 500).json({ error: error.message || 'Could not pay salon team commission.' });
   }
+});
+
+// =====================================================
+// ONLINE BOOKING SETTINGS
+// =====================================================
+const BOOKING_DEFAULTS = { onlineBookingEnabled: false, bookingWindowDays: 30, slotIntervalMinutes: 30, minAdvanceMinutes: 120, allowStylistChoice: true, autoAssignChair: false, bookingInstructions: null };
+
+router.get('/booking-settings', requireAnyPermission(['canViewSalonStylist', 'canAssignSalonStylist']), requireFeature('salon.online_booking'), async (req, res) => {
+  try {
+    const [settings, tenant] = await Promise.all([
+      prisma.salonBookingSettings.findUnique({ where: { tenantId: tenantId(req) } }),
+      prisma.tenant.findUnique({ where: { id: tenantId(req) }, select: { slug: true, name: true } }),
+    ]);
+    res.json({ ...(settings || BOOKING_DEFAULTS), bookingUrl: tenant?.slug ? `/book/${tenant.slug}` : null });
+  } catch { res.status(500).json({ error: 'Could not load booking settings.' }); }
+});
+
+router.put('/booking-settings', requirePermission('canEditSalonStylist'), requireFeature('salon.online_booking'), async (req, res) => {
+  try {
+    const body = req.body || {};
+    const data = {};
+    if (body.onlineBookingEnabled !== undefined) data.onlineBookingEnabled = Boolean(body.onlineBookingEnabled);
+    if (body.bookingWindowDays !== undefined) {
+      const days = Number(body.bookingWindowDays);
+      if (!Number.isInteger(days) || days < 1 || days > 365) return res.status(400).json({ error: 'Booking window must be between 1 and 365 days.' });
+      data.bookingWindowDays = days;
+    }
+    if (body.slotIntervalMinutes !== undefined) {
+      const interval = Number(body.slotIntervalMinutes);
+      if (!Number.isInteger(interval) || interval < 5 || interval > 240 || interval % 5 !== 0) return res.status(400).json({ error: 'Slot interval must be a multiple of 5 between 5 and 240 minutes.' });
+      data.slotIntervalMinutes = interval;
+    }
+    if (body.minAdvanceMinutes !== undefined) {
+      const advance = Number(body.minAdvanceMinutes);
+      if (!Number.isInteger(advance) || advance < 0 || advance > 10080) return res.status(400).json({ error: 'Minimum advance must be between 0 and 10080 minutes.' });
+      data.minAdvanceMinutes = advance;
+    }
+    if (body.allowStylistChoice !== undefined) data.allowStylistChoice = Boolean(body.allowStylistChoice);
+    if (body.autoAssignChair !== undefined) data.autoAssignChair = Boolean(body.autoAssignChair);
+    if (body.bookingInstructions !== undefined) data.bookingInstructions = String(body.bookingInstructions || '').trim().slice(0, 1000) || null;
+    const settings = await prisma.salonBookingSettings.upsert({
+      where: { tenantId: tenantId(req) },
+      create: { tenantId: tenantId(req), ...BOOKING_DEFAULTS, ...data },
+      update: data,
+    });
+    res.json(settings);
+  } catch { res.status(500).json({ error: 'Could not save booking settings.' }); }
+});
+
+// =====================================================
+// TEAM SCHEDULES (working hours + time off)
+// =====================================================
+const TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
+async function findTenantTechnician(req, id) {
+  return prisma.serviceTechnician.findFirst({ where: { id, tenantId: tenantId(req), isActive: true }, select: { id: true, name: true } });
+}
+
+router.get('/technicians/:id/schedule', requireAnyPermission(['canViewSalonStylist', 'canAssignSalonStylist']), async (req, res) => {
+  try {
+    const technician = await findTenantTechnician(req, req.params.id);
+    if (!technician) return res.status(404).json({ error: 'Team member not found.' });
+    const [workingHours, timeOffs] = await Promise.all([
+      prisma.salonWorkingHours.findMany({ where: { tenantId: tenantId(req), technicianId: technician.id }, orderBy: { dayOfWeek: 'asc' } }),
+      prisma.salonTimeOff.findMany({ where: { tenantId: tenantId(req), technicianId: technician.id, isActive: true, endDate: { gte: new Date() } }, orderBy: { startDate: 'asc' } }),
+    ]);
+    res.json({ technician, workingHours, timeOffs });
+  } catch { res.status(500).json({ error: 'Could not load team schedule.' }); }
+});
+
+router.put('/technicians/:id/working-hours', requirePermission('canEditSalonStylist'), async (req, res) => {
+  try {
+    const technician = await findTenantTechnician(req, req.params.id);
+    if (!technician) return res.status(404).json({ error: 'Team member not found.' });
+    const days = Array.isArray(req.body?.days) ? req.body.days : null;
+    if (!days) return res.status(400).json({ error: 'Send a days array with startTime and endTime per weekday.' });
+    const cleaned = [];
+    for (const row of days) {
+      const dayOfWeek = Number(row.dayOfWeek);
+      const startTime = String(row.startTime || '').trim();
+      const endTime = String(row.endTime || '').trim();
+      if (!Number.isInteger(dayOfWeek) || dayOfWeek < 0 || dayOfWeek > 6) return res.status(400).json({ error: 'Weekday must be between 0 (Sunday) and 6 (Saturday).' });
+      if (!TIME_RE.test(startTime) || !TIME_RE.test(endTime)) return res.status(400).json({ error: 'Working hours must use HH:MM 24-hour time.' });
+      if (timeToMinutes(endTime) <= timeToMinutes(startTime)) return res.status(400).json({ error: 'End time must be after start time.' });
+      const breakStart = row.breakStart ? String(row.breakStart).trim() : null;
+      const breakEnd = row.breakEnd ? String(row.breakEnd).trim() : null;
+      if ((breakStart && !TIME_RE.test(breakStart)) || (breakEnd && !TIME_RE.test(breakEnd))) return res.status(400).json({ error: 'Break times must use HH:MM 24-hour time.' });
+      if ((breakStart && !breakEnd) || (!breakStart && breakEnd)) return res.status(400).json({ error: 'Provide both break start and break end, or neither.' });
+      cleaned.push({ tenantId: tenantId(req), technicianId: technician.id, dayOfWeek, startTime, endTime, breakStart, breakEnd });
+    }
+    const uniqueDays = new Set(cleaned.map(row => row.dayOfWeek));
+    if (uniqueDays.size !== cleaned.length) return res.status(400).json({ error: 'Each weekday can only appear once.' });
+    await prisma.$transaction(async tx => {
+      await tx.salonWorkingHours.deleteMany({ where: { tenantId: tenantId(req), technicianId: technician.id } });
+      if (cleaned.length) await tx.salonWorkingHours.createMany({ data: cleaned });
+    });
+    const workingHours = await prisma.salonWorkingHours.findMany({ where: { tenantId: tenantId(req), technicianId: technician.id }, orderBy: { dayOfWeek: 'asc' } });
+    res.json({ workingHours });
+  } catch { res.status(500).json({ error: 'Could not save working hours.' }); }
+});
+
+router.get('/time-off', requireAnyPermission(['canViewSalonStylist', 'canAssignSalonStylist']), async (req, res) => {
+  try {
+    const technicianId = String(req.query.technicianId || '').trim() || undefined;
+    const timeOffs = await prisma.salonTimeOff.findMany({
+      where: { tenantId: tenantId(req), isActive: true, ...(technicianId ? { technicianId } : {}) },
+      include: { technician: { select: { id: true, name: true } } },
+      orderBy: { startDate: 'asc' },
+      take: 200,
+    });
+    res.json(timeOffs);
+  } catch { res.status(500).json({ error: 'Could not load time off records.' }); }
+});
+
+router.post('/time-off', requirePermission('canEditSalonStylist'), async (req, res) => {
+  try {
+    const technician = await findTenantTechnician(req, req.body?.technicianId);
+    if (!technician) return res.status(400).json({ error: 'Choose an active team member belonging to this business.' });
+    const startDate = new Date(req.body?.startDate);
+    const endDate = new Date(req.body?.endDate || req.body?.startDate);
+    if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) return res.status(400).json({ error: 'Enter valid start and end dates.' });
+    if (endDate < startDate) return res.status(400).json({ error: 'End date cannot be before the start date.' });
+    const timeOff = await prisma.salonTimeOff.create({ data: {
+      tenantId: tenantId(req), technicianId: technician.id, startDate, endDate,
+      reason: String(req.body?.reason || '').trim().slice(0, 300) || null,
+      createdByUserId: req.user?.id || null,
+    } });
+    res.status(201).json(timeOff);
+  } catch { res.status(500).json({ error: 'Could not save time off.' }); }
+});
+
+router.delete('/time-off/:id', requirePermission('canEditSalonStylist'), async (req, res) => {
+  try {
+    const result = await prisma.salonTimeOff.updateMany({ where: { id: req.params.id, tenantId: tenantId(req) }, data: { isActive: false } });
+    if (!result.count) return res.status(404).json({ error: 'Time off record not found.' });
+    res.json({ message: 'Time off removed.' });
+  } catch { res.status(500).json({ error: 'Could not remove time off.' }); }
+});
+
+// =====================================================
+// AVAILABILITY PREVIEW (staff)
+// =====================================================
+router.get('/availability', requireAnyPermission(['canViewSalonStylist', 'canAssignSalonStylist']), requireFeature('salon.online_booking'), async (req, res) => {
+  try {
+    const date = String(req.query.date || '').slice(0, 10);
+    const productId = String(req.query.productId || '').trim() || null;
+    const technicianId = String(req.query.technicianId || '').trim() || null;
+    const day = new Date(`${date}T00:00:00.000Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(day.getTime())) return res.status(400).json({ error: 'Enter a valid date.' });
+    const [settings, product, technicians, workingHours] = await Promise.all([
+      prisma.salonBookingSettings.findUnique({ where: { tenantId: tenantId(req) } }),
+      productId ? prisma.product.findFirst({ where: { id: productId, tenantId: tenantId(req), isActive: true, itemType: 'service' }, select: { id: true, estimatedHours: true } }) : null,
+      prisma.serviceTechnician.findMany({ where: { tenantId: tenantId(req), isActive: true, ...(technicianId ? { id: technicianId } : {}) }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
+      prisma.salonWorkingHours.findMany({ where: { tenantId: tenantId(req) } }),
+    ]);
+    if (productId && !product) return res.status(404).json({ error: 'Service not found.' });
+    const durationMinutes = product ? Math.max(15, Math.round((product.estimatedHours || 1) * 60)) : 60;
+    const interval = settings?.slotIntervalMinutes || BOOKING_DEFAULTS.slotIntervalMinutes;
+    const minAdvance = settings?.minAdvanceMinutes ?? BOOKING_DEFAULTS.minAdvanceMinutes;
+    const windowDays = settings?.bookingWindowDays ?? BOOKING_DEFAULTS.bookingWindowDays;
+    const today = new Date(); today.setUTCHours(0, 0, 0, 0);
+    if (day < today || day.getTime() - today.getTime() > windowDays * 86400000) return res.status(400).json({ error: 'Choose a date inside the booking window.' });
+
+    const earliest = new Date(Date.now() + minAdvance * 60000);
+    const sameDay = earliest.toISOString().slice(0, 10) === date;
+    const minStartMinute = sameDay ? earliest.getUTCHours() * 60 + earliest.getUTCMinutes() : null;
+
+    const perTech = await Promise.all(technicians.map(async tech => ({
+      id: tech.id,
+      name: tech.name,
+      slots: await technicianAvailableSlots(prisma, { tenantId: tenantId(req), technicianId: tech.id, day, durationMinutes, intervalMinutes: interval, minStartMinute, workingHours: workingHours.filter(row => row.technicianId === tech.id) }),
+    })));
+    const byTime = new Map();
+    for (const tech of perTech) {
+      for (const slot of tech.slots) {
+        if (!byTime.has(slot)) byTime.set(slot, []);
+        byTime.get(slot).push({ id: tech.id, name: tech.name });
+      }
+    }
+    const slots = [...byTime.entries()].sort((a, b) => a[0] - b[0]).map(([minutes, techs]) => ({ time: minutesToTime(minutes), technicians: techs }));
+    res.json({ date, durationMinutes, intervalMinutes: interval, slots });
+  } catch (error) { res.status(error.statusCode || 500).json({ error: error.message || 'Could not load availability.' }); }
+});
+
+// =====================================================
+// WAITLIST
+// =====================================================
+router.get('/waitlist', requireAnyPermission(['canViewSalonStylist', 'canAssignSalonStylist']), async (req, res) => {
+  try {
+    const status = String(req.query.status || 'waiting');
+    const entries = await prisma.salonWaitlistEntry.findMany({
+      where: { tenantId: tenantId(req), ...(status !== 'all' ? { status } : {}) },
+      include: { product: { select: { id: true, name: true } }, customer: { select: { id: true, name: true, phone: true } } },
+      orderBy: [{ preferredDate: 'asc' }, { createdAt: 'asc' }],
+      take: 300,
+    });
+    res.json(entries);
+  } catch { res.status(500).json({ error: 'Could not load the waitlist.' }); }
+});
+
+router.post('/waitlist', requireAnyPermission(['canCreateSalonStylist', 'canAssignSalonStylist']), async (req, res) => {
+  try {
+    const customerName = String(req.body?.customerName || '').trim();
+    if (!customerName) return res.status(400).json({ error: 'Customer name is required.' });
+    const productId = String(req.body?.productId || '').trim() || null;
+    if (productId && !await prisma.product.findFirst({ where: { id: productId, tenantId: tenantId(req), isActive: true }, select: { id: true } })) return res.status(400).json({ error: 'Choose a service belonging to this business.' });
+    const preferredDate = req.body?.preferredDate ? new Date(req.body.preferredDate) : null;
+    if (preferredDate && Number.isNaN(preferredDate.getTime())) return res.status(400).json({ error: 'Enter a valid preferred date.' });
+    const entry = await prisma.salonWaitlistEntry.create({ data: {
+      tenantId: tenantId(req),
+      customerName: customerName.slice(0, 160),
+      customerPhone: String(req.body?.customerPhone || '').trim().slice(0, 60) || null,
+      customerEmail: String(req.body?.customerEmail || '').trim().slice(0, 160) || null,
+      productId,
+      preferredDate,
+      preferredTime: String(req.body?.preferredTime || '').trim().slice(0, 10) || null,
+      notes: String(req.body?.notes || '').trim().slice(0, 500) || null,
+      source: 'staff',
+    } });
+    res.status(201).json(entry);
+  } catch { res.status(500).json({ error: 'Could not add to the waitlist.' }); }
+});
+
+router.put('/waitlist/:id', requireAnyPermission(['canEditSalonStylist', 'canAssignSalonStylist']), async (req, res) => {
+  try {
+    const existing = await prisma.salonWaitlistEntry.findFirst({ where: { id: req.params.id, tenantId: tenantId(req) } });
+    if (!existing) return res.status(404).json({ error: 'Waitlist entry not found.' });
+    const status = req.body?.status;
+    if (status !== undefined && !['waiting', 'offered', 'booked', 'cancelled'].includes(status)) return res.status(400).json({ error: 'Invalid waitlist status.' });
+    const entry = await prisma.salonWaitlistEntry.update({ where: { id: existing.id }, data: {
+      ...(status !== undefined && { status }),
+      ...(req.body?.staffNotes !== undefined && { staffNotes: String(req.body.staffNotes || '').trim().slice(0, 500) || null }),
+    } });
+    res.json(entry);
+  } catch { res.status(500).json({ error: 'Could not update the waitlist entry.' }); }
+});
+
+// =====================================================
+// SERVICE PACKAGES
+// =====================================================
+router.get('/packages', requirePermission('canViewSalonPackages'), requireFeature('salon.packages'), async (req, res) => {
+  try {
+    const [packages, purchases] = await Promise.all([
+      prisma.salonServicePackage.findMany({
+        where: { tenantId: tenantId(req) },
+        include: { product: { select: { id: true, name: true, price: true } }, branch: { select: { id: true, name: true } }, _count: { select: { purchases: true } } },
+        orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
+      }),
+      prisma.salonPackagePurchase.findMany({
+        where: { tenantId: tenantId(req) },
+        include: { package: { select: { id: true, name: true, product: { select: { name: true } } } }, customer: { select: { id: true, name: true, phone: true } } },
+        orderBy: { purchasedAt: 'desc' },
+        take: 200,
+      }),
+    ]);
+    res.json({ packages, purchases });
+  } catch { res.status(500).json({ error: 'Could not load service packages.' }); }
+});
+
+router.post('/packages', requirePermission('canManageSalonPackages'), requireFeature('salon.packages'), async (req, res) => {
+  try {
+    const name = String(req.body?.name || '').trim();
+    const productId = String(req.body?.productId || '').trim();
+    const sessionsTotal = Number(req.body?.sessionsTotal);
+    const price = Number(req.body?.price);
+    if (!name) return res.status(400).json({ error: 'Package name is required.' });
+    if (!productId) return res.status(400).json({ error: 'Choose the service each session covers.' });
+    const product = await prisma.product.findFirst({ where: { id: productId, tenantId: tenantId(req), isActive: true, itemType: 'service' }, select: { id: true } });
+    if (!product) return res.status(400).json({ error: 'Choose an active service belonging to this business.' });
+    if (!Number.isInteger(sessionsTotal) || sessionsTotal < 1 || sessionsTotal > 500) return res.status(400).json({ error: 'Sessions must be a whole number between 1 and 500.' });
+    if (!Number.isFinite(price) || price < 0) return res.status(400).json({ error: 'Enter a valid package price.' });
+    const validityDays = req.body?.validityDays === null || req.body?.validityDays === undefined || req.body?.validityDays === '' ? null : Number(req.body.validityDays);
+    if (validityDays !== null && (!Number.isInteger(validityDays) || validityDays < 1 || validityDays > 3650)) return res.status(400).json({ error: 'Validity must be a whole number of days, or empty for no expiry.' });
+    const branchId = String(req.body?.branchId || '').trim() || null;
+    if (branchId && !await prisma.branch.findFirst({ where: { id: branchId, tenantId: tenantId(req) }, select: { id: true } })) return res.status(400).json({ error: 'Choose a branch belonging to this business.' });
+    const pkg = await prisma.salonServicePackage.create({ data: {
+      tenantId: tenantId(req), branchId, productId, name: name.slice(0, 160),
+      description: String(req.body?.description || '').trim().slice(0, 1000) || null,
+      sessionsTotal, price, validityDays,
+    } });
+    res.status(201).json(pkg);
+  } catch { res.status(500).json({ error: 'Could not create the package.' }); }
+});
+
+router.put('/packages/:id', requirePermission('canManageSalonPackages'), requireFeature('salon.packages'), async (req, res) => {
+  try {
+    const existing = await prisma.salonServicePackage.findFirst({ where: { id: req.params.id, tenantId: tenantId(req) } });
+    if (!existing) return res.status(404).json({ error: 'Package not found.' });
+    const data = {};
+    if (req.body?.name !== undefined) {
+      const name = String(req.body.name || '').trim();
+      if (!name) return res.status(400).json({ error: 'Package name is required.' });
+      data.name = name.slice(0, 160);
+    }
+    if (req.body?.description !== undefined) data.description = String(req.body.description || '').trim().slice(0, 1000) || null;
+    if (req.body?.price !== undefined) {
+      const price = Number(req.body.price);
+      if (!Number.isFinite(price) || price < 0) return res.status(400).json({ error: 'Enter a valid package price.' });
+      data.price = price;
+    }
+    if (req.body?.validityDays !== undefined) {
+      const validityDays = req.body.validityDays === null || req.body.validityDays === '' ? null : Number(req.body.validityDays);
+      if (validityDays !== null && (!Number.isInteger(validityDays) || validityDays < 1 || validityDays > 3650)) return res.status(400).json({ error: 'Validity must be a whole number of days, or empty for no expiry.' });
+      data.validityDays = validityDays;
+    }
+    if (req.body?.isActive !== undefined) data.isActive = Boolean(req.body.isActive);
+    const pkg = await prisma.salonServicePackage.update({ where: { id: existing.id }, data });
+    res.json(pkg);
+  } catch { res.status(500).json({ error: 'Could not update the package.' }); }
+});
+
+router.post('/packages/:id/deactivate', requirePermission('canManageSalonPackages'), requireFeature('salon.packages'), async (req, res) => {
+  try {
+    const result = await prisma.salonServicePackage.updateMany({ where: { id: req.params.id, tenantId: tenantId(req) }, data: { isActive: false } });
+    if (!result.count) return res.status(404).json({ error: 'Package not found.' });
+    res.json({ message: 'Package deactivated. Existing purchases are preserved.' });
+  } catch { res.status(500).json({ error: 'Could not deactivate the package.' }); }
+});
+
+router.post('/package-purchases', requirePermission('canManageSalonPackages'), requireFeature('salon.packages'), async (req, res) => {
+  try {
+    const pkg = await prisma.salonServicePackage.findFirst({ where: { id: req.body?.packageId, tenantId: tenantId(req), isActive: true }, include: { product: { select: { id: true, name: true } } } });
+    if (!pkg) return res.status(400).json({ error: 'Choose an active package belonging to this business.' });
+    const customerName = String(req.body?.customerName || '').trim();
+    if (!customerName) return res.status(400).json({ error: 'Customer name is required.' });
+    const customerPhone = String(req.body?.customerPhone || '').trim() || null;
+    const customerEmail = String(req.body?.customerEmail || '').trim() || null;
+    let customerId = String(req.body?.customerId || '').trim() || null;
+    if (customerId) {
+      const customer = await prisma.customer.findFirst({ where: { id: customerId, tenantId: tenantId(req) }, select: { id: true } });
+      if (!customer) return res.status(400).json({ error: 'Choose a customer belonging to this business.' });
+    } else if (customerPhone || customerEmail) {
+      const existing = await prisma.customer.findFirst({
+        where: { tenantId: tenantId(req), OR: [...(customerPhone ? [{ phone: customerPhone }] : []), ...(customerEmail ? [{ email: customerEmail }] : [])] },
+        select: { id: true },
+      });
+      customerId = existing?.id || null;
+    }
+    const paymentMethod = String(req.body?.paymentMethod || 'cash').trim().slice(0, 40) || 'cash';
+    const paymentStatus = req.body?.paymentStatus === 'credit' ? 'credit' : 'paid';
+    const expiresAt = pkg.validityDays ? new Date(Date.now() + pkg.validityDays * 86400000) : null;
+    const purchase = await prisma.salonPackagePurchase.create({ data: {
+      tenantId: tenantId(req), packageId: pkg.id, customerId,
+      customerName: customerName.slice(0, 160), customerPhone, customerEmail,
+      sessionsTotal: pkg.sessionsTotal, sessionsRemaining: pkg.sessionsTotal,
+      price: Number.isFinite(Number(req.body?.price)) ? Number(req.body.price) : pkg.price,
+      paymentMethod, paymentStatus, expiresAt,
+      notes: String(req.body?.notes || '').trim().slice(0, 500) || null,
+    } });
+    res.status(201).json({ ...purchase, package: { id: pkg.id, name: pkg.name, productName: pkg.product.name } });
+  } catch { res.status(500).json({ error: 'Could not record the package purchase.' }); }
+});
+
+router.post('/package-purchases/:id/cancel', requirePermission('canManageSalonPackages'), requireFeature('salon.packages'), async (req, res) => {
+  try {
+    const purchase = await prisma.salonPackagePurchase.findFirst({ where: { id: req.params.id, tenantId: tenantId(req) }, include: { redemptions: { select: { id: true } } } });
+    if (!purchase) return res.status(404).json({ error: 'Package purchase not found.' });
+    if (purchase.status !== 'active') return res.status(409).json({ error: 'Only active packages can be cancelled.' });
+    if (purchase.redemptions.length) return res.status(409).json({ error: 'This package already has redeemed sessions and cannot be cancelled.' });
+    await prisma.salonPackagePurchase.update({ where: { id: purchase.id }, data: { status: 'cancelled' } });
+    res.json({ message: 'Package purchase cancelled.' });
+  } catch { res.status(500).json({ error: 'Could not cancel the package purchase.' }); }
+});
+
+// Active package sessions a customer can redeem, used when booking/completing.
+router.get('/package-purchases/eligible', requireAnyPermission(['canViewSalonPackages', 'canAssignSalonStylist']), requireFeature('salon.packages'), async (req, res) => {
+  try {
+    const customerId = String(req.query.customerId || '').trim();
+    const productId = String(req.query.productId || '').trim();
+    if (!customerId) return res.status(400).json({ error: 'Choose a customer.' });
+    const now = new Date();
+    const purchases = await prisma.salonPackagePurchase.findMany({
+      where: {
+        tenantId: tenantId(req), customerId, status: 'active', sessionsRemaining: { gt: 0 },
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        ...(productId ? { package: { productId } } : {}),
+      },
+      include: { package: { select: { id: true, name: true, productId: true, product: { select: { name: true } } } } },
+      orderBy: { purchasedAt: 'asc' },
+    });
+    res.json(purchases);
+  } catch { res.status(500).json({ error: 'Could not load eligible package sessions.' }); }
+});
+
+// =====================================================
+// SALON ANALYTICS
+// =====================================================
+function parseReportRange(req) {
+  const from = req.query.from ? new Date(`${String(req.query.from).slice(0, 10)}T00:00:00.000Z`) : new Date(Date.now() - 30 * 86400000);
+  const to = req.query.to ? new Date(`${String(req.query.to).slice(0, 10)}T23:59:59.999Z`) : new Date();
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to < from) return null;
+  return { from, to };
+}
+
+router.get('/reports/performance', requirePermission('canViewSalonReports'), requireFeature('salon.analytics'), async (req, res) => {
+  try {
+    const range = parseReportRange(req);
+    if (!range) return res.status(400).json({ error: 'Enter a valid date range.' });
+    const appointments = await prisma.appointment.findMany({
+      where: { tenantId: tenantId(req), status: { in: ['completed', 'in_progress', 'served'] }, scheduledDate: { gte: range.from, lte: range.to } },
+      select: { salonStylistId: true, salonAssistantId: true, actualPrice: true, price: true, tipAmount: true, status: true },
+    });
+    const stylistIds = [...new Set(appointments.flatMap(a => [a.salonStylistId, a.salonAssistantId]).filter(Boolean))];
+    const [stylists, commissions] = await Promise.all([
+      prisma.serviceTechnician.findMany({ where: { tenantId: tenantId(req), id: { in: stylistIds } }, select: { id: true, name: true, role: true } }),
+      prisma.salonCommission.findMany({ where: { tenantId: tenantId(req), status: { not: 'voided' }, completedAt: { gte: range.from, lte: range.to } }, select: { stylistId: true, workerRole: true, commissionAmount: true } }),
+    ]);
+    const nameById = new Map(stylists.map(s => [s.id, s]));
+    const rows = new Map();
+    const bucket = id => {
+      if (!rows.has(id)) rows.set(id, { technicianId: id, name: nameById.get(id)?.name || 'Unassigned', role: nameById.get(id)?.role || null, appointments: 0, revenue: 0, tips: 0, completed: 0 });
+      return rows.get(id);
+    };
+    for (const appt of appointments) {
+      const revenue = Number(appt.actualPrice || appt.price || 0);
+      if (appt.salonStylistId) { const row = bucket(appt.salonStylistId); row.appointments += 1; row.revenue += revenue; row.tips += Number(appt.tipAmount || 0); if (appt.status === 'completed') row.completed += 1; }
+      if (appt.salonAssistantId) { const row = bucket(appt.salonAssistantId); row.appointments += 1; }
+    }
+    const commissionByTech = new Map();
+    for (const c of commissions) {
+      const id = c.stylistId || 'unknown';
+      commissionByTech.set(id, (commissionByTech.get(id) || 0) + Number(c.commissionAmount || 0));
+      if (!rows.has(id) && c.stylistId) bucket(c.stylistId);
+    }
+    const performance = [...rows.values()].map(row => ({
+      ...row,
+      revenue: Math.round(row.revenue * 100) / 100,
+      tips: Math.round(row.tips * 100) / 100,
+      averageTicket: row.appointments ? Math.round((row.revenue / row.appointments) * 100) / 100 : 0,
+      commissions: Math.round((commissionByTech.get(row.technicianId) || 0) * 100) / 100,
+    })).sort((a, b) => b.revenue - a.revenue);
+    res.json({ from: range.from, to: range.to, performance });
+  } catch { res.status(500).json({ error: 'Could not load salon performance.' }); }
+});
+
+router.get('/reports/chairs', requirePermission('canViewSalonReports'), requireFeature('salon.analytics'), async (req, res) => {
+  try {
+    const range = parseReportRange(req);
+    if (!range) return res.status(400).json({ error: 'Enter a valid date range.' });
+    const appointments = await prisma.appointment.findMany({
+      where: { tenantId: tenantId(req), salonChairId: { not: null }, status: { notIn: ['cancelled', 'no_show'] }, scheduledDate: { gte: range.from, lte: range.to } },
+      select: { salonChairId: true, scheduledTime: true, endTime: true, duration: true, status: true },
+    });
+    const chairIds = [...new Set(appointments.map(a => a.salonChairId))];
+    const chairs = await prisma.salonChair.findMany({ where: { tenantId: tenantId(req), id: { in: chairIds } }, select: { id: true, name: true, code: true, branch: { select: { name: true } } } });
+    const nameById = new Map(chairs.map(c => [c.id, c]));
+    const endMinutes = appt => {
+      const start = timeToMinutes(appt.scheduledTime);
+      if (start === null) return null;
+      const explicit = timeToMinutes(appt.endTime);
+      if (explicit !== null) return explicit > start ? explicit : explicit + 1440;
+      const match = String(appt.duration || '').match(/(\d+(?:\.\d+)?)\s*(h|hr|hour|hours|min|minute|minutes)/i);
+      if (!match) return start + 60;
+      const amount = Number(match[1]);
+      return start + Math.round(/^(h|hr|hour|hours)$/i.test(match[2]) ? amount * 60 : amount);
+    };
+    const rows = new Map();
+    for (const appt of appointments) {
+      const start = timeToMinutes(appt.scheduledTime);
+      const end = endMinutes(appt);
+      if (!rows.has(appt.salonChairId)) rows.set(appt.salonChairId, { chairId: appt.salonChairId, appointments: 0, bookedMinutes: 0, completed: 0 });
+      const row = rows.get(appt.salonChairId);
+      row.appointments += 1;
+      if (start !== null && end !== null) row.bookedMinutes += Math.max(0, end - start);
+      if (appt.status === 'completed') row.completed += 1;
+    }
+    const days = Math.max(1, Math.round((range.to - range.from) / 86400000) + 1);
+    const report = [...rows.values()].map(row => {
+      const chair = nameById.get(row.chairId);
+      return {
+        chairId: row.chairId,
+        name: chair?.name || 'Unknown chair',
+        code: chair?.code || null,
+        branch: chair?.branch?.name || null,
+        appointments: row.appointments,
+        completed: row.completed,
+        bookedMinutes: row.bookedMinutes,
+        bookedHours: Math.round((row.bookedMinutes / 60) * 10) / 10,
+        averageMinutesPerDay: Math.round(row.bookedMinutes / days),
+      };
+    }).sort((a, b) => b.bookedMinutes - a.bookedMinutes);
+    res.json({ from: range.from, to: range.to, days, chairs: report });
+  } catch { res.status(500).json({ error: 'Could not load chair utilization.' }); }
+});
+
+router.get('/reports/overview', requirePermission('canViewSalonReports'), requireFeature('salon.analytics'), async (req, res) => {
+  try {
+    const range = parseReportRange(req);
+    if (!range) return res.status(400).json({ error: 'Enter a valid date range.' });
+    const where = { tenantId: tenantId(req), scheduledDate: { gte: range.from, lte: range.to } };
+    const [byStatus, completedAppointments, tips, waitlist, packages] = await Promise.all([
+      prisma.appointment.groupBy({ by: ['status'], where, _count: { _all: true } }),
+      prisma.appointment.findMany({ where: { ...where, status: { in: ['completed', 'in_progress', 'served'] } }, select: { actualPrice: true, price: true } }),
+      prisma.appointment.aggregate({ where, _sum: { tipAmount: true } }),
+      prisma.salonWaitlistEntry.count({ where: { tenantId: tenantId(req), status: 'waiting' } }),
+      prisma.salonPackagePurchase.aggregate({ where: { tenantId: tenantId(req), status: 'active' }, _sum: { sessionsRemaining: true }, _count: { _all: true } }),
+    ]);
+    const statusCounts = Object.fromEntries(byStatus.map(row => [row.status, row._count._all]));
+    const revenue = completedAppointments.reduce((sum, appt) => sum + Number(appt.actualPrice || appt.price || 0), 0);
+    res.json({
+      from: range.from, to: range.to,
+      appointments: byStatus.reduce((sum, row) => sum + row._count._all, 0),
+      statusCounts,
+      revenue: Math.round(revenue * 100) / 100,
+      tips: Math.round(Number(tips._sum.tipAmount || 0) * 100) / 100,
+      waitlistWaiting: waitlist,
+      activePackages: packages._count._all,
+      sessionsRemaining: packages._sum.sessionsRemaining || 0,
+    });
+  } catch { res.status(500).json({ error: 'Could not load salon overview.' }); }
 });
 
 export default router;

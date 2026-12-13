@@ -14,6 +14,7 @@ import inventoryRoutes from "./routes/inventory.js";
 import trashRoutes from "./routes/trash.js";
 import { expireTrash } from "./services/trashService.js";
 import { deliverDuePlannerReminders } from "./services/plannerReminders.js";
+import { deliverSalonAppointmentReminders } from "./services/salonReminderService.js";
 import dashboardRoutes from "./routes/dashboard.js";
 import businessAdvisorRoutes from "./routes/businessAdvisor.js";
 import aiWritingAssistRoutes from "./routes/aiWritingAssist.js";
@@ -59,6 +60,7 @@ import tenantVisibilityRoutes from "./routes/tenant-visibility.js";
 import onboardingRoutes from "./routes/onboarding.js";
 import userGuideRoutes from "./routes/user-guide.js";
 import publicWebsiteRoutes from "./routes/publicWebsite.js";
+import publicSalonBookingRoutes from "./routes/publicSalonBooking.js";
 import widgetsRouter from "../routes/widgets.js";
 import creditDebitNotesRouter from "../routes/credit-debit-notes.js";
 import procurementRouter from "./routes/procurement.js";
@@ -229,6 +231,7 @@ const ensureServiceModuleSchema = async (req, res, next) => {
 
 // API routes
 app.use("/api/auth", authRoutes);
+app.use("/api/public/salon", publicSalonBookingRoutes);
 app.use("/api/public", publicWebsiteRoutes);
 app.use("/api/onboarding", onboardingRoutes);
 app.use("/api/purchases", purchaseRoutes);
@@ -273,6 +276,13 @@ emailCampaignTimer.unref();
 const emailCampaignInitialTimeout = setTimeout(() => {
   void runSingletonScheduledTask('Initial email campaign check', 73110406, processDueEmailCampaigns);
 }, 45_000).unref();
+const salonReminderTimer = setInterval(() => {
+  void runSingletonScheduledTask('Salon appointment reminders', 73110407, deliverSalonAppointmentReminders);
+}, 15 * 60 * 1000);
+salonReminderTimer.unref();
+const salonReminderInitialTimeout = setTimeout(() => {
+  void runSingletonScheduledTask('Initial salon reminder check', 73110407, deliverSalonAppointmentReminders);
+}, 60_000).unref();
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/ai", businessAdvisorRoutes);
 app.use("/api/ai-writing", aiWritingAssistRoutes);

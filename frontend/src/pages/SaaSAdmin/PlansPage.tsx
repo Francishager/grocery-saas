@@ -160,6 +160,10 @@ const MODULES = [
       { name: 'salon_spa', displayName: 'Salon & Spa Operations' },
       { name: 'salon.chair_scheduling', displayName: 'Chair Scheduling' },
       { name: 'salon.stylist_commissions', displayName: 'Stylist Commissions' },
+      { name: 'salon.online_booking', displayName: 'Online Booking' },
+      { name: 'salon.packages', displayName: 'Service Packages' },
+      { name: 'salon.booking_reminders', displayName: 'Booking Reminders' },
+      { name: 'salon.analytics', displayName: 'Salon Analytics' },
     ]
   },
   {

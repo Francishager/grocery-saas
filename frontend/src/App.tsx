@@ -76,8 +76,10 @@ const ManufacturingPage = lazy(() => import('@/pages/ManufacturingPage'))
 const AgriculturePage = lazy(() => import('@/pages/AgriculturePage'))
 const ServiceBusinessPage = lazy(() => import('@/pages/ServiceBusinessPage'))
 const SalonPage = lazy(() => import('@/pages/SalonPage'))
+const SalonAdvancedPage = lazy(() => import('@/pages/SalonAdvancedPage'))
 const SalonStylistsPage = lazy(() => import('@/pages/SalonStylistsPage'))
 const PublicServiceFeedbackPage = lazy(() => import('@/pages/PublicServiceFeedbackPage'))
+const PublicSalonBookingPage = lazy(() => import('@/pages/PublicSalonBookingPage'))
 const PublicWebsite = lazy(() => import('@/pages/public/PublicWebsite'))
 const CountryLandingPage = lazy(() => import('@/pages/public/country/CountryLandingPage'))
 import { countries as countryContents } from '@/pages/public/country/countryContent'
@@ -247,6 +249,7 @@ function App() {
         <Route path="/accept-invitation/:token" element={<AcceptInvitation />} />
         <Route path="/settings/email-verify" element={<EmailVerifyPage />} />
         <Route path="/service-feedback/:token" element={<PublicServiceFeedbackPage />} />
+        <Route path="/book/:slug" element={<PublicSalonBookingPage />} />
  
         {/* ========== SaaS Admin Routes — /saas/* ========== */}
         <Route
@@ -392,6 +395,10 @@ function App() {
           <Route path="salon/stylists" element={<FeatureGuard feature="salon_spa" permission="canViewSalonStylist"><SalonStylistsPage /></FeatureGuard>} />
           <Route path="salon/chairs" element={<FeatureGuard feature="salon_spa"><FeatureGuard feature="salon.chair_scheduling" permission="canViewSalonChair"><SalonPage section="chairs" /></FeatureGuard></FeatureGuard>} />
           <Route path="salon/commissions" element={<FeatureGuard feature="salon_spa"><FeatureGuard feature="salon.stylist_commissions" permission="canViewSalonCommission"><SalonPage section="commissions" /></FeatureGuard></FeatureGuard>} />
+          <Route path="salon/schedule" element={<FeatureGuard feature="salon_spa" permission="canViewSalonStylist"><SalonAdvancedPage section="schedule" /></FeatureGuard>} />
+          <Route path="salon/booking" element={<FeatureGuard feature="salon_spa"><FeatureGuard feature="salon.online_booking" permission="canViewSalonStylist"><SalonAdvancedPage section="booking" /></FeatureGuard></FeatureGuard>} />
+          <Route path="salon/packages" element={<FeatureGuard feature="salon_spa"><FeatureGuard feature="salon.packages" permission="canViewSalonPackages"><SalonAdvancedPage section="packages" /></FeatureGuard></FeatureGuard>} />
+          <Route path="salon/reports" element={<FeatureGuard feature="salon_spa"><FeatureGuard feature="salon.analytics" permission="canViewSalonReports"><SalonAdvancedPage section="reports" /></FeatureGuard></FeatureGuard>} />
           <Route path="reports" element={<FeatureGuard feature={['reports', 'property_management.landlord', 'property_management.agent']}><ReportsPage /></FeatureGuard>} />
           <Route path="audit" element={<FeatureGuard feature="audit"><AuditLogPage /></FeatureGuard>} />
           <Route path="branches" element={<FeatureGuard feature="multi_branch"><BranchesPage /></FeatureGuard>} />
