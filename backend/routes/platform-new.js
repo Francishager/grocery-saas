@@ -6,6 +6,7 @@ import { authenticateToken, requirePlatformAdmin, tenantAccountAccessPayload } f
 import { filterPlanFeaturesByPlanList, invalidateFeatureCache, planFeatureIsAllowedByPlanList } from '../middleware/featureCheck.js'
 import { ensureTenantAccountingSetup } from '../src/services/tenantAccountingSetupService.js'
 import { attributeAuditBranches, normalizeHRAuditEvent } from '../src/utils/platformAuditInsights.js'
+import { getTenantUsageStats } from '../src/utils/usageLimits.js'
 
 const router = express.Router()
 const VALID_TENANT_STATUSES = new Set(['active', 'suspended', 'cancelled', 'trial'])
@@ -256,7 +257,7 @@ router.get('/plans', authenticateToken, requirePlatformAdmin, async (req, res) =
 // Create new plan
 router.post('/plans', authenticateToken, requirePlatformAdmin, async (req, res) => {
   try {
-    const { name, slug, price, currency = 'USD', billingCycle = 'monthly', maxUsers = 5, maxProducts = 100, maxBranches = 3, maxCustomers = 100, maxSuppliers = 50, features = [] } = req.body
+    const { name, slug, price, currency = 'USD', billingCycle = 'monthly', maxUsers = 5, maxProducts = 100, maxBranches = 3, maxCustomers = 100, maxSuppliers = 50, maxTransactionAccounts = 10, features = [] } = req.body
 
     if (!name || !name.trim()) return res.status(400).json({ error: 'Plan name is required' })
     if (!slug || !slug.trim()) return res.status(400).json({ error: 'Plan slug is required' })
@@ -266,6 +267,7 @@ router.post('/plans', authenticateToken, requirePlatformAdmin, async (req, res) 
     if (maxUsers < 1) return res.status(400).json({ error: 'Max users must be at least 1' })
     if (maxProducts < 1) return res.status(400).json({ error: 'Max products must be at least 1' })
     if (maxBranches < 1) return res.status(400).json({ error: 'Max branches must be at least 1' })
+    if (maxTransactionAccounts < 0) return res.status(400).json({ error: 'Max transaction accounts cannot be negative' })
 
     // Check if slug already exists
     const existingPlan = await prisma.plan.findUnique({
@@ -288,6 +290,7 @@ router.post('/plans', authenticateToken, requirePlatformAdmin, async (req, res) 
         maxBranches,
         maxCustomers,
         maxSuppliers,
+        maxTransactionAccounts,
         features
       }
     })
@@ -332,7 +335,7 @@ router.post('/plans', authenticateToken, requirePlatformAdmin, async (req, res) 
 router.put('/plans/:id', authenticateToken, requirePlatformAdmin, async (req, res) => {
   try {
     const { id } = req.params
-    const { name, price, currency, billingCycle, maxUsers, maxProducts, maxBranches, maxCustomers, maxSuppliers, features = [] } = req.body
+    const { name, price, currency, billingCycle, maxUsers, maxProducts, maxBranches, maxCustomers, maxSuppliers, maxTransactionAccounts, features = [] } = req.body
 
     const plan = await prisma.plan.update({
       where: { id },
@@ -346,6 +349,7 @@ router.put('/plans/:id', authenticateToken, requirePlatformAdmin, async (req, re
         maxBranches,
         maxCustomers,
         maxSuppliers,
+        maxTransactionAccounts,
         features
       }
     })
@@ -576,31 +580,31 @@ router.get('/tenants', authenticateToken, requirePlatformAdmin, async (req, res)
 router.put('/tenants/:tenantId/limits', authenticateToken, requirePlatformAdmin, async (req, res) => {
   try {
     const { tenantId } = req.params
-    const { maxProducts, maxUsers, maxBranches, maxCustomers, maxSuppliers } = req.body
+    const { maxProducts, maxUsers, maxBranches, maxCustomers, maxSuppliers, maxTransactionAccounts } = req.body
+
+    const limitFields = { maxProducts, maxUsers, maxBranches, maxCustomers, maxSuppliers, maxTransactionAccounts }
+    for (const [key, value] of Object.entries(limitFields)) {
+      const num = Number(value)
+      if (!Number.isFinite(num)) {
+        return res.status(400).json({ error: `${key} must be a number` })
+      }
+      limitFields[key] = Math.trunc(num)
+    }
+
+    const tenantExists = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { id: true } })
+    if (!tenantExists) return res.status(404).json({ error: 'Tenant not found' })
 
     const usageLimit = await prisma.usageLimit.upsert({
       where: { tenantId },
-      update: {
-        maxProducts,
-        maxUsers,
-        maxBranches,
-        maxCustomers,
-        maxSuppliers
-      },
-      create: {
-        tenantId,
-        maxProducts,
-        maxUsers,
-        maxBranches,
-        maxCustomers,
-        maxSuppliers
-      }
+      update: limitFields,
+      create: { tenantId, ...limitFields }
     })
 
-    // Ensure the Tenant's usageLimitId points to this UsageLimit record
-    // (the detail query includes usageLimit via usageLimitId, not tenantId)
-    await prisma.tenant.updateMany({
-      where: { id: tenantId, usageLimitId: null },
+    // Always point the Tenant's usageLimitId at this record — the detail and
+    // limits queries resolve usageLimit via usageLimitId, not usageLimit.tenantId,
+    // so a stale link would silently ignore these saved values.
+    await prisma.tenant.update({
+      where: { id: tenantId },
       data: { usageLimitId: usageLimit.id }
     })
 
@@ -764,10 +768,6 @@ router.get('/tenants/:tenantId/detail', authenticateToken, requirePlatformAdmin,
 
     if (!tenant) return res.status(404).json({ error: 'Tenant not found' })
 
-    // Get product count separately (products relation is via Branch, not direct on Tenant in some schemas)
-    const productCount = await prisma.product.count({ where: { tenantId, isActive: { not: false } } })
-    const branchCount = await prisma.branch.count({ where: { tenantId } })
-
     // Get product count per branch
     const branchesWithCounts = await Promise.all(
       tenant.branches.map(async (b) => {
@@ -829,20 +829,10 @@ router.get('/tenants/:tenantId/detail', authenticateToken, requirePlatformAdmin,
     // Get unique IPs from audit logs
     const uniqueIPs = [...new Set(auditLogs.map(log => log.ip).filter(Boolean))]
 
-    // Build usage stats
-    const usage = {
-      users: { count: tenant._count.users, limit: tenant.usageLimit?.maxUsers || tenant.plan?.maxUsers || 5 },
-      products: { count: productCount, limit: tenant.usageLimit?.maxProducts ?? tenant.plan?.maxProducts ?? 100 },
-      branches: { count: branchCount, limit: tenant.usageLimit?.maxBranches || 1 },
-      customers: { count: tenant._count.customers, limit: tenant.usageLimit?.maxCustomers || 100 },
-      suppliers: { count: tenant._count.suppliers, limit: tenant.usageLimit?.maxSuppliers || 50 },
-    }
-
-    // Calculate usage percentages
-    Object.keys(usage).forEach(key => {
-      const u = usage[key]
-      u.percentage = u.limit > 0 ? Math.min(100, Math.round((u.count / u.limit) * 100)) : 0
-    })
+    // Build usage stats via the shared helper so admin and tenant-facing
+    // endpoints always report identical counts, limits and percentages.
+    const usageStats = await getTenantUsageStats(tenantId)
+    const usage = usageStats?.usage || {}
 
     res.json({
       tenant: {
@@ -904,6 +894,7 @@ router.get('/tenants/:tenantId/limits', authenticateToken, requirePlatformAdmin,
       planDefaults: {
         maxUsers: tenant.plan?.maxUsers || 5,
         maxProducts: tenant.plan?.maxProducts || 100,
+        maxTransactionAccounts: tenant.plan?.maxTransactionAccounts ?? 10,
       }
     })
   } catch (error) {

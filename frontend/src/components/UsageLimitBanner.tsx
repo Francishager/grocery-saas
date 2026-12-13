@@ -10,7 +10,7 @@ interface UsageData {
 }
 
 interface UsageLimitBannerProps {
-  resource: 'users' | 'products' | 'branches' | 'customers' | 'suppliers'
+  resource: 'users' | 'products' | 'branches' | 'customers' | 'suppliers' | 'transactionAccounts'
   label?: string
   currentCount?: number
 }

@@ -10,6 +10,7 @@ import { syncLinkedTransactionAccountBalance } from '../src/utils/accountingSync
 import { resolveTenantTransactionCurrency, toBaseCurrency } from '../src/services/currencyRates.js'
 import { outstandingCustomerSummary } from '../src/utils/customerBalance.js'
 import { assignCashAccount, resolveCashAccountAssignee } from '../src/services/cashAccountAssignments.js'
+import { checkUsageLimit } from '../src/utils/usageLimits.js'
 import { resolveStaffTillAccounts } from '../src/utils/staffTill.js'
 import { buildServerTillRows } from '../src/utils/serverTill.js'
 
@@ -601,6 +602,8 @@ router.post('/cash-accounts', authenticateToken, requirePermission('canCreateTra
     if (existingAccount) {
       return res.status(409).json({ error: 'An active account with this name already exists in this business.' })
     }
+
+    await checkUsageLimit(req.tenant.id, 'transactionAccounts')
 
     const assignee = assignedStaffId
       ? await resolveCashAccountAssignee(prisma, assignedStaffId, req.tenant.id, scope.branchId)

@@ -26,6 +26,7 @@ import { useFeatureAccess } from '@/services/featureAccessService'
 import { useOnlineStatus } from '@/db/hooks'
 import { getLocalReceivableCustomers, getLocalReceivableSales, getLocalReceivablePayments, getLocalProducts } from '@/db/hybrid'
 import { UsageLimitBanner } from '@/components/UsageLimitBanner'
+import { useTenantUsageStats } from '@/hooks/useTenantUsageStats'
 import { appConfirm } from '@/lib/appFeedback'
 import { getBusinessNouns } from '@/lib/businessNouns'
 import { sortAlphabetically } from '@/lib/sorting'
@@ -230,6 +231,8 @@ export default function ReceivablesPage() {
   const baseCurrency = getTenantCurrency()
   const { toast } = useToast()
   const online = useOnlineStatus()
+  const { isLimitReached } = useTenantUsageStats()
+  const customersLimitReached = isLimitReached('customers')
   
   const [customers, setCustomers] = useState<Customer[]>([])
   const [customerPage, setCustomerPage] = useState(1)
@@ -1766,7 +1769,7 @@ export default function ReceivablesPage() {
               Groups
             </Button>
           )}
-          {tab === 'customers' && !propertyManagementBusiness && (
+          {tab === 'customers' && !propertyManagementBusiness && !customersLimitReached && (
             <Button variant="outline" onClick={() => {
               setEditingCustomer(null)
               setShowCustomerModal(true)

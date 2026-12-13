@@ -10,6 +10,8 @@ import { useToast } from '@/hooks/use-toast'
 import { useOnlineStatus } from '@/db/hooks'
 import { getLocalStaff, getLocalBranches } from '@/db/hybrid'
 import { UsageLimitBanner } from '@/components/UsageLimitBanner'
+import { SupportContactLinks } from '@/components/SupportContactLinks'
+import { useTenantUsageStats } from '@/hooks/useTenantUsageStats'
 import { usePagination } from '@/hooks/usePagination'
 import { Pagination } from '@/components/Pagination'
 import { sortAlphabetically } from '@/lib/sorting'
@@ -46,6 +48,8 @@ export default function StaffPage() {
   const [copied, setCopied] = useState(false)
   const { toast } = useToast()
   const online = useOnlineStatus()
+  const { isLimitReached } = useTenantUsageStats()
+  const usersLimitReached = isLimitReached('users')
 
   const stats = useMemo(() => {
     const active = staff.filter((member) => member.isActive).length
@@ -239,6 +243,13 @@ export default function StaffPage() {
         </div>
       </div>
 
+      {!editingId && usersLimitReached ? (
+        <div className="rounded-lg border border-red-200 bg-red-50 p-4">
+          <p className="text-sm font-medium text-red-800">Staff limit reached ({stats.active} active account{stats.active === 1 ? '' : 's'}).</p>
+          <p className="mt-1 text-xs text-red-700">You have reached your plan's staff limit. To add more staff, contact the JibuSales team.</p>
+          <SupportContactLinks compact className="mt-2" message="Hello JibuSales Support Team, our business has reached its staff limit. Please advise us about increasing it." />
+        </div>
+      ) : (
       <form onSubmit={handleSubmit} className="rounded-lg border bg-card p-4">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="flex items-center gap-2 text-lg font-semibold">
@@ -352,6 +363,7 @@ export default function StaffPage() {
           {editingId ? 'Save Staff' : 'Create Staff'}
         </Button>
       </form>
+      )}
 
       <div className="overflow-hidden rounded-lg border bg-card">
         {loading ? (

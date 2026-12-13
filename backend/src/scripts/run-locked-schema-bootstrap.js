@@ -68,6 +68,7 @@ const requiredScripts = [
   'ensure-bar-promotion-flex-schema.js',
   'ensure-rate-limit-buckets-schema.js',
   'ensure-user-two-factor-schema.js',
+  'ensure-transaction-accounts-limit-schema.js',
 ];
 
 const optionalScripts = [

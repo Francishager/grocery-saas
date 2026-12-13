@@ -18,6 +18,7 @@ import CreateSupplierModal from '@/components/modals/CreateSupplierModal'
 import { useOnlineStatus } from '@/db/hooks'
 import { getLocalSuppliers, getLocalPurchases, getLocalPayablePayments, getLocalProducts } from '@/db/hybrid'
 import { UsageLimitBanner } from '@/components/UsageLimitBanner'
+import { useTenantUsageStats } from '@/hooks/useTenantUsageStats'
 import TransactionReceiptButton from '@/components/TransactionReceiptButton'
 import { getBusinessNouns } from '@/lib/businessNouns'
 import { sortAlphabetically } from '@/lib/sorting'
@@ -162,6 +163,8 @@ export default function PayablesPage() {
   const navigate = useNavigate()
   const { toast } = useToast()
   const online = useOnlineStatus()
+  const { isLimitReached } = useTenantUsageStats()
+  const suppliersLimitReached = isLimitReached('suppliers')
   
   const [suppliers, setSuppliers] = useState<Supplier[]>([])
   const [supplierOptions, setSupplierOptions] = useState<Supplier[]>([])
@@ -575,13 +578,15 @@ export default function PayablesPage() {
           <p className="text-muted-foreground">Manage {nouns.suppliersLower} and outstanding payments</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" onClick={() => {
-            setEditingSupplier(null)
-            setShowSupplierModal(true)
-          }}>
-            <Plus className="h-4 w-4 mr-2" />
-            Add {nouns.supplier}
-          </Button>
+          {!suppliersLimitReached && (
+            <Button variant="outline" onClick={() => {
+              setEditingSupplier(null)
+              setShowSupplierModal(true)
+            }}>
+              <Plus className="h-4 w-4 mr-2" />
+              Add {nouns.supplier}
+            </Button>
+          )}
           <Button onClick={openPurchaseModal}>
             <FileText className="h-4 w-4 mr-2" />
             New {nouns.purchase}

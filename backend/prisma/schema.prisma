@@ -464,11 +464,12 @@ model Plan {
   currency           String        @default("USD")
   billingCycle       String        @default("monthly") // monthly, yearly
   features           Json // Array of feature strings
-  maxUsers           Int           @default(5)
-  maxProducts        Int           @default(100)
-  maxBranches        Int           @default(3)
-  maxCustomers       Int           @default(100)
-  maxSuppliers       Int           @default(50)
+  maxUsers                Int           @default(5)
+  maxProducts             Int           @default(100)
+  maxBranches             Int           @default(3)
+  maxCustomers            Int           @default(100)
+  maxSuppliers            Int           @default(50)
+  maxTransactionAccounts  Int           @default(10)
   isDefault          Boolean       @default(false)
   // { enabled: boolean, minInstallmentAmount: number } — controls partial/installment subscription payments
   installmentOptions Json?
@@ -3212,13 +3213,14 @@ model TenantFeature {
 
 // Usage Limits per Tenant
 model UsageLimit {
-  id           String   @id @default(cuid())
-  tenantId     String   @unique
-  maxProducts  Int      @default(100)
-  maxUsers     Int      @default(5)
-  maxBranches  Int      @default(1)
-  maxCustomers Int      @default(100)
-  maxSuppliers Int      @default(50)
+  id                     String   @id @default(cuid())
+  tenantId               String   @unique
+  maxProducts            Int      @default(100)
+  maxUsers               Int      @default(5)
+  maxBranches            Int      @default(1)
+  maxCustomers           Int      @default(100)
+  maxSuppliers           Int      @default(50)
+  maxTransactionAccounts Int      @default(10)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   Tenant       Tenant[]

@@ -82,6 +82,8 @@ export default function BranchesPage() {
     }
   }, [branches])
 
+  const branchLimitReached = branchLimit !== null && stats.total >= branchLimit
+
   const loadBranches = async () => {
     setLoading(true)
     try {
@@ -331,7 +333,15 @@ export default function BranchesPage() {
         </div>
       )}
 
-      {(editingId ? canEdit : canCreate) && <form onSubmit={handleSubmit} className="rounded-lg border bg-card p-4">
+      {!editingId && canCreate && branchLimitReached && (
+        <div className="rounded-lg border border-red-200 bg-red-50 p-4">
+          <p className="text-sm font-medium text-red-800">Branch limit reached ({stats.total} / {branchLimit}).</p>
+          <p className="mt-1 text-xs text-red-700">To add more branches, contact the JibuSales team.</p>
+          <SupportContactLinks compact className="mt-2" message="Hello JibuSales Support Team, our business has reached its branch limit. Please advise us about increasing it." />
+        </div>
+      )}
+
+      {(editingId ? canEdit : canCreate && !branchLimitReached) && <form onSubmit={handleSubmit} className="rounded-lg border bg-card p-4">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="flex items-center gap-2 text-lg font-semibold">
             <Building2 className="h-5 w-5" />

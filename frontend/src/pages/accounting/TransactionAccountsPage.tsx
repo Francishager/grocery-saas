@@ -16,6 +16,8 @@ import { getLocalCashAccounts, getLocalBranches } from '@/db/hybrid'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { defaultBranchId } from '@/lib/branchSelection'
 import { sortAlphabetically } from '@/lib/sorting'
+import { UsageLimitBanner } from '@/components/UsageLimitBanner'
+import { useTenantUsageStats } from '@/hooks/useTenantUsageStats'
 import { Wallet, Landmark, Shield, Smartphone, Plus, Edit, Trash2 } from 'lucide-react'
 
 interface CashAccount {
@@ -67,6 +69,8 @@ export default function TransactionAccountsPage() {
   const { toast } = useToast()
   const online = useOnlineStatus()
   const { user, hasPermission } = useJWTAuth()
+  const { isLimitReached } = useTenantUsageStats()
+  const accountsLimitReached = isLimitReached('transactionAccounts')
   const tenantCurrency = getTenantCurrency()
   const activeTenantId = user?.tenantId || ''
   const loadGeneration = useRef(0)
@@ -347,7 +351,7 @@ export default function TransactionAccountsPage() {
 
   const renderAccountTable = (list: CashAccount[], type: string) => (
     <div className="space-y-3">
-      {canCreateTransactionAccount && (
+      {canCreateTransactionAccount && !accountsLimitReached && (
         <div className="flex justify-end">
           <Button size="sm" onClick={() => openCreate(type)}><Plus className="h-4 w-4 mr-2" /> Add {ACCOUNT_TYPE_LABELS[type]}</Button>
         </div>
@@ -417,6 +421,8 @@ export default function TransactionAccountsPage() {
         <h1 className="text-2xl font-bold tracking-tight">Transaction Accounts</h1>
         <p className="text-muted-foreground">Manage bank, cash, safe, and mobile money accounts</p>
       </div>
+
+      <UsageLimitBanner resource="transactionAccounts" label="Transaction Accounts" currentCount={accounts.filter((a) => a.isActive).length} />
 
       {/* Summary section */}
       <div>

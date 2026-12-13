@@ -33,9 +33,9 @@ interface TenantDetail {
   currency: string; timezone: string; taxRate: number; taxEnabled: boolean; taxId: string | null
   subscriptionStart: string | null; subscriptionEnd: string | null; trialEndsAt: string | null
   createdAt: string; updatedAt: string
-  plan: { id: string; name: string; price: number; currency: string; billingCycle: string; maxUsers: number; maxProducts: number } | null
+  plan: { id: string; name: string; price: number; currency: string; billingCycle: string; maxUsers: number; maxProducts: number; maxBranches?: number; maxCustomers?: number; maxSuppliers?: number; maxTransactionAccounts?: number } | null
   owner: { id: string; email: string; fname: string; lname: string; role: string; isActive: boolean; lastLogin: string | null; phone: string | null; createdAt: string } | null
-  usageLimit: { id: string; maxProducts: number; maxUsers: number; maxBranches: number; maxCustomers: number; maxSuppliers: number } | null
+  usageLimit: { id: string; maxProducts: number; maxUsers: number; maxBranches: number; maxCustomers: number; maxSuppliers: number; maxTransactionAccounts?: number } | null
   users: TenantUser[]
   branches: TenantBranch[]
   auditLogs: AuditLog[]
@@ -59,7 +59,7 @@ export const TenantDetailPage: React.FC = () => {
   const [savingInfo, setSavingInfo] = useState(false)
   const [editInfo, setEditInfo] = useState(searchParams.get('edit') === '1')
   const [infoForm, setInfoForm] = useState({ name: '', email: '', phone: '', address: '', businessType: '', status: '', currency: 'UGX', timezone: 'Africa/Kampala', taxRate: 0, taxEnabled: false, taxId: '' })
-  const [limitsForm, setLimitsForm] = useState({ maxProducts: 100, maxUsers: 5, maxBranches: 1, maxCustomers: 100, maxSuppliers: 50 })
+  const [limitsForm, setLimitsForm] = useState({ maxProducts: 100, maxUsers: 5, maxBranches: 1, maxCustomers: 100, maxSuppliers: 50, maxTransactionAccounts: 10 })
   const [savingFeatures, setSavingFeatures] = useState(false)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
 
@@ -86,12 +86,15 @@ export const TenantDetailPage: React.FC = () => {
           owner: tenant.owner || null,
         }
         setDetail(normalizedTenant)
+        // Prefill with the same effective limits the backend enforces
+        // (usageLimit override ?? plan default ?? hardcoded fallback)
         setLimitsForm({
-          maxProducts: normalizedTenant.usageLimit?.maxProducts || normalizedTenant.plan?.maxProducts || 100,
-          maxUsers: normalizedTenant.usageLimit?.maxUsers || normalizedTenant.plan?.maxUsers || 5,
-          maxBranches: normalizedTenant.usageLimit?.maxBranches || 1,
-          maxCustomers: normalizedTenant.usageLimit?.maxCustomers || 100,
-          maxSuppliers: normalizedTenant.usageLimit?.maxSuppliers || 50,
+          maxProducts: normalizedTenant.usageLimit?.maxProducts ?? normalizedTenant.plan?.maxProducts ?? 100,
+          maxUsers: normalizedTenant.usageLimit?.maxUsers ?? normalizedTenant.plan?.maxUsers ?? 5,
+          maxBranches: normalizedTenant.usageLimit?.maxBranches ?? normalizedTenant.plan?.maxBranches ?? 1,
+          maxCustomers: normalizedTenant.usageLimit?.maxCustomers ?? normalizedTenant.plan?.maxCustomers ?? 100,
+          maxSuppliers: normalizedTenant.usageLimit?.maxSuppliers ?? normalizedTenant.plan?.maxSuppliers ?? 50,
+          maxTransactionAccounts: normalizedTenant.usageLimit?.maxTransactionAccounts ?? normalizedTenant.plan?.maxTransactionAccounts ?? 10,
         })
         setInfoForm({
           name: normalizedTenant.name || '',
@@ -227,6 +230,7 @@ export const TenantDetailPage: React.FC = () => {
   }
 
   const usageColor = (pct: number) => pct >= 90 ? 'bg-red-500' : pct >= 70 ? 'bg-yellow-500' : 'bg-green-500'
+  const usageKeyLabel = (key: string) => key === 'transactionAccounts' ? 'Transaction Accounts' : key
 
   const tabs: { id: Tab; label: string; icon: typeof Building }[] = [
     { id: 'overview', label: 'Overview', icon: Building },
@@ -399,11 +403,11 @@ export const TenantDetailPage: React.FC = () => {
           {/* Usage Summary */}
           <div className="bg-white rounded-lg border p-6">
             <h2 className="text-lg font-semibold mb-4">Usage Summary</h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
               {Object.entries(detail.usage || {}).map(([key, u]) => (
                 <div key={key} className="border rounded-lg p-4">
                   <div className="flex items-center justify-between mb-2">
-                    <span className="text-sm font-medium capitalize">{key}</span>
+                    <span className="text-sm font-medium capitalize">{usageKeyLabel(key)}</span>
                     <span className={`text-xs px-2 py-0.5 rounded ${u.percentage >= 90 ? 'bg-red-100 text-red-800' : u.percentage >= 70 ? 'bg-yellow-100 text-yellow-800' : 'bg-green-100 text-green-800'}`}>{u.percentage}%</span>
                   </div>
                   <div className="text-2xl font-bold">{u.count}<span className="text-sm font-normal text-gray-400"> / {u.limit}</span></div>
@@ -496,11 +500,11 @@ export const TenantDetailPage: React.FC = () => {
             <p className="text-sm text-gray-500 mb-6">Set custom usage limits for this tenant. These override plan defaults.</p>
 
             {/* Current usage vs limits */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 mb-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4 mb-6">
               {Object.entries(detail.usage || {}).map(([key, u]) => (
                 <div key={key} className="border rounded-lg p-4">
                   <div className="flex items-center justify-between mb-2">
-                    <span className="text-sm font-medium capitalize">{key}</span>
+                    <span className="text-sm font-medium capitalize">{usageKeyLabel(key)}</span>
                     <span className={`text-xs px-2 py-0.5 rounded ${u.percentage >= 90 ? 'bg-red-100 text-red-800' : u.percentage >= 70 ? 'bg-yellow-100 text-yellow-800' : 'bg-green-100 text-green-800'}`}>{u.percentage}%</span>
                   </div>
                   <div className="text-2xl font-bold">{u.count}<span className="text-sm font-normal text-gray-400"> / {u.limit}</span></div>
@@ -519,6 +523,7 @@ export const TenantDetailPage: React.FC = () => {
                 <div><label className="block text-xs font-medium text-gray-500 mb-1">Max Branches</label><input type="number" value={limitsForm.maxBranches} onChange={e => setLimitsForm(p => ({ ...p, maxBranches: Number(e.target.value) }))} className="w-full px-3 py-2 border rounded-lg text-sm" /></div>
                 <div><label className="block text-xs font-medium text-gray-500 mb-1">Max Customers</label><input type="number" value={limitsForm.maxCustomers} onChange={e => setLimitsForm(p => ({ ...p, maxCustomers: Number(e.target.value) }))} className="w-full px-3 py-2 border rounded-lg text-sm" /></div>
                 <div><label className="block text-xs font-medium text-gray-500 mb-1">Max Suppliers</label><input type="number" value={limitsForm.maxSuppliers} onChange={e => setLimitsForm(p => ({ ...p, maxSuppliers: Number(e.target.value) }))} className="w-full px-3 py-2 border rounded-lg text-sm" /></div>
+                <div><label className="block text-xs font-medium text-gray-500 mb-1">Max Transaction Accounts</label><input type="number" min="0" value={limitsForm.maxTransactionAccounts} onChange={e => setLimitsForm(p => ({ ...p, maxTransactionAccounts: Number(e.target.value) }))} className="w-full px-3 py-2 border rounded-lg text-sm" /></div>
               </div>
               <div className="mt-4">
                 <button onClick={handleSaveLimits} disabled={savingLimits} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center gap-2">
@@ -536,7 +541,7 @@ export const TenantDetailPage: React.FC = () => {
             <div className="p-4 border-b flex items-center justify-between">
               <div>
                 <h2 className="text-lg font-semibold flex items-center gap-2"><Package size={18} className="text-gray-400" /> Branches</h2>
-                <p className="text-sm text-gray-500">{(detail.branches || []).length} branch(es) &middot; Limit: {detail.usageLimit?.maxBranches || 1}</p>
+                <p className="text-sm text-gray-500">{(detail.branches || []).length} branch(es) &middot; Limit: {detail.usage?.branches?.limit ?? detail.usageLimit?.maxBranches ?? detail.plan?.maxBranches ?? 1}</p>
               </div>
               <div className="flex items-center gap-2">
                 {detail.usage && (

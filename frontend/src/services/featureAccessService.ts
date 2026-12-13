@@ -25,6 +25,7 @@ export interface UsageLimits {
   maxBranches: number
   maxCustomers: number
   maxSuppliers: number
+  maxTransactionAccounts: number
 }
 
 // Legacy aliases removed — features are now controlled granularly via PlanFeature and TenantFeature tables.
@@ -163,7 +164,8 @@ class FeatureAccessService {
       
       if (response.ok) {
         const data = await response.json()
-        this.usageLimits = data.usageLimit
+        // The endpoint returns { limits, usage } — limits holds the max* fields.
+        this.usageLimits = data.limits || data.usageLimit || null
         // Cache for offline use
         if (this.usageLimits) {
           localStorage.setItem(`cachedUsageLimits:${tenantId}`, JSON.stringify(this.usageLimits))

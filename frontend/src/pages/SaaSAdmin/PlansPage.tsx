@@ -15,7 +15,7 @@ interface PlanFeatureRow {
 
 interface Plan {
   id: string; name: string; slug: string; price: number; currency: string; billingCycle: string
-  features: string[]; maxUsers: number; maxProducts: number; maxBranches: number; maxCustomers: number; maxSuppliers: number
+  features: string[]; maxUsers: number; maxProducts: number; maxBranches: number; maxCustomers: number; maxSuppliers: number; maxTransactionAccounts?: number
   isDefault: boolean; _count?: { tenants: number }
   installmentOptions?: { enabled?: boolean; minInstallmentAmount?: number } | null
   planFeatures?: PlanFeatureRow[]
@@ -322,7 +322,7 @@ const MODULES = [
   },
 ]
 
-const emptyForm = { name: '', slug: '', price: 0, currency: 'UGX', billingCycle: 'monthly', features: '', maxUsers: 5, maxProducts: 100, maxBranches: 3, maxCustomers: 100, maxSuppliers: 50, isDefault: false, installmentsEnabled: true, minInstallmentAmount: 0 }
+const emptyForm = { name: '', slug: '', price: 0, currency: 'UGX', billingCycle: 'monthly', features: '', maxUsers: 5, maxProducts: 100, maxBranches: 3, maxCustomers: 100, maxSuppliers: 50, maxTransactionAccounts: 10, isDefault: false, installmentsEnabled: true, minInstallmentAmount: 0 }
 
 export const PlansPage: React.FC = () => {
   const [plans, setPlans] = useState<Plan[]>([])
@@ -365,7 +365,7 @@ export const PlansPage: React.FC = () => {
       .filter(pf => pf.enabled)
       .map(pf => pf.feature?.name)
       .filter(Boolean)
-    setForm({ name: p.name, slug: p.slug, price: p.price, currency: p.currency, billingCycle: p.billingCycle, features: enabledFeatureNames.join(', '), maxUsers: p.maxUsers, maxProducts: p.maxProducts, maxBranches: p.maxBranches || 3, maxCustomers: p.maxCustomers || 100, maxSuppliers: p.maxSuppliers || 50, isDefault: p.isDefault, installmentsEnabled: p.installmentOptions?.enabled !== false, minInstallmentAmount: Number(p.installmentOptions?.minInstallmentAmount ?? 0) })
+    setForm({ name: p.name, slug: p.slug, price: p.price, currency: p.currency, billingCycle: p.billingCycle, features: enabledFeatureNames.join(', '), maxUsers: p.maxUsers, maxProducts: p.maxProducts, maxBranches: p.maxBranches || 3, maxCustomers: p.maxCustomers || 100, maxSuppliers: p.maxSuppliers || 50, maxTransactionAccounts: p.maxTransactionAccounts ?? 10, isDefault: p.isDefault, installmentsEnabled: p.installmentOptions?.enabled !== false, minInstallmentAmount: Number(p.installmentOptions?.minInstallmentAmount ?? 0) })
     setShowForm(true)
   }
 
@@ -379,6 +379,7 @@ export const PlansPage: React.FC = () => {
     if (form.maxUsers < 1) { appNotify('Max users must be at least 1'); return }
     if (form.maxProducts < 1) { appNotify('Max products must be at least 1'); return }
     if (form.maxBranches < 1) { appNotify('Max branches must be at least 1'); return }
+    if (form.maxTransactionAccounts < 0) { appNotify('Max transaction accounts cannot be negative'); return }
     setSaving(true)
     try {
       const payload = { ...form, features: form.features.split(',').map((f: string) => f.trim()).filter(Boolean), installmentOptions: { enabled: form.installmentsEnabled, minInstallmentAmount: Math.max(0, Number(form.minInstallmentAmount) || 0) } }
@@ -510,6 +511,7 @@ export const PlansPage: React.FC = () => {
                 <span className="px-2 py-1 bg-gray-100 rounded text-xs">{p.maxBranches || 3} branches</span>
                 <span className="px-2 py-1 bg-gray-100 rounded text-xs">{p.maxCustomers || 100} customers</span>
                 <span className="px-2 py-1 bg-gray-100 rounded text-xs">{p.maxSuppliers || 50} suppliers</span>
+                <span className="px-2 py-1 bg-gray-100 rounded text-xs">{p.maxTransactionAccounts ?? 10} accounts</span>
               </div>
               {(() => {
                 const enabledNames = (p.planFeatures || [])
@@ -553,6 +555,7 @@ export const PlansPage: React.FC = () => {
                 <div><label className="block text-sm font-medium mb-1">Max Branches</label><input type="number" value={form.maxBranches} onChange={e => setForm(p => ({ ...p, maxBranches: Number(e.target.value) }))} className="w-full px-3 py-2 border rounded-lg" /></div>
                 <div><label className="block text-sm font-medium mb-1">Max Customers</label><input type="number" value={form.maxCustomers} onChange={e => setForm(p => ({ ...p, maxCustomers: Number(e.target.value) }))} className="w-full px-3 py-2 border rounded-lg" /></div>
                 <div><label className="block text-sm font-medium mb-1">Max Suppliers</label><input type="number" value={form.maxSuppliers} onChange={e => setForm(p => ({ ...p, maxSuppliers: Number(e.target.value) }))} className="w-full px-3 py-2 border rounded-lg" /></div>
+                <div><label className="block text-sm font-medium mb-1">Max Transaction Accounts</label><input type="number" min="0" value={form.maxTransactionAccounts} onChange={e => setForm(p => ({ ...p, maxTransactionAccounts: Number(e.target.value) }))} className="w-full px-3 py-2 border rounded-lg" /></div>
                 <div className="col-span-2">
                   <label className="block text-sm font-medium mb-1">Features</label>
                   <div className="max-h-60 space-y-3 overflow-y-auto rounded-lg border p-3">

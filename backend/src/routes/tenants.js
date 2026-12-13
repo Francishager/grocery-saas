@@ -7,7 +7,7 @@ import { tenantIdFromUser } from "../utils/branchAccess.js";
 import { resolveInstallmentOptions, resolveSubscriptionCharge, calculateBillingReminder, calculateAnnualPartialPaymentReminderWindow, getSubscriptionReadOnlyWindow } from "../utils/subscriptionPricing.js";
 import { buildBillingPaymentRequest, getBillingGatewaySummary, processTenantBillingPayment, getRelworxRequestStatus, normalizeRelworxStatus, verifyRelworxWebhookSignature } from "../services/paymentGateway.js";
 import { invalidateFeatureCache } from "../../middleware/featureCheck.js";
-import { getTenantLimits } from "../utils/usageLimits.js";
+import { getTenantUsageStats } from "../utils/usageLimits.js";
 import { getPesapalCallbackUrl, getPesapalTransactionStatus, normalizePesapalStatus, submitPesapalOrder } from "../services/pesapal.js";
 import { extendSettledSubscriptionTerm, getSubscriptionPaymentProgress, normalizeSubscriptionPaymentAmount, PAYMENT_REQUEST_NOTE_PREFIX, refreshSubscriptionPaymentStatus, settleSubscriptionPaymentRequest, syncBillingWithdrawalStatus, syncPendingGatewayPayments, syncPesapalSubscriptionPayment, syncRelworxSubscriptionPayment } from "../utils/subscriptionPayments.js";
 
@@ -765,30 +765,14 @@ router.get("/:id/limits", authenticateToken, async (req, res) => {
 
     const tenant = await prisma.tenant.findUnique({
       where: { id: tenantId },
-      include: { plan: true, usageLimit: true },
+      select: { id: true },
     });
     if (!tenant) return res.status(404).json({ error: "Tenant not found" });
 
-    // Get actual counts
-    const [branchCount, userCount, productCount, customerCount, supplierCount] = await Promise.all([
-      prisma.branch.count({ where: { tenantId } }),
-      prisma.user.count({ where: { tenantId, isActive: true } }),
-      prisma.product.count({ where: { tenantId, isActive: { not: false } } }),
-      prisma.customer.count({ where: { tenantId } }),
-      prisma.supplier.count({ where: { tenantId } }),
-    ]);
+    const stats = await getTenantUsageStats(tenantId);
+    if (!stats) return res.status(404).json({ error: "Tenant not found" });
 
-    const limits = await getTenantLimits(tenantId);
-
-    const usage = {
-      users: { count: userCount, limit: limits.maxUsers, percentage: limits.maxUsers > 0 ? Math.round((userCount / limits.maxUsers) * 100) : 0 },
-      products: { count: productCount, limit: limits.maxProducts, percentage: limits.maxProducts > 0 ? Math.round((productCount / limits.maxProducts) * 100) : 0 },
-      branches: { count: branchCount, limit: limits.maxBranches, percentage: limits.maxBranches > 0 ? Math.round((branchCount / limits.maxBranches) * 100) : 0 },
-      customers: { count: customerCount, limit: limits.maxCustomers, percentage: Math.round((customerCount / limits.maxCustomers) * 100) },
-      suppliers: { count: supplierCount, limit: limits.maxSuppliers, percentage: Math.round((supplierCount / limits.maxSuppliers) * 100) },
-    };
-
-    res.json({ limits, usage });
+    res.json(stats);
   } catch (err) {
     console.error("Get tenant limits error:", err);
     res.status(500).json({ error: "Internal server error" });
