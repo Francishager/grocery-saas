@@ -15,7 +15,8 @@ import { barPromotionLabel, barPromotionThresholdNote, calculateBarOrderTotal, t
 
 const SESSION_KEY = 'jibusales.waiter.session'
 type MenuEntry = { id: string; productId: string; category: string; station: string; price: number; effectivePrice?: number; activePromotion?: BarPromotion; activePromotions?: BarPromotion[]; product: { id: string; name: string; image?: string | null; baseUnit?: string | null; contentsUnit?: string | null; contentsPerBaseUnit?: number | null; units?: Array<{ unitName: string; conversionFactor?: number | null }> } }
-type WaiterOrder = { id: string; orderNo: string; orderType: string; status: string; guestCount?: number; subtotal: number; discount: number; total: number; specialInstructions?: string | null; createdAt: string; table?: { name: string } | null; items: Array<{ id: string; quantity: number; price: number; discount: number; total: number; promotionName?: string | null; station: string; specialInstructions?: string | null; product: { name: string } }> }
+type WaiterOrder = { id: string; orderNo: string; orderType: string; status: string; guestCount?: number; subtotal: number; discount: number; total: number; tipAmount?: number; specialInstructions?: string | null; paymentStatus?: string; paymentMethod?: string | null; saleId?: string | null; saleReceiptNo?: string | null; createdAt: string; table?: { name: string } | null; items: Array<{ id: string; quantity: number; price: number; discount: number; total: number; promotionName?: string | null; station: string; specialInstructions?: string | null; product: { name: string } }> }
+type ReceiptStage = 'ordered' | 'bill' | 'paid'
 type PortalData = { entries: MenuEntry[]; tables: Array<{ id: string; name: string; capacity: number; seatedCount: number; remainingSeats: number }>; tableManagement?: Array<{ id: string; name: string; capacity: number; status: string; hasActiveOrders: boolean; mergedTables: Array<{ id: string; name: string; capacity: number }> }>; barOnly: boolean; happyHourEnabled?: boolean; business: { name: string; address?: string | null; phone?: string | null; email?: string | null; logo?: string | null; currency?: string | null; receiptFooter?: string | null }; waiter: { id: string; name: string; canManageTables: boolean } }
 
 async function waiterRequest(path: string, token: string, init: RequestInit = {}) {
@@ -137,11 +138,12 @@ export default function WaiterPortalPage() {
     setBusy(true)
     setError('')
     try {
-      await waiterRequest('/orders', token, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderType, tableId: orderType === 'dine_in' || portal?.barOnly ? tableId || null : null, guestCount, specialInstructions: instructions, items }) })
+      const created = await waiterRequest('/orders', token, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderType, tableId: orderType === 'dine_in' || portal?.barOnly ? tableId || null : null, guestCount, specialInstructions: instructions, items }) })
       setQuantities({})
       setInstructions('')
       setTableId('')
       setGuestCount(1)
+      printStageReceipt(created as WaiterOrder, 'ordered')
       await loadPortal(token)
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Order could not be saved.') }
     finally { setBusy(false) }
@@ -175,36 +177,60 @@ export default function WaiterPortalPage() {
     finally { setBusy(false) }
   }
 
-  function printOrder(order: WaiterOrder) {
+  function orderReceiptStage(order: WaiterOrder): ReceiptStage {
+    if (order.status === 'completed' || order.paymentStatus === 'paid') return 'paid'
+    if (order.status === 'served') return 'bill'
+    return 'ordered'
+  }
+
+  function stageStatusText(order: WaiterOrder, stage: ReceiptStage) {
+    if (stage === 'paid') return `Paid${order.paymentMethod ? ` · ${String(order.paymentMethod).replace(/_/g, ' ')}` : ''}`
+    if (stage === 'bill') return 'Served · Unpaid — pay at cashier'
+    return ({ pending: 'Ordered · Awaiting preparation', preparing: 'Preparing', ready: 'Ready for serving' } as Record<string, string>)[order.status] || 'Ordered'
+  }
+
+  function printStageReceipt(order: WaiterOrder, stage: ReceiptStage) {
     if (!portal) return
+    const paid = stage === 'paid'
+    const receiptNo = paid && order.saleReceiptNo ? order.saleReceiptNo : order.orderNo
     const receipt = buildReceiptPreviewFromData({
-      receiptNo: order.orderNo,
+      receiptNo,
       business: portal.business,
       cashier: portal.waiter.name,
+      servedBy: portal.waiter.name,
       createdAt: order.createdAt,
-      paymentMethod: 'Not paid',
+      paymentMethod: paid ? (order.paymentMethod || 'paid') : 'Unpaid',
       subtotal: order.subtotal,
+      discount: order.discount,
       total: order.total,
       items: order.items.map(item => ({ id: item.id, name: item.product.name, quantity: item.quantity, price: item.price, total: item.total })),
     })
-    receipt.documentTitle = 'Order Copy'
+    receipt.documentTitle = stage === 'ordered' ? 'ORDER COPY' : stage === 'bill' ? 'UNPAID BILL' : 'PAID RECEIPT'
     receipt.cashierLabel = 'Waiter'
-    receipt.amountLabel = 'ORDER TOTAL'
+    receipt.amountLabel = stage === 'ordered' ? 'ORDER TOTAL' : stage === 'bill' ? 'AMOUNT DUE' : 'TOTAL PAID'
     receipt.additionalDetails = [
       { label: 'Order type', value: order.orderType.replace('_', ' ') },
-      ...(order.table?.name ? [{ label: 'Table', value: order.table.name }] : []),
-      { label: 'Status', value: order.status },
+      ...(order.table?.name ? [{ label: 'Table', value: `${order.table.name}${order.guestCount ? ` · ${order.guestCount} guests` : ''}` }] : []),
       ...(order.specialInstructions ? [{ label: 'Instructions', value: order.specialInstructions }] : []),
-      { label: 'Payment status', value: 'Pending at cashier' },
+      { label: 'Status', value: stageStatusText(order, stage) },
     ]
-    printReceiptInBrowser(receipt, order.orderNo)
+    printReceiptInBrowser(receipt, receiptNo)
+  }
+
+  function printOrder(order: WaiterOrder) {
+    printStageReceipt(order, orderReceiptStage(order))
   }
 
   async function markServed(orderId: string) {
     if (!token) return
     setBusy(true)
     setError('')
-    try { await waiterRequest(`/orders/${orderId}/served`, token, { method: 'POST' }); await loadPortal(token) }
+    try {
+      await waiterRequest(`/orders/${orderId}/served`, token, { method: 'POST' })
+      const served = orders.find(order => order.id === orderId)
+      if (served) printStageReceipt({ ...served, status: 'served' }, 'bill')
+      await loadPortal(token)
+    }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not update order.') }
     finally { setBusy(false) }
   }
@@ -246,7 +272,7 @@ export default function WaiterPortalPage() {
         <div className="flex items-center justify-between border-t pt-3"><span className="text-sm text-muted-foreground">Estimated total</span><strong>{calculateBarOrderTotal(portal.entries.map(entry => ({ price: Number(entry.price), quantity: quantities[entry.productId] || 0, product: entry.product, promotions: entry.activePromotions || (entry.activePromotion ? [entry.activePromotion] : []) }))).toLocaleString()} UGX</strong></div>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}<Button className="w-full" disabled={busy || !portal.entries.length || (orderType === 'dine_in' && !tableId)} onClick={() => void createOrder()}>{busy ? 'Saving…' : 'Send order'}</Button>
       </CardContent></Card>
-      <Card><CardHeader className="flex-row items-center justify-between space-y-0"><CardTitle className="text-base">My orders</CardTitle><Badge variant="secondary">{orders.length}</Badge></CardHeader><CardContent className="space-y-3">{orders.map(order => { const isBarOrder = order.items.length > 0 && order.items.every(item => item.station === 'bar'); const canServe = isBarOrder ? ['pending', 'preparing', 'ready'].includes(order.status) : order.status === 'ready'; return <article key={order.id} className="rounded-md border bg-background p-3"><div className="flex items-start justify-between gap-2"><div><p className="font-semibold">{order.orderNo}</p><p className="text-xs capitalize text-muted-foreground">{order.orderType.replace('_', ' ')}{order.table?.name ? ` · ${order.table.name} · ${order.guestCount || 1} guests` : ''} · {new Date(order.createdAt).toLocaleString()}</p></div><Badge variant={order.status === 'ready' ? 'default' : 'outline'}>{order.status}</Badge></div><ul className="my-2 space-y-1 text-sm">{order.items.map(item => <li key={item.id} className="flex justify-between gap-3"><span>{item.quantity} × {item.product.name}{item.promotionName && <Badge className="ml-2 bg-emerald-700 text-white">{item.promotionName}</Badge>}</span><span className="tabular-nums">{Number(item.total).toLocaleString()}</span></li>)}</ul>{order.discount > 0 && <p className="text-right text-xs text-emerald-700">Promotion discount: {Number(order.discount).toLocaleString()} UGX</p>}<div className="flex items-center justify-between border-t pt-2"><strong>{Number(order.total).toLocaleString()} UGX</strong><div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => printOrder(order)}><Printer className="mr-1 h-4 w-4" />Print</Button>{canServe && <Button size="sm" disabled={busy} onClick={() => void markServed(order.id)}>Serve order</Button>}</div></div></article>})}{!orders.length && <p className="py-5 text-center text-sm text-muted-foreground">No orders yet.</p>}</CardContent></Card></section>
+      <Card><CardHeader className="flex-row items-center justify-between space-y-0"><CardTitle className="text-base">My orders</CardTitle><Badge variant="secondary">{orders.length}</Badge></CardHeader><CardContent className="space-y-3">{orders.map(order => { const isBarOrder = order.items.length > 0 && order.items.every(item => item.station === 'bar'); const canServe = isBarOrder ? ['pending', 'preparing', 'ready'].includes(order.status) : order.status === 'ready'; return <article key={order.id} className="rounded-md border bg-background p-3"><div className="flex items-start justify-between gap-2"><div><p className="font-semibold">{order.orderNo}</p><p className="text-xs capitalize text-muted-foreground">{order.orderType.replace('_', ' ')}{order.table?.name ? ` · ${order.table.name} · ${order.guestCount || 1} guests` : ''} · {new Date(order.createdAt).toLocaleString()}</p></div><Badge variant={order.status === 'ready' ? 'default' : 'outline'}>{order.status}</Badge></div><ul className="my-2 space-y-1 text-sm">{order.items.map(item => <li key={item.id} className="flex justify-between gap-3"><span>{item.quantity} × {item.product.name}{item.promotionName && <Badge className="ml-2 bg-emerald-700 text-white">{item.promotionName}</Badge>}</span><span className="tabular-nums">{Number(item.total).toLocaleString()}</span></li>)}</ul>{order.discount > 0 && <p className="text-right text-xs text-emerald-700">Promotion discount: {Number(order.discount).toLocaleString()} UGX</p>}<div className="flex items-center justify-between border-t pt-2"><strong>{Number(order.total).toLocaleString()} UGX</strong><div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => printOrder(order)}><Printer className="mr-1 h-4 w-4" />{orderReceiptStage(order) === 'paid' ? 'Receipt' : orderReceiptStage(order) === 'bill' ? 'Bill' : 'Order'}</Button>{canServe && <Button size="sm" disabled={busy} onClick={() => void markServed(order.id)}>Serve order</Button>}</div></div></article>})}{!orders.length && <p className="py-5 text-center text-sm text-muted-foreground">No orders yet.</p>}</CardContent></Card></section>
     </div>
   </main>
 }

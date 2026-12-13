@@ -579,10 +579,15 @@ router.get('/waiter-session/orders', waiterSessionRequired, async (req, res) => 
     const { tenant, waiter } = req.waiterSession
     const orders = await prisma.restaurantOrder.findMany({
       where: { tenantId: tenant.id, branchId: waiter.branchId, waiterId: waiter.id },
-      select: { id: true, orderNo: true, orderType: true, status: true, guestCount: true, subtotal: true, discount: true, total: true, specialInstructions: true, createdAt: true, table: { select: { name: true } }, items: { select: { id: true, quantity: true, price: true, discount: true, total: true, promotionName: true, station: true, specialInstructions: true, product: { select: { name: true } } } } },
+      select: { id: true, orderNo: true, orderType: true, status: true, guestCount: true, subtotal: true, discount: true, total: true, tipAmount: true, specialInstructions: true, paymentStatus: true, paymentMethod: true, saleId: true, createdAt: true, table: { select: { name: true } }, items: { select: { id: true, quantity: true, price: true, discount: true, total: true, promotionName: true, station: true, specialInstructions: true, product: { select: { name: true } } } } },
       orderBy: { createdAt: 'desc' }, take: 100,
     })
-    res.json(orders)
+    const saleIds = [...new Set(orders.map(order => order.saleId).filter(Boolean))]
+    const sales = saleIds.length
+      ? await prisma.sale.findMany({ where: { tenantId: tenant.id, id: { in: saleIds } }, select: { id: true, receiptNo: true } })
+      : []
+    const receiptNoBySaleId = new Map(sales.map(sale => [sale.id, sale.receiptNo]))
+    res.json(orders.map(order => ({ ...order, saleReceiptNo: order.saleId ? receiptNoBySaleId.get(order.saleId) || null : null })))
   } catch (error) { handleBranchError(res, error) }
 })
 

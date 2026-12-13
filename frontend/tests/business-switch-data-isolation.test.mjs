@@ -42,8 +42,9 @@ test('usage limits are cached per business so offline switching cannot reuse ano
 test('waiter order print uses the Sales browser receipt window without presenting a payment receipt', async () => {
   const portal = await read('../src/pages/auth/WaiterPortalPage.tsx')
   assert.match(portal, /import \{ printReceiptInBrowser \} from '\@\/lib\/receiptPrint'/)
-  assert.match(portal, /documentTitle = 'Order Copy'/)
-  assert.match(portal, /paymentMethod: 'Not paid'/)
-  assert.match(portal, /Payment status', value: 'Pending at cashier'/)
+  assert.match(portal, /'ORDER COPY'/)
+  assert.match(portal, /'UNPAID BILL'/)
+  assert.match(portal, /'PAID RECEIPT'/)
+  assert.match(portal, /paymentMethod: paid \? \(order\.paymentMethod \|\| 'paid'\) : 'Unpaid'/)
   assert.doesNotMatch(portal, /printTransactionReceipt/)
 })

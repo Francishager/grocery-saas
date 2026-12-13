@@ -66,6 +66,7 @@ function normalizeReceipt(receipt: Partial<ReceiptPreview> | null | undefined): 
     },
     branch: receipt?.branch ?? null,
     cashier: receipt?.cashier || '-',
+    servedBy: receipt?.servedBy ?? null,
     customerName: receipt?.customerName ?? null,
     paymentMethod: receipt?.paymentMethod || 'cash',
     createdAt: receipt?.createdAt || new Date().toISOString(),
@@ -129,6 +130,7 @@ function receiptHtml(receipt: ReceiptPreview): string {
         ${row('Receipt', receipt.receiptNo)}
         ${row('Date', new Date(receipt.createdAt).toLocaleString())}
         ${row(receipt.cashierLabel || 'Cashier', cashier)}
+        ${receipt.servedBy ? row('Served by', receipt.servedBy) : ''}
         ${customerName ? row(receipt.partyLabel || 'Customer', customerName) : ''}
         ${row('Payment', paymentMethod.toUpperCase())}
       </section>

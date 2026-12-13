@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
-import { apiFetch, categoriesApi } from '@/lib/api'
+import { apiFetch, categoriesApi, receiptsApi } from '@/lib/api'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -21,6 +21,7 @@ import { db } from '@/db/index'
 import { usePagination } from '@/hooks/usePagination'
 import { Pagination } from '@/components/Pagination'
 import { discoverPrintAgent, getPrintAgentPrinters, printReceiptViaAgent, type PrintAgentPrinter } from '@/lib/printAgent'
+import { printReceiptInBrowser } from '@/lib/receiptPrint'
 import { hasNativePrinterBridge, listNativePrinters, printWithNativePrinter } from '@/lib/nativePrinter'
 import { FormSelectSearch } from '@/components/forms/FormSelectSearch'
 import { barPromotionLabel, barPromotionThresholdNote, calculateBarOrderTotal, type BarPromotion } from '@/lib/barPromotionPricing'
@@ -30,7 +31,7 @@ interface Waiter { id: string; name: string; phone: string | null; code: string 
 interface WaiterPaymentAccount { id: string; name: string; type: string; currency?: string | null; branchId?: string | null }
 interface HrWaiterEmployee { id: string; firstName: string; middleName?: string | null; lastName: string; phone?: string | null; employeeNumber?: string | null; branchId?: string | null }
 interface OrderItem { id: string; productId: string; product: { id: string; name: string; price: number }; quantity: number; price: number; discount: number; total: number; promotionName?: string | null; station: string | null; status: string; specialInstructions: string | null }
-interface Order { id: string; orderNo: string; status: string; orderType: string; guestCount?: number; subtotal: number; total: number; tipAmount: number; discount: number; paymentStatus: string; customerId?: string | null; customer?: { id: string; name: string } | null; table?: Table | null; waiter?: Waiter | null; user?: { fname?: string | null; lname?: string | null } | null; items: OrderItem[]; specialInstructions: string | null; createdAt: string }
+interface Order { id: string; orderNo: string; status: string; orderType: string; guestCount?: number; subtotal: number; total: number; tipAmount: number; discount: number; paymentStatus: string; paymentMethod?: string | null; saleId?: string | null; customerId?: string | null; customer?: { id: string; name: string } | null; table?: Table | null; waiter?: Waiter | null; user?: { fname?: string | null; lname?: string | null } | null; items: OrderItem[]; specialInstructions: string | null; createdAt: string }
 interface Reservation { id: string; customerName: string; customerPhone: string | null; date: string; time: string; guests: number; status: string; specialRequests: string | null; table?: Table | null }
 interface Recipe { id: string; name: string; yield: string | null; isActive: boolean; product: { id: string; name: string }; ingredients: { id: string; productId: string; product: { id: string; name: string }; quantity: number; unit: string }[] }
 interface Delivery { id: string; customerName: string; customerPhone: string; address: string; riderName: string | null; riderPhone: string | null; deliveryFee: number; status: string; order?: { id: string; orderNo: string } | null }
@@ -559,6 +560,14 @@ export default function RestaurantPage() {
   const updateOrderStatus = async (id: string, status: string) => {
     try { const res = await apiFetch(`/api/restaurant/orders/${id}/status`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) }); if (res.ok) { toast({ title: `Order ${status}` }); fetchOrders(); void refreshTableOccupancy(); if (tab === 'kitchen' || tab === 'bar') fetchKitchen() } } catch (e) { console.error(e) }
   }
+  const printPaidReceipt = async (saleId: string) => {
+    try {
+      const receipt = await receiptsApi.get(saleId)
+      printReceiptInBrowser(() => Promise.resolve({ ...receipt, documentTitle: 'PAID RECEIPT' }), receipt.receiptNo)
+    } catch {
+      toast({ variant: 'destructive', title: 'Payment saved, but the receipt could not be opened. Reprint it from the completed order.' })
+    }
+  }
   const completeOrder = async () => {
     if (!completeOrderData) return
     try {
@@ -566,6 +575,7 @@ export default function RestaurantPage() {
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'Could not complete order')
       toast({ title: 'Order completed & sale created' }); setShowCompleteModal(false); setCompleteOrderData(null); setCompleteForm({ paymentMethod: 'cash', discount: 0, tipAmount: 0, tipWaiterId: '' }); fetchOrders(); void refreshTableOccupancy()
+      if (data?.sale?.id) void printPaidReceipt(data.sale.id)
     } catch (e) { toast({ variant: 'destructive', title: e instanceof Error ? e.message : 'Could not complete order' }) }
   }
   const createOrderInvoice = async () => {
@@ -604,6 +614,7 @@ export default function RestaurantPage() {
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'Could not split bill')
       toast({ title: 'Bill split successfully' }); setShowSplitModal(false); setSplitOrder(null); fetchOrders(); void refreshTableOccupancy()
+      for (const sale of Array.isArray(data?.sales) ? data.sales : []) if (sale?.id) void printPaidReceipt(sale.id)
     } catch (e) { toast({ variant: 'destructive', title: e instanceof Error ? e.message : 'Could not split bill' }) }
   }
   const openCompleteModal = (o: Order) => { setCompleteOrderData(o); setCompleteForm({ paymentMethod: 'cash', discount: 0, tipAmount: 0, tipWaiterId: o.waiter?.id || '' }); setShowCompleteModal(true) }
@@ -1215,6 +1226,7 @@ export default function RestaurantPage() {
                   <div className="flex justify-between font-medium border-t pt-2 mt-1"><span>Total</span><span>{o.total.toLocaleString()}</span></div>
                   {orderInvoices[o.id] && <div className="mt-2 rounded-md bg-muted px-3 py-2 text-sm"><div className="flex justify-between gap-3"><span>Receivable · {orderInvoices[o.id].receiptNo}</span><span className="font-medium">Balance {Number(orderInvoices[o.id].balance || 0).toLocaleString()}</span></div></div>}
                   {o.status !== 'completed' && o.status !== 'cancelled' && (canUpdateOrder(o) || canEditRestaurant || canDeleteRestaurant || (canInvoiceOrder(o) && o.status === 'served' && !orderInvoices[o.id])) && <div className="mt-3 flex justify-end"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for order ${o.orderNo}`} title="Order actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canUpdateOrder(o) && o.items.every(item => item.station === 'bar') && ['pending', 'preparing', 'ready'].includes(o.status) && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'served')}>Mark served</DropdownMenuItem>}{canUpdateOrder(o) && !o.items.every(item => item.station === 'bar') && o.status === 'pending' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'preparing')}>Start preparing</DropdownMenuItem>}{canUpdateOrder(o) && !o.items.every(item => item.station === 'bar') && o.status === 'preparing' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'ready')}>Mark ready</DropdownMenuItem>}{canUpdateOrder(o) && !o.items.every(item => item.station === 'bar') && o.status === 'ready' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'served')}>Mark served</DropdownMenuItem>}{canInvoiceOrder(o) && o.status === 'served' && !orderInvoices[o.id] && <DropdownMenuItem onClick={() => { setInvoiceOrder(o); setInvoiceOrderCustomerId(o.customerId || o.customer?.id || '') }}>Invoice to customer</DropdownMenuItem>}{canEditRestaurant && o.status === 'served' && <DropdownMenuItem onClick={() => openCompleteModal(o)}>Complete and pay</DropdownMenuItem>}{canEditRestaurant && (barWorkspace ? hasFeature('bar.split_bills') : hasFeature('restaurant.split_bills')) && o.status === 'served' && <DropdownMenuItem onClick={() => openSplitModal(o)}>Split bill</DropdownMenuItem>}{canEditRestaurant && o.table && <DropdownMenuItem onClick={() => openMoveModal(o)}>Move table</DropdownMenuItem>}{canDeleteRestaurant && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'cancelled')}>Cancel order</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></div>}
+                  {o.status === 'completed' && o.saleId && <div className="mt-3 flex justify-end"><Button variant="outline" size="sm" onClick={() => void printPaidReceipt(o.saleId!)}><Printer className="mr-1 h-4 w-4" />Receipt</Button></div>}
                 </CardContent>
               </Card>
             ))}
