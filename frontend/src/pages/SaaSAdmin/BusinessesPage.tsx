@@ -9,6 +9,7 @@ import { Building, Search, Eye, Ban, CheckCircle, Loader2, RefreshCw, X, Plus, A
 
 interface Tenant {
   id: string; name: string; slug: string; status: string; planId?: string | null
+  subscriptionBillingTenantId?: string | null
   ownerName: string; ownerEmail: string; createdAt: string
   subscriptionStart?: string | null
   subscriptionEnd?: string | null
@@ -35,6 +36,7 @@ interface Plan {
   billingCycle: string
 }
 interface SharedLogin { id: string; isActive: boolean; isPrimaryOwner?: boolean; user: { id: string; email: string; fname?: string | null; lname?: string | null } }
+interface BillingBusiness { id: string; name: string; status: string; plan?: { id: string; name: string; billingCycle?: string } | null; subscriptionEnd?: string | null }
 
 export const BusinessesPage: React.FC = () => {
   const [tenants, setTenants] = useState<Tenant[]>([])
@@ -55,6 +57,10 @@ export const BusinessesPage: React.FC = () => {
   const [sharedLogins, setSharedLogins] = useState<SharedLogin[]>([])
   const [sharedEmail, setSharedEmail] = useState('')
   const [sharedBusy, setSharedBusy] = useState(false)
+  const [billingBusinesses, setBillingBusinesses] = useState<BillingBusiness[]>([])
+  const [billingBusinessId, setBillingBusinessId] = useState('')
+  const [billingBusinessesLoading, setBillingBusinessesLoading] = useState(false)
+  const [billingSharingBusy, setBillingSharingBusy] = useState(false)
   const navigate = useNavigate()
 
   const fetchTenants = async () => {
@@ -89,8 +95,49 @@ export const BusinessesPage: React.FC = () => {
   useEffect(() => {
     setSharedEmail('')
     setSharedLogins([])
-    if (selected?.id) void loadSharedLogins(selected.id)
+    setBillingBusinessId(selected?.subscriptionBillingTenantId || '')
+    setBillingBusinesses([])
+    if (selected?.id) {
+      void loadSharedLogins(selected.id)
+      void loadBillingBusinesses(selected.ownerEmail)
+    }
   }, [selected?.id])
+
+  const loadBillingBusinesses = async (email: string) => {
+    if (!email) return
+    setBillingBusinessesLoading(true)
+    try {
+      const response = await apiFetch(`/api/admin/provision-owner-businesses?email=${encodeURIComponent(email)}`, {})
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(data.error || 'Could not load this owner’s billing businesses.')
+      setBillingBusinesses(Array.isArray(data.businesses) ? data.businesses : [])
+    } catch (error) {
+      setBillingBusinesses([])
+      appNotify(error instanceof Error ? error.message : 'Could not load this owner’s billing businesses.')
+    } finally { setBillingBusinessesLoading(false) }
+  }
+
+  const saveSubscriptionSharing = async (billingTenantId: string | null) => {
+    if (!selected) return
+    if (billingTenantId && !(await appConfirm(`Link ${selected.name} to the selected business’s subscription? Its standalone subscription settings will be saved so they can be restored if you detach it later.`))) return
+    if (!billingTenantId && !(await appConfirm(`Detach ${selected.name} from shared billing and restore its saved standalone subscription settings?`))) return
+    setBillingSharingBusy(true)
+    try {
+      const response = await apiFetch(`/api/admin/tenants/${selected.id}/subscription-sharing`, {
+        method: 'PATCH',
+        body: JSON.stringify({ subscriptionBillingTenantId: billingTenantId }),
+      })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(data.error || 'Could not update subscription sharing.')
+      appNotify(data.message || 'Subscription sharing updated.')
+      await fetchTenants()
+      const refreshed = await apiFetch(`/api/tenants/${selected.id}`, {})
+      if (refreshed.ok) setSelected(await refreshed.json())
+      setBillingBusinessId(data.subscriptionBillingTenantId || '')
+    } catch (error) {
+      appNotify(error instanceof Error ? error.message : 'Could not update subscription sharing.')
+    } finally { setBillingSharingBusy(false) }
+  }
 
   const grantSharedLogin = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -294,7 +341,7 @@ export const BusinessesPage: React.FC = () => {
 
       {selected && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-lg max-w-lg w-full p-6">
+          <div className="bg-white rounded-lg max-h-[90vh] max-w-lg w-full overflow-y-auto p-6">
             <div className="flex items-center justify-between mb-4"><h2 className="text-lg font-semibold">{selected.name}</h2><button onClick={() => setSelected(null)} className="p-1 hover:bg-gray-100 rounded"><X size={20} /></button></div>
             <div className="space-y-3 text-sm">
               <div className="flex justify-between"><span className="text-gray-500">Slug</span><span>{selected.slug}</span></div>
@@ -322,6 +369,22 @@ export const BusinessesPage: React.FC = () => {
                   {!item.isPrimaryOwner && <button type="button" disabled={sharedBusy} onClick={() => void revokeSharedLogin(item.id)} className="shrink-0 text-destructive hover:underline disabled:opacity-50">Revoke</button>}
                 </div>)}
                 {!sharedLogins.some(item => item.isActive) && <p className="text-xs text-muted-foreground">No additional shared logins.</p>}
+              </div>
+            </section>
+            <section className="mt-5 border-t pt-4" aria-label="Subscription sharing management">
+              <h3 className="text-sm font-semibold">Subscription billing</h3>
+              <p className="mt-1 text-xs text-muted-foreground">Attach this business to another active subscription owned by the same account. Its current standalone billing settings are saved for a later detach.</p>
+              <label className="mt-3 block text-sm">
+                Billing business
+                <select value={billingBusinessId} onChange={event => setBillingBusinessId(event.target.value)} disabled={billingBusinessesLoading || billingSharingBusy} className="mt-1 w-full rounded-md border bg-background px-3 py-2 text-sm disabled:opacity-60">
+                  <option value="">Use this business’s own subscription</option>
+                  {billingBusinesses.map(business => <option key={business.id} value={business.id}>{business.name} · {business.plan?.name || 'No plan'} · {business.status}</option>)}
+                </select>
+              </label>
+              {selected.subscriptionBillingTenantId && <p className="mt-2 text-xs text-blue-700">Currently shares billing with {billingBusinesses.find(business => business.id === selected.subscriptionBillingTenantId)?.name || 'another business owned by this account'}.</p>}
+              <div className="mt-3 flex flex-wrap justify-end gap-2">
+                <button type="button" disabled={billingSharingBusy || billingBusinessesLoading || !billingBusinessId || billingBusinessId === selected.subscriptionBillingTenantId} onClick={() => void saveSubscriptionSharing(billingBusinessId)} className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">{billingSharingBusy ? 'Saving…' : selected.subscriptionBillingTenantId ? 'Change billing business' : 'Share subscription'}</button>
+                {selected.subscriptionBillingTenantId && <button type="button" disabled={billingSharingBusy} onClick={() => void saveSubscriptionSharing(null)} className="rounded-md border px-3 py-2 text-sm disabled:opacity-50">Detach</button>}
               </div>
             </section>
             <div className="mt-4 flex gap-2">

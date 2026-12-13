@@ -66,6 +66,9 @@ test('property dashboard derives rent due from amounts, avoids active-plan doubl
     { tenancyId: 'tenant-b', totalAmount: 120, amountPaid: 25 },
   ]);
   t.mock.method(prisma.propertyRentPayment, 'aggregate', async () => ({ _sum: { amount: 300 } }));
+  // Rent billed on owner-held properties posts to owner payables, so the
+  // dashboard adds those charges to the rental income figure directly.
+  t.mock.method(prisma.rentCharge, 'aggregate', async () => ({ _sum: { amount: 120 } }));
   t.mock.method(prisma.propertyAccountingConfig, 'findUnique', async () => ({
     rentIncomeAccountId: 'rent-income', ownerPayableAccountId: 'owner-payable', saleOwnerPayableAccountId: 'sale-owner-payable',
   }));
@@ -88,7 +91,7 @@ test('property dashboard derives rent due from amounts, avoids active-plan doubl
   assert.equal(result.tenantCount, 3);
   assert.equal(result.collected, 300);
   assert.equal(result.ownerPayables, 1100);
-  assert.equal(result.income, 780);
+  assert.equal(result.income, 900);
 });
 
 test('unified dashboard totals include posted revenue and cost from non-sales modules', () => {

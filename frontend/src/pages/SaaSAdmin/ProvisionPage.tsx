@@ -20,6 +20,14 @@ interface CountryPreset {
   phoneCode: string
 }
 
+interface OwnerBusiness {
+  id: string
+  name: string
+  status: string
+  subscriptionEnd: string | null
+  plan: { id: string; name: string; currency: string; billingCycle: string } | null
+}
+
 interface ProvisionResult {
   message?: string
   tenantId?: string
@@ -33,6 +41,9 @@ interface ProvisionResult {
   tempPassword?: string
   otp?: string
   reusedOwnerAccount?: boolean
+  subscriptionMode?: 'shared' | 'separate'
+  subscriptionBillingBusinessName?: string | null
+  planName?: string | null
   alreadyProvisioned?: boolean
 }
 
@@ -66,6 +77,8 @@ const createEmptyForm = () => ({
   ownerPhone: '',
   ownerPassword: generatePassword(),
   reuseExistingOwner: false,
+  subscriptionMode: 'separate' as 'separate' | 'shared',
+  subscriptionBillingTenantId: '',
 })
 
 type ProvisionForm = ReturnType<typeof createEmptyForm>
@@ -73,6 +86,8 @@ type ProvisionForm = ReturnType<typeof createEmptyForm>
 export const ProvisionPage: React.FC = () => {
   const [plans, setPlans] = useState<Plan[]>([])
   const [countries, setCountries] = useState<CountryPreset[]>([])
+  const [ownerBusinesses, setOwnerBusinesses] = useState<OwnerBusiness[]>([])
+  const [ownerBusinessesLoading, setOwnerBusinessesLoading] = useState(false)
   const [loading, setLoading] = useState(false)
   const [success, setSuccess] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -92,9 +107,36 @@ export const ProvisionPage: React.FC = () => {
       .catch(() => {})
   }, [])
 
+  useEffect(() => {
+    const email = form.ownerEmail.trim()
+    if (!form.reuseExistingOwner || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setOwnerBusinesses([])
+      return
+    }
+    let active = true
+    setOwnerBusinessesLoading(true)
+    apiFetch(`/api/admin/provision-owner-businesses?email=${encodeURIComponent(email)}`, {})
+      .then(response => response.ok ? response.json() : { businesses: [] })
+      .then(data => {
+        if (!active) return
+        const businesses = Array.isArray(data.businesses) ? data.businesses : []
+        setOwnerBusinesses(businesses)
+        setForm(previous => ({
+          ...previous,
+          subscriptionBillingTenantId: businesses.some((item: OwnerBusiness) => item.id === previous.subscriptionBillingTenantId)
+            ? previous.subscriptionBillingTenantId
+            : businesses[0]?.id || '',
+        }))
+      })
+      .catch(() => { if (active) setOwnerBusinesses([]) })
+      .finally(() => { if (active) setOwnerBusinessesLoading(false) })
+    return () => { active = false }
+  }, [form.ownerEmail, form.reuseExistingOwner])
+
   const handleChange = (field: keyof ProvisionForm, value: string | boolean) => {
     setForm((prev) => {
       const next = { ...prev, [field]: value }
+      if (field === 'subscriptionMode' && value === 'shared') next.startTrial = false
       if (field === 'businessName' && typeof value === 'string' && (!prev.businessSlug || prev.businessSlug === slugify(prev.businessName))) {
         next.businessSlug = slugify(value)
       }
@@ -163,7 +205,10 @@ export const ProvisionPage: React.FC = () => {
     e.preventDefault()
     if (!form.businessName.trim()) { setError('Business name is required'); return }
     if (!form.businessType) { setError('Business type is required'); return }
-    if (!form.planId) { setError('Subscription plan is required'); return }
+    if (form.subscriptionMode === 'shared') {
+      if (!form.reuseExistingOwner) { setError('Use an existing owner login before sharing its subscription'); return }
+      if (!form.subscriptionBillingTenantId) { setError('Choose the business whose subscription will be shared'); return }
+    } else if (!form.planId) { setError('Subscription plan is required'); return }
     if (!form.ownerEmail.trim()) { setError('Owner email is required'); return }
     if (!form.reuseExistingOwner && (!form.ownerPassword || form.ownerPassword.length < 12)) { setError('Password must be at least 12 characters'); return }
     setLoading(true)
@@ -185,6 +230,8 @@ export const ProvisionPage: React.FC = () => {
             currency: form.currency || undefined,
             timezone: form.timezone || undefined,
             planId: form.planId || undefined,
+            subscriptionMode: form.subscriptionMode,
+            ...(form.subscriptionMode === 'shared' ? { subscriptionBillingTenantId: form.subscriptionBillingTenantId } : {}),
             startTrial: form.startTrial,
             ...(form.startTrial ? { trialDays: Number(form.trialDays) } : {}),
             ...(form.marketplaceSellerType ? { marketplaceProfile: { sellerType: form.marketplaceSellerType, category: form.marketplaceCategory } } : {}),
@@ -218,15 +265,16 @@ export const ProvisionPage: React.FC = () => {
         </div>
         <h2 className="text-xl font-semibold">{result?.alreadyProvisioned ? 'Business Already Provisioned' : 'Business Provisioned!'}</h2>
         <p className="text-gray-500 mt-2">{result?.alreadyProvisioned ? 'This request matched the business already linked to this owner. No duplicate was created.' : 'The business and owner account have been created successfully.'}</p>
+        {result?.subscriptionMode === 'shared' && <div className="mt-4 rounded-md border border-blue-200 bg-blue-50 p-3 text-left text-sm text-blue-900"><p className="font-medium">Subscription shared</p><p className="mt-1">{result.planName || 'The existing plan'} is billed through {result.subscriptionBillingBusinessName || 'the selected billing business'}. Both businesses use that subscription term and payment history; their business records and plan limits remain separate.</p></div>}
         {result?.status === 'trial' && result.trialEndsAt && (
           <div className="mt-4 rounded-md border border-blue-200 bg-blue-50 p-3 text-left text-sm text-blue-900">
-            <p className="font-medium">Trial activated for {result.trialDays} days</p>
+            <p className="font-medium">{result.subscriptionMode === 'shared' ? 'Existing subscription trial shared' : `Trial activated for ${result.trialDays} days`}</p>
             <p className="mt-1">Access ends {new Date(result.trialEndsAt).toLocaleDateString('en-GB')} unless the subscription is updated.</p>
           </div>
         )}
         <div className="mt-4 rounded-md border border-slate-200 bg-slate-50 p-4 text-left">
           <p className="text-sm font-medium text-slate-900">{result?.reusedOwnerAccount ? 'Existing owner login linked' : 'Owner credentials backup'}</p>
-          <p className="mt-1 text-xs text-slate-500">{result?.reusedOwnerAccount ? 'The owner keeps their existing credentials. This business has its own separate books and appears in their business switcher.' : 'The setup email is sent to the owner. Keep this one-time backup secure and share it only with them.'}</p>
+          <p className="mt-1 text-xs text-slate-500">{result?.reusedOwnerAccount ? `The owner keeps their existing credentials. This business has its own separate books and appears in their business switcher${result.subscriptionMode === 'shared' ? ', with subscription billing shared as selected' : ''}.` : 'The setup email is sent to the owner. Keep this one-time backup secure and share it only with them.'}</p>
           <div className="mt-3 space-y-1 text-sm text-slate-700">
             {result?.tenantId && <p><span className="font-medium">Business ID:</span> {result.tenantId}</p>}
             {result?.ownerEmail && <p><span className="font-medium">Owner email:</span> {result.ownerEmail}</p>}
@@ -350,10 +398,11 @@ export const ProvisionPage: React.FC = () => {
           </div>
           <div>
             <label className="block text-sm font-medium mb-1">Subscription Plan *</label>
-            <select value={form.planId} onChange={(e) => handleChange('planId', e.target.value)} className="w-full px-3 py-2 border rounded-lg">
+            <select value={form.planId} onChange={(e) => handleChange('planId', e.target.value)} disabled={form.subscriptionMode === 'shared'} className="w-full px-3 py-2 border rounded-lg disabled:bg-gray-100 disabled:text-gray-500">
               <option value="">Select a plan</option>
               {plans.map((p) => <option key={p.id} value={p.id}>{p.name} - {p.price} {p.currency}/{p.billingCycle}</option>)}
             </select>
+            {form.subscriptionMode === 'shared' && <p className="mt-1 text-xs text-gray-500">The new business inherits the selected billing business’s plan and term.</p>}
           </div>
           <div className="rounded-md border p-4">
             <label className="flex items-start gap-3">
@@ -361,6 +410,7 @@ export const ProvisionPage: React.FC = () => {
                 type="checkbox"
                 checked={form.startTrial}
                 onChange={(e) => handleChange('startTrial', e.target.checked)}
+                disabled={form.subscriptionMode === 'shared'}
                 className="mt-1 h-4 w-4 rounded border-gray-300"
               />
               <span>
@@ -393,6 +443,27 @@ export const ProvisionPage: React.FC = () => {
             <input type="checkbox" checked={form.reuseExistingOwner} onChange={event => handleChange('reuseExistingOwner', event.target.checked)} className="mt-1 h-4 w-4" />
             <span><span className="block text-sm font-medium">Use an existing owner login</span><span className="mt-1 block text-xs text-gray-500">Attach this business to an existing owner. Active owner emails are also linked automatically if this option is left unchecked.</span></span>
           </label>
+          {form.reuseExistingOwner && <div className="rounded-md border p-4 space-y-3">
+            <h3 className="text-sm font-medium">Subscription billing</h3>
+            <div className="space-y-2">
+              <label className="flex items-start gap-3">
+                <input type="radio" name="subscription-mode" checked={form.subscriptionMode === 'separate'} onChange={() => handleChange('subscriptionMode', 'separate')} className="mt-1" />
+                <span><span className="block text-sm font-medium">Separate subscription</span><span className="block text-xs text-gray-500">This business has its own plan, invoices, and payment history.</span></span>
+              </label>
+              <label className="flex items-start gap-3">
+                <input type="radio" name="subscription-mode" checked={form.subscriptionMode === 'shared'} onChange={() => handleChange('subscriptionMode', 'shared')} className="mt-1" />
+                <span><span className="block text-sm font-medium">Share an existing subscription</span><span className="block text-xs text-gray-500">One subscription payment covers both businesses. Their operations, records, feature overrides, and plan limits remain separate per business.</span></span>
+              </label>
+            </div>
+            {form.subscriptionMode === 'shared' && <div>
+              <label className="block text-sm font-medium mb-1">Billing business *</label>
+              <select value={form.subscriptionBillingTenantId} onChange={event => handleChange('subscriptionBillingTenantId', event.target.value)} disabled={ownerBusinessesLoading || ownerBusinesses.length === 0} className="w-full px-3 py-2 border rounded-lg disabled:bg-gray-100">
+                <option value="">{ownerBusinessesLoading ? 'Loading owner businesses…' : 'Select billing business'}</option>
+                {ownerBusinesses.map(item => <option key={item.id} value={item.id}>{item.name} — {item.plan?.name || 'No plan'} ({item.status})</option>)}
+              </select>
+              {!ownerBusinessesLoading && ownerBusinesses.length === 0 && <p className="mt-1 text-xs text-amber-700">No eligible billing business was found for this owner login. Choose a separate subscription instead.</p>}
+            </div>}
+          </div>}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {!form.reuseExistingOwner && <div><label className="block text-sm font-medium mb-1">Owner Name</label><input value={form.ownerName} onChange={(e) => handleChange('ownerName', e.target.value)} className="w-full px-3 py-2 border rounded-lg" placeholder="Required for a new owner; ignored for an existing login" /></div>}
             <div><label className="block text-sm font-medium mb-1">Owner Email *</label><input required type="email" value={form.ownerEmail} onChange={(e) => handleChange('ownerEmail', e.target.value)} className="w-full px-3 py-2 border rounded-lg" placeholder="john@freshmart.com" /></div>

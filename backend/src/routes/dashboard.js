@@ -60,6 +60,80 @@ const aggregateTotal = (aggregate, field = "total") => Number(aggregate?._sum?.[
 const aggregateRevenue = (aggregate) => aggregateTotal(aggregate) - aggregateTotal(aggregate, 'tax');
 const aggregateCount = (aggregate) => Number(aggregate?._count || 0);
 
+const moduleDayKey = (date) => {
+  const value = new Date(date);
+  return `${value.getFullYear()}-${value.getMonth()}-${value.getDate()}`;
+};
+const moduleMonthKey = (date) => {
+  const value = new Date(date);
+  return `${value.getFullYear()}-${value.getMonth()}`;
+};
+
+// Revenue recorded by operational modules that never touch `sale` rows or the
+// journal: completed service/salon appointments (price + tip), salon package
+// purchases, and rent billed on managed (owner-held) properties whose journals
+// post to owner payables instead of revenue accounts.
+async function moduleOperationalRevenue(scope, tenantFeatures, from, to) {
+  const has = (name) => hasFeatureAccess(tenantFeatures, name);
+  const wantsService = ['service.appointments', 'salon_spa'].some(has);
+  const wantsPackages = has('salon.packages');
+  const wantsManagedRent = ['property_management.landlord', 'property_management.agent'].some(has);
+  const byDay = new Map();
+  const byMonth = new Map();
+  let total = 0;
+  if (!wantsService && !wantsPackages && !wantsManagedRent) return { total, byDay, byMonth };
+
+  const appointmentBranch = scope.branchId ? { OR: [{ branchId: scope.branchId }, { branchId: null }] } : {};
+  const [appointments, purchases, managedCharges] = await Promise.all([
+    wantsService
+      ? prisma.appointment.findMany({
+          where: {
+            tenantId: scope.tenantId,
+            status: 'completed',
+            completedAt: { gte: from, lt: to },
+            packagePurchaseId: null,
+            ...appointmentBranch,
+          },
+          select: { completedAt: true, price: true, actualPrice: true, tipAmount: true },
+        })
+      : [],
+    wantsPackages
+      ? prisma.salonPackagePurchase.findMany({
+          where: { tenantId: scope.tenantId, status: { not: 'cancelled' }, purchasedAt: { gte: from, lt: to } },
+          select: { purchasedAt: true, price: true },
+        })
+      : [],
+    wantsManagedRent
+      ? prisma.rentCharge.findMany({
+          where: {
+            tenantId: scope.tenantId,
+            dueDate: { gte: from, lt: to },
+            tenancy: { unit: { property: { ownerId: { not: null } } } },
+          },
+          select: { dueDate: true, amount: true },
+        })
+      : [],
+  ]);
+
+  const add = (date, amount) => {
+    const value = Number(amount) || 0;
+    if (!value) return;
+    const when = new Date(date);
+    if (Number.isNaN(when.getTime())) return;
+    total += value;
+    const dayKey = moduleDayKey(when);
+    const monthKey = moduleMonthKey(when);
+    byDay.set(dayKey, (byDay.get(dayKey) || 0) + value);
+    byMonth.set(monthKey, (byMonth.get(monthKey) || 0) + value);
+  };
+  for (const appointment of appointments) {
+    add(appointment.completedAt, Math.max(0, Number(appointment.actualPrice || appointment.price || 0)) + Number(appointment.tipAmount || 0));
+  }
+  for (const purchase of purchases) add(purchase.purchasedAt, purchase.price);
+  for (const charge of managedCharges) add(charge.dueDate, charge.amount);
+  return { total: Math.round(total * 100) / 100, byDay, byMonth };
+}
+
 function isCostOfSalesAccount(account) {
   const label = `${account?.name || ''} ${account?.subType || ''}`.toLowerCase().replace(/[_-]+/g, ' ');
   return /\bcogs\b|\bcost of (goods )?(sold|sales)\b/.test(label);
@@ -191,7 +265,7 @@ async function postedControlAccountBalances(scope, accountIds, dateRange = null)
 }
 
 export async function propertyRentDashboardData(scope, dateRange, tenantCurrency) {
-  const [charges, plans, payments, config] = await Promise.all([
+  const [charges, plans, payments, config, managedCharges] = await Promise.all([
     prisma.rentCharge.findMany({
       where: {
         tenantId: scope.tenantId,
@@ -212,6 +286,12 @@ export async function propertyRentDashboardData(scope, dateRange, tenantCurrency
     prisma.propertyAccountingConfig.findUnique({
       where: { tenantId: scope.tenantId },
       select: { rentIncomeAccountId: true, ownerPayableAccountId: true, saleOwnerPayableAccountId: true },
+    }),
+    // Rent billed on owner-held (managed) properties posts to owner payables,
+    // not the rental income account, so sum the charges directly.
+    prisma.rentCharge.aggregate({
+      where: { tenantId: scope.tenantId, dueDate: dateRange, tenancy: { unit: { property: { ownerId: { not: null } } } } },
+      _sum: { amount: true },
     }),
   ]);
   const outstandingTenancies = new Set();
@@ -239,9 +319,9 @@ export async function propertyRentDashboardData(scope, dateRange, tenantCurrency
     tenantCount: outstandingTenancies.size,
     collected: Number(payments._sum?.amount || 0),
     ownerPayables: Math.round(ownerPayables * 100) / 100,
-    income: config?.rentIncomeAccountId
-      ? Math.round(((rentIncomeBalances.get(config.rentIncomeAccountId)?.credit || 0) - (rentIncomeBalances.get(config.rentIncomeAccountId)?.debit || 0)) * 100) / 100
-      : 0,
+    income: Math.round((((config?.rentIncomeAccountId
+      ? ((rentIncomeBalances.get(config.rentIncomeAccountId)?.credit || 0) - (rentIncomeBalances.get(config.rentIncomeAccountId)?.debit || 0))
+      : 0) + Number(managedCharges._sum?.amount || 0)) * 100) / 100),
   };
 }
 
@@ -431,9 +511,10 @@ router.get("/kpis", authenticateToken, async (req, res) => {
     const receivables = await outstandingCustomerSummary(prisma, scope);
     const canViewCustomerWallet = customerWalletEnabled && hasPermission(req, 'canViewCustomerWallet');
     const walletOverview = canViewCustomerWallet ? await customerWalletDashboardData(scope) : null;
-    const [journalCurrent, journalPrevious] = await Promise.all([
+    const [journalCurrent, journalPrevious, moduleRevenue] = await Promise.all([
       canViewBusinessRevenue ? postedFinancialSummary(scope, { gte: startOfMonth, lt: startOfNextMonth }) : null,
       canViewBusinessRevenue ? postedFinancialSummary(scope, { gte: startOfLastMonth, lt: startOfMonth }) : null,
+      canViewBusinessRevenue ? moduleOperationalRevenue(scope, tenantFeatures, startOfLastMonth, startOfNextMonth) : { total: 0, byDay: new Map(), byMonth: new Map() },
     ]);
     const propertyRent = canViewPropertyReports || canViewPropertyCollections
       ? await propertyRentDashboardData(
@@ -454,12 +535,14 @@ router.get("/kpis", authenticateToken, async (req, res) => {
     };
     const currentLegacy = [legacySalesTotals(salesWithItemsThisMonth, journalCurrent, salesThisMonth), legacySalesTotals(saleRecordsWithItemsThisMonth, journalCurrent, saleRecordsThisMonth)];
     const previousLegacy = [legacySalesTotals(salesWithItemsLastMonth, journalPrevious, salesLastMonth), legacySalesTotals(saleRecordsWithItemsLastMonth, journalPrevious, saleRecordsLastMonth)];
-    const revenueThisMonth = journalCurrent?.hasRevenuePostings
+    const moduleThisMonth = Number(moduleRevenue.byMonth.get(moduleMonthKey(startOfMonth)) || 0);
+    const moduleLastMonth = Number(moduleRevenue.byMonth.get(moduleMonthKey(startOfLastMonth)) || 0);
+    const revenueThisMonth = (journalCurrent?.hasRevenuePostings
       ? Number(journalCurrent.revenue || 0) + currentLegacy.reduce((sum, row) => sum + row.revenue, 0)
-      : aggregateRevenue(salesThisMonth) + aggregateRevenue(saleRecordsThisMonth);
-    const revenueLastMonth = journalPrevious?.hasRevenuePostings
+      : aggregateRevenue(salesThisMonth) + aggregateRevenue(saleRecordsThisMonth)) + moduleThisMonth;
+    const revenueLastMonth = (journalPrevious?.hasRevenuePostings
       ? Number(journalPrevious.revenue || 0) + previousLegacy.reduce((sum, row) => sum + row.revenue, 0)
-      : aggregateRevenue(salesLastMonth) + aggregateRevenue(saleRecordsLastMonth);
+      : aggregateRevenue(salesLastMonth) + aggregateRevenue(saleRecordsLastMonth)) + moduleLastMonth;
     const revenueChange = revenueLastMonth ? ((revenueThisMonth - revenueLastMonth) / revenueLastMonth * 100).toFixed(1) : 0;
     const totalExpenses = aggregateTotal(expensesThisMonth, "amount") + Number(journalExpensesThisMonth || 0);
     const totalPurchases = aggregateTotal(purchasesThisMonth) + aggregateTotal(supplierPurchasesThisMonth);
@@ -565,6 +648,7 @@ router.get("/sales-chart", authenticateToken, requireAnyPermission(["canViewSale
     const trendStart = new Date(now.getFullYear(), now.getMonth() - 11, 1);
     const trendEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1);
     const moduleTrend = canViewFinance || canViewBusinessRevenue ? await postedOperationalFinancialTrend(scope, trendStart, trendEnd) : new Map();
+    const moduleRevenueTrend = canViewFinance || canViewBusinessRevenue ? await moduleOperationalRevenue(scope, tenantFeatures, trendStart, trendEnd) : { byMonth: new Map() };
     const monthKey = (date) => `${date.getFullYear()}-${date.getMonth()}`;
 
     for (let i = 11; i >= 0; i--) {
@@ -579,7 +663,7 @@ router.get("/sales-chart", authenticateToken, requireAnyPermission(["canViewSale
         prisma.expense.aggregate({ where: scopedExpenseWhere(scope, expenseDateWhere({ gte: start, lt: end })), _sum: { amount: true } }),
         journalExpenseTotal(scope, { gte: start, lt: end }),
       ]);
-      revenue.push(aggregateRevenue(saleAgg) + aggregateRevenue(saleRecordAgg) + Number(moduleTrend.get(monthKey(start))?.revenue || 0));
+      revenue.push(aggregateRevenue(saleAgg) + aggregateRevenue(saleRecordAgg) + Number(moduleTrend.get(monthKey(start))?.revenue || 0) + Number(moduleRevenueTrend.byMonth.get(monthKey(start)) || 0));
       expenses.push(aggregateTotal(expAgg, "amount") + Number(journalExp || 0));
     }
 
@@ -602,9 +686,13 @@ router.get("/profit-loss", authenticateToken, requireFeature('reports.financial'
     const grossProfit = [];
     const netProfit = [];
     const visibleSales = { ...salesUserWhere(req), status: { notIn: ['cancelled', 'refunded'] } };
+    const tenantFeatures = await getTenantFeatures(scope.tenantId);
     const trendStart = new Date(now.getFullYear(), now.getMonth() - 5, 1);
     const trendEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-    const moduleTrend = await postedOperationalFinancialTrend(scope, trendStart, trendEnd);
+    const [moduleTrend, moduleRevenueTrend] = await Promise.all([
+      postedOperationalFinancialTrend(scope, trendStart, trendEnd),
+      moduleOperationalRevenue(scope, tenantFeatures, trendStart, trendEnd),
+    ]);
     const monthKey = (date) => `${date.getFullYear()}-${date.getMonth()}`;
 
     for (let i = 5; i >= 0; i--) {
@@ -627,7 +715,7 @@ router.get("/profit-loss", authenticateToken, requireFeature('reports.financial'
         }),
       ]);
       const moduleMonth = moduleTrend.get(monthKey(start));
-      const rev = aggregateRevenue(saleAgg) + aggregateRevenue(saleRecordAgg) + Number(moduleMonth?.revenue || 0);
+      const rev = aggregateRevenue(saleAgg) + aggregateRevenue(saleRecordAgg) + Number(moduleMonth?.revenue || 0) + Number(moduleRevenueTrend.byMonth.get(monthKey(start)) || 0);
       const cogs = [...salesWithItems, ...saleRecordsWithItems].reduce((sum, sale) => sum + saleCogs(sale), 0) + Number(moduleMonth?.cogs || 0);
       const exp = aggregateTotal(expAgg, "amount") + Number(journalExp || 0);
       grossProfit.push(rev - cogs);
@@ -674,7 +762,12 @@ router.get("/daily-performance", authenticateToken, requireAnyPermission(["canVi
       journalExpenseRows(scope, { gte: startOfMonth, lt: endOfMonth }),
     ]);
     const canViewFinancials = financialEnabled && hasAnyReportPermission(req, ["financialProfitLoss"]);
-    const moduleByDay = canViewFinancials || canViewBusinessRevenue ? await postedOperationalFinancialByDay(scope, startOfMonth, endOfMonth) : new Map();
+    const [moduleByDay, moduleRevenue] = canViewFinancials || canViewBusinessRevenue
+      ? await Promise.all([
+          postedOperationalFinancialByDay(scope, startOfMonth, endOfMonth),
+          moduleOperationalRevenue(scope, tenantFeatures, startOfMonth, endOfMonth),
+        ])
+      : [new Map(), { byDay: new Map() }];
 
     // Build a map of day -> data
     const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
@@ -695,9 +788,15 @@ router.get("/daily-performance", authenticateToken, requireAnyPermission(["canVi
 
     for (let d = 1; d <= daysInMonth; d++) {
       const moduleTotals = moduleByDay.get(`${now.getFullYear()}-${now.getMonth()}-${d}`);
-      if (!moduleTotals) continue;
-      dayMap[d].revenue += Number(moduleTotals.revenue || 0);
-      dayMap[d].cogs += Number(moduleTotals.cogs || 0);
+      if (moduleTotals) {
+        dayMap[d].revenue += Number(moduleTotals.revenue || 0);
+        dayMap[d].cogs += Number(moduleTotals.cogs || 0);
+      }
+    }
+
+    for (const [key, amount] of moduleRevenue.byDay) {
+      const day = Number(String(key).split('-')[2]);
+      if (dayMap[day]) dayMap[day].revenue += Number(amount || 0);
     }
 
     // Aggregate expenses by day

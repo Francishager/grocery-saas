@@ -255,6 +255,7 @@ async function updateSubscription(req, res) {
 
     const tenant = await prisma.tenant.findUnique({ where: { id: req.params.id }, include: { plan: true } });
     if (!tenant) return res.status(404).json({ error: "Subscription not found" });
+    if (tenant.subscriptionBillingTenantId) return res.status(409).json({ error: "This business shares its subscription. Update billing from the linked billing business instead." });
 
     const targetPlanId = planId || tenant.planId;
     let plan;
@@ -452,7 +453,33 @@ async function updateSubscription(req, res) {
       data,
       include: { plan: true },
     });
+    await prisma.tenant.updateMany({
+      where: {
+        subscriptionBillingTenantId: updatedTenant.id,
+        OR: [{ paymentReminderStatus: null }, { paymentReminderStatus: { not: 'admin_suspended' } }],
+      },
+      data: {
+        planId: updatedTenant.planId,
+        status: updatedTenant.status,
+        subscriptionStart: updatedTenant.subscriptionStart,
+        subscriptionEnd: updatedTenant.subscriptionEnd,
+        trialEndsAt: updatedTenant.trialEndsAt,
+        customPrice: updatedTenant.customPrice,
+        customCurrency: updatedTenant.customCurrency,
+        customBillingCycle: updatedTenant.customBillingCycle,
+        monthlyServiceFee: updatedTenant.monthlyServiceFee,
+        annualServiceFee: updatedTenant.annualServiceFee,
+        staticIpFee: updatedTenant.staticIpFee,
+        billingChargeMode: updatedTenant.billingChargeMode,
+        gracePeriodDays: updatedTenant.gracePeriodDays,
+        readOnlyPeriodDays: updatedTenant.readOnlyPeriodDays,
+        reminderDaysBeforeDue: updatedTenant.reminderDaysBeforeDue,
+        paymentReminderStatus: updatedTenant.paymentReminderStatus,
+      },
+    });
+    const linkedBusinesses = await prisma.tenant.findMany({ where: { subscriptionBillingTenantId: updatedTenant.id }, select: { id: true } });
     invalidateFeatureCache(updatedTenant.id);
+    linkedBusinesses.forEach(({ id }) => invalidateFeatureCache(id));
 
     const blockPayload = tenantAccountAccessPayload(updatedTenant, { role: "owner" });
 
@@ -1042,16 +1069,17 @@ router.get("/subscription-payments/:reference", authenticateToken, requirePlatfo
 
 router.get("/subscriptions/:id/payments", authenticateToken, requirePlatformAdmin, async (req, res) => {
   try {
-    const tenant = await prisma.tenant.findUnique({ where: { id: req.params.id }, select: { id: true } });
+    const tenant = await prisma.tenant.findUnique({ where: { id: req.params.id }, select: { id: true, subscriptionBillingTenantId: true } });
     if (!tenant) return res.status(404).json({ error: "Business not found" });
-    await syncPendingGatewayPayments(prisma, { tenantId: tenant.id });
+    const billingTenantId = tenant.subscriptionBillingTenantId || tenant.id;
+    await syncPendingGatewayPayments(prisma, { tenantId: billingTenantId });
     const refreshedPayments = await prisma.subscriptionPayment.findMany({
-      where: { tenantId: tenant.id },
+      where: { tenantId: billingTenantId },
       include: { refunds: true },
       orderBy: [{ paidAt: "desc" }, { createdAt: "desc" }],
     });
-    const progress = await getSubscriptionPaymentProgress(prisma, tenant.id);
-    res.json({ payments: refreshedPayments.map(payment => ({ ...payment, amount: payment.amount.toString() })), progress: progress?.progress || null });
+    const progress = await getSubscriptionPaymentProgress(prisma, billingTenantId);
+    res.json({ billingTenantId, shared: billingTenantId !== tenant.id, payments: refreshedPayments.map(payment => ({ ...payment, amount: payment.amount.toString() })), progress: progress?.progress || null });
   } catch (err) {
     console.error("Subscription payments list error:", err);
     res.status(500).json({ error: "Failed to load subscription payments" });
@@ -1078,8 +1106,10 @@ router.post("/subscriptions/:id/payments", authenticateToken, requirePlatformAdm
       return res.status(400).json({ error: "Pesapal checkout is disabled. Record the payment received or create a payment request invoice for the business to pay by mobile money." });
     }
     if (paymentMode === "checkout" && !["mobile_money", "card"].includes(method)) return res.status(400).json({ error: "Pesapal checkout supports mobile money or card" });
-    const tenant = await prisma.tenant.findUnique({ where: { id: req.params.id }, include: { plan: true, owner: { select: { fname: true, lname: true, email: true, phone: true } } } });
-    if (!tenant) return res.status(404).json({ error: "Business not found" });
+    const requestedTenant = await prisma.tenant.findUnique({ where: { id: req.params.id }, select: { id: true, subscriptionBillingTenantId: true } });
+    if (!requestedTenant) return res.status(404).json({ error: "Business not found" });
+    const tenant = await prisma.tenant.findUnique({ where: { id: requestedTenant.subscriptionBillingTenantId || requestedTenant.id }, include: { plan: true, owner: { select: { fname: true, lname: true, email: true, phone: true } } } });
+    if (!tenant) return res.status(404).json({ error: "Billing business not found" });
     const charge = resolveSubscriptionCharge(tenant.plan || {}, tenant);
     const currency = charge.currency;
     const cleanReference = typeof reference === "string" ? reference.trim().slice(0, 200) || null : null;
@@ -1235,15 +1265,16 @@ router.post("/subscriptions/:id/payments", authenticateToken, requirePlatformAdm
 
 router.get("/subscriptions/:id/payment-requests", authenticateToken, requirePlatformAdmin, async (req, res) => {
   try {
-    const tenant = await prisma.tenant.findUnique({ where: { id: req.params.id }, select: { id: true } });
+    const tenant = await prisma.tenant.findUnique({ where: { id: req.params.id }, select: { id: true, subscriptionBillingTenantId: true } });
     if (!tenant) return res.status(404).json({ error: "Business not found" });
-    await syncPendingGatewayPayments(prisma, { tenantId: tenant.id });
+    const billingTenantId = tenant.subscriptionBillingTenantId || tenant.id;
+    await syncPendingGatewayPayments(prisma, { tenantId: billingTenantId });
     const requests = await prisma.subscriptionPaymentRequest.findMany({
-      where: { tenantId: tenant.id },
+      where: { tenantId: billingTenantId },
       orderBy: [{ createdAt: "desc" }],
       take: 50,
     });
-    res.json({ paymentRequests: requests.map(request => ({ ...request, amount: request.amount.toString() })) });
+    res.json({ billingTenantId, shared: billingTenantId !== tenant.id, paymentRequests: requests.map(request => ({ ...request, amount: request.amount.toString() })) });
   } catch (err) {
     console.error("Subscription payment requests list error:", err);
     res.status(500).json({ error: "Failed to load payment requests" });
@@ -1252,8 +1283,10 @@ router.get("/subscriptions/:id/payment-requests", authenticateToken, requirePlat
 
 router.post("/subscriptions/:id/payment-requests", authenticateToken, requirePlatformAdmin, async (req, res) => {
   try {
-    const tenant = await prisma.tenant.findUnique({ where: { id: req.params.id }, include: { plan: true } });
-    if (!tenant) return res.status(404).json({ error: "Business not found" });
+    const requestedTenant = await prisma.tenant.findUnique({ where: { id: req.params.id }, select: { id: true, subscriptionBillingTenantId: true } });
+    if (!requestedTenant) return res.status(404).json({ error: "Business not found" });
+    const tenant = await prisma.tenant.findUnique({ where: { id: requestedTenant.subscriptionBillingTenantId || requestedTenant.id }, include: { plan: true } });
+    if (!tenant) return res.status(404).json({ error: "Billing business not found" });
     let normalizedAmount;
     try {
       normalizedAmount = normalizeSubscriptionPaymentAmount(req.body?.amount);
@@ -1301,7 +1334,10 @@ router.post("/subscriptions/:id/payment-requests/:requestId/cancel", authenticat
   try {
     const reason = String(req.body?.reason || "").trim().slice(0, 500);
     if (!reason) return res.status(400).json({ error: "Enter a reason for cancelling this payment request" });
-    const request = await prisma.subscriptionPaymentRequest.findFirst({ where: { id: req.params.requestId, tenantId: req.params.id } });
+    const requestedTenant = await prisma.tenant.findUnique({ where: { id: req.params.id }, select: { id: true, subscriptionBillingTenantId: true } });
+    if (!requestedTenant) return res.status(404).json({ error: "Business not found" });
+    const billingTenantId = requestedTenant.subscriptionBillingTenantId || requestedTenant.id;
+    const request = await prisma.subscriptionPaymentRequest.findFirst({ where: { id: req.params.requestId, tenantId: billingTenantId } });
     if (!request) return res.status(404).json({ error: "Payment request not found" });
     if (request.status !== "pending") return res.status(409).json({ error: "Only pending payment requests can be cancelled" });
     const updated = await prisma.subscriptionPaymentRequest.update({
@@ -1558,6 +1594,129 @@ router.delete('/tenants/:id/shared-logins/:membershipId', authenticateToken, req
     res.status(500).json({ error: 'Could not revoke shared business access.' });
   }
 });
+
+const sharedBillingFields = [
+  'planId', 'status', 'subscriptionStart', 'subscriptionEnd', 'trialEndsAt',
+  'customPrice', 'customCurrency', 'customBillingCycle', 'monthlyServiceFee',
+  'annualServiceFee', 'staticIpFee', 'billingChargeMode', 'billingPaymentMethod',
+  'billingPaymentReference', 'billingNotes', 'gracePeriodDays', 'readOnlyPeriodDays',
+  'reminderDaysBeforeDue', 'paymentReminderStatus', 'paymentReminderSentAt',
+];
+
+function billingSnapshot(tenant) {
+  return Object.fromEntries(sharedBillingFields.map((field) => [
+    field,
+    tenant[field] instanceof Date ? tenant[field].toISOString() : tenant[field],
+  ]));
+}
+
+function restoreBillingSnapshot(snapshot) {
+  const data = { ...snapshot };
+  for (const field of ['subscriptionStart', 'subscriptionEnd', 'trialEndsAt', 'paymentReminderSentAt']) {
+    if (data[field]) data[field] = new Date(data[field]);
+  }
+  return data;
+}
+
+router.patch('/tenants/:id/subscription-sharing', authenticateToken, requirePlatformAdmin, async (req, res) => {
+  const targetId = req.params.id;
+  const requestedBillingTenantId = req.body?.subscriptionBillingTenantId == null
+    ? null
+    : String(req.body.subscriptionBillingTenantId).trim();
+  if (requestedBillingTenantId === targetId) return res.status(400).json({ error: 'A business cannot share its subscription with itself.' });
+
+  try {
+    const result = await prisma.$transaction(async (tx) => {
+      const target = await tx.tenant.findUnique({
+        where: { id: targetId },
+        include: { memberships: { where: { role: 'owner', isActive: true }, select: { userId: true } } },
+      });
+      if (!target) return { status: 404, error: 'Business not found.' };
+
+      const ownerIds = new Set([target.ownerId, ...target.memberships.map((membership) => membership.userId)].filter(Boolean));
+      if (ownerIds.size === 0) return { status: 409, error: 'This business has no verified owner login to validate subscription sharing.' };
+
+      if (requestedBillingTenantId == null) {
+        if (!target.subscriptionBillingTenantId) return { status: 200, unchanged: true, tenant: target };
+        const data = target.subscriptionBillingSnapshot
+          ? restoreBillingSnapshot(target.subscriptionBillingSnapshot)
+          : {};
+        const restoredStandaloneSnapshot = Boolean(target.subscriptionBillingSnapshot);
+        if (target.paymentReminderStatus === 'admin_suspended' && target.status === 'suspended') {
+          data.status = 'suspended';
+          data.paymentReminderStatus = 'admin_suspended';
+        }
+        data.subscriptionBillingTenantId = null;
+        data.subscriptionBillingSnapshot = Prisma.DbNull;
+        const tenant = await tx.tenant.update({ where: { id: target.id }, data });
+        return { status: 200, tenant, detached: true, restoredStandaloneSnapshot, previousBillingTenantId: target.subscriptionBillingTenantId };
+      }
+
+      const source = await tx.tenant.findUnique({
+        where: { id: requestedBillingTenantId },
+        include: { memberships: { where: { role: 'owner', isActive: true }, select: { userId: true } } },
+      });
+      if (!source) return { status: 404, error: 'Billing business not found.' };
+      if (source.subscriptionBillingTenantId) return { status: 409, error: 'Choose a billing business that does not itself share another subscription.' };
+      if (!['active', 'trial'].includes(source.status)) return { status: 409, error: 'The billing business must have an active or trial subscription.' };
+      if (!source.planId) return { status: 409, error: 'The billing business has no subscription plan.' };
+      const sourceOwnerIds = new Set([source.ownerId, ...source.memberships.map((membership) => membership.userId)].filter(Boolean));
+      if (![...ownerIds].some((ownerId) => sourceOwnerIds.has(ownerId))) {
+        return { status: 403, error: 'Only businesses belonging to the same owner login can share a subscription.' };
+      }
+      if (target.subscriptionBillingTenantId === source.id) return { status: 200, unchanged: true, tenant: target, source };
+
+      const snapshot = target.subscriptionBillingTenantId
+        ? target.subscriptionBillingSnapshot || billingSnapshot(target)
+        : billingSnapshot(target);
+      const billingData = billingSnapshot(source);
+      if (target.paymentReminderStatus === 'admin_suspended' && target.status === 'suspended') {
+        billingData.status = 'suspended';
+        billingData.paymentReminderStatus = 'admin_suspended';
+      }
+      const tenant = await tx.tenant.update({
+        where: { id: target.id },
+        data: {
+          ...billingData,
+          subscriptionBillingTenantId: source.id,
+          subscriptionBillingSnapshot: snapshot,
+        },
+      });
+      return { status: 200, tenant, source, attached: true, previousBillingTenantId: target.subscriptionBillingTenantId || null };
+    });
+
+    if (result.error) return res.status(result.status).json({ error: result.error });
+    if (!result.unchanged) {
+      invalidateFeatureCache(targetId);
+      if (result.source?.id) invalidateFeatureCache(result.source.id);
+      await auditLog({
+        tenantId: 'platform', targetTenantId: targetId, userId: req.user.id,
+        userEmail: req.user.email || '', action: 'subscription_sharing_updated',
+        model: 'Tenant', recordId: targetId,
+        changes: {
+          previousBillingTenantId: result.previousBillingTenantId || null,
+          billingTenantId: result.tenant.subscriptionBillingTenantId,
+          detached: Boolean(result.detached),
+        },
+        ip: req.ip, severity: 'warning',
+      }).catch(() => {});
+    }
+    return res.json({
+      message: result.detached
+        ? result.restoredStandaloneSnapshot
+          ? 'Business returned to its saved standalone subscription.'
+          : 'Business detached. No standalone billing snapshot was available, so its current plan and term were retained.'
+        : result.attached ? `Subscription billing linked to ${result.source.name}.` : 'Subscription sharing is already set as requested.',
+      subscriptionBillingTenantId: result.tenant.subscriptionBillingTenantId || null,
+      billingBusinessName: result.source?.name || null,
+      tenant: result.tenant,
+    });
+  } catch (error) {
+    console.error('Subscription sharing update failed:', error);
+    return res.status(500).json({ error: 'Could not update subscription sharing.' });
+  }
+});
+
 router.put("/tenants/:id/status", authenticateToken, requirePlatformAdmin, changeTenantStatus);
 router.patch("/tenants/:id/status", authenticateToken, requirePlatformAdmin, changeTenantStatus);
 router.post("/tenants/:id/suspend", authenticateToken, requirePlatformAdmin, (req, res) => changeTenantStatus(req, res, "suspended"));
@@ -1670,6 +1829,34 @@ router.post("/reinvite-owner/:tenantId", authenticateToken, requirePlatformAdmin
 });
 
 // Provision tenant (business + owner)
+router.get("/provision-owner-businesses", authenticateToken, requirePlatformAdmin, async (req, res) => {
+  try {
+    const email = String(req.query.email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.json({ businesses: [] });
+    const owner = await prisma.user.findFirst({
+      where: { email: { equals: email, mode: 'insensitive' }, role: 'owner', isActive: true },
+      select: { id: true },
+    });
+    if (!owner) return res.json({ businesses: [] });
+    const businesses = await prisma.tenant.findMany({
+      where: {
+        subscriptionBillingTenantId: null,
+        status: { in: ['active', 'trial'] },
+        OR: [
+          { ownerId: owner.id },
+          { memberships: { some: { userId: owner.id, role: 'owner', isActive: true } } },
+        ],
+      },
+      select: { id: true, name: true, status: true, plan: { select: { id: true, name: true, currency: true, billingCycle: true } }, subscriptionEnd: true },
+      orderBy: { name: 'asc' },
+    });
+    res.json({ businesses: businesses.map(item => ({ ...item, subscriptionEnd: item.subscriptionEnd || null })) });
+  } catch (error) {
+    console.error('Provision owner businesses lookup error:', error);
+    res.status(500).json({ error: 'Could not load this owner’s businesses' });
+  }
+});
+
 router.post(["/create-tenant", "/provision-tenant"], authenticateToken, requirePlatformAdmin, async (req, res) => {
   let requestedOwnerReuse = false;
   let provisionIdentity = null;
@@ -1677,7 +1864,11 @@ router.post(["/create-tenant", "/provision-tenant"], authenticateToken, requireP
     const { business, owner } = req.body;
     if (!business?.name?.trim()) return res.status(400).json({ error: "Business name is required" });
     if (!business?.businessType) return res.status(400).json({ error: "Business type is required" });
-    if (!business?.planId) return res.status(400).json({ error: "Subscription plan is required" });
+    if (business?.subscriptionMode !== undefined && !['separate', 'shared'].includes(business.subscriptionMode)) {
+      return res.status(400).json({ error: 'Choose a separate or shared subscription.' });
+    }
+    const subscriptionMode = business?.subscriptionMode === 'shared' ? 'shared' : 'separate';
+    if (!business?.planId && subscriptionMode !== 'shared') return res.status(400).json({ error: "Subscription plan is required" });
     const ownerEmail = String(owner?.email || '').trim().toLowerCase();
     requestedOwnerReuse = owner?.reuseExistingAccount === true;
     if (!ownerEmail) return res.status(400).json({ error: "Owner email is required" });
@@ -1718,6 +1909,29 @@ router.post(["/create-tenant", "/provision-tenant"], authenticateToken, requireP
     if (reuseOwnerAccount && !existingUser) return res.status(404).json({ error: "No existing JibuSales login was found for that email." });
     if (requestedOwnerReuse && existingUser && (existingUser.role !== 'owner' || !existingUser.isActive)) return res.status(400).json({ error: "Only an active business-owner login can be reused." });
 
+    let billingSource = null;
+    if (subscriptionMode === 'shared') {
+      if (!reuseOwnerAccount || !existingUser || existingUser.role !== 'owner' || !existingUser.isActive) {
+        return res.status(400).json({ error: 'Shared subscription billing requires an active existing owner login.' });
+      }
+      const sourceId = String(business.subscriptionBillingTenantId || '').trim();
+      if (!sourceId) return res.status(400).json({ error: 'Choose the existing business whose subscription will cover this business.' });
+      billingSource = await prisma.tenant.findFirst({
+        where: {
+          id: sourceId,
+          subscriptionBillingTenantId: null,
+          OR: [
+            { ownerId: existingUser.id },
+            { memberships: { some: { userId: existingUser.id, role: 'owner', isActive: true } } },
+          ],
+        },
+        include: { plan: true },
+      });
+      if (!billingSource) return res.status(400).json({ error: 'The selected billing business is not linked to this owner or already shares another subscription.' });
+      if (!billingSource.planId || !billingSource.plan) return res.status(400).json({ error: 'The selected billing business has no subscription plan to share.' });
+      if (business.startTrial === true) return res.status(400).json({ error: 'A shared subscription cannot start a separate trial. Its billing business controls the active term.' });
+    }
+
     const slug = (business.slug || business.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
     provisionIdentity = { slug, businessName: business.name, ownerEmail };
     const alreadyProvisioned = await findProvisionedTenantForOwner(provisionIdentity);
@@ -1741,10 +1955,25 @@ router.post(["/create-tenant", "/provision-tenant"], authenticateToken, requireP
           phone: business.phone || null,
           address: business.address,
           businessType: business.businessType || null,
-          status: startTrial ? "trial" : "active",
-          planId: business.planId,
-          subscriptionStart: startTrial ? provisionedAt : null,
-          trialEndsAt,
+          status: billingSource ? billingSource.status : startTrial ? "trial" : "active",
+          planId: billingSource?.planId || business.planId,
+          subscriptionStart: billingSource ? billingSource.subscriptionStart : startTrial ? provisionedAt : null,
+          subscriptionEnd: billingSource?.subscriptionEnd || null,
+          trialEndsAt: billingSource ? billingSource.trialEndsAt : trialEndsAt,
+          ...(billingSource ? {
+            subscriptionBillingTenantId: billingSource.id,
+            customPrice: billingSource.customPrice,
+            customCurrency: billingSource.customCurrency,
+            customBillingCycle: billingSource.customBillingCycle,
+            monthlyServiceFee: billingSource.monthlyServiceFee,
+            annualServiceFee: billingSource.annualServiceFee,
+            staticIpFee: billingSource.staticIpFee,
+            billingChargeMode: billingSource.billingChargeMode,
+            gracePeriodDays: billingSource.gracePeriodDays,
+            readOnlyPeriodDays: billingSource.readOnlyPeriodDays,
+            reminderDaysBeforeDue: billingSource.reminderDaysBeforeDue,
+            paymentReminderStatus: billingSource.paymentReminderStatus,
+          } : {}),
           country: countryCode,
           currency,
           timezone,
@@ -1803,10 +2032,12 @@ router.post(["/create-tenant", "/provision-tenant"], authenticateToken, requireP
           marketplaceCategory: marketplace ? marketplaceCategory : null,
           ownerEmail,
           reusedOwnerAccount: reuseOwnerAccount,
-          planId: business.planId,
-          status: startTrial ? "trial" : "active",
+          subscriptionMode,
+          subscriptionBillingTenantId: billingSource?.id || null,
+          planId: tenant.planId,
+          status: tenant.status,
           trialDays: startTrial ? trialDays : null,
-          trialEndsAt,
+          trialEndsAt: tenant.trialEndsAt,
           slug: tenant.slug,
         }
       },
@@ -1839,9 +2070,13 @@ router.post(["/create-tenant", "/provision-tenant"], authenticateToken, requireP
       message: emailSent ? "Tenant provisioned and owner setup email accepted by the email provider." : "Tenant provisioned, but the owner setup email could not be sent.",
       tenantId: tenant.id,
       slug: tenant.slug,
-      status: startTrial ? "trial" : "active",
+      status: tenant.status,
+      subscriptionMode,
+      subscriptionBillingTenantId: billingSource?.id || null,
+      subscriptionBillingBusinessName: billingSource?.name || null,
+      planName: billingSource?.plan?.name || null,
       trialDays: startTrial ? trialDays : null,
-      trialEndsAt,
+      trialEndsAt: tenant.trialEndsAt,
       ownerEmail,
       reusedOwnerAccount,
       emailSent,

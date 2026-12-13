@@ -135,9 +135,14 @@ model Tenant {
   // =====================
   // SUBSCRIPTION PERIOD
   // =====================
-  subscriptionStart DateTime?
-  subscriptionEnd   DateTime?
-  trialEndsAt       DateTime?
+  subscriptionStart           DateTime?
+  subscriptionEnd             DateTime?
+  trialEndsAt                 DateTime?
+  // When set, this business inherits billing and the subscription ledger from
+  // the selected payer tenant. Operational data remains tenant-local.
+  subscriptionBillingTenantId String?
+  // Standalone billing settings saved before an admin links this business to a shared subscription.
+  subscriptionBillingSnapshot Json? @db.JsonB
 
   // =====================
   // OWNERSHIP (many businesses may share one owner identity)

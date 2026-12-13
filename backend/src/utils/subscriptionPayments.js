@@ -78,8 +78,14 @@ function isServiceOnlyInvoice(invoice) {
 }
 
 export async function getSubscriptionPaymentProgress(tx, tenantId, asOf = new Date()) {
-  const tenant = await tx.tenant.findUnique({
+  const linkedTenant = await tx.tenant.findUnique({
     where: { id: tenantId },
+    select: { id: true, subscriptionBillingTenantId: true },
+  });
+  if (!linkedTenant) return null;
+  const billingTenantId = linkedTenant.subscriptionBillingTenantId || linkedTenant.id;
+  const tenant = await tx.tenant.findUnique({
+    where: { id: billingTenantId },
     include: { plan: true },
   });
   if (!tenant) return null;
@@ -97,15 +103,10 @@ export async function getSubscriptionPaymentProgress(tx, tenantId, asOf = new Da
     start.setUTCDate(Math.min(day, lastDay));
     periodStart = start;
   }
-  const paymentWhere = {
-    tenantId,
-    status: 'completed',
-    paidAt: { not: null, gte: periodStart, lte: asOf },
-  };
   const [ledgerCount, receipts] = await Promise.all([
-    tx.subscriptionPayment.count({ where: { tenantId } }),
+    tx.subscriptionPayment.count({ where: { tenantId: billingTenantId } }),
     tx.subscriptionPayment.findMany({
-      where: { tenantId, status: 'completed', paidAt: { not: null, lte: asOf } },
+      where: { tenantId: billingTenantId, status: 'completed', paidAt: { not: null, lte: asOf } },
       orderBy: [{ paidAt: 'asc' }, { createdAt: 'asc' }],
       select: { id: true, amount: true, notes: true, paidAt: true, createdAt: true, refunds: { select: { amount: true } } },
     }),
@@ -186,7 +187,8 @@ export async function getSubscriptionPaymentProgress(tx, tenantId, asOf = new Da
     periodStart: renewalPeriodsDue > 0 ? new Date(tenant.subscriptionEnd) : periodStart,
     periodTotal,
     periodCount: renewalPeriodsDue || Number(invoiceSnapshot?.periodCount) || 1,
-    invoiceKey: renewalPeriodsDue > 0 ? `subscription-${tenantId}-renewal-${new Date(tenant.subscriptionEnd).toISOString()}` : trackedInvoice?.invoiceKey || null,
+    invoiceKey: renewalPeriodsDue > 0 ? `subscription-${billingTenantId}-renewal-${new Date(tenant.subscriptionEnd).toISOString()}` : trackedInvoice?.invoiceKey || null,
+    billingTenantId,
   };
 }
 
@@ -242,8 +244,21 @@ export async function refreshSubscriptionPaymentStatus(tx, tenantId, asOf = new 
   const { progress } = result;
   const isAdminSuspended = result.tenant.status === 'suspended' && result.tenant.paymentReminderStatus === 'admin_suspended';
   await tx.tenant.update({
-    where: { id: tenantId },
+    where: { id: result.billingTenantId || tenantId },
     data: {
+      paymentReminderStatus: isAdminSuspended ? 'admin_suspended' : progress.isPaid ? 'paid' : 'due_soon',
+      paymentReminderSentAt: asOf,
+    },
+  });
+  await tx.tenant.updateMany({
+    where: {
+      subscriptionBillingTenantId: result.billingTenantId || tenantId,
+      OR: [{ paymentReminderStatus: null }, { paymentReminderStatus: { not: 'admin_suspended' } }],
+    },
+    data: {
+      subscriptionStart: result.tenant.subscriptionStart,
+      subscriptionEnd: result.tenant.subscriptionEnd,
+      trialEndsAt: result.tenant.trialEndsAt,
       paymentReminderStatus: isAdminSuspended ? 'admin_suspended' : progress.isPaid ? 'paid' : 'due_soon',
       paymentReminderSentAt: asOf,
     },
@@ -269,7 +284,7 @@ export async function extendSettledSubscriptionTerm(tx, tenantId, asOf = new Dat
   const subscriptionEnd = addSubscriptionPeriods(coverageStart, periodCount, cycle);
 
   const receipts = await tx.subscriptionPayment.findMany({
-    where: { tenantId, status: 'completed' },
+    where: { tenantId: result.billingTenantId || tenantId, status: 'completed' },
     select: { id: true, notes: true },
   });
   for (const receipt of receipts) {
@@ -284,7 +299,19 @@ export async function extendSettledSubscriptionTerm(tx, tenantId, asOf = new Dat
   }
 
   await tx.tenant.update({
-    where: { id: tenantId },
+    where: { id: result.billingTenantId || tenantId },
+    data: {
+      ...(tenant.subscriptionStart ? {} : { subscriptionStart: asOf }),
+      subscriptionEnd,
+      ...(tenant.status === 'suspended' && !isAdminSuspended ? { status: 'active' } : {}),
+      paymentReminderStatus: isAdminSuspended ? 'admin_suspended' : 'paid',
+    },
+  });
+  await tx.tenant.updateMany({
+    where: {
+      subscriptionBillingTenantId: tenant.id,
+      OR: [{ paymentReminderStatus: null }, { paymentReminderStatus: { not: 'admin_suspended' } }],
+    },
     data: {
       ...(tenant.subscriptionStart ? {} : { subscriptionStart: asOf }),
       subscriptionEnd,

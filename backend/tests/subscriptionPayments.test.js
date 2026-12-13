@@ -45,6 +45,36 @@ test('partial subscription payments remain due while the subscription term is ac
   assert.equal(result.progress.isPaid, false);
 });
 
+test('shared business subscription progress reads the billing owner ledger once', async () => {
+  const billingTenant = {
+    id: 'billing-tenant',
+    plan: { price: 120, billingCycle: 'monthly', currency: 'UGX' },
+    billingChargeMode: 'plan',
+    createdAt: new Date('2026-10-01T00:00:00.000Z'),
+    subscriptionStart: new Date('2026-10-01T00:00:00.000Z'),
+    subscriptionEnd: null,
+    paymentReminderStatus: 'due_soon',
+  };
+  const paymentScopes = [];
+  const tx = {
+    tenant: {
+      findUnique: async ({ where }) => where.id === 'linked-business'
+        ? { id: 'linked-business', subscriptionBillingTenantId: 'billing-tenant' }
+        : billingTenant,
+    },
+    subscriptionPayment: {
+      count: async ({ where }) => { paymentScopes.push(where.tenantId); return 0; },
+      findMany: async ({ where }) => { paymentScopes.push(where.tenantId); return []; },
+    },
+  };
+
+  const result = await getSubscriptionPaymentProgress(tx, 'linked-business', new Date('2026-10-16T00:00:00.000Z'));
+  assert.equal(result.billingTenantId, 'billing-tenant');
+  assert.equal(result.tenant.id, 'billing-tenant');
+  assert.equal(result.progress.amountDue, 120);
+  assert.deepEqual(paymentScopes, ['billing-tenant', 'billing-tenant']);
+});
+
 test('annual-fee invoice balances carry into later monthly windows despite charge-mode changes', async () => {
   const tenant = {
     id: 'tenant-2',
@@ -274,6 +304,7 @@ test('a fully settled invoice extends an expired subscription once and clears pa
     tenant: {
       findUnique: async () => tenant,
       update: async ({ data }) => { Object.assign(tenant, data); tenantUpdates.push(data); return tenant; },
+      updateMany: async () => ({ count: 0 }),
     },
     subscriptionPayment: {
       aggregate: async () => ({ _sum: { amount: 100 } }),
@@ -331,6 +362,7 @@ test('settling payment does not undo an explicit SaaS Admin suspension', async (
     tenant: {
       findUnique: async () => tenant,
       update: async ({ data }) => { Object.assign(tenant, data); return tenant; },
+      updateMany: async () => ({ count: 0 }),
     },
     subscriptionPayment: {
       aggregate: async () => ({ _sum: { amount: 100 } }),
@@ -377,6 +409,7 @@ test('admin cancellation voids a manual receipt with an audit reason and leaves 
         ? { id: 'tenant-1', plan: { price: 25000, billingCycle: 'monthly', currency: 'UGX' }, createdAt: new Date(), subscriptionStart: new Date(), subscriptionEnd: null }
         : { billingPaymentReference: 'NEWER-RECEIPT' },
       update: async ({ data }) => { tenantUpdate = data; },
+      updateMany: async () => ({ count: 0 }),
     },
   };
   const result = await cancelManualSubscriptionPayment({ $transaction: callback => callback(tx) }, {
@@ -417,7 +450,7 @@ test('only invoice overpayment is refundable, not the amount needed to settle th
       aggregate: async () => ({ _sum: { amount: 130 } }),
       update: async () => {},
     },
-    tenant: { findUnique: async () => tenant, update: async () => tenant },
+    tenant: { findUnique: async () => tenant, update: async () => tenant, updateMany: async () => ({ count: 0 }) },
   };
   const availability = await getRefundableSubscriptionPaymentAmount(tx, 'receipt-b');
   assert.equal(availability.refundableAmount, 30);
@@ -451,7 +484,7 @@ test('recorded refund is audited and reduces net subscription payment progress',
     subscriptionPaymentRefund: {
       create: async ({ data }) => { created.push(data); rows[1].refunds.push({ amount: Number(data.amount) }); return { id: 'refund-1', ...data, amount: Number(data.amount) }; },
     },
-    tenant: { findUnique: async () => tenant, update: async () => tenant },
+    tenant: { findUnique: async () => tenant, update: async () => tenant, updateMany: async () => ({ count: 0 }) },
   };
   const result = await recordSubscriptionPaymentRefund({ $transaction: callback => callback(tx) }, {
     paymentId: 'receipt-b', amount: '20.00', reason: 'Excess returned by bank transfer', adminId: 'admin-1', adminEmail: 'admin@example.com',

@@ -32,6 +32,7 @@ const requiredScripts = [
   'ensure-salon-spa-schema.js',
   'ensure-salon-advanced-schema.js',
   'ensure-tenant-memberships-schema.js',
+  'ensure-shared-subscription-schema.js',
   'ensure-tenant-contact-email-nonunique.js',
   'ensure-bar-feature.js',
   'ensure-waiter-order-attribution-schema.js',

@@ -10,6 +10,8 @@ import { SupportContactLinks } from '@/components/SupportContactLinks'
 type BillingReminder = {
   currency?: string
   planName?: string
+  billingShared?: boolean
+  billingBusinessName?: string | null
   amountDue?: number
   paidToDate?: number
   subscriptionAmount?: number
@@ -157,6 +159,9 @@ export function SubscriptionBillingReminder() {
           )}
         </div>
       )}
+      {reminder.billingShared && <div className="mb-3 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-200">
+        This business shares its subscription with {reminder.billingBusinessName || 'another business'}; one payment covers the linked businesses.
+      </div>}
       <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>

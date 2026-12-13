@@ -139,12 +139,16 @@ router.get("/me/billing-reminder", authenticateToken, async (req, res) => {
     const tenantId = tenantIdFromUser(req.user);
     if (!tenantId) return res.status(403).json({ error: "Tenant access required" });
 
-    const tenant = await prisma.tenant.findUnique({
+    const businessTenant = await prisma.tenant.findUnique({
       where: { id: tenantId },
       include: { plan: true },
     });
 
-    if (!tenant) return res.status(404).json({ error: "Tenant not found" });
+    if (!businessTenant) return res.status(404).json({ error: "Tenant not found" });
+    const tenant = businessTenant.subscriptionBillingTenantId
+      ? await prisma.tenant.findUnique({ where: { id: businessTenant.subscriptionBillingTenantId }, include: { plan: true } })
+      : businessTenant;
+    if (!tenant) return res.status(404).json({ error: "Shared subscription billing business not found" });
 
     await syncPendingGatewayPayments(prisma, { tenantId: tenant.id });
 
@@ -180,8 +184,10 @@ router.get("/me/billing-reminder", authenticateToken, async (req, res) => {
     const accessMode = tenant.status === 'suspended' ? 'suspended' : (Number(paymentProgress?.progress.remainingAmount || 0) > 0.01 && readOnlyWindow?.active ? 'read_only' : 'full');
 
     res.json({
-      tenantId: tenant.id,
-      name: tenant.name,
+      tenantId: businessTenant.id,
+      name: businessTenant.name,
+      billingShared: tenant.id !== businessTenant.id,
+      billingBusinessName: tenant.id !== businessTenant.id ? tenant.name : null,
       currency: resolveSubscriptionCharge(tenant.plan || {}, tenant).currency,
       planName: tenant.plan?.name || 'Subscription',
       billingCycle: charge.billingCycle,
@@ -231,19 +237,25 @@ router.get("/me/billing-reminder/status", authenticateToken, async (req, res) =>
     const tenantId = tenantIdFromUser(req.user);
     if (!tenantId) return res.status(403).json({ error: "Tenant access required" });
 
-    const tenant = await prisma.tenant.findUnique({
+    const businessTenant = await prisma.tenant.findUnique({
       where: { id: tenantId },
       select: {
         id: true,
+        subscriptionBillingTenantId: true,
         billingPaymentReference: true,
         paymentReminderStatus: true,
       },
     });
 
-    if (!tenant) return res.status(404).json({ error: "Tenant not found" });
+    if (!businessTenant) return res.status(404).json({ error: "Tenant not found" });
+    const billingTenantId = businessTenant.subscriptionBillingTenantId || businessTenant.id;
+    const tenant = businessTenant.subscriptionBillingTenantId
+      ? await prisma.tenant.findUnique({ where: { id: billingTenantId }, select: { id: true, billingPaymentReference: true, paymentReminderStatus: true } })
+      : businessTenant;
+    if (!tenant) return res.status(404).json({ error: "Shared subscription billing business not found" });
 
     const reference = String(req.query.reference || tenant.billingPaymentReference || "");
-    let payment = reference ? await prisma.subscriptionPayment.findFirst({ where: { tenantId, merchantReference: reference } }) : null;
+    let payment = reference ? await prisma.subscriptionPayment.findFirst({ where: { tenantId: billingTenantId, merchantReference: reference } }) : null;
     if (req.query.reference && !payment) return res.status(404).json({ error: "Subscription payment attempt not found" });
     if (payment?.provider === "pesapal" && payment.gatewayTrackingId && !["completed", "failed", "reversed"].includes(payment.status)) {
       try {
@@ -278,19 +290,24 @@ router.get("/me/billing-reminder/status", authenticateToken, async (req, res) =>
 
 router.post("/me/billing-reminder", authenticateToken, requirePermission("canPaySubscriptionInvoice"), async (req, res) => {
   try {
-    const tenantId = tenantIdFromUser(req.user);
+    let tenantId = tenantIdFromUser(req.user);
     if (!tenantId) return res.status(403).json({ error: "Tenant access required" });
     const { networkProvider, phoneNumber, paymentMethod = "mobile_money", email } = req.body || {};
     const gateway = String(req.body?.gateway || process.env.BILLING_DEFAULT_PROVIDER || 'relworx').toLowerCase();
     const periodCount = Number(req.body?.periodCount ?? 1);
 
-    const tenant = await prisma.tenant.findUnique({
+    let tenant = await prisma.tenant.findUnique({
       where: { id: tenantId },
       include: { plan: true },
     });
 
     if (!tenant) {
       return res.status(404).json({ error: "Tenant not found" });
+    }
+    if (tenant.subscriptionBillingTenantId) {
+      tenantId = tenant.subscriptionBillingTenantId;
+      tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, include: { plan: true } });
+      if (!tenant) return res.status(404).json({ error: "Shared subscription billing business not found" });
     }
 
     const charge = resolveSubscriptionCharge(tenant.plan || {}, tenant);
@@ -689,6 +706,10 @@ router.put("/:id/plan", authenticateToken, requirePlatformAdmin, async (req, res
     const { planId, subscriptionStart, subscriptionEnd, trialEndsAt } = req.body;
     if (!planId) return res.status(400).json({ error: "planId required" });
 
+    const currentTenant = await prisma.tenant.findUnique({ where: { id: req.params.id }, select: { subscriptionBillingTenantId: true } });
+    if (!currentTenant) return res.status(404).json({ error: "Tenant not found" });
+    if (currentTenant.subscriptionBillingTenantId) return res.status(409).json({ error: "This business shares its subscription. Change the billing business or detach it first." });
+
     const plan = await prisma.plan.findUnique({ where: { id: planId } });
     if (!plan) return res.status(404).json({ error: "Plan not found" });
 
@@ -735,6 +756,8 @@ router.put("/:id/plan", authenticateToken, requirePlatformAdmin, async (req, res
 router.put("/:id", authenticateToken, requirePlatformAdmin, async (req, res) => {
   try {
     const data = { ...req.body };
+    delete data.subscriptionBillingTenantId;
+    delete data.subscriptionBillingSnapshot;
     if (data.status !== undefined) {
       const status = String(data.status).trim().toLowerCase();
       if (!VALID_TENANT_STATUSES.has(status)) {
