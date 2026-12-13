@@ -19,6 +19,14 @@ import { annotateHappyHourEntries, applyHappyHourToItems, loadActiveHappyHourRul
 const router = express.Router()
 const ACTIVE_TABLE_ORDER_STATUSES = ['pending', 'preparing', 'ready', 'served']
 
+// Menu entries saved while viewing "All branches" keep branchId NULL — they are
+// business-wide items and must be visible to every branch and branch-scoped waiter.
+const menuEntryScopeWhere = (scope, extra = {}) => ({
+  ...extra,
+  tenantId: scope.tenantId,
+  ...(scope.branchId ? { OR: [{ branchId: scope.branchId }, { branchId: null }] } : {}),
+})
+
 function seatedGuestCount(orders = []) {
   return orders.reduce((total, order) => total + Math.max(0, Number(order.guestCount) || 0), 0)
 }
@@ -481,7 +489,7 @@ router.get('/waiter-session/menu', waiterSessionRequired, async (req, res) => {
     const { tenant, waiter, features } = req.waiterSession
     const barOnly = hasFeatureAccess(features, 'bar') && !hasFeatureAccess(features, 'restaurant')
     const entries = await prisma.restaurantMenuEntry.findMany({
-      where: { tenantId: tenant.id, branchId: waiter.branchId, isAvailable: true, ...(barOnly ? { station: 'bar' } : {}), product: { isActive: true } },
+      where: { tenantId: tenant.id, OR: [{ branchId: waiter.branchId }, { branchId: null }], isAvailable: true, ...(barOnly ? { station: 'bar' } : {}), product: { isActive: true } },
       select: { id: true, productId: true, category: true, station: true, price: true, product: { select: { id: true, name: true, image: true, baseUnit: true, contentsUnit: true, contentsPerBaseUnit: true, units: { select: { unitName: true, conversionFactor: true } } } } },
       orderBy: [{ category: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }],
     })
@@ -589,7 +597,7 @@ router.post('/waiter-session/orders', waiterSessionRequired, async (req, res) =>
     if (tableId && effectiveOrderType === 'bar' && !hasFeatureAccess(features, 'bar.tables')) return res.status(403).json({ error: 'Bar floor and table service is not enabled.' })
     if (!Array.isArray(items) || items.length < 1 || items.length > 60 || items.some(item => !item.productId || !Number.isInteger(Number(item.quantity)) || Number(item.quantity) < 1 || Number(item.quantity) > 999)) return res.status(400).json({ error: 'Add valid menu items and quantities.' })
     const productIds = [...new Set(items.map(item => String(item.productId)))]
-    const menuEntries = await prisma.restaurantMenuEntry.findMany({ where: { tenantId: tenant.id, branchId: waiter.branchId, productId: { in: productIds }, isAvailable: true, product: { isActive: true } }, select: { productId: true, price: true, station: true, product: { select: { name: true, baseUnit: true, contentsUnit: true, contentsPerBaseUnit: true, units: { select: { unitName: true, conversionFactor: true } } } } } })
+    const menuEntries = await prisma.restaurantMenuEntry.findMany({ where: { tenantId: tenant.id, OR: [{ branchId: waiter.branchId }, { branchId: null }], productId: { in: productIds }, isAvailable: true, product: { isActive: true } }, select: { productId: true, price: true, station: true, product: { select: { name: true, baseUnit: true, contentsUnit: true, contentsPerBaseUnit: true, units: { select: { unitName: true, conversionFactor: true } } } } } })
     const menu = new Map(menuEntries.map(entry => [entry.productId, entry]))
     if (menu.size !== productIds.length || (barOnly && menuEntries.some(entry => entry.station !== 'bar')) || (effectiveOrderType === 'bar' && menuEntries.some(entry => entry.station !== 'bar'))) return res.status(400).json({ error: 'One or more selected items are unavailable for this service.' })
     const baseOrderItems = items.map(item => {
@@ -787,7 +795,7 @@ router.post('/menu/:productId/image', authenticateToken, requireAnyPermission(['
     if (!req.file) return res.status(400).json({ error: 'Choose an image to upload.' })
     if (!isSupportedMenuImage(req.file.buffer)) return res.status(400).json({ error: 'The selected file is not a valid JPEG, PNG, or WebP image.' })
     const scope = await resolveBranchScope(prisma, req)
-    if (hasBarOnlyAccess(req) && !await prisma.restaurantMenuEntry.findFirst({ where: scopedWhere(scope, { productId: req.params.productId, station: 'bar' }), select: { id: true } })) return res.status(404).json({ error: 'Bar menu item not found.' })
+    if (hasBarOnlyAccess(req) && !await prisma.restaurantMenuEntry.findFirst({ where: menuEntryScopeWhere(scope, { productId: req.params.productId, station: 'bar' }), select: { id: true } })) return res.status(404).json({ error: 'Bar menu item not found.' })
     const product = await prisma.product.findFirst({ where: scopedWhere(scope, { id: req.params.productId }), select: { id: true, tenantId: true, imagePublicId: true } })
     if (!product) return res.status(404).json({ error: 'Menu item not found.' })
     const result = await uploadBufferToCloudinary(req.file.buffer, {
@@ -810,7 +818,7 @@ router.post('/menu/:productId/image', authenticateToken, requireAnyPermission(['
 router.delete('/menu/:productId/image', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarMenu']), requireModuleFeature('restaurant', 'bar'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
-    if (hasBarOnlyAccess(req) && !await prisma.restaurantMenuEntry.findFirst({ where: scopedWhere(scope, { productId: req.params.productId, station: 'bar' }), select: { id: true } })) return res.status(404).json({ error: 'Bar menu item not found.' })
+    if (hasBarOnlyAccess(req) && !await prisma.restaurantMenuEntry.findFirst({ where: menuEntryScopeWhere(scope, { productId: req.params.productId, station: 'bar' }), select: { id: true } })) return res.status(404).json({ error: 'Bar menu item not found.' })
     const product = await prisma.product.findFirst({ where: scopedWhere(scope, { id: req.params.productId }), select: { id: true, imagePublicId: true } })
     if (!product) return res.status(404).json({ error: 'Menu item not found.' })
     await prisma.product.update({ where: { id: product.id }, data: { image: null, imagePublicId: null } })
@@ -827,7 +835,7 @@ router.get('/menu', authenticateToken, requireAnyPermission(['canViewRestaurant'
     const scope = await resolveBranchScope(prisma, req)
     const standaloneBar = hasBarOnlyAccess(req)
     const entries = await prisma.restaurantMenuEntry.findMany({
-      where: scopedWhere(scope, { product: { isActive: true }, ...(standaloneBar ? { station: 'bar' } : {}) }),
+      where: menuEntryScopeWhere(scope, { product: { isActive: true }, ...(standaloneBar ? { station: 'bar' } : {}) }),
       include: { product: { include: { category: { select: { id: true, name: true } }, units: { select: { unitName: true, conversionFactor: true } } } } },
       orderBy: [{ sortOrder: 'asc' }, { category: 'asc' }, { createdAt: 'asc' }],
     })
@@ -873,7 +881,7 @@ router.post('/menu', authenticateToken, requireAnyPermission(['canCreateRestaura
 router.put('/menu/:id', authenticateToken, requireAnyPermission(['canEditRestaurant', 'canEditBarMenu']), requireModuleFeature('restaurant', 'bar'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
-    const current = await prisma.restaurantMenuEntry.findFirst({ where: scopedWhere(scope, { id: req.params.id }) })
+    const current = await prisma.restaurantMenuEntry.findFirst({ where: menuEntryScopeWhere(scope, { id: req.params.id }) })
     if (!current) return res.status(404).json({ error: 'Menu entry not found.' })
     const standaloneBar = hasBarOnlyAccess(req)
     if (standaloneBar && current.station !== 'bar') return res.status(404).json({ error: 'Bar menu entry not found.' })
@@ -904,7 +912,7 @@ router.delete('/menu/:id', authenticateToken, requireAnyPermission(['canDeleteRe
   try {
     const scope = await resolveBranchScope(prisma, req)
     const standaloneBar = hasBarOnlyAccess(req)
-    const current = await prisma.restaurantMenuEntry.findFirst({ where: scopedWhere(scope, { id: req.params.id, ...(standaloneBar ? { station: 'bar' } : {}) }), select: { id: true, station: true } })
+    const current = await prisma.restaurantMenuEntry.findFirst({ where: menuEntryScopeWhere(scope, { id: req.params.id, ...(standaloneBar ? { station: 'bar' } : {}) }), select: { id: true, station: true } })
     if (!current) return res.status(404).json({ error: 'Menu entry not found.' })
     const granted = Array.isArray(req.user?.permissions) ? req.user.permissions : []
     if (!granted.includes('*') && !granted.includes('canDeleteRestaurant') && !(current.station === 'bar' && granted.includes('canDeleteBarMenu'))) return res.status(403).json({ error: 'You do not have permission to remove this menu item.' })
@@ -973,7 +981,7 @@ router.post('/orders', authenticateToken, requireAnyPermission(['canCreateRestau
     if (items.some(i => !i.productId || i.quantity < 1)) return res.status(400).json({ error: 'All items must have a product and quantity >= 1' })
     const menuProductIds = [...new Set(items.map(item => item.productId))]
     const menuEntries = await prisma.restaurantMenuEntry.findMany({
-      where: scopedWhere(scope, { productId: { in: menuProductIds }, isAvailable: true, product: { isActive: true } }),
+      where: menuEntryScopeWhere(scope, { productId: { in: menuProductIds }, isAvailable: true, product: { isActive: true } }),
       select: { productId: true, price: true, station: true, product: { select: { baseUnit: true, contentsUnit: true, contentsPerBaseUnit: true, units: { select: { unitName: true, conversionFactor: true } } } } },
     })
     const menuByProductId = new Map(menuEntries.map(entry => [entry.productId, entry]))
@@ -1495,7 +1503,7 @@ router.post('/happy-hour', authenticateToken, requireAnyPermission(['canCreateRe
     const draft = { name, productId, promoUnit, startTime, endTime, daysOfWeek, promoType, discountPercent, discountValue: Number(discountValue), promoPrice, bundleSize, bundlePrice, minQuantity, startDate, endDate }
     if (!validHappyHourRule(draft)) return res.status(400).json({ error: 'Enter a valid promotion name, schedule, minimum quantity, and deal values.' })
     const product = productId ? await prisma.product.findFirst({ where: scopedWhere(scope, { id: productId, isActive: true }), select: { id: true, baseUnit: true, contentsUnit: true, units: { select: { unitName: true } } } }) : null
-    const menuItem = product ? await prisma.restaurantMenuEntry.findFirst({ where: scopedWhere(scope, { productId, station: 'bar', isAvailable: true }), select: { id: true } }) : null
+    const menuItem = product ? await prisma.restaurantMenuEntry.findFirst({ where: menuEntryScopeWhere(scope, { productId, station: 'bar', isAvailable: true }), select: { id: true } }) : null
     if (productId && (!product || !menuItem)) return res.status(404).json({ error: 'Choose an active product on the Bar menu, or select all bar products.' })
     const validUnits = new Set([product?.baseUnit, product?.contentsUnit, ...(product?.units || []).map(unit => unit.unitName)].filter(Boolean).map(unit => unit.toLowerCase()))
     if (promoUnit && (!productId || !validUnits.has(String(promoUnit).toLowerCase()))) return res.status(400).json({ error: 'Choose a selling unit configured for the selected product.' })
@@ -1516,7 +1524,7 @@ router.put('/happy-hour/:id', authenticateToken, requireAnyPermission(['canEditR
     const draft = { ...current, ...req.body, discountValue: Number(req.body.discountValue ?? current.discountValue) }
     if (!validHappyHourRule(draft)) return res.status(400).json({ error: 'Enter a valid promotion name, schedule, minimum quantity, and deal values.' })
     const product = draft.productId ? await prisma.product.findFirst({ where: scopedWhere(scope, { id: draft.productId, isActive: true }), select: { id: true, baseUnit: true, contentsUnit: true, units: { select: { unitName: true } } } }) : null
-    const menuItem = product ? await prisma.restaurantMenuEntry.findFirst({ where: scopedWhere(scope, { productId: draft.productId, station: 'bar', isAvailable: true }), select: { id: true } }) : null
+    const menuItem = product ? await prisma.restaurantMenuEntry.findFirst({ where: menuEntryScopeWhere(scope, { productId: draft.productId, station: 'bar', isAvailable: true }), select: { id: true } }) : null
     if (draft.productId && (!product || !menuItem)) return res.status(404).json({ error: 'Choose an active product on the Bar menu, or select all bar products.' })
     const validUnits = new Set([product?.baseUnit, product?.contentsUnit, ...(product?.units || []).map(unit => unit.unitName)].filter(Boolean).map(unit => unit.toLowerCase()))
     if (draft.promoUnit && (!draft.productId || !validUnits.has(String(draft.promoUnit).toLowerCase()))) return res.status(400).json({ error: 'Choose a selling unit configured for the selected product.' })
