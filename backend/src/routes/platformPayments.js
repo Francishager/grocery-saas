@@ -1,6 +1,13 @@
 import { Router } from 'express';
 import prisma from '../db.js';
 import { authenticateToken, requirePlatformAdmin } from '../../middleware/auth.js';
+import { auditLog } from '../utils/audit.js';
+import {
+  createMerchantAccount,
+  listAdapters,
+  updateMerchantAccount,
+  validateMerchantAccount,
+} from '../services/payments/orchestrator.js';
 
 // SaaS-admin visibility into JibuSales Pay across all tenants.
 // Read-only: platform admins observe payment activity; they never initiate,
@@ -179,6 +186,70 @@ router.get('/tenants/:tenantId', asyncHandler(async (req, res) => {
     recent,
     invoices,
   });
+}));
+
+// ---------- Admin-assisted BYOG onboarding ----------
+// Platform admins can connect a gateway on behalf of a business during
+// onboarding. Credentials are encrypted by the same vault path the tenant
+// uses; raw secrets are never returned.
+
+router.get('/adapters', asyncHandler(async (_req, res) => {
+  res.json({ adapters: listAdapters() });
+}));
+
+async function requireTenantOr404(tenantId, res) {
+  const tenant = await prisma.tenant.findUnique({ where: { id: String(tenantId) }, select: { id: true, name: true } });
+  if (!tenant) {
+    res.status(404).json({ error: 'Business not found' });
+    return null;
+  }
+  return tenant;
+}
+
+router.post('/tenants/:tenantId/accounts', asyncHandler(async (req, res) => {
+  const tenant = await requireTenantOr404(req.params.tenantId, res);
+  if (!tenant) return;
+  const { provider, adapter, label, country, currency, accountNo, credentials, methods, branchId, settlementAccount, config, status } = req.body || {};
+  if (!provider && !adapter) return res.status(400).json({ error: 'provider or adapter is required' });
+  try {
+    const account = await createMerchantAccount({
+      tenantId: tenant.id,
+      userId: req.user?.id || null,
+      provider, adapter, label, country, currency, accountNo,
+      credentials: credentials || {}, methods: methods || [],
+      branchId: branchId || null, settlementAccount, config, status,
+    });
+    await auditLog({
+      action: 'platform_payment_account.create', model: 'MerchantPaymentAccount', recordId: account.id,
+      changes: { tenantId: tenant.id, provider: account.provider, adapter: account.adapter, status: account.status },
+      userId: req.user?.id, userEmail: req.user?.email, tenantId: 'platform', ip: req.ip,
+    });
+    res.status(201).json({ account });
+  } catch (error) {
+    if (error.code === 'MOCK_NOT_ALLOWED') return res.status(400).json({ error: error.message, code: error.code });
+    throw error;
+  }
+}));
+
+router.patch('/tenants/:tenantId/accounts/:accountId', asyncHandler(async (req, res) => {
+  const tenant = await requireTenantOr404(req.params.tenantId, res);
+  if (!tenant) return;
+  const account = await updateMerchantAccount(tenant.id, req.params.accountId, req.body || {});
+  if (!account) return res.status(404).json({ error: 'Payment account not found' });
+  await auditLog({
+    action: 'platform_payment_account.update', model: 'MerchantPaymentAccount', recordId: account.id,
+    changes: { tenantId: tenant.id, status: account.status },
+    userId: req.user?.id, userEmail: req.user?.email, tenantId: 'platform', ip: req.ip,
+  });
+  res.json({ account });
+}));
+
+router.post('/tenants/:tenantId/accounts/:accountId/validate', asyncHandler(async (req, res) => {
+  const tenant = await requireTenantOr404(req.params.tenantId, res);
+  if (!tenant) return;
+  const result = await validateMerchantAccount(tenant.id, req.params.accountId);
+  if (!result) return res.status(404).json({ error: 'Payment account not found' });
+  res.json(result);
 }));
 
 export default router;

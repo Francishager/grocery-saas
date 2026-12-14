@@ -1091,7 +1091,29 @@ router.post("/", authenticateToken, blockPlatformStaffFromTenantData, requireIte
       requireBranch: true,
       allowOwnerAll: false,
     });
-    const { tenantId: _tenantId, branchId: _branchId, id: _id, categoryId, itemType, linkedItemIds, ...body } = req.body;
+    const { tenantId: _tenantId, branchId: _branchId, id: _id, categoryId, itemType, linkedItemIds, initialStorehouseId, ...body } = req.body;
+    let initialStorehouse = null;
+    if (initialStorehouseId) {
+      const permissions = req.user?.permissions || [];
+      if (!permissions.includes('canTransferStorehouseStock') && !permissions.includes('*')) {
+        return res.status(403).json({ error: 'Permission denied: canTransferStorehouseStock required' });
+      }
+      if (!permissions.includes('canViewStorehouse') && !permissions.includes('*')) {
+        return res.status(403).json({ error: 'Permission denied: canViewStorehouse required to choose a storehouse destination' });
+      }
+      const features = await getTenantFeatures(scope.tenantId);
+      if (!hasFeatureAccess(features, 'inventory.storehouse')) {
+        return res.status(403).json({ error: 'Storehouse is not available on this business subscription', code: 'FEATURE_NOT_ENABLED' });
+      }
+      if (String(itemType || 'product').toLowerCase() !== 'product') {
+        return res.status(400).json({ error: 'Opening stock can only be assigned to a storehouse for inventory products.' });
+      }
+      initialStorehouse = await prisma.storehouse.findFirst({
+        where: { id: String(initialStorehouseId), tenantId: scope.tenantId, branchId: scope.branchId, isActive: true },
+        select: { id: true },
+      });
+      if (!initialStorehouse) return res.status(400).json({ error: 'Choose an active storehouse in the selected branch.' });
+    }
     if (linkedItemIds !== undefined && !hasFeatureAccess(await getTenantFeatures(scope.tenantId), 'service.job_cards')) return res.status(403).json({ error: 'Job Cards is not available on this business subscription' });
 
     for (const field of ["size", "brand", "design"]) body[field] = normalizeProductAttribute(body[field]);
@@ -1118,7 +1140,7 @@ router.post("/", authenticateToken, blockPlatformStaffFromTenantData, requireIte
     if (!isValidStockQuantity(parsedQuantity, { precision: 6 })) {
       return res.status(400).json({ error: "Stock quantity must be non-negative and use no more than 6 stored decimal places" });
     }
-    body.quantity = parsedQuantity;
+    body.quantity = initialStorehouse ? 0 : parsedQuantity;
 
     const costValue = body.cost;
     if (costValue === undefined || costValue === null || costValue === "") {
@@ -1222,6 +1244,22 @@ router.post("/", authenticateToken, blockPlatformStaffFromTenantData, requireIte
         include: { category: true, branch: true, units: true },
       });
       await saveProductServiceLinks(tx, created, linkedItemIds);
+      if (initialStorehouse && parsedQuantity > 0) {
+        const storehouse = await tx.storehouse.findFirst({
+          where: { id: initialStorehouse.id, tenantId: scope.tenantId, branchId: scope.branchId, isActive: true },
+          select: { id: true },
+        });
+        if (!storehouse) throw Object.assign(new Error('The selected storehouse is no longer active in this branch.'), { statusCode: 409 });
+        await tx.storehouseStock.create({
+          data: { tenantId: scope.tenantId, branchId: scope.branchId, storehouseId: storehouse.id, productId: created.id, quantity: parsedQuantity },
+        });
+        await tx.storehouseMovement.create({
+          data: {
+            tenantId: scope.tenantId, branchId: scope.branchId, storehouseId: storehouse.id, productId: created.id,
+            direction: 'opening_stock', quantity: parsedQuantity, notes: 'Opening stock recorded during inventory item creation', actorId: req.user.id || null,
+          },
+        });
+      }
       if (created.itemType !== "service") {
         await tx.productPriceHistory.create({
           data: {
@@ -1238,8 +1276,9 @@ router.post("/", authenticateToken, blockPlatformStaffFromTenantData, requireIte
       }
       return created;
     });
-    res.status(201).json({ message: "Product created", product });
+    res.status(201).json({ message: "Product created", product: { ...product, openingStockLocation: initialStorehouse ? 'storehouse' : 'selling_inventory' } });
   } catch (err) {
+    if (err?.statusCode) return res.status(err.statusCode).json({ error: err.message });
     if (err?.code === 'LIMIT_REACHED') return res.status(403).json({ error: err.message });
     console.error("Create product failed", { userId: req.user?.id || null, code: err?.code || null });
     if (err?.code === "P2002") return res.status(409).json({ error: "SKU or barcode already exists in this branch" });

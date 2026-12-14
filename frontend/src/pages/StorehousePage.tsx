@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowLeftRight, Boxes, Loader2, MapPin, Plus, RefreshCw, Warehouse } from 'lucide-react'
+import { ArrowLeftRight, Boxes, Loader2, MapPin, Plus, Warehouse } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 import { useAuth } from '@/hooks/useAuth'
 import { useToast } from '@/hooks/use-toast'
@@ -74,16 +74,6 @@ export default function StorehousePage() {
     setStocks(data.stocks || [])
     setMovements(data.movements || [])
   }, [branchId, storehouseId])
-
-  const refresh = useCallback(async () => {
-    setLoading(true)
-    try {
-      if (!branchId) await loadBranches()
-      else await Promise.all([loadLocations(), loadStock()])
-    } catch (error) {
-      toast({ variant: 'destructive', title: error instanceof Error ? error.message : 'Could not load Storehouse' })
-    } finally { setLoading(false) }
-  }, [branchId, loadBranches, loadLocations, loadStock, toast])
 
   useEffect(() => {
     let active = true
@@ -160,29 +150,29 @@ export default function StorehousePage() {
   const selectedProduct = productById.get(transferForm.productId)
   const visibleProducts = products.filter(product => `${product.name} ${product.sku || ''} ${product.barcode || ''}`.toLowerCase().includes(productSearch.trim().toLowerCase()))
 
-  return <div className="mx-auto w-full max-w-[1440px] space-y-5 p-4 md:p-6">
-    <header className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-200"><Warehouse className="h-5 w-5" /></div><div><h1 className="text-xl font-semibold">Storehouse</h1><p className="text-sm text-muted-foreground">Keep reserve stock separate from the inventory used for sales, within the same branch.</p></div></div>
-      <div className="flex items-center gap-2"><select className="h-10 max-w-[220px] rounded-md border bg-background px-3 text-sm" value={branchId} onChange={event => { setBranchId(event.target.value); setStorehouseId('') }} aria-label="Branch">{branches.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select><Button variant="outline" onClick={() => void refresh()} disabled={loading}><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button>{canManage && <Button onClick={() => openLocation()}><Plus className="mr-2 h-4 w-4" />New storehouse</Button>}</div>
+  return <div className="mx-auto w-full max-w-[1440px] space-y-5 p-3 sm:p-4 md:p-6">
+    <header className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex min-w-0 items-center gap-3"><div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-200"><Warehouse className="h-5 w-5" /></div><div className="min-w-0"><h1 className="text-xl font-semibold">Storehouse</h1><p className="text-sm text-muted-foreground">Keep reserve stock separate from the inventory used for sales, within the same branch.</p></div></div>
+      <div className="grid min-w-0 grid-cols-1 gap-2 sm:flex sm:shrink-0 sm:items-center"><select className="h-10 w-full min-w-0 rounded-md border bg-background px-3 text-sm sm:w-auto sm:max-w-[220px]" value={branchId} onChange={event => { setBranchId(event.target.value); setStorehouseId('') }} aria-label="Branch">{branches.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select>{canManage && <Button className="w-full whitespace-nowrap sm:w-auto" onClick={() => openLocation()}><Plus className="mr-2 h-4 w-4" />New storehouse</Button>}</div>
     </header>
 
     {loading ? <div className="flex min-h-40 items-center justify-center text-muted-foreground"><Loader2 className="mr-2 h-5 w-5 animate-spin" />Loading Storehouse…</div> : !branches.length ? <Card className="rounded-md"><CardContent className="p-8 text-center text-sm text-muted-foreground">Create or assign a branch before setting up a storehouse.</CardContent></Card> : <>
-      <div className="grid gap-5 lg:grid-cols-[280px_minmax(0,1fr)]">
-        <Card className="rounded-md"><CardHeader className="flex-row items-center justify-between"><CardTitle className="text-base">Locations</CardTitle>{canManage && <Button variant="ghost" size="icon" title="Add storehouse" onClick={() => openLocation()}><Plus className="h-4 w-4" /></Button>}</CardHeader><CardContent className="space-y-2">
-          {storehouses.map(location => <div key={location.id} className={`rounded-md border p-3 ${storehouseId === location.id ? 'border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/30' : ''}`}>
-            <button className="w-full text-left" onClick={() => setStorehouseId(location.id)}><div className="flex items-center justify-between gap-2"><span className="font-medium">{location.name}</span><Badge variant={location.isActive ? 'default' : 'secondary'}>{location.isActive ? 'Active' : 'Inactive'}</Badge></div><span className="mt-1 flex items-center gap-1 text-xs text-muted-foreground"><MapPin className="h-3 w-3" />{location.address || location.branch?.name || 'Branch location'}</span></button>
+      <div className="grid min-w-0 gap-5 lg:grid-cols-[280px_minmax(0,1fr)]">
+        <Card className="min-w-0 rounded-md"><CardHeader className="flex-row items-center justify-between"><CardTitle className="text-base">Locations</CardTitle>{canManage && <Button variant="ghost" size="icon" title="Add storehouse" onClick={() => openLocation()}><Plus className="h-4 w-4" /></Button>}</CardHeader><CardContent className="min-w-0 space-y-2">
+          {storehouses.map(location => <div key={location.id} className={`min-w-0 rounded-md border p-3 ${storehouseId === location.id ? 'border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/30' : ''}`}>
+            <button className="w-full min-w-0 text-left" onClick={() => setStorehouseId(location.id)}><div className="flex min-w-0 flex-wrap items-center justify-between gap-2"><span className="min-w-0 flex-1 break-words font-medium">{location.name}</span><Badge className="shrink-0" variant={location.isActive ? 'default' : 'secondary'}>{location.isActive ? 'Active' : 'Inactive'}</Badge></div><span className="mt-1 flex min-w-0 items-start gap-1 break-words text-xs text-muted-foreground"><MapPin className="mt-0.5 h-3 w-3 shrink-0" />{location.address || location.branch?.name || 'Branch location'}</span></button>
             {canManage && <div className="mt-2 flex justify-end gap-2"><Button size="sm" variant="ghost" onClick={() => openLocation(location)}>Edit</Button><Button size="sm" variant="ghost" disabled={busy} onClick={() => void toggleLocation(location)}>{location.isActive ? 'Deactivate' : 'Activate'}</Button></div>}
           </div>)}
           {!storehouses.length && <p className="py-4 text-sm text-muted-foreground">No storehouses in this branch yet.</p>}
         </CardContent></Card>
 
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           {currentLocation ? <>
-            <Card className="rounded-md"><CardHeader><CardTitle className="flex items-center gap-2 text-base"><ArrowLeftRight className="h-4 w-4" />Internal stock transfer</CardTitle></CardHeader><CardContent className="space-y-4">
+            <Card className="min-w-0 rounded-md"><CardHeader><CardTitle className="flex min-w-0 items-center gap-2 text-base"><ArrowLeftRight className="h-4 w-4 shrink-0" /><span>Internal stock transfer</span></CardTitle></CardHeader><CardContent className="min-w-0 space-y-4">
               <p className="text-sm text-muted-foreground">Move stock between <strong>{currentLocation.name}</strong> and this branch’s selling inventory. This changes location balances only; it does not create a sale, purchase, or accounting entry.</p>
-              {canTransfer ? <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                <div><Label>Direction</Label><select className="mt-1 h-10 w-full rounded-md border bg-background px-3 text-sm" value={transferForm.direction} onChange={event => setTransferForm(value => ({ ...value, direction: event.target.value }))}><option value="to_storehouse">Selling inventory → Storehouse</option><option value="to_selling_stock">Storehouse → Selling inventory</option></select></div>
-                <div><Label>Find product</Label><Input className="mt-1" value={productSearch} onChange={event => setProductSearch(event.target.value)} placeholder="Search by name, SKU or barcode" /><select className="mt-2 h-10 w-full rounded-md border bg-background px-3 text-sm" value={transferForm.productId} onChange={event => setTransferForm(value => ({ ...value, productId: event.target.value }))}><option value="">Select product</option>{visibleProducts.map(product => <option key={product.id} value={product.id}>{product.name}{product.sku ? ` · ${product.sku}` : ''}</option>)}</select></div>
+              {canTransfer ? <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                <div className="min-w-0"><Label>Direction</Label><select className="mt-1 h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm sm:px-3" value={transferForm.direction} onChange={event => setTransferForm(value => ({ ...value, direction: event.target.value }))}><option value="to_storehouse">Selling inventory → Storehouse</option><option value="to_selling_stock">Storehouse → Selling inventory</option></select></div>
+                <div className="min-w-0"><Label>Find product</Label><Input className="mt-1 min-w-0" value={productSearch} onChange={event => setProductSearch(event.target.value)} placeholder="Search by name, SKU or barcode" /><select className="mt-2 h-10 w-full min-w-0 rounded-md border bg-background px-2 text-sm sm:px-3" value={transferForm.productId} onChange={event => setTransferForm(value => ({ ...value, productId: event.target.value }))}><option value="">Select product</option>{visibleProducts.map(product => <option key={product.id} value={product.id}>{product.name}{product.sku ? ` · ${product.sku}` : ''}</option>)}</select></div>
                 <div><Label>Quantity ({selectedProduct?.baseUnit || 'base unit'})</Label><Input className="mt-1" type="number" min="0.000001" step="0.000001" value={transferForm.quantity} onChange={event => setTransferForm(value => ({ ...value, quantity: event.target.value }))} placeholder="0.000000" /></div>
                 <div><Label>Reference (optional)</Label><Input className="mt-1" value={transferForm.reference} onChange={event => setTransferForm(value => ({ ...value, reference: event.target.value }))} placeholder="Stock movement reference" /></div>
                 <div className="sm:col-span-2"><Label>Note (optional)</Label><Input className="mt-1" value={transferForm.notes} onChange={event => setTransferForm(value => ({ ...value, notes: event.target.value }))} placeholder="Reason for the transfer" /></div>
@@ -195,7 +185,7 @@ export default function StorehousePage() {
             </tbody></table>{!products.length && <p className="p-8 text-center text-sm text-muted-foreground">No active inventory products are assigned to this branch.</p>}</CardContent></Card>
 
             <Card className="rounded-md"><CardHeader><CardTitle className="text-base">Recent movements</CardTitle></CardHeader><CardContent className="overflow-x-auto p-0"><table className="w-full min-w-[680px] text-sm"><thead className="bg-muted/60 text-left"><tr><th className="p-3">Date</th><th className="p-3">Product</th><th className="p-3">Direction</th><th className="p-3 text-right">Quantity</th><th className="p-3">Reference / note</th></tr></thead><tbody>
-              {movements.map(movement => <tr key={movement.id} className="border-t"><td className="p-3 whitespace-nowrap">{new Date(movement.createdAt).toLocaleString()}</td><td className="p-3">{movement.product.name}</td><td className="p-3"><Badge variant="outline">{movement.direction === 'to_storehouse' ? 'To storehouse' : 'To selling inventory'}</Badge></td><td className="p-3 text-right tabular-nums">{qty(movement.quantity)} {movement.product.baseUnit}</td><td className="p-3">{[movement.reference, movement.notes].filter(Boolean).join(' · ') || '—'}</td></tr>)}
+              {movements.map(movement => <tr key={movement.id} className="border-t"><td className="p-3 whitespace-nowrap">{new Date(movement.createdAt).toLocaleString()}</td><td className="p-3">{movement.product.name}</td><td className="p-3"><Badge variant="outline">{movement.direction === 'opening_stock' ? 'Opening stock' : movement.direction === 'to_storehouse' ? 'To storehouse' : 'To selling inventory'}</Badge></td><td className="p-3 text-right tabular-nums">{qty(movement.quantity)} {movement.product.baseUnit}</td><td className="p-3">{[movement.reference, movement.notes].filter(Boolean).join(' · ') || '—'}</td></tr>)}
             </tbody></table>{!movements.length && <p className="p-8 text-center text-sm text-muted-foreground">No stock movements recorded for this location.</p>}</CardContent></Card>
           </> : <Card className="rounded-md"><CardContent className="p-8 text-center text-sm text-muted-foreground">{activeStorehouses.length ? 'Select a storehouse to view its stock and transfers.' : 'Create a storehouse in this branch to start separating reserve stock from selling inventory.'}</CardContent></Card>}
         </div>
@@ -203,7 +193,7 @@ export default function StorehousePage() {
     </>}
 
     <Dialog open={locationOpen} onOpenChange={open => { if (!open) setLocationOpen(false) }}>
-      <DialogContent><DialogHeader><DialogTitle>{editing ? 'Edit storehouse' : 'Create storehouse'}</DialogTitle><DialogDescription>Storehouses are internal stock locations within the selected branch; they are not separate branches.</DialogDescription></DialogHeader>
+      <DialogContent className="max-h-[90dvh] w-[calc(100%-1rem)] overflow-y-auto sm:max-w-lg"><DialogHeader><DialogTitle>{editing ? 'Edit storehouse' : 'Create storehouse'}</DialogTitle><DialogDescription>Storehouses are internal stock locations within the selected branch; they are not separate branches.</DialogDescription></DialogHeader>
         <div className="space-y-4"><div><Label>Storehouse name</Label><Input className="mt-1" value={locationForm.name} onChange={event => setLocationForm(value => ({ ...value, name: event.target.value }))} placeholder="Main reserve, back room, bulk store" /></div><div><Label>Location detail (optional)</Label><Input className="mt-1" value={locationForm.address} onChange={event => setLocationForm(value => ({ ...value, address: event.target.value }))} placeholder="Building, room or area" /></div></div>
         <DialogFooter><Button variant="outline" onClick={() => setLocationOpen(false)}>Cancel</Button><Button onClick={() => void saveLocation()} disabled={busy}>{busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}Save storehouse</Button></DialogFooter>
       </DialogContent>

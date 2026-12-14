@@ -427,6 +427,7 @@ export const inventoryApi = {
       price: data.unit_price,
       cost: data.cost_price !== '' && data.cost_price != null ? Number(data.cost_price) : 0,
       quantity: data.quantity !== '' && data.quantity != null ? Number(data.quantity) : 0,
+      initialStorehouseId: data.initialStorehouseId || undefined,
       minStock: data.low_stock_alert,
       sku: data.product_id || data.sku,
       barcode: data.barcode || null,
@@ -2210,4 +2211,12 @@ export const platformPaymentsApi = {
     api.get<{ settlements: any[] }>('/api/platform/payments/settlements'),
   tenant: (tenantId: string) =>
     api.get<any>(`/api/platform/payments/tenants/${tenantId}`),
+  adapters: () =>
+    api.get<{ adapters: Array<{ key: string; name: string; methods: string[]; channels: string[]; countries: string[]; currencies: string[] }> }>('/api/platform/payments/adapters'),
+  createTenantAccount: (tenantId: string, data: { provider?: string; adapter?: string; label?: string; country?: string; currency?: string; accountNo?: string; credentials?: Record<string, string>; methods?: string[]; branchId?: string; settlementAccount?: string; config?: Record<string, unknown>; status?: string }) =>
+    api.post<{ account: MerchantPaymentAccountRecord }>(`/api/platform/payments/tenants/${tenantId}/accounts`, { body: data }),
+  updateTenantAccount: (tenantId: string, accountId: string, data: Record<string, unknown>) =>
+    api.patch<{ account: MerchantPaymentAccountRecord }>(`/api/platform/payments/tenants/${tenantId}/accounts/${accountId}`, { body: data }),
+  validateTenantAccount: (tenantId: string, accountId: string) =>
+    api.post<{ account: MerchantPaymentAccountRecord; valid: boolean; configured?: boolean; missing?: string[] }>(`/api/platform/payments/tenants/${tenantId}/accounts/${accountId}/validate`, { body: {} }),
 }

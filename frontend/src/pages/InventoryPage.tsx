@@ -267,6 +267,9 @@ export default function InventoryPage() {
   const [categories, setCategories] = useState<Array<{ id: string; name: string }>>([])
   const [productAttributeOptions, setProductAttributeOptions] = useState<ProductAttributeOptions>(emptyProductAttributeOptions)
   const [branches, setBranches] = useState<BranchOption[]>([])
+  const [storehouseOptions, setStorehouseOptions] = useState<Array<{ id: string; name: string }>>([])
+  const [storehousesLoading, setStorehousesLoading] = useState(false)
+  const [initialStockLocationId, setInitialStockLocationId] = useState('')
   const [branchFilter, setBranchFilter] = useState('')
   const [formData, setFormData] = useState<FormData>(initialFormData)
   const [showUncategorizedOnly, setShowUncategorizedOnly] = useState(false)
@@ -302,6 +305,10 @@ export default function InventoryPage() {
   const canEditProduct = hasPermission('canEditProduct')
   const canDeleteProduct = hasPermission('canDeleteProduct')
   const canAdjustStockOut = hasPermission('canAdjustStock')
+  const canTransferStorehouseStock = hasPermission('canTransferStorehouseStock')
+  const canViewStorehouse = hasPermission('canViewStorehouse')
+  const storehouseFeatureEnabled = hasFeature('inventory.storehouse')
+  const canChooseStorehouse = storehouseFeatureEnabled && canViewStorehouse && canTransferStorehouseStock
   const canAdjustStock = (canAdjustStockOut || hasPermission('canRecordStockIn')) && adjustmentsFeatureEnabled
   const openingStockUnit = sellingUnits.find(unit => unit.unitName === openingStockUnitName)
   const inferredOpeningFactor = openingStockUnitName
@@ -447,6 +454,30 @@ export default function InventoryPage() {
   useEffect(() => {
     loadBranches()
   }, [user?.id])
+
+  useEffect(() => {
+    if (!showForm || editingItem || !canChooseStorehouse || !formData.branchId || !online || formData.itemType !== 'product') {
+      setStorehouseOptions([])
+      setStorehousesLoading(false)
+      if (!canChooseStorehouse || editingItem) setInitialStockLocationId('')
+      return
+    }
+    let active = true
+    setStorehousesLoading(true)
+    apiFetch(`/api/storehouses?branchId=${encodeURIComponent(formData.branchId)}`)
+      .then(async response => {
+        const payload = await response.json().catch(() => [])
+        if (!response.ok) throw new Error(payload?.error || payload?.message || 'Could not load storehouses')
+        if (active) setStorehouseOptions(Array.isArray(payload) ? payload.filter((row: any) => row.isActive) : [])
+      })
+      .catch(error => {
+        if (!active) return
+        setStorehouseOptions([])
+        toast({ variant: 'destructive', title: error instanceof Error ? error.message : 'Could not load storehouses' })
+      })
+      .finally(() => { if (active) setStorehousesLoading(false) })
+    return () => { active = false }
+  }, [showForm, editingItem, canChooseStorehouse, formData.branchId, formData.itemType, online, toast])
 
   useEffect(() => {
     loadInventory()
@@ -641,6 +672,10 @@ export default function InventoryPage() {
       toast({ variant: 'destructive', title: 'Enter up to 3 decimals for the counted quantity; converted stock is stored to 6 decimals' })
       return
     }
+    if (initialStockLocationId && (!canChooseStorehouse || !online || !formData.branchId)) {
+      toast({ variant: 'destructive', title: 'Storehouse opening stock requires an active internet connection and Storehouse view/transfer permissions' })
+      return
+    }
     if (formData.itemType === 'product' && requiresPackageContents(formData.baseUnit) && (!Number(formData.contentsPerBaseUnit) || !formData.contentsUnit.trim())) {
       toast({ variant: 'destructive', title: `Enter how many inner units are in each ${formData.baseUnit}` })
       return
@@ -765,7 +800,7 @@ export default function InventoryPage() {
         }
         let printableProduct: Pick<InventoryItem, 'product_name' | 'barcode' | 'size' | 'brand' | 'design'> | null = null
         if (online) {
-          const result = await inventoryApi.create({ ...formData, quantity: openingStockBaseQuantity, linkedItemIds: hasFeature('service.job_cards') ? formData.linkedItemIds : undefined })
+          const result = await inventoryApi.create({ ...formData, quantity: openingStockBaseQuantity, initialStorehouseId: initialStockLocationId || undefined, linkedItemIds: hasFeature('service.job_cards') ? formData.linkedItemIds : undefined })
           const savedProduct = (result as any)?.product || result
           printableProduct = {
             product_name: savedProduct?.name || formData.product_name,
@@ -1012,6 +1047,7 @@ export default function InventoryPage() {
       duration: item.duration || '',
     })
     setOpeningStockUnitName('')
+    setInitialStockLocationId('')
     // Load selling units for this product
     const units = multiUnitEnabled ? ((item as any).units || []) : []
     setSellingUnits(units.map((u: any) => ({ id: u.id, unitName: u.unitName, conversionFactor: u.conversionFactor, sellingPrice: u.sellingPrice, isDefault: u.isDefault })))
@@ -1053,6 +1089,7 @@ export default function InventoryPage() {
     })
     setSellingUnits([])
     setOpeningStockUnitName('')
+    setInitialStockLocationId('')
     setNewUnit({ unitName: '', conversionFactor: 1, sellingPrice: 0, isDefault: false })
     setNewUnitOption('custom')
     setCategoryOpen(false)
@@ -1067,6 +1104,7 @@ export default function InventoryPage() {
     setFormData(initialFormData)
     setSellingUnits([])
     setOpeningStockUnitName('')
+    setInitialStockLocationId('')
     setNewUnit({ unitName: '', conversionFactor: 1, sellingPrice: 0, isDefault: false })
     setNewUnitOption('custom')
     setShowBarcodeScanner(false)
@@ -1826,7 +1864,7 @@ export default function InventoryPage() {
               ) : (
                 <div className="space-y-2">
                   <Label htmlFor="quantity">Opening Stock <span className="text-red-500">*</span></Label>
-                  <div className="grid grid-cols-[minmax(0,1fr)_minmax(120px,0.8fr)] gap-2">
+                  <div className="grid min-w-0 grid-cols-1 gap-2 min-[380px]:grid-cols-[minmax(0,1fr)_minmax(120px,0.8fr)]">
                     <Input
                       id="quantity"
                       type="number"
@@ -1851,6 +1889,14 @@ export default function InventoryPage() {
                     {openingStockUnitName ? `${sellingUnitConversionLabel(openingStockUnitName, openingStockFactor, formData.baseUnit, formData.contentsUnit, Number(formData.contentsPerBaseUnit || 0))}. ` : ''}
                     Inventory is stored as {formatQty(openingStockBaseQuantity)} {formData.baseUnit || 'Piece'}.
                   </p>
+                  {canChooseStorehouse && <div className="space-y-2 rounded-md border bg-muted/20 p-3 sm:col-span-2">
+                    <Label htmlFor="initial-stock-location">Opening stock destination</Label>
+                    <select id="initial-stock-location" value={initialStockLocationId} onChange={event => setInitialStockLocationId(event.target.value)} disabled={storehousesLoading || !online} className="h-10 w-full min-w-0 rounded-md border bg-background px-3 text-sm">
+                      <option value="">Selling inventory</option>
+                      {storehouseOptions.map(location => <option key={location.id} value={location.id}>Storehouse: {location.name}</option>)}
+                    </select>
+                    <p className="text-xs text-muted-foreground">Choose a storehouse to keep this opening quantity out of selling stock. {storehousesLoading ? 'Loading locations…' : !online ? 'Connect to the internet to use storehouse stock.' : storehouseOptions.length === 0 ? <><a href="/tenant/inventory/storehouse" className="font-medium text-primary underline underline-offset-2">Create a storehouse</a> in this branch first.</> : 'The item is created in Inventory; only its opening stock location changes.'}</p>
+                  </div>}
                 </div>
               )}
               <div className="space-y-2">

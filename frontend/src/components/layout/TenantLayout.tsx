@@ -1344,24 +1344,26 @@ export function TenantLayout() {
       </aside>
       {/* Content area: navbar starts after sidebar, then main content */}
       <div className="lg:pl-64">
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b bg-card/95 px-4 shadow-sm backdrop-blur lg:px-6">
-          <div className="flex items-center gap-3">
-            <Button variant="ghost" size="icon" className="lg:hidden" onClick={() => setSidebarOpen(true)}><Menu className="h-5 w-5" /></Button>
+        <header className="sticky top-0 z-30 flex h-16 min-w-0 items-center justify-between gap-1 border-b bg-card/95 px-2 shadow-sm backdrop-blur sm:px-4 lg:px-6">
+          <div className="flex shrink-0 items-center">
+            <Button variant="ghost" size="icon" className="h-9 w-9 lg:hidden" onClick={() => setSidebarOpen(true)}><Menu className="h-5 w-5" /></Button>
           </div>
           <div className="flex-1" />
-          {!waiterMode && <><SyncIndicator />
-          <BusinessChatWidget />
-          <button
-            type="button"
-            onClick={toggleTheme}
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-muted hover:text-foreground"
-            aria-label="Toggle theme"
-          >
-            {theme === 'light' ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
-          </button>
-          <NotificationBell />
-          <WidgetLauncher /></>}
-          {waiterMode ? <Button variant="outline" size="sm" onClick={handleWaiterSignOut} title="Sign out this waiter and let the next waiter confirm their PIN"><LogOut className="mr-2 h-4 w-4" />Sign out waiter</Button> : <div className="group relative" ref={profileRef}>
+          {!waiterMode && <div className="flex min-w-0 shrink-0 items-center gap-0.5 sm:gap-1">
+            <div className="max-sm:[&_span]:sr-only"><SyncIndicator /></div>
+            <BusinessChatWidget />
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-muted hover:text-foreground sm:h-9 sm:w-9"
+              aria-label="Toggle theme"
+            >
+              {theme === 'light' ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
+            </button>
+            <NotificationBell />
+            <WidgetLauncher />
+          </div>}
+          {waiterMode ? <Button variant="outline" size="sm" onClick={handleWaiterSignOut} title="Sign out this waiter and let the next waiter confirm their PIN"><LogOut className="mr-2 h-4 w-4" />Sign out waiter</Button> : <div className="group relative shrink-0" ref={profileRef}>
             <button
               type="button"
               onClick={() => setProfileOpen(v => !v)}
