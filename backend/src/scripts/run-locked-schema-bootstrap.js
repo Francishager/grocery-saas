@@ -72,6 +72,7 @@ const requiredScripts = [
   'ensure-user-two-factor-schema.js',
   'ensure-transaction-accounts-limit-schema.js',
   'ensure-business-profile-schema.js',
+  'ensure-jibusales-pay-schema.js',
 ];
 
 const optionalScripts = [

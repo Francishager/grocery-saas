@@ -961,6 +961,13 @@ model UserPermission {
   canViewStorehouse                      Boolean  @default(false)
   canManageStorehouses                   Boolean  @default(false)
   canTransferStorehouseStock              Boolean  @default(false)
+  // JibuSales Pay
+  canViewPayments                        Boolean  @default(false)
+  canCreatePayments                      Boolean  @default(false)
+  canRefundPayments                      Boolean  @default(false)
+  canManagePaymentAccounts               Boolean  @default(false)
+  canViewPaymentDevices                  Boolean  @default(false)
+  canViewPaymentSettlements              Boolean  @default(false)
   // Purchases / Payables
   canCreatePurchase                      Boolean  @default(false)
   canViewPurchase                        Boolean  @default(false)
