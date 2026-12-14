@@ -140,8 +140,9 @@ export default function SalesPage() {
   const [phoneNumber, setPhoneNumber] = useState('')
   const [transactionId, setTransactionId] = useState('')
   const [jibuPayAccounts, setJibuPayAccounts] = useState<any[]>([])
-  const [gatewayMethod, setGatewayMethod] = useState<'mobile_money' | 'qr' | 'checkout'>('mobile_money')
   const [gatewayPhone, setGatewayPhone] = useState('')
+  const isJibuPayMode = paymentMode.startsWith('jibusales_pay')
+  const gatewayMethod: 'mobile_money' | 'qr' | 'checkout' = paymentMode === 'jibusales_pay_qr' ? 'qr' : paymentMode === 'jibusales_pay_checkout' ? 'checkout' : 'mobile_money'
   const [gatewayPayment, setGatewayPayment] = useState<{ payment: any; sale: any; paymentError?: string | null; printWindow?: Window | null } | null>(null)
   const [gatewayStatus, setGatewayStatus] = useState<string>('')
   const [gatewayQrDataUrl, setGatewayQrDataUrl] = useState('')
@@ -811,7 +812,7 @@ export default function SalesPage() {
       toast({ variant: 'destructive', title: 'Item must sync before sale', description: 'A product created on this device must reach the business server before it can be sold offline.' })
       return
     }
-    if (!online && paymentMode === 'jibusales_pay') {
+    if (!online && isJibuPayMode) {
       toast({ variant: 'destructive', title: 'JibuSales Pay needs internet', description: 'Gateway collection requires an online connection. Choose another payment method instead.' })
       return
     }
@@ -920,8 +921,8 @@ export default function SalesPage() {
     }
 
     try {
-      const isJibuPayCheckout = paymentMode === 'jibusales_pay'
-      const result = await salesApi.checkout(cart, paymentMode, invoiceCashDiscount, {
+      const isJibuPayCheckout = isJibuPayMode
+      const result = await salesApi.checkout(cart, isJibuPayCheckout ? 'jibusales_pay' : paymentMode, invoiceCashDiscount, {
         mobileProvider: paymentMode === 'mobile_money' ? mobileProvider : undefined,
         phoneNumber: paymentMode === 'mobile_money' ? phoneNumber : undefined,
         transactionId: ['mobile_money', 'card'].includes(paymentMode) ? transactionId : undefined,
@@ -1698,7 +1699,7 @@ export default function SalesPage() {
                     </div>
 
                     {/* Amount Paid + Change — not needed for gateway collections */}
-                    {paymentMode !== 'jibusales_pay' && (
+                    {!isJibuPayMode && (
                     <div className="space-y-2 mb-4 p-3 rounded-lg border bg-muted/30">
                       <div className="flex items-center justify-between gap-2">
                           <label className="text-sm font-medium">Amount Paid ({transactionCurrency})</label>
@@ -1736,7 +1737,9 @@ export default function SalesPage() {
                         <option value="cash">Cash</option>
                         <option value="mobile_money">Mobile Money</option>
                         <option value="card">Card</option>
-                        {jibuPayAvailable && <option value="jibusales_pay">JibuSales Pay</option>}
+                        {jibuPayAvailable && <option value="jibusales_pay_momo">JibuSales Pay — Mobile Money</option>}
+                        {jibuPayAvailable && <option value="jibusales_pay_qr">JibuSales Pay — QR Code</option>}
+                        {jibuPayAvailable && <option value="jibusales_pay_checkout">JibuSales Pay — Card / Pay by Link</option>}
                       </select>
                     </div>
 
@@ -1796,21 +1799,9 @@ export default function SalesPage() {
                     )}
 
                     {/* JibuSales Pay collection */}
-                    {paymentMode === 'jibusales_pay' && (
+                    {isJibuPayMode && (
                       <div className="space-y-3 mb-4 p-3 rounded-lg border bg-muted/30">
                         <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">JibuSales Pay Collection</p>
-                        <div>
-                          <label className="text-sm font-medium">Collection Method</label>
-                          <select
-                            value={gatewayMethod}
-                            onChange={(e) => setGatewayMethod(e.target.value as 'mobile_money' | 'qr' | 'checkout')}
-                            className="w-full mt-1 rounded-md border border-input bg-background px-3 py-2 text-sm"
-                          >
-                            <option value="mobile_money">Mobile Money — USSD push to customer phone</option>
-                            <option value="qr">QR Code — customer scans to pay</option>
-                            <option value="checkout">Card / pay-by-link checkout</option>
-                          </select>
-                        </div>
                         {gatewayMethod === 'mobile_money' && (
                           <div>
                             <label className="text-sm font-medium">Customer Phone *</label>
@@ -1820,7 +1811,14 @@ export default function SalesPage() {
                               placeholder="e.g. 0771234567"
                               type="tel"
                             />
+                            <p className="text-xs text-muted-foreground mt-1">A USSD payment prompt is sent to this number — the customer approves it on their phone.</p>
                           </div>
+                        )}
+                        {gatewayMethod === 'qr' && (
+                          <p className="text-xs text-muted-foreground">A QR code is generated after checkout — the customer scans it to pay.</p>
+                        )}
+                        {gatewayMethod === 'checkout' && (
+                          <p className="text-xs text-muted-foreground">A secure checkout link is generated after checkout — the customer pays by card or mobile money online.</p>
                         )}
                         <p className="text-xs text-muted-foreground">The sale is recorded now and marked paid automatically when the customer completes the payment. If it fails or expires, collect the balance later from JibuSales Pay.</p>
                       </div>
@@ -1829,14 +1827,14 @@ export default function SalesPage() {
                     <Button
                       className="w-full"
                       onClick={handleCheckout}
-                      disabled={processing || (paymentMode !== 'jibusales_pay' && !hasValidAmountPaid) || cartTotal <= 0 || unitsPerBase <= 0 || !freshRateAvailable || (
-                        paymentMode === 'jibusales_pay' ? (!jibuPayAvailable || (gatewayMethod === 'mobile_money' && !gatewayPhone.trim())) :
+                      disabled={processing || (!isJibuPayMode && !hasValidAmountPaid) || cartTotal <= 0 || unitsPerBase <= 0 || !freshRateAvailable || (
+                        isJibuPayMode ? (!jibuPayAvailable || (gatewayMethod === 'mobile_money' && !gatewayPhone.trim())) :
                         paymentMode === 'mobile_money' ? (!mobileProvider || !phoneNumber.trim() || !transactionId.trim()) :
                         paymentMode === 'card' ? !transactionId.trim() :
                         false
                       )}
                     >
-                      {processing ? 'Processing...' : paymentMode === 'jibusales_pay' ? 'Send Payment Request' : 'Complete Sale'}
+                      {processing ? 'Processing...' : isJibuPayMode ? 'Send Payment Request' : 'Complete Sale'}
                     </Button>
                   </div>
                 </>

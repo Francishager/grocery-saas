@@ -169,6 +169,7 @@ const allowedOrigins = new Set([
   "https://core.jibusales.app",
   "https://app.jibusales.app",
   "https://jibusales.app",
+  "https://www.jibusales.app",
   "https://jibusales.jibusales00.workers.dev",
   "https://grocery-saas.grocerysaas.workers.dev",
   ...configuredOrigins,
@@ -191,7 +192,7 @@ app.use(
       if (!origin) return cb(null, true);
       if (allowedOrigins.has(origin)) return cb(null, true);
       if (process.env.NODE_ENV !== 'production' && /^https?:\/\/localhost(?::\d+)?$/.test(origin)) return cb(null, true);
-      cb(new Error("CORS: Origin not allowed"), false);
+      cb(new Error(`CORS: Origin not allowed (${origin})`), false);
     },
   })
 );
