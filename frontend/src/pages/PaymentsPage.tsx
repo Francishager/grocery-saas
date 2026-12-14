@@ -370,7 +370,6 @@ export default function PaymentsPage() {
           <p className="text-sm text-muted-foreground">Accept mobile money, cards and QR payments — every shilling reconciled.</p>
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" onClick={() => { loadOverview(); loadPayments(); loadExtra() }}><RefreshCw className="h-4 w-4 mr-2" /> Refresh</Button>
           {canManageAccounts && <Button variant="outline" onClick={() => setAccountOpen(true)}><Settings2 className="h-4 w-4 mr-2" /> Payment Methods</Button>}
           {canCreate && <Button onClick={() => setInitiateOpen(true)}><Plus className="h-4 w-4 mr-2" /> Collect Payment</Button>}
         </div>
