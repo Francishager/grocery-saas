@@ -5,6 +5,7 @@ import { runSchemaGroup } from '../utils/runtimeSchemaBootstrap.js';
 
 const requiredScripts = [
   'ensure-user-security-schema.js',
+  'ensure-user-permission-columns.js',
   'ensure-sale-tax-schema.js',
   'ensure-branch-attendance-schema.js',
   'ensure-trash-schema.js',
@@ -73,6 +74,7 @@ const requiredScripts = [
   'ensure-transaction-accounts-limit-schema.js',
   'ensure-business-profile-schema.js',
   'ensure-jibusales-pay-schema.js',
+  'ensure-education-schema.js',
 ];
 
 const optionalScripts = [

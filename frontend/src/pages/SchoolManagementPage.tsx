@@ -97,6 +97,7 @@ export default function SchoolManagementPage({ section }: { section: SchoolSecti
   const [reportTermId, setReportTermId] = useState('')
   const [expandedStudentId, setExpandedStudentId] = useState('')
   const [expandedFeeId, setExpandedFeeId] = useState('')
+  const [waiveState, setWaiveState] = useState<{ feeId: string; reason: string } | null>(null)
 
   const canViewStudents = hasPermission('canViewSchoolStudents')
   const canManageStudents = hasPermission('canCreateSchoolStudents') || hasPermission('canEditSchoolStudents') || hasPermission(['canCreateSchoolStudents', 'canEditSchoolStudents'])
@@ -749,7 +750,12 @@ export default function SchoolManagementPage({ section }: { section: SchoolSecti
                       return (
                         <FeeRow key={f.id} fee={f} balance={balance} expanded={expandedFeeId === f.id} onToggle={() => setExpandedFeeId(expandedFeeId === f.id ? '' : f.id)} canManage={canManageFees} saving={saving} pay={pay} setPay={v => setPaymentForm({ ...paymentForm, [f.id]: v })}
                           onPay={async () => { await run(() => request(`/api/school/fees/${f.id}/payments`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amount: Number(pay.amount), method: pay.method, reference: pay.reference }) }), 'Payment recorded.'); setExpandedFeeId('') }}
-                          onWaive={async () => { const reason = window.prompt('Reason for waiving (optional):') ?? ''; await run(() => request(`/api/school/fees/${f.id}/waive`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) }), 'Charge waived.') }}
+                          waiving={waiveState?.feeId === f.id}
+                          waiveReason={waiveState?.reason || ''}
+                          setWaiveReason={(v: string) => setWaiveState(s => s ? { ...s, reason: v } : s)}
+                          onWaive={() => setWaiveState({ feeId: f.id, reason: '' })}
+                          onCancelWaive={() => setWaiveState(null)}
+                          onConfirmWaive={async () => { const reason = waiveState?.reason || ''; const res = await run(() => request(`/api/school/fees/${f.id}/waive`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) }), 'Charge waived.'); if (res) setWaiveState(null) }}
                           onStatement={async () => { const data = await request<any>(`/api/school/fees/statement/${f.studentId}`); setStatement(data) }} />
                       )
                     })}
@@ -850,7 +856,7 @@ function StatusBadge({ status }: { status: string }) {
   return <span className={`rounded-full px-2 py-0.5 text-xs font-medium capitalize ${map[status] || 'bg-muted text-muted-foreground'}`}>{status}</span>
 }
 
-function FeeRow({ fee: f, balance, expanded, onToggle, canManage, saving, pay, setPay, onPay, onWaive, onStatement }: any) {
+function FeeRow({ fee: f, balance, expanded, onToggle, canManage, saving, pay, setPay, onPay, waiving, waiveReason, setWaiveReason, onWaive, onCancelWaive, onConfirmWaive, onStatement }: any) {
   return (
     <>
       <tr className="border-b last:border-0">
@@ -874,7 +880,15 @@ function FeeRow({ fee: f, balance, expanded, onToggle, canManage, saving, pay, s
                 <Select value={pay.method} onChange={v => setPay({ ...pay, method: v })} className="w-36"><option value="cash">Cash</option><option value="mobile_money">Mobile Money</option><option value="bank">Bank</option><option value="card">Card</option><option value="other">Other</option></Select>
                 <Input placeholder="Reference" className="h-9 w-36 text-sm" value={pay.reference} onChange={e => setPay({ ...pay, reference: e.target.value })} />
                 <Button size="sm" disabled={saving || !pay.amount} onClick={onPay}>{saving ? 'Saving…' : 'Record payment'}</Button>
-                <Button size="sm" variant="ghost" className="text-red-600" onClick={onWaive}>Waive</Button>
+                {waiving ? (
+                  <>
+                    <Input placeholder="Reason for waiving (optional)" className="h-9 w-56 text-sm" value={waiveReason} onChange={e => setWaiveReason(e.target.value)} />
+                    <Button size="sm" variant="destructive" disabled={saving} onClick={onConfirmWaive}>{saving ? 'Saving…' : 'Confirm waive'}</Button>
+                    <Button size="sm" variant="ghost" onClick={onCancelWaive}>Cancel</Button>
+                  </>
+                ) : (
+                  <Button size="sm" variant="ghost" className="text-red-600" onClick={onWaive}>Waive</Button>
+                )}
               </>
             )}
             {f.waivedReason && <span className="text-xs text-muted-foreground">Waived: {f.waivedReason}</span>}
