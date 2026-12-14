@@ -1,5 +1,5 @@
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom'
-import { LayoutDashboard, Building2, CreditCard, Settings, Mail, Users, Wallet, LogOut, Menu, Shield, Activity, Sun, Moon, Gift, BookOpen, Factory, Store, Fuel, KeyRound, LoaderCircle, CalendarClock, MessageCircle, Quote, BarChart3, ArrowDownToLine } from 'lucide-react'
+import { LayoutDashboard, Building2, CreditCard, Settings, Mail, Users, Wallet, LogOut, Menu, Shield, Activity, Sun, Moon, Gift, BookOpen, Factory, Store, Fuel, KeyRound, LoaderCircle, CalendarClock, MessageCircle, Quote, BarChart3, ArrowDownToLine, Smartphone } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
@@ -22,6 +22,7 @@ const navItems: Array<{ to: string; label: string; icon: typeof LayoutDashboard;
   { to: '/saas/hr-settings', label: 'HR Module', icon: Users, permission: 'view_all_tenants' },
   { to: '/saas/subscriptions', label: 'Subscriptions', icon: Wallet, permission: 'view_tenant_billing' },
   { to: '/saas/payouts', label: 'Payouts', icon: ArrowDownToLine, permission: 'view_tenant_billing' },
+  { to: '/saas/payments', label: 'Payments', icon: Smartphone, permission: 'view_tenant_billing' },
   { to: '/saas/owners', label: 'Owners', icon: Users, permission: 'view_platform_users', permissions: ['view_platform_users', 'invite_business_owners'] },
   { to: '/saas/staff', label: 'Platform Staff', icon: Users, permission: 'manage_platform_staff' },
   { to: '/saas/invitations', label: 'Invitations', icon: Mail, permission: 'invite_business_owners' },

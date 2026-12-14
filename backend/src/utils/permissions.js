@@ -83,6 +83,9 @@ const PERMISSION_TO_FEATURES = {
   canAdjustStock: ['inventory.stock', 'inventory.adjustments', 'inventory'],
   canRecordStockIn: ['inventory.stock', 'inventory'],
   canTransferStock: ['inventory.transfers', 'multi_branch.transfers', 'inventory'],
+  canViewStorehouse: ['inventory.storehouse'],
+  canManageStorehouses: ['inventory.storehouse'],
+  canTransferStorehouseStock: ['inventory.storehouse'],
   canImportInventory: ['inventory.import', 'developer.data_importer', 'inventory'],
   canCreatePurchase: ['purchases', 'suppliers.purchase_orders', 'suppliers'],
   canViewPurchase: ['purchases', 'suppliers.purchase_orders', 'suppliers'],
@@ -378,6 +381,12 @@ const PERMISSION_TO_FEATURES = {
   canDeleteTransactionAccount: ['accounting', 'expenses'],
   canCreateWithdrawal: ['receivables', 'receivables.payments'],
   canUseCash: ['sales', 'sales.pos', 'receivables', 'receivables.payments', 'accounting', 'expenses', 'payables', 'payables.payments', 'hr'],
+  canViewPayments: ['jibusales_pay'],
+  canCreatePayments: ['jibusales_pay', 'payments.mobile_money', 'payments.cards', 'payments.qr'],
+  canRefundPayments: ['jibusales_pay'],
+  canManagePaymentAccounts: ['jibusales_pay'],
+  canViewPaymentDevices: ['jibusales_pay', 'payments.terminals'],
+  canViewPaymentSettlements: ['jibusales_pay', 'payments.settlements'],
   canUseMobileMoney: ['sales', 'sales.pos', 'receivables', 'receivables.payments', 'accounting', 'expenses', 'payables', 'payables.payments', 'hr'],
   canUseBank: ['sales', 'sales.pos', 'receivables', 'receivables.payments', 'accounting', 'expenses', 'payables', 'payables.payments', 'hr'],
   canUseCard: ['sales', 'sales.pos', 'receivables', 'receivables.payments', 'accounting', 'expenses', 'payables', 'payables.payments', 'hr'],
@@ -445,7 +454,7 @@ export const ALL_PERMISSION_KEYS = [
   // Sales
   "canCreateSale", "canViewSale", "canEditSale", "canDeleteSale", "canRefundSale",
   // Inventory
-  "canCreateProduct", "canViewProduct", "canViewPriceHistory", "canEditProduct", "canDeleteProduct", "canAdjustStock", "canRecordStockIn", "canTransferStock",
+  "canCreateProduct", "canViewProduct", "canViewPriceHistory", "canEditProduct", "canDeleteProduct", "canAdjustStock", "canRecordStockIn", "canTransferStock", "canViewStorehouse", "canManageStorehouses", "canTransferStorehouseStock",
   // Purchases / Payables
   "canCreatePurchase", "canViewPurchase", "canEditPurchase", "canDeletePurchase",
   "canCreatePayable", "canViewPayable", "canEditPayable", "canDeletePayable",
@@ -537,6 +546,9 @@ export const ALL_PERMISSION_KEYS = [
   "canCreateTransactionAccount", "canEditTransactionAccount", "canDeleteTransactionAccount", "canCreateWithdrawal",
   // Payment Methods (for spending — expenses, payables)
   "canUseCash", "canUseMobileMoney", "canUseBank", "canUseCard",
+  // JibuSales Pay — customer payment acceptance
+  "canViewPayments", "canCreatePayments", "canRefundPayments",
+  "canManagePaymentAccounts", "canViewPaymentDevices", "canViewPaymentSettlements",
   // Data Import
   "canImportInventory",
 ].filter((key) => !LEGACY_REPORT_GROUP_PERMISSION_KEYS.includes(key));
@@ -594,6 +606,7 @@ export const PERMISSION_CATEGORIES = [
   { id: 'accounting', name: 'Accounting' },
   { id: 'transactions', name: 'Transaction Accounts & Cash Movements' },
   { id: 'payment_methods', name: 'Payment Methods' },
+  { id: 'jibusales_pay', name: 'JibuSales Pay' },
 ];
 
 const PERMISSION_DETAIL_OVERRIDES = {
@@ -692,6 +705,9 @@ const PERMISSION_DETAIL_OVERRIDES = {
     name: 'Transfer stock',
     description: 'Move inventory between branches or stock locations.',
   },
+  canViewStorehouse: { name: 'View storehouse stock', description: 'View storehouse locations, quantities, and movement history.' },
+  canManageStorehouses: { name: 'Manage storehouse locations', description: 'Create, edit, or deactivate internal storehouse locations.' },
+  canTransferStorehouseStock: { name: 'Transfer storehouse stock', description: 'Move stock between a storehouse and the selling inventory in the same branch.' },
   canImportInventory: {
     name: 'Import inventory',
     description: 'Upload product, service, or stock data in bulk.',
@@ -1493,9 +1509,39 @@ const PERMISSION_DETAIL_OVERRIDES = {
     name: 'Use card payment method',
     description: 'Select card payments in supported payment screens.',
   },
+  canViewPayments: {
+    name: 'View JibuSales Pay transactions',
+    description: 'View payment transactions, statuses and the JibuSales Pay overview.',
+  },
+  canCreatePayments: {
+    name: 'Collect payments via JibuSales Pay',
+    description: 'Initiate mobile money, card and QR payment requests for customers.',
+  },
+  canRefundPayments: {
+    name: 'Refund JibuSales Pay payments',
+    description: 'Issue refunds against successful payment transactions where the provider supports them.',
+  },
+  canManagePaymentAccounts: {
+    name: 'Manage payment provider accounts',
+    description: 'Connect and configure mobile money, card and QR provider accounts for the business.',
+  },
+  canViewPaymentDevices: {
+    name: 'View payment devices',
+    description: 'View registered payment terminals and SoftPOS devices.',
+  },
+  canViewPaymentSettlements: {
+    name: 'View settlements & reconciliation',
+    description: 'View provider settlements, fees and reconciliation status.',
+  },
 };
 
+const JIBUSALES_PAY_PERMISSION_KEYS = new Set([
+  'canViewPayments', 'canCreatePayments', 'canRefundPayments',
+  'canManagePaymentAccounts', 'canViewPaymentDevices', 'canViewPaymentSettlements',
+]);
+
 function permissionCategoryForKey(key) {
+  if (JIBUSALES_PAY_PERMISSION_KEYS.has(key)) return 'jibusales_pay';
   const report = REPORT_PERMISSION_ITEMS.find(([id]) => reportPermissionKey(id) === key);
   if (report) return report[2];
   if (key === 'canPaySubscriptionInvoice') return 'subscription_billing';
@@ -1535,7 +1581,7 @@ function permissionCategoryForKey(key) {
   if (key.includes('Report') || key === 'canExportReport') return 'reports';
   if (key.includes('Receipt')) return 'receipts';
   if (key.includes('Sale') || key === 'canGiveDiscount') return 'sales';
-  if (key.includes('Product') || key.includes('Stock') || key.includes('PriceHistory') || key === 'canImportInventory') return 'inventory';
+  if (key.includes('Product') || key.includes('Stock') || key.includes('Storehouse') || key.includes('PriceHistory') || key === 'canImportInventory') return 'inventory';
   if (key.includes('Purchase')) return 'purchases';
   if (key.includes('Payable')) return 'payables';
   if (key.includes('Expense') || key === 'canViewStaffTillSheet') return 'expenses';

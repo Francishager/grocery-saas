@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { ProxyAgent } from 'undici';
 
-function relworxApiUrl(path) {
+export function relworxApiUrl(path) {
   const baseUrl = String(process.env.RELWORX_BASE_URL || 'https://payments.relworx.com/api').replace(/\/$/, '');
   const parsed = new URL(baseUrl);
   if (parsed.protocol !== 'https:') throw new Error('Payment provider API URL must use HTTPS');
@@ -24,7 +24,7 @@ export function getFixieProxyUrl() {
 
 let fixieDispatcher = null;
 
-function getFixieDispatcher() {
+export function getFixieDispatcher() {
   const proxyUrl = getFixieProxyUrl();
   if (!proxyUrl) return null;
   if (!fixieDispatcher) fixieDispatcher = new ProxyAgent(proxyUrl);

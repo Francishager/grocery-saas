@@ -47,6 +47,7 @@ model Branch {
   payrolls                   Payroll[]
   stockTransfersFrom         StockTransfer[]             @relation("TransferFrom")
   stockTransfersTo           StockTransfer[]             @relation("TransferTo")
+  storehouses                Storehouse[]
   restaurantTables           RestaurantTable[]
   restaurantMenuEntries      RestaurantMenuEntry[]
   restaurantOrders           RestaurantOrder[]
@@ -81,6 +82,10 @@ model Branch {
   taxPayments                TaxPayment[]
   creditNotes                CreditNote[]
   debitNotes                 DebitNote[]
+  merchantPaymentAccounts    MerchantPaymentAccount[]
+  paymentDevices             PaymentDevice[]
+  paymentTransactions        PaymentTransaction[]
+  paymentInvoices            PaymentInvoice[]
 
   createdAt  DateTime     @default(now())
   updatedAt  DateTime     @updatedAt
@@ -402,6 +407,17 @@ model Tenant {
   advisorDailyTipContents AdvisorDailyTipContent[]
   taxComponents           TenantTaxComponent[]
   promotions              Promotion[]
+
+  // =====================
+  // JIBUSALES PAY (payment orchestration)
+  // =====================
+  merchantPaymentAccounts MerchantPaymentAccount[]
+  paymentDevices          PaymentDevice[]
+  paymentTransactions     PaymentTransaction[]
+  paymentInvoices         PaymentInvoice[]
+  paymentEvents           PaymentEvent[]
+  paymentRefunds          PaymentRefund[]
+  paymentSettlements      PaymentSettlement[]
 
   @@map("tenants")
 }
@@ -942,6 +958,9 @@ model UserPermission {
   canAdjustStock                         Boolean  @default(false)
   canRecordStockIn                       Boolean  @default(false)
   canTransferStock                       Boolean  @default(false)
+  canViewStorehouse                      Boolean  @default(false)
+  canManageStorehouses                   Boolean  @default(false)
+  canTransferStorehouseStock              Boolean  @default(false)
   // Purchases / Payables
   canCreatePurchase                      Boolean  @default(false)
   canViewPurchase                        Boolean  @default(false)
@@ -1612,6 +1631,8 @@ model Product {
   salonWaitlistEntries          SalonWaitlistEntry[]
   priceHistory                  ProductPriceHistory[]
   procurementInvoiceLines       ProcurementInvoiceLine[]
+  storehouseStocks             StorehouseStock[]
+  storehouseMovements           StorehouseMovement[]
 
   @@index([tenantId, branchId])
   @@map("products")
@@ -1637,6 +1658,60 @@ model ProductPriceHistory {
   @@index([tenantId, branchId])
   @@index([productId, createdAt])
   @@map("product_price_history")
+}
+
+model Storehouse {
+  id        String   @id @default(cuid())
+  tenantId  String
+  branchId  String
+  branch    Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  name      String
+  address   String?
+  isActive  Boolean  @default(true)
+  createdBy String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  stocks    StorehouseStock[]
+  movements StorehouseMovement[]
+
+  @@index([tenantId, branchId, isActive])
+  @@map("storehouses")
+}
+
+model StorehouseStock {
+  id           String     @id @default(cuid())
+  tenantId     String
+  branchId     String
+  storehouseId String
+  storehouse   Storehouse @relation(fields: [storehouseId], references: [id], onDelete: Cascade)
+  productId    String
+  product      Product    @relation(fields: [productId], references: [id], onDelete: Restrict)
+  quantity     Decimal    @default(0) @db.Decimal(18, 6)
+  updatedAt    DateTime   @updatedAt
+
+  @@unique([storehouseId, productId])
+  @@index([tenantId, branchId, productId])
+  @@map("storehouse_stocks")
+}
+
+model StorehouseMovement {
+  id           String     @id @default(cuid())
+  tenantId     String
+  branchId     String
+  storehouseId String
+  storehouse   Storehouse @relation(fields: [storehouseId], references: [id], onDelete: Restrict)
+  productId    String
+  product      Product    @relation(fields: [productId], references: [id], onDelete: Restrict)
+  direction    String
+  quantity     Decimal    @db.Decimal(18, 6)
+  reference    String?
+  notes        String?
+  actorId      String?
+  createdAt    DateTime   @default(now())
+
+  @@index([tenantId, branchId, createdAt])
+  @@index([storehouseId, productId, createdAt])
+  @@map("storehouse_movements")
 }
 
 // Product Selling Units (Multi-UOM)
@@ -1919,6 +1994,7 @@ model Customer {
   receivableReconciliationReviews CustomerReceivableReconciliationReview[]
   withdrawals                     CustomerWithdrawal[]
   invoices                        Invoice[]
+  paymentInvoices                 PaymentInvoice[]
   rentals                         Rental[]
   saleReturns                     SaleReturn[]
   reservations                    Reservation[]
@@ -7522,4 +7598,279 @@ model EmailCampaignImage {
   @@index([campaignId])
   @@index([templateId])
   @@map("email_campaign_images")
+}
+
+// =====================================================
+// JIBUSALES PAY — PAYMENT ORCHESTRATION
+// Merchant-facing payment acceptance: mobile money, cards,
+// QR and terminals. Provider-agnostic; JibuSales never holds
+// merchant funds — providers settle to the merchant account.
+// =====================================================
+
+// A merchant's connected payment provider account (per provider/country).
+model MerchantPaymentAccount {
+  id           String  @id @default(cuid())
+  tenantId     String
+  tenant       Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branchId     String?
+  branch       Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  provider     String // relworx | pesapal | flutterwave | mtn_momo | ...
+  adapter      String // internal adapter key used to route calls
+  label        String // display name, e.g. "MTN MoMo — Main"
+  country      String  @default("UG") // ISO-3166 alpha-2
+  currency     String  @default("UGX")
+  accountNo    String? // provider-side merchant/account reference
+  credentials  Json    @default("{}") // encrypted envelope {enc,iv,tag,data}
+  methods      Json    @default("[]") // ["mobile_money","card","qr","terminal","softpos"]
+  capabilities Json    @default("{}") // provider-declared caps snapshot
+  status       String  @default("pending") // pending | active | suspended | disabled
+  isActive     Boolean @default(true)
+  settlementAccount String? // merchant bank/wallet settlement reference
+  config       Json    @default("{}") // provider-specific non-secret settings
+  createdByUserId String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  transactions PaymentTransaction[]
+  devices      PaymentDevice[]
+
+  @@index([tenantId, provider, status])
+  @@index([tenantId, country, currency])
+  @@map("merchant_payment_accounts")
+}
+
+// A registered acceptance device (dedicated terminal or SoftPOS-enabled phone).
+model PaymentDevice {
+  id        String  @id @default(cuid())
+  tenantId  String
+  tenant    Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branchId  String?
+  branch    Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  accountId String?
+  account   MerchantPaymentAccount? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  provider  String
+  name      String
+  deviceRef String? // provider-side terminal/device identifier
+  status    String  @default("active") // active | disabled | retired
+  meta      Json    @default("{}")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId, branchId, status])
+  @@map("payment_devices")
+}
+
+// A collectible payment request. One invoice can be settled by many
+// PaymentTransaction intents across different rails/providers.
+model PaymentInvoice {
+  id             String   @id @default(cuid())
+  tenantId       String
+  tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branchId       String?
+  branch         Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  customerId     String?
+  customer       Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  invoiceNo      String
+  currency       String   @default("UGX")
+  country        String   @default("UG")
+  totalAmount    Decimal  @db.Decimal(18, 4)
+  amountPaid     Decimal  @default(0) @db.Decimal(18, 4)
+  balanceDue     Decimal  @db.Decimal(18, 4)
+  status         String   @default("unpaid") // draft | unpaid | partially_paid | paid | overpaid | void
+  description    String?
+  saleId         String?
+  sourceType     String? // manual | sale | receivable | rental | subscription
+  sourceId       String?
+  metadata       Json     @default("{}")
+  dueDate        DateTime?
+  issuedAt       DateTime?
+  paidAt         DateTime?
+  voidedAt       DateTime?
+  voidReason     String?
+  createdByUserId String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  intents PaymentTransaction[]
+
+  @@unique([tenantId, invoiceNo])
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, customerId])
+  @@index([branchId, status])
+  @@map("payment_invoices")
+}
+
+// One payment attempt (intent). Status is driven only by the orchestrator
+// from verified provider evidence — never set directly by clients.
+model PaymentTransaction {
+  id               String  @id @default(cuid())
+  tenantId         String
+  tenant           Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branchId         String?
+  branch           Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  accountId        String?
+  account          MerchantPaymentAccount? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  deviceId         String?
+  createdByUserId  String?
+  reference        String  @unique // internal JibuSales payment reference
+  idempotencyKey   String?
+  provider         String
+  adapter          String
+  method           String // mobile_money | card | qr | bank_transfer | cash_reference
+  channel          String // ussd_push | qr | checkout_link | terminal | softpos | api
+  country          String  @default("UG")
+  currency         String  @default("UGX")
+  amount           Decimal @db.Decimal(18, 4)
+  feeAmount        Decimal? @db.Decimal(18, 4)
+  status           String  @default("CREATED")
+  // CREATED PENDING CUSTOMER_ACTION_REQUIRED PROCESSING AUTHORIZED SUCCESSFUL SETTLED
+  // FAILED EXPIRED CANCELLED REVERSED PARTIALLY_REFUNDED REFUNDED DISPUTED
+  msisdn           String?
+  customerName     String?
+  customerPhone    String?
+  description      String?
+  saleId           String?
+  invoiceId        String? // legacy/external invoice reference
+  paymentInvoiceId String?
+  paymentInvoice   PaymentInvoice? @relation(fields: [paymentInvoiceId], references: [id], onDelete: SetNull)
+  customerId       String?
+  railType         String  @default("standard") // standard | split | nfc_softpos_intent | qr_presented | checkout_link
+  providerPaymentId String?
+  providerRef      String?
+  providerEventId  String?
+  qrPayload        String?
+  checkoutUrl      String?
+  settledGrossAmount Decimal? @db.Decimal(18, 4)
+  gatewayFeeAmount    Decimal? @db.Decimal(18, 4)
+  netPayoutAmount     Decimal? @db.Decimal(18, 4)
+  callbackTokenHash   String?
+  nextPollAt       DateTime?
+  lastPolledAt     DateTime?
+  pollAttempts     Int     @default(0)
+  invoiceSettledAt DateTime?
+  ledgerStatus     String  @default("not_required") // not_required | pending | posted | skipped | failed
+  ledgerEntryId    String?
+  accountingError  String?
+  expiresAt        DateTime?
+  failureReason    String?
+  metadata         Json    @default("{}")
+  completedAt      DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  events  PaymentEvent[]
+  refunds PaymentRefund[]
+  webhookEvents PaymentWebhookEvent[]
+
+  @@unique([tenantId, idempotencyKey])
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, provider, createdAt])
+  @@index([tenantId, paymentInvoiceId, status])
+  @@index([provider, providerPaymentId])
+  @@index([saleId])
+  @@index([status, nextPollAt])
+  @@map("payment_transactions")
+}
+
+// Immutable ledger of every payment state transition / provider callback.
+model PaymentEvent {
+  id         String   @id @default(cuid())
+  paymentId  String
+  payment    PaymentTransaction @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  tenantId   String
+  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  type       String // status_change | webhook | refund | note | reconciliation
+  fromStatus String?
+  toStatus   String?
+  source     String // api | webhook | system | sweep | admin
+  payload    Json?
+  createdAt  DateTime @default(now())
+
+  @@index([paymentId, createdAt])
+  @@index([tenantId, createdAt])
+  @@map("payment_events")
+}
+
+// Raw inbound provider webhook payloads, kept for audit and replay forensics.
+// tenantId may be null until the payload is resolved to a payment.
+model PaymentWebhookLog {
+  id             String   @id @default(cuid())
+  provider       String
+  tenantId       String?
+  signatureValid Boolean  @default(false)
+  processed      Boolean  @default(false)
+  payload        Json
+  error          String?
+  receivedAt     DateTime @default(now())
+
+  @@index([provider, receivedAt])
+  @@index([tenantId, receivedAt])
+  @@map("payment_webhook_logs")
+}
+
+// Deduplication inbox for provider webhook events. The unique
+// (provider, providerEventId) pair makes retries idempotent.
+model PaymentWebhookEvent {
+  id              String   @id @default(cuid())
+  provider        String
+  providerEventId String
+  eventType       String?
+  tenantId        String?
+  paymentId       String?
+  payment         PaymentTransaction? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  signatureValid  Boolean  @default(true)
+  status          String   @default("received") // received | processed | duplicate | failed
+  payloadHash     String?
+  payload         Json?
+  error           String?
+  processedAt     DateTime?
+  createdAt       DateTime @default(now())
+
+  @@unique([provider, providerEventId])
+  @@index([tenantId, createdAt])
+  @@index([paymentId, createdAt])
+  @@map("payment_webhook_events")
+}
+
+model PaymentRefund {
+  id               String   @id @default(cuid())
+  paymentId        String
+  payment          PaymentTransaction @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  tenantId         String
+  tenant           Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  amount           Decimal  @db.Decimal(18, 4)
+  currency         String
+  status           String   @default("PENDING") // PENDING PROCESSING SUCCESSFUL FAILED
+  reason           String?
+  providerRefundId String?
+  createdByUserId  String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([tenantId, status, createdAt])
+  @@index([paymentId])
+  @@map("payment_refunds")
+}
+
+// Provider settlement batch reported by a payment provider.
+model PaymentSettlement {
+  id              String   @id @default(cuid())
+  tenantId        String
+  tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  provider        String
+  settlementRef   String   @unique
+  currency        String
+  grossAmount     Decimal  @db.Decimal(18, 4)
+  feeAmount       Decimal  @default(0) @db.Decimal(18, 4)
+  netAmount       Decimal  @db.Decimal(18, 4)
+  transactionCount Int     @default(0)
+  periodStart     DateTime?
+  periodEnd       DateTime?
+  status          String   @default("reported") // reported | reconciled | disputed
+  raw             Json?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([tenantId, provider, createdAt])
+  @@map("payment_settlements")
 }

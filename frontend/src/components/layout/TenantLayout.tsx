@@ -3,7 +3,7 @@ import { canViewReportItem, GRANULAR_REPORT_PERMISSION_KEYS } from '@/lib/report
 import { Outlet, NavLink, useNavigate, useSearchParams, useLocation } from 'react-router-dom'
 import { Fingerprint, MessageSquare, Trash2 } from 'lucide-react'
 import { trashPermissions } from '@/lib/trashPermissions'
-import { LayoutDashboard, ShoppingCart, Package, TrendingUp, LogOut, Menu, Users, ClipboardList, CreditCard, Building2, Wallet, GitBranch, ChevronDown, ChevronRight, DollarSign, FileText, BarChart3, Settings, Shield, Upload, Clock, Wrench, RotateCcw, Calculator, ArrowRightLeft, Bell, Plug, UtensilsCrossed, Sun, Moon, Gift, Fuel, Factory, Sprout, FileSpreadsheet, Gauge, Truck, TrendingUp as TrendingUpIcon, ClipboardList as ClipboardIcon, BadgeDollarSign, CreditCard as CardIcon, Droplet, ClipboardCheck, UserCog, Tags, Award, Leaf, ShoppingBag, Wrench as WrenchIcon, Receipt, CalendarClock, CalendarDays, Star, Badge, Calendar, Store, Handshake, Table2, Beaker, ChefHat, Wine, Home, Activity, Globe2 } from 'lucide-react'
+import { LayoutDashboard, ShoppingCart, Package, TrendingUp, LogOut, Menu, Users, ClipboardList, CreditCard, Building2, Wallet, GitBranch, ChevronDown, ChevronRight, DollarSign, FileText, BarChart3, Settings, Shield, Upload, Clock, Wrench, RotateCcw, Calculator, ArrowRightLeft, Bell, Plug, UtensilsCrossed, Sun, Moon, Gift, Fuel, Factory, Sprout, FileSpreadsheet, Gauge, Truck, TrendingUp as TrendingUpIcon, ClipboardList as ClipboardIcon, BadgeDollarSign, CreditCard as CardIcon, Droplet, ClipboardCheck, UserCog, Tags, Award, Leaf, ShoppingBag, Wrench as WrenchIcon, Receipt, CalendarClock, CalendarDays, Star, Badge, Calendar, Store, Handshake, Table2, Beaker, ChefHat, Wine, Home, Activity, Globe2, Warehouse } from 'lucide-react'
 import { useState, useEffect, useRef, type ComponentType } from 'react'
 import { cacheTenantFormattingSettings, cn } from '@/lib/utils'
 import { getApiBaseUrl } from '@/lib/apiConfig'
@@ -32,6 +32,7 @@ const inventorySubItems: Array<{ to: string; label: string; icon: ComponentType<
   { to: '/tenant/inventory/products', label: 'Products', icon: Package, permission: 'canViewProduct', feature: 'inventory.products', capability: 'sellsGoods' },
   { to: '/tenant/inventory/services', label: 'Services', icon: Wrench, permission: 'canViewService', feature: 'inventory.services', capability: 'offersServices' },
   { to: '/tenant/inventory/rentals', label: 'Rental Items', icon: Clock, permission: 'canViewRental', feature: 'rentals' },
+  { to: '/tenant/inventory/storehouse', label: 'Storehouse', icon: Warehouse, permission: 'canViewStorehouse', feature: 'inventory.storehouse' },
   { to: '/tenant/inventory/lubricants', label: 'Lubricants & Dry Stock', icon: Droplet, permission: 'canViewProduct', feature: 'fuel_station.lubricants', capability: 'sellsFuel' },
   { to: '/tenant/inventory/convenience', label: 'Convenience Shop', icon: ShoppingBag, permission: 'canViewProduct', feature: 'fuel_station.convenience', capability: 'sellsFuel' },
 ]
@@ -84,6 +85,7 @@ const salonSubItems = [
   { to: '/tenant/salon/commissions', label: 'Stylist Commissions', icon: Award, permission: 'canViewSalonCommission', feature: 'salon.stylist_commissions' },
   { to: '/tenant/salon/schedule', label: 'Team Schedules', icon: CalendarClock, permission: 'canViewSalonStylist', feature: 'salon_spa' },
   { to: '/tenant/salon/booking', label: 'Online Booking', icon: CalendarDays, permission: 'canViewSalonStylist', feature: 'salon.online_booking' },
+  { to: '/tenant/salon/reminders', label: 'Booking Reminders', icon: Bell, permission: servicePagePermissions('appointments'), feature: 'salon.booking_reminders' },
   { to: '/tenant/salon/packages', label: 'Service Packages', icon: Package, permission: 'canViewSalonPackages', feature: 'salon.packages' },
   { to: '/tenant/salon/reports', label: 'Salon Reports', icon: BarChart3, permission: 'canViewSalonReports', feature: 'salon.analytics' },
 ]
@@ -174,6 +176,7 @@ const navItems = [
   { to: '/tenant/hr', label: 'HR Management', icon: Users, feature: 'hr', permission: 'canViewHR', isHR: true },
   { to: '/tenant/communication', label: 'Communication', icon: Bell, feature: 'communication', permission: 'canViewCommunication' },
   { to: '/tenant/integrations', label: 'Integrations', icon: Plug, feature: 'integrations', permission: 'canViewSettings' },
+  { to: '/tenant/payments', label: 'JibuSales Pay', icon: CreditCard, feature: 'jibusales_pay', permission: 'canViewPayments' },
   { to: '/tenant/reports', label: 'Reports', icon: TrendingUp, feature: 'reports', permission: GRANULAR_REPORT_PERMISSION_KEYS, isReports: true },
   { to: '/tenant/audit', label: 'Audit Log', icon: ClipboardList, feature: 'audit', permission: 'canViewAuditReport' },
   { to: '/tenant/settings', label: 'Business Settings', icon: Settings, permission: 'canViewSettings', feature: 'settings', isSettings: true },

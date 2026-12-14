@@ -51,12 +51,14 @@ export const TableHead: React.FC<{ children: React.ReactNode; className?: string
   )
 }
 
-export const TableCell: React.FC<{ children: React.ReactNode; className?: string }> = ({
+export const TableCell: React.FC<{ children: React.ReactNode; className?: string; colSpan?: number; rowSpan?: number }> = ({
   children,
   className = '',
+  colSpan,
+  rowSpan,
 }) => {
   return (
-    <td className={`px-6 py-3 text-sm text-gray-700 ${className}`}>
+    <td colSpan={colSpan} rowSpan={rowSpan} className={`px-6 py-3 text-sm text-gray-700 ${className}`}>
       {children}
     </td>
   )

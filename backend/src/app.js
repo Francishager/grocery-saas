@@ -40,6 +40,7 @@ import returnsRouter from "../routes/returns.js";
 import accountingRouter from "../routes/accounting.js";
 import hrRouter from "../routes/hr.js";
 import transfersRouter from "../routes/transfers.js";
+import storehousesRouter from "./routes/storehouses.js";
 import notificationsRouter from "../routes/notifications.js";
 import businessMessagesRouter from "../routes/business-messages.js";
 import jibuNetworkRouter from "../routes/jibu-network.js";
@@ -65,6 +66,9 @@ import widgetsRouter from "../routes/widgets.js";
 import creditDebitNotesRouter from "../routes/credit-debit-notes.js";
 import procurementRouter from "./routes/procurement.js";
 import currenciesRouter from "./routes/currencies.js";
+import paymentsRouter from "./routes/payments.js";
+import platformPaymentsRouter from "./routes/platformPayments.js";
+import { runScheduledPaymentMaintenance } from "./services/payments/orchestrator.js";
 import emailMarketingRouter, { processDueEmailCampaigns } from "./routes/emailMarketing.js";
 import emailSenderRouter from "./routes/emailSender.js";
 
@@ -191,7 +195,12 @@ app.use(
     },
   })
 );
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({
+  limit: '10mb',
+  verify: (req, _res, buf) => {
+    req.rawBody = buf;
+  },
+}));
 app.use(express.urlencoded({ limit: '1mb', extended: true, parameterLimit: 1000 }));
 
 // Audit logging middleware (captures all mutating requests)
@@ -283,6 +292,13 @@ salonReminderTimer.unref();
 const salonReminderInitialTimeout = setTimeout(() => {
   void runSingletonScheduledTask('Initial salon reminder check', 73110407, deliverSalonAppointmentReminders);
 }, 60_000).unref();
+const paymentMaintenanceTimer = setInterval(() => {
+  void runSingletonScheduledTask('Payment maintenance', 73110409, () => runScheduledPaymentMaintenance({ olderThanMinutes: 10, pollLimit: 50 }));
+}, 30 * 1000);
+paymentMaintenanceTimer.unref();
+const paymentMaintenanceInitialTimeout = setTimeout(() => {
+  void runSingletonScheduledTask('Initial payment maintenance', 73110409, () => runScheduledPaymentMaintenance({ olderThanMinutes: 10, pollLimit: 50 }));
+}, 20_000).unref();
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/ai", businessAdvisorRoutes);
 app.use("/api/ai-writing", aiWritingAssistRoutes);
@@ -333,6 +349,7 @@ app.use("/api/hr", leaveRoutes);
 app.use("/api/hr", hrRouter);
 
 app.use("/api/transfers", transfersRouter);
+app.use("/api/storehouses", storehousesRouter);
 app.use("/api/notifications", notificationsRouter);
 app.use("/api/messages", businessMessagesRouter);
 app.use("/api/network", jibuNetworkRouter);
@@ -352,6 +369,8 @@ app.use("/api/widgets", widgetsRouter);
 app.use("/api/credit-debit-notes", creditDebitNotesRouter);
 app.use("/api/procurement", procurementRouter);
 app.use("/api/currencies", currenciesRouter);
+app.use("/api/payments", paymentsRouter);
+app.use("/api/platform/payments", platformPaymentsRouter);
 app.use("/api/email-marketing", emailMarketingRouter);
 app.use("/api/email-sender", emailSenderRouter);
 

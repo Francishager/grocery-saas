@@ -27,6 +27,7 @@ const PharmacyManagementPage = lazy(() => import('@/pages/PharmacyManagementPage
 const ReportsPage = lazy(() => import('@/pages/ReportsPage'))
 const SalesPage = lazy(() => import('@/pages/SalesPage'))
 const InventoryPage = lazy(() => import('@/pages/InventoryPage'))
+const StorehousePage = lazy(() => import('@/pages/StorehousePage'))
 const BusinessAdvisorPage = lazy(() => import('@/pages/BusinessAdvisorPage'))
 const AuditLogPage = lazy(() => import('@/pages/AuditLogPage'))
 const BranchesPage = lazy(() => import('@/pages/BranchesPage'))
@@ -70,6 +71,7 @@ const LeaveApprovalPage = lazy(() => import('@/pages/hr/LeaveApprovalPage'))
 const TransfersPage = lazy(() => import('@/pages/TransfersPage'))
 const CommunicationPage = lazy(() => import('@/pages/CommunicationPage'))
 const IntegrationsPage = lazy(() => import('@/pages/IntegrationsPage'))
+const PaymentsPage = lazy(() => import('@/pages/PaymentsPage'))
 const RestaurantPage = lazy(() => import('@/pages/RestaurantPage'))
 const FuelStationPage = lazy(() => import('@/pages/FuelStationPage'))
 const ManufacturingPage = lazy(() => import('@/pages/ManufacturingPage'))
@@ -103,6 +105,7 @@ const HRModuleSettingsPage = lazy(() => import('@/pages/SaaSAdmin/HRModuleSettin
 const OwnersPage = lazy(() => import('@/pages/SaaSAdmin/OwnersPage'))
 const SubscriptionsPage = lazy(() => import('@/pages/SaaSAdmin/SubscriptionsPage'))
 const PayoutsPage = lazy(() => import('@/pages/SaaSAdmin/PayoutsPage'))
+const PlatformPaymentsPage = lazy(() => import('@/pages/SaaSAdmin/PlatformPaymentsPage'))
 const InvitationsList = lazy(() => import('@/pages/SaaSAdmin/InvitationsList'))
 const TenantDetailPage = lazy(() => import('@/pages/SaaSAdmin/TenantDetailPage'))
 const PlatformAuditPage = lazy(() => import('@/pages/SaaSAdmin/PlatformAuditPage'))
@@ -276,6 +279,7 @@ function App() {
           <Route path="staff" element={<PlatformStaffPage />} />
           <Route path="subscriptions" element={<SubscriptionsPage />} />
           <Route path="payouts" element={<PayoutsPage />} />
+          <Route path="payments" element={<PlatformPaymentsPage />} />
           <Route path="businesses/:tenantId" element={<TenantDetailPage />} />
           <Route path="audit" element={<PlatformAuditPage />} />
           <Route path="referrals" element={<ReferralDashboard />} />
@@ -302,6 +306,7 @@ function App() {
           <Route path="sales" element={<FeatureGuard feature="sales"><SalesPage /></FeatureGuard>} />
           <Route path="inventory" element={<Navigate to="/tenant/inventory/products" replace />} />
           <Route path="inventory/rentals" element={<FeatureGuard feature="rentals" permission="canViewRental"><RentalItemsPage /></FeatureGuard>} />
+          <Route path="inventory/storehouse" element={<FeatureGuard feature="inventory.storehouse" permission="canViewStorehouse"><StorehousePage /></FeatureGuard>} />
           <Route path="inventory/:tab" element={<FeatureGuard feature="inventory"><InventoryPage /></FeatureGuard>} />
           <Route path="purchases" element={<Navigate to="/tenant/payables" replace />} />
           <Route path="receivables" element={<Navigate to="/tenant/receivables/customers" replace />} />
@@ -369,6 +374,7 @@ function App() {
           <Route path="communication" element={<FeatureGuard feature="communication"><CommunicationPage /></FeatureGuard>} />
           <Route path="network" element={<Navigate to="/tenant/communication" replace />} />
           <Route path="integrations" element={<FeatureGuard feature="integrations"><IntegrationsPage /></FeatureGuard>} />
+          <Route path="payments" element={<FeatureGuard feature="jibusales_pay" permission="canViewPayments"><PaymentsPage /></FeatureGuard>} />
           <Route path="restaurant" element={<Navigate to="/tenant/dashboard" replace />} />
           <Route path="restaurant/dashboard" element={<Navigate to="/tenant/dashboard" replace />} />
           <Route path="restaurant/bar" element={<FeatureGuard feature="restaurant.bar" permission={['canViewRestaurant', 'canViewBarOrders', 'canViewBarQueue']}><RestaurantPage /></FeatureGuard>} />
@@ -397,6 +403,7 @@ function App() {
           <Route path="salon/commissions" element={<FeatureGuard feature="salon_spa"><FeatureGuard feature="salon.stylist_commissions" permission="canViewSalonCommission"><SalonPage section="commissions" /></FeatureGuard></FeatureGuard>} />
           <Route path="salon/schedule" element={<FeatureGuard feature="salon_spa" permission="canViewSalonStylist"><SalonAdvancedPage section="schedule" /></FeatureGuard>} />
           <Route path="salon/booking" element={<FeatureGuard feature="salon_spa"><FeatureGuard feature="salon.online_booking" permission="canViewSalonStylist"><SalonAdvancedPage section="booking" /></FeatureGuard></FeatureGuard>} />
+          <Route path="salon/reminders" element={<FeatureGuard feature="salon_spa"><FeatureGuard feature="salon.booking_reminders" permission={servicePagePermissions('appointments')}><SalonAdvancedPage section="reminders" /></FeatureGuard></FeatureGuard>} />
           <Route path="salon/packages" element={<FeatureGuard feature="salon_spa"><FeatureGuard feature="salon.packages" permission="canViewSalonPackages"><SalonAdvancedPage section="packages" /></FeatureGuard></FeatureGuard>} />
           <Route path="salon/reports" element={<FeatureGuard feature="salon_spa"><FeatureGuard feature="salon.analytics" permission="canViewSalonReports"><SalonAdvancedPage section="reports" /></FeatureGuard></FeatureGuard>} />
           <Route path="reports" element={<FeatureGuard feature={['reports', 'property_management.landlord', 'property_management.agent']}><ReportsPage /></FeatureGuard>} />

@@ -429,6 +429,14 @@ export const permissions: Permission[] = [
   { id: 'canUseMobileMoney', name: 'Use Mobile Money', description: 'Use mobile money accounts for permitted transactions', category: 'payment_methods', accessesBusinessData: true },
   { id: 'canUseBank', name: 'Use Bank Accounts', description: 'Use bank accounts for permitted transactions', category: 'payment_methods', accessesBusinessData: true },
   { id: 'canUseCard', name: 'Use Card Accounts', description: 'Use card accounts for permitted transactions', category: 'payment_methods', accessesBusinessData: true },
+
+  // JibuSales Pay
+  { id: 'canViewPayments', name: 'View JibuSales Pay Transactions', description: 'View payment transactions, statuses and the JibuSales Pay overview', category: 'jibusales_pay', accessesBusinessData: true },
+  { id: 'canCreatePayments', name: 'Collect Payments via JibuSales Pay', description: 'Initiate mobile money, card and QR payment requests for customers', category: 'jibusales_pay', accessesBusinessData: true },
+  { id: 'canRefundPayments', name: 'Refund JibuSales Pay Payments', description: 'Issue refunds against successful payment transactions where the provider supports them', category: 'jibusales_pay', accessesBusinessData: true },
+  { id: 'canManagePaymentAccounts', name: 'Manage Payment Provider Accounts', description: 'Connect and configure mobile money, card and QR provider accounts for the business', category: 'jibusales_pay', accessesBusinessData: true },
+  { id: 'canViewPaymentDevices', name: 'View Payment Devices', description: 'View registered payment terminals and SoftPOS devices', category: 'jibusales_pay', accessesBusinessData: true },
+  { id: 'canViewPaymentSettlements', name: 'View Settlements & Reconciliation', description: 'View provider settlements, fees and reconciliation status', category: 'jibusales_pay', accessesBusinessData: true },
   
   // Data Import
   { id: 'canImportInventory', name: 'Import Inventory Data', description: 'Bulk import products and inventory via CSV/Excel', category: 'inventory', accessesBusinessData: true },

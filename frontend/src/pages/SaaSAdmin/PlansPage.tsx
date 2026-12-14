@@ -51,6 +51,7 @@ const MODULES = [
       { name: 'inventory.brands', displayName: 'Brands' },
       { name: 'inventory.adjustments', displayName: 'Stock Adjustments' },
       { name: 'inventory.transfers', displayName: 'Stock Transfers' },
+      { name: 'inventory.storehouse', displayName: 'Storehouse & Internal Stock Transfers' },
       { name: 'inventory.counts', displayName: 'Stock Counts' },
       { name: 'inventory.multi_unit', displayName: 'Multi Units of Measure' },
       { name: 'inventory.batch_numbers', displayName: 'Batch Numbers' },

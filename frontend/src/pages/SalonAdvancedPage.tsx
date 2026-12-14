@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { CalendarClock, CalendarDays, Copy, ExternalLink, Loader2, Package, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { Bell, CalendarClock, CalendarDays, Copy, ExternalLink, Loader2, Package, Plus, RefreshCw, Trash2 } from 'lucide-react'
 
 type Stylist = { id: string; name: string; role?: string | null; isActive?: boolean }
 type WorkingHours = { id: string; dayOfWeek: number; startTime: string; endTime: string; breakStart?: string | null; breakEnd?: string | null }
@@ -23,6 +23,7 @@ type CustomerOption = { id: string; name: string; phone?: string | null }
 type PerformanceRow = { technicianId: string; name: string; role?: string | null; appointments: number; completed: number; revenue: number; tips: number; averageTicket: number; commissions: number }
 type ChairRow = { chairId: string; name: string; code?: string | null; branch?: string | null; appointments: number; completed: number; bookedMinutes: number; bookedHours: number; averageMinutesPerDay: number }
 type Overview = { appointments: number; statusCounts: Record<string, number>; revenue: number; tips: number; waitlistWaiting: number; activePackages: number; sessionsRemaining: number }
+type ReminderAppointment = { id: string; customerName: string; customerEmail?: string | null; title?: string | null; scheduledDate: string; scheduledTime?: string | null; status: string; reminderSent?: boolean; reminderSentAt?: string | null; product?: { name: string } | null; salonStylist?: { name: string } | null }
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 const WAITLIST_STATUSES = ['waiting', 'offered', 'booked', 'cancelled'] as const
@@ -35,7 +36,7 @@ async function request(path: string, init?: RequestInit) {
 }
 const json = (body: unknown) => ({ headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 
-export default function SalonAdvancedPage({ section }: { section: 'schedule' | 'booking' | 'packages' | 'reports' }) {
+export default function SalonAdvancedPage({ section }: { section: 'schedule' | 'booking' | 'packages' | 'reports' | 'reminders' }) {
   const { hasPermission } = useJWTAuth()
   const { toast } = useToast()
   const [loading, setLoading] = useState(true)
@@ -71,6 +72,7 @@ export default function SalonAdvancedPage({ section }: { section: 'schedule' | '
   const [performance, setPerformance] = useState<PerformanceRow[]>([])
   const [chairsReport, setChairsReport] = useState<ChairRow[]>([])
   const [reportTab, setReportTab] = useState<'performance' | 'chairs'>('performance')
+  const [reminderAppointments, setReminderAppointments] = useState<ReminderAppointment[]>([])
 
   const canEditSchedule = hasPermission('canEditSalonStylist')
   const canManagePackages = hasPermission('canManageSalonPackages')
@@ -112,6 +114,10 @@ export default function SalonAdvancedPage({ section }: { section: 'schedule' | '
         setPackages(data.packages || [])
         setPurchases(data.purchases || [])
         setServices(Array.isArray(catalog) ? catalog : catalog?.services || [])
+      } else if (section === 'reminders') {
+        const data = await request('/api/service/appointments')
+        const rows: ReminderAppointment[] = Array.isArray(data) ? data : data?.appointments || data?.data || []
+        setReminderAppointments(rows.filter(a => ['scheduled', 'confirmed'].includes(String(a.status).toLowerCase())))
       } else {
         const qs = `from=${range.from}&to=${range.to}`
         const [ov, perf, ch] = await Promise.all([
@@ -266,6 +272,7 @@ export default function SalonAdvancedPage({ section }: { section: 'schedule' | '
   const titles: Record<string, { title: string; subtitle: string; icon: typeof CalendarClock }> = {
     schedule: { title: 'Team Schedules', subtitle: 'Set weekly working hours and time off so online booking only offers real availability.', icon: CalendarClock },
     booking: { title: 'Online Booking', subtitle: 'Configure the public booking page, share its link and manage the waitlist.', icon: CalendarDays },
+    reminders: { title: 'Booking Reminders', subtitle: 'Review upcoming salon visits and automatic customer email reminders.', icon: Bell },
     packages: { title: 'Service Packages', subtitle: 'Sell prepaid session packages and track remaining sessions per customer.', icon: Package },
     reports: { title: 'Salon Reports', subtitle: 'Track stylist performance, tips and chair utilization over any date range.', icon: CalendarDays },
   }
@@ -353,6 +360,26 @@ export default function SalonAdvancedPage({ section }: { section: 'schedule' | '
             </table>{waitlist.length === 0 && <p className="p-6 text-center text-sm text-muted-foreground">No {waitlistStatus} entries.</p>}</div>
           </CardContent></Card>
         </div>
+      </div>
+    ) : section === 'reminders' ? (
+      <div className="space-y-5">
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Card className="rounded-md"><CardContent className="p-4"><div className="text-sm text-muted-foreground">Upcoming appointments</div><div className="text-2xl font-semibold">{reminderAppointments.filter(a => new Date(a.scheduledDate).getTime() >= Date.now()).length}</div></CardContent></Card>
+          <Card className="rounded-md"><CardContent className="p-4"><div className="text-sm text-muted-foreground">Reminders sent</div><div className="text-2xl font-semibold">{reminderAppointments.filter(a => a.reminderSent).length}</div></CardContent></Card>
+          <Card className="rounded-md"><CardContent className="p-4"><div className="text-sm text-muted-foreground">Customer email missing</div><div className="text-2xl font-semibold">{reminderAppointments.filter(a => !a.customerEmail).length}</div></CardContent></Card>
+        </div>
+        <Card className="rounded-md"><CardHeader><CardTitle className="text-base">Appointment reminder activity</CardTitle></CardHeader><CardContent className="space-y-3">
+          <p className="text-sm text-muted-foreground">Email reminders are sent automatically before eligible appointments. Customers need an email address on the appointment; delivery timing is managed by the system.</p>
+          <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-sm"><thead className="bg-muted/60 text-left"><tr><th className="p-3">Appointment</th><th className="p-3">Customer</th><th className="p-3">Team member</th><th className="p-3">Reminder</th><th className="p-3">Appointment status</th></tr></thead><tbody>
+            {[...reminderAppointments].sort((a, b) => new Date(a.scheduledDate).getTime() - new Date(b.scheduledDate).getTime()).map(appointment => <tr key={appointment.id} className="border-t">
+              <td className="p-3"><div className="font-medium">{appointment.title || appointment.product?.name || 'Salon appointment'}</div><div className="text-xs text-muted-foreground">{new Date(appointment.scheduledDate).toLocaleDateString()}{appointment.scheduledTime ? ` · ${appointment.scheduledTime}` : ''}</div></td>
+              <td className="p-3"><div className="font-medium">{appointment.customerName}</div><div className="text-xs text-muted-foreground">{appointment.customerEmail || 'No email address'}</div></td>
+              <td className="p-3">{appointment.salonStylist?.name || 'Not assigned'}</td>
+              <td className="p-3">{appointment.reminderSent ? <><Badge>Sent</Badge>{appointment.reminderSentAt && <div className="mt-1 text-xs text-muted-foreground">{new Date(appointment.reminderSentAt).toLocaleString()}</div>}</> : <Badge variant="secondary">{appointment.customerEmail ? 'Pending automatic send' : 'Email required'}</Badge>}</td>
+              <td className="p-3"><Badge variant="outline">{appointment.status}</Badge></td>
+            </tr>)}
+          </tbody></table>{reminderAppointments.length === 0 && <p className="p-8 text-center text-sm text-muted-foreground">No scheduled or confirmed appointments to display.</p>}</div>
+        </CardContent></Card>
       </div>
     ) : section === 'packages' ? (
       <div className="space-y-5">

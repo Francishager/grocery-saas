@@ -1619,12 +1619,6 @@ export interface ReceiptPreview {
   partyLabel?: string
   paymentMethod: string
   createdAt: string
-  baseCurrency?: string
-  transactionCurrency?: string
-  foreignTotal?: number
-  exchangeRateToBase?: number
-  exchangeRateAsOf?: string | null
-  exchangeRateSource?: string | null
   subtotal: number
   discount: number
   tax: number
@@ -2036,4 +2030,184 @@ export const debitNotesApi = {
     api.put<any>(`/api/credit-debit-notes/debit-notes/${id}`, { body: data }),
   cancel: (id: string) =>
     api.patch<any>(`/api/credit-debit-notes/debit-notes/${id}/cancel`),
+}
+
+// =====================
+// JibuSales Pay — payment orchestration
+// =====================
+export interface PaymentTransactionRecord {
+  id: string
+  tenantId: string
+  branchId?: string | null
+  accountId?: string | null
+  reference: string
+  provider: string
+  adapter: string
+  method: string
+  channel: string
+  country: string
+  currency: string
+  amount: number | string
+  feeAmount?: number | string | null
+  status: string
+  msisdn?: string | null
+  customerName?: string | null
+  customerPhone?: string | null
+  description?: string | null
+  saleId?: string | null
+  invoiceId?: string | null
+  paymentInvoiceId?: string | null
+  railType?: string
+  providerPaymentId?: string | null
+  providerRef?: string | null
+  providerEventId?: string | null
+  settledGrossAmount?: number | string | null
+  gatewayFeeAmount?: number | string | null
+  netPayoutAmount?: number | string | null
+  ledgerStatus?: string
+  ledgerEntryId?: string | null
+  qrPayload?: string | null
+  checkoutUrl?: string | null
+  expiresAt?: string | null
+  failureReason?: string | null
+  completedAt?: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface PaymentInvoiceRecord {
+  id: string
+  tenantId: string
+  branchId?: string | null
+  customerId?: string | null
+  customer?: { id: string; name: string; phone?: string | null; email?: string | null } | null
+  invoiceNo: string
+  currency: string
+  country: string
+  totalAmount: number | string
+  amountPaid: number | string
+  balanceDue: number | string
+  status: 'draft' | 'unpaid' | 'partially_paid' | 'paid' | 'overpaid' | 'void' | string
+  description?: string | null
+  saleId?: string | null
+  sourceType?: string | null
+  sourceId?: string | null
+  metadata?: Record<string, unknown>
+  dueDate?: string | null
+  issuedAt?: string | null
+  paidAt?: string | null
+  voidedAt?: string | null
+  voidReason?: string | null
+  _count?: { intents: number }
+  intents?: PaymentTransactionRecord[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface MerchantPaymentAccountRecord {
+  id: string
+  provider: string
+  adapter: string
+  label: string
+  country: string
+  currency: string
+  accountNo?: string | null
+  methods: string[]
+  capabilities: Record<string, unknown>
+  status: string
+  isActive: boolean
+  settlementAccount?: string | null
+  branchId?: string | null
+  hasCredentials?: boolean
+  credentialHints?: Record<string, string>
+  environment?: string
+  webhookUrl?: string | null
+  createdAt: string
+}
+
+export interface PaymentSummary {
+  totals: { count: number; volume: number; fees: number }
+  successful: { count: number; volume: number; fees: number }
+  pendingCount: number
+  failedCount: number
+  refunded: number
+  byStatus: Array<{ status: string; count: number; volume: number }>
+  byMethod: Array<{ method: string; count: number; volume: number }>
+  byProvider: Array<{ provider: string; count: number; volume: number }>
+}
+
+export const paymentsApi = {
+  providers: () =>
+    api.get<{ adapters: Array<{ key: string; name: string; methods: string[]; channels: string[]; countries: string[]; currencies: string[] }>; accounts: MerchantPaymentAccountRecord[]; statuses: string[] }>('/api/payments/providers'),
+  accounts: () =>
+    api.get<{ accounts: MerchantPaymentAccountRecord[] }>('/api/payments/accounts'),
+  gateways: () =>
+    api.get<{ gateways: MerchantPaymentAccountRecord[] }>('/api/payments/gateways'),
+  createAccount: (data: { provider?: string; adapter?: string; label?: string; country?: string; currency?: string; accountNo?: string; credentials?: Record<string, string>; methods?: string[]; branchId?: string; settlementAccount?: string; config?: Record<string, unknown>; status?: string }) =>
+    api.post<{ account: MerchantPaymentAccountRecord }>('/api/payments/accounts', { body: data }),
+  updateAccount: (id: string, data: Record<string, unknown>) =>
+    api.patch<{ account: MerchantPaymentAccountRecord }>(`/api/payments/accounts/${id}`, { body: data }),
+  validateAccount: (id: string) =>
+    api.post<{ account: MerchantPaymentAccountRecord; valid: boolean; configured?: boolean; missing?: string[]; liveEnabled?: boolean }>(`/api/payments/accounts/${id}/validate`, { body: {} }),
+  devices: (branchId?: string) =>
+    api.get<{ devices: any[] }>('/api/payments/devices', { params: branchId ? { branchId } : undefined }),
+  registerDevice: (data: { provider: string; name: string; deviceRef?: string; accountId?: string; branchId?: string; meta?: Record<string, unknown> }) =>
+    api.post<{ device: any }>('/api/payments/devices', { body: data }),
+  list: (params?: { status?: string; method?: string; provider?: string; branchId?: string; from?: string; to?: string; search?: string; page?: number; pageSize?: number }) =>
+    api.get<{ items: PaymentTransactionRecord[]; total: number; page: number; pageSize: number }>('/api/payments/payments', { params }),
+  summary: (params?: { from?: string; to?: string }) =>
+    api.get<PaymentSummary>('/api/payments/payments/summary', { params }),
+  initiate: (data: { method: string; channel?: string; amount: number; currency?: string; country?: string; msisdn?: string; customerName?: string; customerPhone?: string; customerEmail?: string; description?: string; accountId?: string; saleId?: string; invoiceId?: string; paymentInvoiceId?: string; customerId?: string; idempotencyKey?: string; metadata?: Record<string, unknown> }) =>
+    api.post<{ payment: PaymentTransactionRecord; deduplicated: boolean; softPosIntent?: any; callbackToken?: string }>('/api/payments/payments/initiate', { body: data }),
+  get: (id: string) =>
+    api.get<{ payment: PaymentTransactionRecord; events: any[]; refunds: any[] }>(`/api/payments/payments/${id}`),
+  status: (id: string) =>
+    api.get<{ id: string; reference: string; status: string; amount: number; currency: string; method: string; provider: string; failureReason?: string | null; checkoutUrl?: string | null; qrPayload?: string | null }>(`/api/payments/payments/${id}/status`),
+  cancel: (id: string, reason?: string) =>
+    api.post<{ payment: PaymentTransactionRecord }>(`/api/payments/payments/${id}/cancel`, { body: { reason } }),
+  refund: (id: string, data: { amount?: number; reason?: string }) =>
+    api.post<{ refund: any; payment: PaymentTransactionRecord }>(`/api/payments/payments/${id}/refund`, { body: data }),
+  qr: (id: string) =>
+    api.get<{ reference: string; payload: string; amount: number; currency: string; status: string }>(`/api/payments/payments/${id}/qr`),
+  invoices: (params?: { status?: string; customerId?: string; branchId?: string; search?: string; from?: string; to?: string; page?: number; pageSize?: number }) =>
+    api.get<{ items: PaymentInvoiceRecord[]; total: number; page: number; pageSize: number }>('/api/payments/payment-invoices', { params }),
+  invoiceSummary: (params?: { from?: string; to?: string }) =>
+    api.get<any>('/api/payments/payment-invoices/summary', { params }),
+  invoice: (id: string) =>
+    api.get<{ invoice: PaymentInvoiceRecord }>(`/api/payments/payment-invoices/${id}`),
+  invoiceIntents: (id: string, params?: { page?: number; pageSize?: number }) =>
+    api.get<{ invoice: PaymentInvoiceRecord; items: PaymentTransactionRecord[]; total: number; page: number; pageSize: number }>(`/api/payments/payment-invoices/${id}/intents`, { params }),
+  createInvoice: (data: { customerId?: string; invoiceNo?: string; currency?: string; country?: string; totalAmount: number; description?: string; saleId?: string; sourceType?: string; sourceId?: string; metadata?: Record<string, unknown>; dueDate?: string; status?: string; branchId?: string }) =>
+    api.post<{ invoice: PaymentInvoiceRecord }>('/api/payments/payment-invoices', { body: data }),
+  updateInvoiceStatus: (id: string, data: { status: string; reason?: string }) =>
+    api.patch<{ invoice: PaymentInvoiceRecord }>(`/api/payments/payment-invoices/${id}/status`, { body: data }),
+  initiateInvoicePayment: (id: string, data: { method: string; channel?: string; amount?: number; accountId?: string; msisdn?: string; customerName?: string; customerPhone?: string; customerEmail?: string; description?: string; idempotencyKey?: string; metadata?: Record<string, unknown> }) =>
+    api.post<{ payment: PaymentTransactionRecord; invoice: PaymentInvoiceRecord; deduplicated: boolean; remainingBefore: number; softPosIntent?: any; callbackToken?: string }>(`/api/payments/payment-invoices/${id}/intents`, { body: data }),
+  initiateInvoiceSoftPos: (id: string, data: { amount?: number; accountId?: string; customerName?: string; customerPhone?: string; customerEmail?: string; description?: string; idempotencyKey?: string; metadata?: Record<string, unknown> }) =>
+    api.post<{ payment: PaymentTransactionRecord; invoice: PaymentInvoiceRecord; deduplicated: boolean; remainingBefore: number; softPosIntent?: any; callbackToken?: string }>(`/api/payments/payment-invoices/${id}/intents/softpos`, { body: data }),
+  settlements: () =>
+    api.get<{ settlements: any[] }>('/api/payments/settlements'),
+  reconciliation: () =>
+    api.get<any>('/api/payments/reconciliation'),
+  sweep: (olderThanMinutes?: number) =>
+    api.post<{ expired: number; scanned: number }>('/api/payments/sweep', { body: { olderThanMinutes } }),
+  simulate: (id: string, status: string) =>
+    api.post<{ accepted: boolean; applied: number }>(`/api/payments/payments/${id}/simulate`, { body: { status } }),
+}
+
+export const platformPaymentsApi = {
+  overview: (date?: string) =>
+    api.get<any>('/api/platform/payments/overview', { params: date ? { date } : undefined }),
+  transactions: (params?: { status?: string; method?: string; provider?: string; tenantId?: string; search?: string; from?: string; to?: string; page?: number; pageSize?: number }) =>
+    api.get<{ items: PaymentTransactionRecord[]; total: number; page: number; pageSize: number }>('/api/platform/payments/transactions', { params }),
+  accounts: () =>
+    api.get<{ accounts: any[] }>('/api/platform/payments/accounts'),
+  webhooks: (limit?: number) =>
+    api.get<{ logs: any[] }>('/api/platform/payments/webhooks', { params: limit ? { limit } : undefined }),
+  paymentInvoices: (params?: { status?: string; tenantId?: string; search?: string; from?: string; to?: string; page?: number; pageSize?: number }) =>
+    api.get<{ items: PaymentInvoiceRecord[]; total: number; page: number; pageSize: number }>('/api/platform/payments/payment-invoices', { params }),
+  settlements: () =>
+    api.get<{ settlements: any[] }>('/api/platform/payments/settlements'),
+  tenant: (tenantId: string) =>
+    api.get<any>(`/api/platform/payments/tenants/${tenantId}`),
 }

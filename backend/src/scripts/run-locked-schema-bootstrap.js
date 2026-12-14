@@ -75,6 +75,7 @@ const requiredScripts = [
 ];
 
 const optionalScripts = [
+  'ensure-storehouse-schema.js',
   'ensure-rental-runtime-schema.js',
   'ensure-rental-mixed-booking-schema.js',
   'ensure-rental-historical-entry-schema.js',
