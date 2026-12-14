@@ -1,6 +1,6 @@
  import { useEffect, useState, useRef, useMemo } from 'react'
 import { ShoppingCart, Plus, Search, Trash2, Receipt, RefreshCw, ScanBarcode, WifiOff, Pencil, X, Check, ChevronsUpDown, AlertTriangle } from 'lucide-react'
-import { inventoryApi, salesApi, barcodeApi, settingsApi, categoriesApi, currencyApi, apiFetch, type InventoryItem, type CartItem, type LiveCurrencyRates } from '@/lib/api'
+import { inventoryApi, salesApi, barcodeApi, settingsApi, categoriesApi, currencyApi, paymentsApi, apiFetch, type InventoryItem, type CartItem, type LiveCurrencyRates } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -22,6 +22,7 @@ import { getLocalProducts, getLocalSales, getLocalSettings } from '@/db/hybrid'
 import { queueMutation } from '@/db/sync'
 import { db } from '@/db/index'
 import { useNavigate, useSearchParams } from 'react-router-dom'
+import QRCode from 'qrcode'
 import { useFeatureAccess } from '@/services/featureAccessService'
 import SaleServiceJobsEditor, { type SaleTechnician } from '@/components/SaleServiceJobsEditor'
 import { ToastAction } from '@/components/ui/toast'
@@ -138,6 +139,12 @@ export default function SalesPage() {
   const [mobileProvider, setMobileProvider] = useState('')
   const [phoneNumber, setPhoneNumber] = useState('')
   const [transactionId, setTransactionId] = useState('')
+  const [jibuPayAccounts, setJibuPayAccounts] = useState<any[]>([])
+  const [gatewayMethod, setGatewayMethod] = useState<'mobile_money' | 'qr' | 'checkout'>('mobile_money')
+  const [gatewayPhone, setGatewayPhone] = useState('')
+  const [gatewayPayment, setGatewayPayment] = useState<{ payment: any; sale: any; paymentError?: string | null; printWindow?: Window | null } | null>(null)
+  const [gatewayStatus, setGatewayStatus] = useState<string>('')
+  const [gatewayQrDataUrl, setGatewayQrDataUrl] = useState('')
   const [customerName, setCustomerName] = useState('')
   const [invoiceCashDiscount, setInvoiceCashDiscount] = useState(0)
   const [amountPaid, setAmountPaid] = useState<number | ''>('')
@@ -173,6 +180,58 @@ export default function SalesPage() {
   const ITEMS_PER_PAGE = 20
   const { toast } = useToast()
   const online = useOnlineStatus()
+  const canCollectJibuPay = hasFeature('jibusales_pay') && online && (hasPermission('canCreatePayments') || hasPermission('*')) && (hasPermission('canViewPayments') || hasPermission('*'))
+  const jibuPayAvailable = canCollectJibuPay && jibuPayAccounts.length > 0
+
+  useEffect(() => {
+    if (!canCollectJibuPay) { setJibuPayAccounts([]); return }
+    let active = true
+    paymentsApi.providers()
+      .then((res) => { if (active) setJibuPayAccounts((res.accounts || []).filter((a: any) => a.isActive && a.status === 'active')) })
+      .catch(() => { if (active) setJibuPayAccounts([]) })
+    return () => { active = false }
+  }, [canCollectJibuPay])
+
+  // Render the QR payload for gateway QR collections.
+  useEffect(() => {
+    const payload = gatewayPayment?.payment?.qrPayload
+    if (!payload) { setGatewayQrDataUrl(''); return }
+    let active = true
+    QRCode.toDataURL(String(payload), { width: 220, margin: 1 })
+      .then((url) => { if (active) setGatewayQrDataUrl(url) })
+      .catch(() => { if (active) setGatewayQrDataUrl('') })
+    return () => { active = false }
+  }, [gatewayPayment?.payment?.id, gatewayPayment?.payment?.qrPayload])
+
+  // Poll the JibuSales Pay intent until it reaches a terminal state.
+  useEffect(() => {
+    const paymentId = gatewayPayment?.payment?.id
+    if (!paymentId) return
+    let stopped = false
+    const poll = async () => {
+      try {
+        const res = await paymentsApi.status(paymentId)
+        if (stopped) return
+        setGatewayStatus(res.status)
+        if (['SUCCESSFUL', 'SETTLED'].includes(res.status)) {
+          stopped = true
+          toast({ title: 'Payment received', description: `${formatCurrency(Number(res.amount), res.currency)} collected via ${res.provider || 'JibuSales Pay'}.` })
+          const saleId = gatewayPayment?.sale?.id
+          const receiptNo = gatewayPayment?.sale?.receiptNo
+          const printWindow = gatewayPayment?.printWindow || null
+          if (saleId) void autoPrintReceipt(String(saleId), receiptNo || 'Receipt', printWindow)
+        } else if (['FAILED', 'EXPIRED', 'CANCELLED', 'REVERSED', 'REFUNDED', 'PARTIALLY_REFUNDED', 'DISPUTED'].includes(res.status)) {
+          stopped = true
+          gatewayPayment?.printWindow?.close()
+          toast({ variant: 'destructive', title: 'Payment failed', description: res.failureReason || `The customer payment ended as ${String(res.status).replace(/_/g, ' ').toLowerCase()}. The sale is recorded — collect the balance later from JibuSales Pay.` })
+        }
+      } catch { /* transient poll errors — keep polling */ }
+    }
+    void poll()
+    const timer = window.setInterval(poll, 3000)
+    return () => { stopped = true; window.clearInterval(timer) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gatewayPayment?.payment?.id])
 
   useEffect(() => {
     loadRecentSales()
@@ -752,6 +811,10 @@ export default function SalesPage() {
       toast({ variant: 'destructive', title: 'Item must sync before sale', description: 'A product created on this device must reach the business server before it can be sold offline.' })
       return
     }
+    if (!online && paymentMode === 'jibusales_pay') {
+      toast({ variant: 'destructive', title: 'JibuSales Pay needs internet', description: 'Gateway collection requires an online connection. Choose another payment method instead.' })
+      return
+    }
 
     setProcessing(true)
     const browserPrintWindow = openReceiptPrintWindow('Receipt')
@@ -857,6 +920,7 @@ export default function SalesPage() {
     }
 
     try {
+      const isJibuPayCheckout = paymentMode === 'jibusales_pay'
       const result = await salesApi.checkout(cart, paymentMode, invoiceCashDiscount, {
         mobileProvider: paymentMode === 'mobile_money' ? mobileProvider : undefined,
         phoneNumber: paymentMode === 'mobile_money' ? phoneNumber : undefined,
@@ -864,10 +928,14 @@ export default function SalesPage() {
         customerName: customerName?.trim() || undefined,
         customerId: exactMatchedCustomer?.id,
         priceGroupId: priceGroupId || undefined,
-        amountPaid: amountPaid !== '' ? amountPaid : undefined,
-        changeGiven: amountPaid !== '' && changeDue > 0 ? changeDue : undefined,
+        amountPaid: isJibuPayCheckout ? undefined : (amountPaid !== '' ? amountPaid : undefined),
+        changeGiven: isJibuPayCheckout ? undefined : (amountPaid !== '' && changeDue > 0 ? changeDue : undefined),
         currency: transactionCurrency,
         unitsPerBase,
+        gateway: isJibuPayCheckout ? {
+          method: gatewayMethod === 'checkout' ? 'card' : gatewayMethod,
+          msisdn: gatewayMethod === 'mobile_money' ? (gatewayPhone.trim() || undefined) : undefined,
+        } : undefined,
       })
       if (prescriptionContext?.id && result?.sale?.id) {
         const soldByProduct = new Map<string, number>()
@@ -905,12 +973,23 @@ export default function SalesPage() {
       setMobileProvider('')
       setPhoneNumber('')
       setTransactionId('')
-      if (result?.sale?.id) void autoPrintReceipt(String(result.sale.id), result.sale.receiptNo, browserPrintWindow).then(() => {
-        const jobCards = result.sale.serviceJobCards || []
-        if (jobCards.length) toast({ title: `${jobCards.length} job card(s) created`, description: `${customerName}: assigned service work is pending completion.`,
-          action: <ToastAction altText="Open job cards" onClick={() => navigate(`/tenant/service/job-cards?jobCardId=${jobCards[0].id}`)}>Open job cards</ToastAction>,
+      const jobCards = result?.sale?.serviceJobCards || []
+      if (isJibuPayCheckout) {
+        setGatewayPayment({ payment: result?.payment || null, sale: result?.sale || null, paymentError: result?.paymentError || null, printWindow: browserPrintWindow })
+        if (!result?.payment) {
+          browserPrintWindow?.close()
+          toast({ variant: 'destructive', title: 'Sale recorded — payment not started', description: result?.paymentError || 'The customer payment could not be started. Collect it later from JibuSales Pay.' })
+        } else {
+          toast({ title: 'Payment request sent', description: 'The customer completes the payment on their phone. This sale is marked paid automatically on success.' })
+        }
+        if (jobCards.length) toast({ title: `${jobCards.length} job card(s) created`, description: `${customerName}: assigned service work is pending completion.` })
+      } else if (result?.sale?.id) {
+        void autoPrintReceipt(String(result.sale.id), result.sale.receiptNo, browserPrintWindow).then(() => {
+          if (jobCards.length) toast({ title: `${jobCards.length} job card(s) created`, description: `${customerName}: assigned service work is pending completion.`,
+            action: <ToastAction altText="Open job cards" onClick={() => navigate(`/tenant/service/job-cards?jobCardId=${jobCards[0].id}`)}>Open job cards</ToastAction>,
+          })
         })
-      })
+      }
       loadRecentSales()
       resetProductSearch()
       if (prescriptionContext) {
@@ -1618,7 +1697,8 @@ export default function SalesPage() {
                       </span>
                     </div>
 
-                    {/* Amount Paid + Change */}
+                    {/* Amount Paid + Change — not needed for gateway collections */}
+                    {paymentMode !== 'jibusales_pay' && (
                     <div className="space-y-2 mb-4 p-3 rounded-lg border bg-muted/30">
                       <div className="flex items-center justify-between gap-2">
                           <label className="text-sm font-medium">Amount Paid ({transactionCurrency})</label>
@@ -1644,6 +1724,7 @@ export default function SalesPage() {
                         </div>
                       )}
                     </div>
+                    )}
 
                     <div className="mb-4">
                       <label className="text-sm font-medium">Payment Mode</label>
@@ -1655,6 +1736,7 @@ export default function SalesPage() {
                         <option value="cash">Cash</option>
                         <option value="mobile_money">Mobile Money</option>
                         <option value="card">Card</option>
+                        {jibuPayAvailable && <option value="jibusales_pay">JibuSales Pay</option>}
                       </select>
                     </div>
 
@@ -1713,16 +1795,48 @@ export default function SalesPage() {
                       </div>
                     )}
 
+                    {/* JibuSales Pay collection */}
+                    {paymentMode === 'jibusales_pay' && (
+                      <div className="space-y-3 mb-4 p-3 rounded-lg border bg-muted/30">
+                        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">JibuSales Pay Collection</p>
+                        <div>
+                          <label className="text-sm font-medium">Collection Method</label>
+                          <select
+                            value={gatewayMethod}
+                            onChange={(e) => setGatewayMethod(e.target.value as 'mobile_money' | 'qr' | 'checkout')}
+                            className="w-full mt-1 rounded-md border border-input bg-background px-3 py-2 text-sm"
+                          >
+                            <option value="mobile_money">Mobile Money — USSD push to customer phone</option>
+                            <option value="qr">QR Code — customer scans to pay</option>
+                            <option value="checkout">Card / pay-by-link checkout</option>
+                          </select>
+                        </div>
+                        {gatewayMethod === 'mobile_money' && (
+                          <div>
+                            <label className="text-sm font-medium">Customer Phone *</label>
+                            <Input
+                              value={gatewayPhone}
+                              onChange={(e) => setGatewayPhone(e.target.value)}
+                              placeholder="e.g. 0771234567"
+                              type="tel"
+                            />
+                          </div>
+                        )}
+                        <p className="text-xs text-muted-foreground">The sale is recorded now and marked paid automatically when the customer completes the payment. If it fails or expires, collect the balance later from JibuSales Pay.</p>
+                      </div>
+                    )}
+
                     <Button
                       className="w-full"
                       onClick={handleCheckout}
-                      disabled={processing || !hasValidAmountPaid || cartTotal <= 0 || unitsPerBase <= 0 || !freshRateAvailable || (
+                      disabled={processing || (paymentMode !== 'jibusales_pay' && !hasValidAmountPaid) || cartTotal <= 0 || unitsPerBase <= 0 || !freshRateAvailable || (
+                        paymentMode === 'jibusales_pay' ? (!jibuPayAvailable || (gatewayMethod === 'mobile_money' && !gatewayPhone.trim())) :
                         paymentMode === 'mobile_money' ? (!mobileProvider || !phoneNumber.trim() || !transactionId.trim()) :
                         paymentMode === 'card' ? !transactionId.trim() :
                         false
                       )}
                     >
-                      {processing ? 'Processing...' : 'Complete Sale'}
+                      {processing ? 'Processing...' : paymentMode === 'jibusales_pay' ? 'Send Payment Request' : 'Complete Sale'}
                     </Button>
                   </div>
                 </>
@@ -1948,6 +2062,50 @@ export default function SalesPage() {
       </Dialog>
 
       {/* Quick Edit Dialog — edit barcode & prices inline from sales */}
+      {/* JibuSales Pay collection status */}
+      <Dialog open={!!gatewayPayment} onOpenChange={(open) => { if (!open) { gatewayPayment?.printWindow?.close(); setGatewayPayment(null); setGatewayStatus(''); setGatewayQrDataUrl('') } }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>JibuSales Pay — {gatewayPayment?.sale?.receiptNo || 'Payment'}</DialogTitle>
+            <DialogDescription>
+              {gatewayPayment?.payment
+                ? `Collecting ${formatCurrency(Number(gatewayPayment.payment.amount), gatewayPayment.payment.currency)} via ${gatewayPayment.payment.provider || 'payment provider'}.`
+                : 'The sale was recorded, but the payment request could not be started.'}
+            </DialogDescription>
+          </DialogHeader>
+          {gatewayPayment?.paymentError && !gatewayPayment?.payment && (
+            <p className="text-sm text-destructive">{gatewayPayment.paymentError}</p>
+          )}
+          {gatewayPayment?.payment && (
+            <div className="space-y-4 py-2">
+              {gatewayPayment.payment.channel === 'qr' && gatewayQrDataUrl && (
+                <div className="flex justify-center"><img src={gatewayQrDataUrl} alt="Payment QR code" className="rounded-md border" /></div>
+              )}
+              {gatewayPayment.payment.channel === 'ussd_push' && (
+                <p className="text-sm text-muted-foreground">A payment prompt was sent to <span className="font-medium text-foreground">{gatewayPayment.payment.msisdn || gatewayPhone || 'the customer'}</span>. Ask the customer to approve it on their phone.</p>
+              )}
+              {gatewayPayment.payment.checkoutUrl && (
+                <a href={gatewayPayment.payment.checkoutUrl} target="_blank" rel="noreferrer" className="block">
+                  <Button variant="outline" className="w-full">Open checkout page</Button>
+                </a>
+              )}
+              <div className="flex items-center justify-center gap-2 text-sm">
+                <span className="text-muted-foreground">Status:</span>
+                <span className={`font-semibold ${['SUCCESSFUL', 'SETTLED'].includes(gatewayStatus) ? 'text-emerald-600' : ['FAILED', 'EXPIRED', 'CANCELLED', 'REVERSED', 'REFUNDED'].includes(gatewayStatus) ? 'text-red-600' : 'text-amber-600'}`}>
+                  {(gatewayStatus || gatewayPayment.payment.status || 'PENDING').replace(/_/g, ' ')}
+                </span>
+              </div>
+              {['FAILED', 'EXPIRED', 'CANCELLED', 'REVERSED', 'REFUNDED'].includes(gatewayStatus) && (
+                <p className="text-xs text-muted-foreground">The sale stays recorded as unpaid — collect the balance later from JibuSales Pay or Receivables.</p>
+              )}
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => { gatewayPayment?.printWindow?.close(); setGatewayPayment(null); setGatewayStatus(''); setGatewayQrDataUrl('') }}>Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={!!quickEditItem} onOpenChange={(open) => { if (!open) setQuickEditItem(null) }}>
         <DialogContent className="max-w-md max-h-[85vh] overflow-y-auto z-[100]">
           <DialogHeader>

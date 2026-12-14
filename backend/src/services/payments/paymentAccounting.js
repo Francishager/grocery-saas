@@ -170,7 +170,9 @@ export async function postPaymentIntentJournal(client = prisma, {
     }
 
     const receivablesConfig = await client.receivablesAccountingConfig.findUnique({ where: { tenantId } }).catch(() => null);
-    const linkedToReceivable = Boolean(payment.paymentInvoiceId || payment.saleId || payment.customerId || payment.invoiceId);
+    // AR clearing only applies when receivables accounting is enabled — otherwise
+    // the collection is revenue (the sale itself posted no AR recognition).
+    const linkedToReceivable = Boolean(receivablesConfig?.isEnabled) && Boolean(payment.paymentInvoiceId || payment.saleId || payment.customerId || payment.invoiceId);
     const preferredCreditId = linkedToReceivable
       ? receivablesConfig?.receivableAccountId
       : receivablesConfig?.salesRevenueAccountId;

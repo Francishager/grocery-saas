@@ -77,6 +77,30 @@ async function recordEvent(payment, { type = 'status_change', fromStatus = null,
   });
 }
 
+// POS gateway sales are created with amountPaid=null (receivable). When the
+// linked payment intent succeeds, apply the collected amount to the sale.
+async function applySaleCollection(client, payment, { source = 'system' } = {}) {
+  if (!payment?.saleId) return;
+  const sale = await client.sale.findFirst({
+    where: { id: payment.saleId, tenantId: payment.tenantId },
+    select: { id: true, total: true, amountPaid: true },
+  });
+  if (!sale) return;
+  const outstanding = Math.max(0, Number(sale.total || 0) - Number(sale.amountPaid || 0));
+  const applied = Math.min(Number(payment.amount || 0), outstanding);
+  if (applied <= 0.0001) return;
+  await client.sale.update({
+    where: { id: sale.id },
+    data: { amountPaid: Number(sale.amountPaid || 0) + applied },
+  });
+  await recordEvent(payment, {
+    type: 'sale_collection_applied',
+    source,
+    payload: { saleId: sale.id, applied },
+    client,
+  }).catch(() => {});
+}
+
 async function afterSuccessfulTransition(client, payment, { source = 'system', payload = null } = {}) {
   let current = payment;
   try {
@@ -90,6 +114,9 @@ async function afterSuccessfulTransition(client, payment, { source = 'system', p
       client,
     }).catch(() => {});
   }
+  await applySaleCollection(client, current, { source }).catch((error) => {
+    console.error('Failed to apply sale collection for payment', current?.id, error?.message || error);
+  });
   await postPaymentIntentJournal(client, {
     tenantId: current.tenantId,
     branchId: current.branchId,

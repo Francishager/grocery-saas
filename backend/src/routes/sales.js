@@ -14,7 +14,8 @@ import { attachCustomerReceivableBalances, calculateCustomerReceivableBalance } 
 import { allocateSaleTaxToItems } from "../utils/saleTaxAllocation.js";
 import { computeSaleTax } from "../utils/taxEngine.js";
 import { loadActivePromotions, applyPromotionsToItems } from "../utils/promotionEngine.js";
-import { cashSaleRecognitionLines, getReceivablesAccountingConfig, postReceivablesJournal } from '../services/receivablesAccountingService.js';
+import { cashSaleRecognitionLines, saleRecognitionLines, getReceivablesAccountingConfig, postReceivablesJournal } from '../services/receivablesAccountingService.js';
+import { initiatePayment, resolvePaymentAccount } from '../services/payments/orchestrator.js';
 import { customerProfileAccess, customerProfilePayload } from '../utils/customerProfileAccess.js';
 import { customerPaymentDisplayReference } from '../utils/customerPaymentReference.js';
 import { getRateToBase, normalizeCurrencyCode } from '../services/currencyRates.js';
@@ -693,7 +694,8 @@ router.post("/checkout", authenticateToken, blockPlatformStaffFromTenantData, re
       allowOwnerAll: false,
     });
     const userId = req.user?.id;
-    const { cart = [], paymentMethod = "cash", cashDiscount = 0, mobileProvider, phoneNumber, transactionId, customerName, customerId, amountPaid, changeGiven } = req.body;
+    const { cart = [], paymentMethod = "cash", cashDiscount = 0, mobileProvider, phoneNumber, transactionId, customerName, customerId, amountPaid, changeGiven, gateway } = req.body;
+    const isGatewaySale = String(paymentMethod || '').trim().toLowerCase() === 'jibusales_pay';
     const offlineReceiptNo = typeof req.body.receiptNo === 'string' ? req.body.receiptNo.trim() : '';
     if (offlineReceiptNo && !/^OFF-[A-Z0-9-]{5,32}$/i.test(offlineReceiptNo)) {
       return res.status(400).json({ error: "Offline receipt reference is invalid." });
@@ -708,10 +710,15 @@ router.post("/checkout", authenticateToken, blockPlatformStaffFromTenantData, re
       }
     }
     if (!cart.length) return res.status(400).json({ error: "Cart is empty" });
-    if (amountPaid === undefined || amountPaid === null || amountPaid === '' || !Number.isFinite(Number(amountPaid)) || Number(amountPaid) <= 0) {
+    if (!isGatewaySale && (amountPaid === undefined || amountPaid === null || amountPaid === '' || !Number.isFinite(Number(amountPaid)) || Number(amountPaid) <= 0)) {
       return res.status(400).json({ error: "Enter the amount received before completing this sale." });
     }
-    if (!canUsePaymentMethodOrAssignedCash(req, paymentMethod, req.userCashAccountId)) {
+    if (isGatewaySale) {
+      const effectivePermissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
+      if (!effectivePermissions.includes('canCreatePayments') && !effectivePermissions.includes('*')) {
+        return res.status(403).json({ error: "You do not have permission to collect payments through JibuSales Pay", code: "NO_PAYMENT_PERMISSION" });
+      }
+    } else if (!canUsePaymentMethodOrAssignedCash(req, paymentMethod, req.userCashAccountId)) {
       return res.status(403).json({ error: "You do not have permission to use this payment method", code: "NO_PAYMENT_METHOD_PERMISSION" });
     }
 
@@ -722,6 +729,30 @@ router.post("/checkout", authenticateToken, blockPlatformStaffFromTenantData, re
     const fx = await resolveSaleCurrency(scope.tenantId, req.body.currency, req.body.unitsPerBase);
     await ensureSaleCashAccountBaseCurrency(req.userCashAccountId, fx);
     const baseInvoiceCashDiscount = discountCheck.invoiceCashDiscount * fx.rateToBase;
+
+    let gatewayPlan = null;
+    if (isGatewaySale) {
+      const features = await getTenantFeatures(scope.tenantId);
+      if (!hasFeatureAccess(features, 'jibusales_pay')) {
+        return res.status(403).json({ error: 'JibuSales Pay is not enabled for this business.', code: 'FEATURE_NOT_ENABLED' });
+      }
+      const gw = gateway && typeof gateway === 'object' ? gateway : {};
+      const gwMethod = String(gw.method || 'mobile_money').toLowerCase();
+      if (!['mobile_money', 'card', 'qr', 'bank_transfer'].includes(gwMethod)) {
+        return res.status(400).json({ error: 'Unsupported JibuSales Pay collection method.' });
+      }
+      const gwChannel = String(gw.channel || (gwMethod === 'qr' ? 'qr' : gwMethod === 'mobile_money' ? 'ussd_push' : 'checkout_link')).toLowerCase();
+      const gwMsisdn = gw.msisdn ? String(gw.msisdn).trim() : (phoneNumber ? String(phoneNumber).trim() : '');
+      if (gwChannel === 'ussd_push' && !gwMsisdn) {
+        return res.status(400).json({ error: 'Customer phone number is required for mobile money collection.' });
+      }
+      try {
+        const account = await resolvePaymentAccount({ tenantId: scope.tenantId, accountId: gw.accountId || null, method: gwMethod, channel: gwChannel, currency: fx.baseCurrency });
+        gatewayPlan = { method: gwMethod, channel: gwChannel, msisdn: gwMsisdn || null, accountId: account.id };
+      } catch (err) {
+        return res.status(409).json({ error: err?.message || 'No active payment provider can collect this sale.', code: err?.code || 'NO_PAYMENT_ACCOUNT' });
+      }
+    }
 
     const posCustomerId = await resolvePosCustomerId(prisma, scope.tenantId, scope.branchId, customerId, customerName);
     const explicitGroup = await resolveExplicitGroupPriceMap(scope.tenantId, req.body.priceGroupId);
@@ -770,8 +801,8 @@ router.post("/checkout", authenticateToken, blockPlatformStaffFromTenantData, re
           transactionId: ["mobile_money", "card"].includes(paymentMethod) ? transactionId : null,
           customerName: customerName?.trim() || null,
           customerId: linkedCustomerId,
-          amountPaid: amountPaid != null ? Number(amountPaid) * fx.rateToBase : null,
-          changeGiven: changeGiven != null ? Number(changeGiven) * fx.rateToBase : null,
+          amountPaid: !isGatewaySale && amountPaid != null ? Number(amountPaid) * fx.rateToBase : null,
+          changeGiven: !isGatewaySale && changeGiven != null ? Number(changeGiven) * fx.rateToBase : null,
           currency: fx.currency,
           foreignTotal: total / fx.rateToBase,
           exchangeRateToBase: fx.rateToBase,
@@ -797,8 +828,9 @@ router.post("/checkout", authenticateToken, blockPlatformStaffFromTenantData, re
         }
       }
 
-      // Add sale total to user's assigned cash account (money coming in)
-      if (req.userCashAccountId) {
+      // Gateway collections settle through the payment provider, not the till —
+      // the cash account is only credited once the payment intent succeeds.
+      if (req.userCashAccountId && !isGatewaySale) {
         const updatedAccount = await tx.cashAccount.update({
           where: { id: req.userCashAccountId },
           data: { balance: { increment: total } },
@@ -822,16 +854,30 @@ router.post("/checkout", authenticateToken, blockPlatformStaffFromTenantData, re
         });
 
         await syncLinkedTransactionAccountBalance(tx, scope.tenantId, req.userCashAccountId);
+      }
+
+      if (req.userCashAccountId) {
         const arConfig = await getReceivablesAccountingConfig(tx, scope.tenantId);
         if (arConfig?.isEnabled) {
-          const linkedAccount = await tx.account.findFirst({ where: { tenantId: scope.tenantId, description: { contains: `cashAccount:${req.userCashAccountId}` }, isActive: true } });
-          if (!linkedAccount) throw Object.assign(new Error('Receivables accounting is enabled, but this till has no linked chart-of-accounts record.'), { statusCode: 409 });
-          await postReceivablesJournal(tx, {
-            tenantId: scope.tenantId, branchId: scope.branchId, userId,
-            sourceType: 'POS_SALE', sourceId: created.id, date: created.createdAt,
-            reference: created.receiptNo, description: `Point-of-sale ${created.receiptNo}`,
-            lines: cashSaleRecognitionLines(arConfig, created, saleItems, linkedAccount.id),
-          });
+          if (isGatewaySale) {
+            // Gateway sale is recognized as a receivable; the successful payment
+            // intent later clears it through the AR collections credit.
+            await postReceivablesJournal(tx, {
+              tenantId: scope.tenantId, branchId: scope.branchId, userId,
+              sourceType: 'POS_SALE', sourceId: created.id, date: created.createdAt,
+              reference: created.receiptNo, description: `Point-of-sale ${created.receiptNo} (JibuSales Pay)`,
+              lines: saleRecognitionLines(arConfig, created, saleItems),
+            });
+          } else {
+            const linkedAccount = await tx.account.findFirst({ where: { tenantId: scope.tenantId, description: { contains: `cashAccount:${req.userCashAccountId}` }, isActive: true } });
+            if (!linkedAccount) throw Object.assign(new Error('Receivables accounting is enabled, but this till has no linked chart-of-accounts record.'), { statusCode: 409 });
+            await postReceivablesJournal(tx, {
+              tenantId: scope.tenantId, branchId: scope.branchId, userId,
+              sourceType: 'POS_SALE', sourceId: created.id, date: created.createdAt,
+              reference: created.receiptNo, description: `Point-of-sale ${created.receiptNo}`,
+              lines: cashSaleRecognitionLines(arConfig, created, saleItems, linkedAccount.id),
+            });
+          }
         }
       }
 
@@ -849,7 +895,37 @@ router.post("/checkout", authenticateToken, blockPlatformStaffFromTenantData, re
       branchName: sale.branch?.name || null,
     }).catch(err => console.error("Sale notification failed after checkout was saved:", err));
 
-    res.status(201).json({ message: "Checkout successful", count: cart.length, total, sale, baseCurrency: fx.baseCurrency, foreignTotal: sale.foreignTotal, exchangeRateToBase: fx.rateToBase });
+    // JibuSales Pay collection: the sale is recorded as a receivable and the
+    // customer is charged through their connected provider account. The
+    // payment intent links back via saleId so completion marks the sale paid.
+    let payment = null;
+    let paymentError = null;
+    if (isGatewaySale && gatewayPlan) {
+      try {
+        const result = await initiatePayment({
+          tenantId: scope.tenantId,
+          branchId: scope.branchId || null,
+          userId,
+          accountId: gatewayPlan.accountId,
+          method: gatewayPlan.method,
+          channel: gatewayPlan.channel,
+          amount: total,
+          currency: fx.baseCurrency,
+          msisdn: gatewayPlan.msisdn,
+          customerName: customerName?.trim() || null,
+          customerId: posCustomerId || null,
+          description: `POS sale ${sale.receiptNo}`,
+          saleId: sale.id,
+          idempotencyKey: `pos-sale-${sale.id}`,
+        });
+        payment = result?.payment || null;
+      } catch (err) {
+        paymentError = String(err?.message || 'Payment request could not be started');
+        console.error('JibuSales Pay checkout collection failed:', err);
+      }
+    }
+
+    res.status(201).json({ message: "Checkout successful", count: cart.length, total, sale, payment, paymentError, baseCurrency: fx.baseCurrency, foreignTotal: sale.foreignTotal, exchangeRateToBase: fx.rateToBase });
   } catch (err) {
     console.error("Sales checkout error:", err);
     handleBranchError(res, err);

@@ -130,12 +130,49 @@ function PublicRoute({ children, redirectTo = '/tenant/dashboard' }: { children:
   return <>{children}</>
 }
 
+const APP_HOSTNAMES = new Set(['core.jibusales.app', 'app.jibusales.app'])
+const PUBLIC_HOSTNAMES = new Set(['jibusales.app', 'www.jibusales.app'])
+const PUBLIC_SITE_ORIGIN = 'https://jibusales.app'
+const APP_ORIGIN = 'https://core.jibusales.app'
+// Paths that belong to the business app and must live on core.jibusales.app.
+const APP_ROUTE_PREFIXES = ['/tenant', '/saas', '/login', '/register', '/forgot-password', '/waiter', '/unauthorized', '/accept-invitation', '/settings/email-verify']
+
+function isAppPath(pathname: string) {
+  return APP_ROUTE_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))
+}
+
+// Marketing/website pages only live on the public domain. When the SPA is
+// opened on an app hostname, send visitors to jibusales.app instead.
+function usePublicSiteOnly() {
+  useEffect(() => {
+    if (APP_HOSTNAMES.has(window.location.hostname)) {
+      window.location.replace(`${PUBLIC_SITE_ORIGIN}${window.location.pathname}${window.location.search}${window.location.hash}`)
+    }
+  }, [])
+}
+
+// Business app pages only live on core.jibusales.app. If they are opened on
+// the public domain, send the user to the app subdomain instead.
+function useAppHostOnly(pathname: string, search: string, hash: string) {
+  const shouldRedirect = PUBLIC_HOSTNAMES.has(window.location.hostname) && isAppPath(pathname)
+  useEffect(() => {
+    if (shouldRedirect) {
+      window.location.replace(`${APP_ORIGIN}${pathname}${search}${hash}`)
+    }
+  }, [shouldRedirect, pathname, search, hash])
+  return shouldRedirect
+}
+
 function PublicWebsiteRoute({ page }: { page: 'home' | 'features' | 'solutions' | 'industry' | 'pricing' | 'about' | 'contact' | 'demo' }) {
+  usePublicSiteOnly()
+  if (APP_HOSTNAMES.has(window.location.hostname)) return null
   return <PublicWebsite page={page} />
 }
 
 function CountryRoute({ slug, lang = 'en' }: { slug: string; lang?: CountryLang }) {
+  usePublicSiteOnly()
   const country = countryContents[slug]
+  if (APP_HOSTNAMES.has(window.location.hostname)) return null
   if (!country) return <Navigate to="/" replace />
   return <CountryLandingPage country={country} lang={lang} />
 }
@@ -201,6 +238,7 @@ function App() {
   const location = useLocation()
   const isWaiterRoute = location.pathname.startsWith('/waiter/')
   const { isAuthenticated, isPlatformUser, user } = useJWTAuth()
+  const redirectToApp = useAppHostOnly(location.pathname, location.search, location.hash)
   useEffect(() => {
     if (isWaiterRoute || !isAuthenticated || (BUSINESS_SWITCH_SECURITY_ENABLED && user?.securitySetupRequired !== false) || isPlatformUser()) return
     let cancelled = false
@@ -209,6 +247,8 @@ function App() {
     }).catch((error) => console.error('Offline data sync could not start:', error))
     return () => { cancelled = true }
   }, [isAuthenticated, isPlatformUser, user?.securitySetupRequired, isWaiterRoute])
+
+  if (redirectToApp) return null
 
   return (
     <SecurityEnrollmentGate>

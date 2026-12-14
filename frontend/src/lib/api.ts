@@ -812,8 +812,8 @@ export const salesApi = {
   create: (data: Partial<Sale>) =>
     api.post<Sale>('/api/sales', { body: data }),
 
-  checkout: (cart: CartItem[], payment_mode: string, cashDiscount?: number, paymentDetails?: { mobileProvider?: string; phoneNumber?: string; transactionId?: string; customerName?: string; customerId?: string; amountPaid?: number; changeGiven?: number; currency?: string; unitsPerBase?: number; priceGroupId?: string }) =>
-    api.post<{ message: string; count: number; total: number; foreignTotal?: number; baseCurrency?: string; exchangeRateToBase?: number; sale: any }>('/api/sales/checkout', {
+  checkout: (cart: CartItem[], payment_mode: string, cashDiscount?: number, paymentDetails?: { mobileProvider?: string; phoneNumber?: string; transactionId?: string; customerName?: string; customerId?: string; amountPaid?: number; changeGiven?: number; currency?: string; unitsPerBase?: number; priceGroupId?: string; gateway?: { method?: string; channel?: string; msisdn?: string; accountId?: string } }) =>
+    api.post<{ message: string; count: number; total: number; foreignTotal?: number; baseCurrency?: string; exchangeRateToBase?: number; sale: any; payment?: any; paymentError?: string | null }>('/api/sales/checkout', {
       body: {
         cart: cart.map(c => c.isCustom ? {
           customName: c.name,
@@ -844,6 +844,7 @@ export const salesApi = {
         currency: paymentDetails?.currency,
         unitsPerBase: paymentDetails?.unitsPerBase,
         priceGroupId: paymentDetails?.priceGroupId || undefined,
+        gateway: paymentDetails?.gateway,
       },
     }),
 }
