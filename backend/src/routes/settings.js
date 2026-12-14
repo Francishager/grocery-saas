@@ -9,7 +9,7 @@ import { validateWorkingHours, validateTimezone, workingHoursAdmin } from "../ut
 import { validCoordinates } from "../utils/attendanceLocation.js";
 import { getCountryPreset, listCountryPresets } from "../utils/countryPresets.js";
 import { resolveTaxConfig } from "../utils/taxEngine.js";
-import { BUSINESS_CAPABILITIES, resolveBusinessProfile } from "../utils/businessProfile.js";
+import { resolveBusinessProfile } from "../utils/businessProfile.js";
 
 const router = Router();
 const SYSTEM_DATE_FORMAT = "DD/MM/YY";
@@ -76,21 +76,12 @@ router.put("/", authenticateToken, requirePermission("canEditSettings"), async (
     const tenantId = tenantIdFromUser(req.user);
     if (!tenantId) return res.status(403).json({ error: "Tenant access required" });
 
-    const { name, email, phone, address, attendanceLatitude, attendanceLongitude, attendanceRadiusMeters, country, currency, timezone, dateFormat, taxRate, taxEnabled, taxId, receiptHeader, receiptFooter, businessProfile } = req.body;
-    const data = {};
-    if (businessProfile !== undefined) {
-      if (businessProfile === null) {
-        data.businessProfile = Prisma.DbNull;
-      } else if (businessProfile && typeof businessProfile === 'object' && !Array.isArray(businessProfile)) {
-        const clean = {};
-        for (const key of BUSINESS_CAPABILITIES) {
-          if (typeof businessProfile[key] === 'boolean') clean[key] = businessProfile[key];
-        }
-        data.businessProfile = Object.keys(clean).length ? clean : Prisma.DbNull;
-      } else {
-        return res.status(400).json({ error: "businessProfile must be an object of boolean flags" });
-      }
+    if (req.body.businessProfile !== undefined) {
+      return res.status(403).json({ error: "Business capabilities are managed by SaaS Admin." });
     }
+
+    const { name, email, phone, address, attendanceLatitude, attendanceLongitude, attendanceRadiusMeters, country, currency, timezone, dateFormat, taxRate, taxEnabled, taxId, receiptHeader, receiptFooter } = req.body;
+    const data = {};
     if (req.body.workingHours !== undefined) {
       if (!workingHoursAdmin(req.user) && !['canEditWorkingHours'].some(k => req.user.permissions?.includes(k))) {
         return res.status(403).json({ error: 'Staff access management permission is required to change working hours.' });

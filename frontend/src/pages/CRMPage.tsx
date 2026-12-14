@@ -342,7 +342,7 @@ export default function CRMPage() {
     {tab === 'marketing' && canViewEmailMarketing && <RecordSection canCreate={canCreateEmailCampaign} title="Email Marketing" description="Create and send professional email campaigns to your customers." action="Create campaign" onAdd={() => {
       navigate('/tenant/rentals/crm/marketing/campaigns/new')
     }}>
-      <div className="mb-4 flex gap-2 rounded-md border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-100"><CircleHelp className="mt-0.5 h-4 w-4 shrink-0" /><p>Email delivery requires customer consent and a configured delivery provider; CRM will not send messages without those safeguards.</p></div>
+      <div className="mb-4 flex gap-2 rounded-md border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-100"><CircleHelp className="mt-0.5 h-4 w-4 shrink-0" /><p>Campaigns go through JibuSales’ verified delivery service and are sent only to customers who have consented to receive marketing email.</p></div>
       <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-5">{audienceSegments.map(segment => <div key={segment} className="rounded-md border p-3"><p className="text-xs capitalize text-muted-foreground">{segment}</p><p className="mt-1 font-semibold tabular-nums">{segmentCounts[segment] ?? '—'}</p></div>)}</div>
       {emailCampaigns.length > 0 && <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Metric icon={Megaphone} label="Campaigns" value={emailCampaigns.length} />
@@ -353,7 +353,7 @@ export default function CRMPage() {
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.8fr)]">
         {emailQuota && <Card><CardContent className="space-y-2 p-4"><div className="flex items-center justify-between gap-3"><div><p className="font-medium">Email allowance</p><p className="text-xs text-muted-foreground">{emailQuota.isFree ? 'Included emails' : 'Monthly campaign usage'}</p></div><span className="text-sm font-semibold tabular-nums">{emailQuota.remaining} remaining</span></div><div className="h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full bg-primary" style={{ width: `${emailQuota.emailsIncluded ? Math.min(100, emailQuota.emailsSent / emailQuota.emailsIncluded * 100) : 0}%` }} /></div><div className="flex justify-between text-xs text-muted-foreground"><span>{emailQuota.emailsSent} sent</span><span>{emailQuota.emailsIncluded} included</span></div></CardContent></Card>}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-muted/20 p-3">
-          <div><p className="font-medium">Campaign settings</p><p className="text-sm text-muted-foreground">Manage the verified sender address and business email details.</p></div>
+          <div><p className="font-medium">Campaign settings</p><p className="text-sm text-muted-foreground">Manage the verified business reply address and campaign branding.</p></div>
           {hasPermission('canViewSettings') && hasFeature('settings') && <Button variant="outline" onClick={() => navigate('/tenant/settings#email-sender-settings')}><Settings2 className="mr-2 h-4 w-4" />Email settings</Button>}
         </div>
       </div>

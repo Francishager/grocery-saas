@@ -21,9 +21,11 @@ export default function EmailVerifyPage() {
 
     const verifyEmail = async () => {
       try {
-        await emailSenderApi.completeVerification(token)
+        const result = await emailSenderApi.completeVerification(token)
         setStatus('success')
-        setMessage('Your email has been verified successfully!')
+        setMessage(result.confirmationSent === false
+          ? `Your email ${result.email || ''} is verified, but the confirmation email could not be sent. Contact your JibuSales administrator.`
+          : `Your email ${result.email || ''} is verified. A confirmation message has been sent to that address.`)
       } catch (error: any) {
         setStatus('error')
         setMessage(error?.message || 'Failed to verify email. The link may be expired or invalid.')
@@ -34,7 +36,7 @@ export default function EmailVerifyPage() {
   }, [searchParams])
 
   const handleGoToSettings = () => {
-    navigate('/settings/business')
+    navigate('/tenant/settings#email-sender-settings')
   }
 
   return (
@@ -58,7 +60,7 @@ export default function EmailVerifyPage() {
               </div>
               <p className="text-center text-green-900 dark:text-green-100">{message}</p>
               <Button onClick={handleGoToSettings} className="w-full">
-                Go to Business Settings
+                Return to Email Marketing
               </Button>
             </div>
           )}
@@ -70,7 +72,7 @@ export default function EmailVerifyPage() {
               </div>
               <p className="text-center text-red-900 dark:text-red-100">{message}</p>
               <Button onClick={handleGoToSettings} variant="outline" className="w-full">
-                Go to Business Settings
+                Return to Email Marketing
               </Button>
             </div>
           )}

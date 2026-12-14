@@ -33,6 +33,7 @@ interface TenantDetail {
   currency: string; timezone: string; taxRate: number; taxEnabled: boolean; taxId: string | null
   subscriptionStart: string | null; subscriptionEnd: string | null; trialEndsAt: string | null
   createdAt: string; updatedAt: string
+  businessProfile: Record<string, boolean>
   plan: { id: string; name: string; price: number; currency: string; billingCycle: string; maxUsers: number; maxProducts: number; maxBranches?: number; maxCustomers?: number; maxSuppliers?: number; maxTransactionAccounts?: number } | null
   owner: { id: string; email: string; fname: string; lname: string; role: string; isActive: boolean; lastLogin: string | null; phone: string | null; createdAt: string } | null
   usageLimit: { id: string; maxProducts: number; maxUsers: number; maxBranches: number; maxCustomers: number; maxSuppliers: number; maxTransactionAccounts?: number } | null
@@ -46,6 +47,16 @@ interface TenantDetail {
 }
 
 type Tab = 'overview' | 'features' | 'limits' | 'branches' | 'users' | 'activity'
+const BUSINESS_CAPABILITIES = [
+  ['sellsGoods', 'Sells physical products', 'Inventory, stock, cost of goods, and product reporting'],
+  ['offersServices', 'Offers services', 'Service work, appointments, and service reporting'],
+  ['managesProperty', 'Manages property', 'Property, units, tenancies, and rent management'],
+  ['sellsFuel', 'Sells fuel', 'Fuel stock, tanks, pumps, and station workflows'],
+  ['hospitality', 'Hospitality operations', 'Restaurant, bar, cafe, menu, tables, and orders'],
+  ['clinic', 'Clinic operations', 'Patients, appointments, and clinical workflows'],
+  ['pharmacy', 'Pharmacy operations', 'Pharmacy stock, prescriptions, and dispensing'],
+  ['education', 'Education operations', 'Students, classes, fees, and school workflows'],
+] as const
 
 export const TenantDetailPage: React.FC = () => {
   const { tenantId } = useParams<{ tenantId: string }>()
@@ -57,6 +68,8 @@ export const TenantDetailPage: React.FC = () => {
   const [tab, setTab] = useState<Tab>('overview')
   const [savingLimits, setSavingLimits] = useState(false)
   const [savingInfo, setSavingInfo] = useState(false)
+  const [savingBusinessProfile, setSavingBusinessProfile] = useState(false)
+  const [businessProfileForm, setBusinessProfileForm] = useState<Record<string, boolean>>({})
   const [editInfo, setEditInfo] = useState(searchParams.get('edit') === '1')
   const [infoForm, setInfoForm] = useState({ name: '', email: '', phone: '', address: '', businessType: '', status: '', currency: 'UGX', timezone: 'Africa/Kampala', taxRate: 0, taxEnabled: false, taxId: '' })
   const [limitsForm, setLimitsForm] = useState({ maxProducts: 100, maxUsers: 5, maxBranches: 1, maxCustomers: 100, maxSuppliers: 50, maxTransactionAccounts: 10 })
@@ -84,8 +97,10 @@ export const TenantDetailPage: React.FC = () => {
           usageLimit: tenant.usageLimit || null,
           plan: tenant.plan || null,
           owner: tenant.owner || null,
+          businessProfile: tenant.businessProfile || {},
         }
         setDetail(normalizedTenant)
+        setBusinessProfileForm(normalizedTenant.businessProfile)
         // Prefill with the same effective limits the backend enforces
         // (usageLimit override ?? plan default ?? hardcoded fallback)
         setLimitsForm({
@@ -164,6 +179,23 @@ export const TenantDetailPage: React.FC = () => {
       appNotify('Request failed — please check your connection')
     }
     setSavingInfo(false)
+  }
+
+  const handleSaveBusinessProfile = async () => {
+    if (!tenantId) return
+    setSavingBusinessProfile(true)
+    try {
+      const res = await apiFetch(`/api/platform/tenants/${tenantId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ businessProfile: businessProfileForm }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Could not save business capabilities.')
+      appNotify('Business capabilities saved.')
+      await fetchDetail()
+    } catch (error) {
+      appNotify(error instanceof Error ? error.message : 'Could not save business capabilities.')
+    } finally { setSavingBusinessProfile(false) }
   }
 
   const handleToggleFeatureBranch = async (names: string[], enabled: boolean) => {
@@ -368,6 +400,40 @@ export const TenantDetailPage: React.FC = () => {
                 <div className="flex items-end"><button onClick={handleSaveInfo} disabled={savingInfo} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center gap-2">{savingInfo ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />} Save</button></div>
               </div>
             )}
+          </div>
+
+          <div className="bg-white rounded-lg border p-6">
+            <div className="flex flex-wrap items-start justify-between gap-4 mb-5">
+              <div>
+                <h2 className="text-lg font-semibold">Business Capabilities</h2>
+                <p className="text-sm text-gray-500 mt-1">Control which business workflows are available to this account.</p>
+              </div>
+              <button
+                onClick={handleSaveBusinessProfile}
+                disabled={savingBusinessProfile}
+                className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-60 flex items-center gap-2"
+              >
+                {savingBusinessProfile ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+                Save capabilities
+              </button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {BUSINESS_CAPABILITIES.map(([key, label, description]) => (
+                <label key={key} className="flex items-start gap-3 border rounded-lg p-3 cursor-pointer hover:bg-gray-50">
+                  <input
+                    type="checkbox"
+                    checked={businessProfileForm[key] !== false}
+                    disabled={savingBusinessProfile}
+                    onChange={event => setBusinessProfileForm(current => ({ ...current, [key]: event.target.checked }))}
+                    className="mt-1"
+                  />
+                  <span>
+                    <span className="block text-sm font-medium">{label}</span>
+                    <span className="block text-xs text-gray-500 mt-0.5">{description}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
           </div>
 
           {/* Plan & Owner */}

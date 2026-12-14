@@ -7,6 +7,7 @@ import { filterPlanFeaturesByPlanList, invalidateFeatureCache, planFeatureIsAllo
 import { ensureTenantAccountingSetup } from '../src/services/tenantAccountingSetupService.js'
 import { attributeAuditBranches, normalizeHRAuditEvent } from '../src/utils/platformAuditInsights.js'
 import { getTenantUsageStats } from '../src/utils/usageLimits.js'
+import { BUSINESS_CAPABILITIES, resolveBusinessProfile } from '../src/utils/businessProfile.js'
 
 const router = express.Router()
 const VALID_TENANT_STATUSES = new Set(['active', 'suspended', 'cancelled', 'trial'])
@@ -845,6 +846,7 @@ router.get('/tenants/:tenantId/detail', authenticateToken, requirePlatformAdmin,
         logo: tenant.logo,
         status: tenant.status,
         businessType: tenant.businessType,
+        businessProfile: resolveBusinessProfile(tenant),
         currency: tenant.currency,
         timezone: tenant.timezone,
         taxRate: tenant.taxRate,
@@ -988,7 +990,7 @@ router.get('/tenants/:tenantId/audit', authenticateToken, requirePlatformAdmin, 
 router.put('/tenants/:tenantId', authenticateToken, requirePlatformAdmin, async (req, res) => {
   try {
     const { tenantId } = req.params
-    const { name, email, phone, address, businessType, status, currency, timezone, taxRate, taxEnabled, taxId } = req.body
+    const { name, email, phone, address, businessType, status, currency, timezone, taxRate, taxEnabled, taxId, businessProfile } = req.body
 
     if (name !== undefined && !name.trim()) return res.status(400).json({ error: 'Business name cannot be empty' })
     if (email !== undefined && !email.trim()) return res.status(400).json({ error: 'Business email cannot be empty' })
@@ -1014,6 +1016,19 @@ router.put('/tenants/:tenantId', authenticateToken, requirePlatformAdmin, async 
     if (taxRate !== undefined) data.taxRate = taxRate
     if (taxEnabled !== undefined) data.taxEnabled = taxEnabled
     if (taxId !== undefined) data.taxId = taxId?.trim() || null
+    if (businessProfile !== undefined) {
+      if (!businessProfile || typeof businessProfile !== 'object' || Array.isArray(businessProfile)) {
+        return res.status(400).json({ error: 'Business capabilities must be an object of boolean flags.' })
+      }
+      const clean = {}
+      for (const key of BUSINESS_CAPABILITIES) {
+        if (typeof businessProfile[key] !== 'boolean') {
+          return res.status(400).json({ error: `Business capability ${key} must be true or false.` })
+        }
+        clean[key] = businessProfile[key]
+      }
+      data.businessProfile = clean
+    }
 
     const tenant = await prisma.tenant.update({ where: { id: tenantId }, data })
     const blockPayload = tenantAccountAccessPayload(tenant, { role: 'owner' })

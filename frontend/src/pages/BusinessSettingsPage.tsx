@@ -15,9 +15,9 @@ import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { SupportContactLinks } from '@/components/SupportContactLinks'
 import { FeatureGate } from '@/components/FeatureGuard'
 import { CurrencyRatesPanel } from '@/components/CurrencyRatesPanel'
-import EmailSenderSettings from '@/components/EmailSenderSettings'
 import TwoFactorSettings from '@/components/TwoFactorSettings'
 import { useFeatureAccess } from '@/services/featureAccessService'
+import EmailSenderSettings from '@/components/EmailSenderSettings'
 
 export default function BusinessSettingsPage() {
   const [settings, setSettings] = useState<any>(null)
@@ -231,6 +231,7 @@ export default function BusinessSettingsPage() {
     setSaving(true)
     try {
       const payload = { ...settings, dateFormat: DEFAULT_SYSTEM_DATE_FORMAT }
+      delete payload.businessProfile
       if (!canManageHours) delete payload.workingHours
       const result = await settingsApi.update(payload)
       const updatedSettings = result?.tenant || { ...settings, dateFormat: DEFAULT_SYSTEM_DATE_FORMAT }
@@ -402,46 +403,7 @@ export default function BusinessSettingsPage() {
         </Card>
       )}
 
-      {settings && canViewBusinessSettings && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Business Capabilities</CardTitle>
-            <p className="text-sm text-muted-foreground">Choose what your business does. This controls which dashboard cards, reports, and menu items are shown — it does not change how anything is calculated. Defaults were set from your business type; adjust them if needed.</p>
-          </CardHeader>
-          <CardContent>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {([
-                ['sellsGoods', 'Sells physical products', 'Shows inventory, stock, COGS, gross profit, and product reports'],
-                ['offersServices', 'Offers services', 'Shows services, appointments, and service reports'],
-                ['managesProperty', 'Manages property / rentals', 'Shows property management, rent roll, and tenancy tools'],
-                ['sellsFuel', 'Sells fuel', 'Shows pumps, tanks, and fuel station tools'],
-                ['hospitality', 'Runs a restaurant / bar / cafe', 'Shows tables, orders, menu, and kitchen tools'],
-                ['clinic', 'Runs a clinic', 'Shows patients, appointments, and clinic tools'],
-                ['pharmacy', 'Runs a pharmacy', 'Shows batches, prescriptions, and pharmacy tools'],
-              ] as const).map(([key, label, hint]) => (
-                <label key={key} className="flex cursor-pointer items-start gap-3 rounded-lg border p-3 hover:bg-muted/40">
-                  <input
-                    type="checkbox"
-                    className="mt-1 h-4 w-4"
-                    checked={settings.businessProfile?.[key] !== false}
-                    onChange={e => setSettings((s: any) => ({ ...s, businessProfile: { ...(s.businessProfile || {}), [key]: e.target.checked } }))}
-                  />
-                  <span>
-                    <span className="block text-sm font-medium">{label}</span>
-                    <span className="block text-xs text-muted-foreground">{hint}</span>
-                  </span>
-                </label>
-              ))}
-            </div>
-            <div className="mt-4 flex items-center gap-3">
-              <Button onClick={handleSave} disabled={saving || !online}>{saving ? 'Saving...' : 'Save Changes'}</Button>
-              <p className="text-xs text-muted-foreground">Applies to dashboard cards, reports, and menu items for everyone in this business.</p>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {hasFeature('crm') && (user?.role === 'owner' || hasPermission('canViewSettings')) && <EmailSenderSettings />}
+      {(hasFeature('crm') || hasFeature('customers.email_marketing')) && (user?.role === 'owner' || hasPermission('canViewSettings')) && <EmailSenderSettings />}
 
       {(user?.role === 'owner' || hasPermission('canViewSettings')) && <TwoFactorSettings />}
 

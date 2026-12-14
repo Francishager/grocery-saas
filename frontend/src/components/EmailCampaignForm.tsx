@@ -13,6 +13,9 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 
 type Customer = { id: string; name: string; email: string; phone?: string }
+const isManagedLogoUrl = (value?: string | null) => {
+  try { return new URL(String(value || '')).hostname === 'res.cloudinary.com' } catch { return false }
+}
 
 interface EmailCampaignFormProps {
   open: boolean
@@ -54,6 +57,7 @@ export default function EmailCampaignForm({ open, onClose, onSuccess, editingCam
   const [useVisualBuilder, setUseVisualBuilder] = useState(false)
   const [emailBuilderData, setEmailBuilderData] = useState<any>(null)
   const [logoUrl, setLogoUrl] = useState('')
+  const [logoIsUploaded, setLogoIsUploaded] = useState(false)
   const [logoUploading, setLogoUploading] = useState(false)
   const logoInputRef = useRef<HTMLInputElement>(null)
   const [businessName, setBusinessName] = useState('')
@@ -104,6 +108,7 @@ export default function EmailCampaignForm({ open, onClose, onSuccess, editingCam
       if (editingCampaign.branding) {
         setUseBranding(editingCampaign.branding.useCustomBranding || false)
         setLogoUrl(editingCampaign.branding.logoUrl || '')
+        setLogoIsUploaded(isManagedLogoUrl(editingCampaign.branding.logoUrl))
         setBusinessName(editingCampaign.branding.businessName || '')
         setContactEmail(editingCampaign.branding.contactEmail || '')
         setContactPhone(editingCampaign.branding.contactPhone || '')
@@ -121,6 +126,7 @@ export default function EmailCampaignForm({ open, onClose, onSuccess, editingCam
       setSelectedCustomers([])
       setUseBranding(false)
       setLogoUrl('')
+      setLogoIsUploaded(false)
       setBusinessName('')
       setContactEmail('')
       setContactPhone('')
@@ -135,6 +141,7 @@ export default function EmailCampaignForm({ open, onClose, onSuccess, editingCam
     settingsApi.getBusinessProfile().then((profile: any) => {
       if (!active) return
       setLogoUrl(profile.logo || '')
+      setLogoIsUploaded(isManagedLogoUrl(profile.logo))
       setBusinessName(profile.name || '')
       setContactEmail(profile.email || '')
       setContactPhone(profile.phone || '')
@@ -162,6 +169,7 @@ export default function EmailCampaignForm({ open, onClose, onSuccess, editingCam
       const uploadedUrl = result?.image?.url
       if (!uploadedUrl) throw new Error(result?.error || 'The upload did not return an image URL.')
       setLogoUrl(uploadedUrl)
+      setLogoIsUploaded(true)
       toast({ title: 'Logo uploaded', description: 'It will appear in the campaign email.' })
     } catch (error: any) {
       toast({ title: 'Logo upload failed', description: error?.message || 'Please try again.', variant: 'destructive' })
@@ -567,21 +575,21 @@ export default function EmailCampaignForm({ open, onClose, onSuccess, editingCam
                         <Button type="button" variant="outline" onClick={() => logoInputRef.current?.click()} disabled={logoUploading}>
                           <ImageIcon className="mr-2 h-4 w-4" />{logoUploading ? 'Uploading…' : logoUrl ? 'Replace logo' : 'Upload logo'}
                         </Button>
-                        {logoUrl && <Button type="button" variant="ghost" onClick={() => setLogoUrl('')}>Remove</Button>}
+                        {logoUrl && <Button type="button" variant="ghost" onClick={() => { setLogoUrl(''); setLogoIsUploaded(false) }}>Remove</Button>}
                       </div>
                       <div className="mt-3">
                         <Input
                           id="logo"
                           type="url"
-                          placeholder="Or paste a public HTTPS image link"
-                          value={logoUrl}
-                          onChange={e => setLogoUrl(e.target.value)}
+                          placeholder={logoIsUploaded ? 'Uploaded logo selected' : 'Or paste a public HTTPS image link'}
+                          value={logoIsUploaded ? '' : logoUrl}
+                          onChange={e => { setLogoUrl(e.target.value); setLogoIsUploaded(false) }}
                           maxLength={500}
                           className="w-full"
                         />
                       </div>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        Your saved business logo is prefilled. Upload a replacement or use a public HTTPS image link.
+                        {logoIsUploaded ? 'Uploaded logo selected. Its storage address is hidden.' : 'Upload a logo or use a public HTTPS image link.'}
                       </p>
                     </div>
 
