@@ -1381,6 +1381,7 @@ model UserPermission {
   canCreateClinicAppointments            Boolean  @default(false)
   canEditClinicAppointments              Boolean  @default(false)
   canCreateClinicEncounters              Boolean  @default(false)
+  canEditClinicEncounters                Boolean  @default(false)
   canCreateClinicPrescriptions           Boolean  @default(false)
   canManageClinicPatients                Boolean  @default(false)
   canManageClinicAppointments            Boolean  @default(false)

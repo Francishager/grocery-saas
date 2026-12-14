@@ -3,7 +3,7 @@ import { canViewReportItem, GRANULAR_REPORT_PERMISSION_KEYS } from '@/lib/report
 import { Outlet, NavLink, useNavigate, useSearchParams, useLocation } from 'react-router-dom'
 import { Fingerprint, MessageSquare, Trash2 } from 'lucide-react'
 import { trashPermissions } from '@/lib/trashPermissions'
-import { LayoutDashboard, ShoppingCart, Package, TrendingUp, LogOut, Menu, Users, ClipboardList, CreditCard, Building2, Wallet, GitBranch, ChevronDown, ChevronRight, DollarSign, FileText, BarChart3, Settings, Shield, Upload, Clock, Wrench, RotateCcw, Calculator, ArrowRightLeft, Bell, Plug, UtensilsCrossed, Sun, Moon, Gift, Fuel, Factory, Sprout, FileSpreadsheet, Gauge, Truck, TrendingUp as TrendingUpIcon, ClipboardList as ClipboardIcon, BadgeDollarSign, CreditCard as CardIcon, Droplet, ClipboardCheck, UserCog, Tags, Award, Leaf, ShoppingBag, Wrench as WrenchIcon, Receipt, CalendarClock, CalendarDays, Star, Badge, Calendar, Store, Handshake, Table2, Beaker, ChefHat, Wine, Home, Activity, Globe2, Warehouse, GraduationCap, BookOpen } from 'lucide-react'
+import { LayoutDashboard, ShoppingCart, Package, TrendingUp, LogOut, Menu, Users, ClipboardList, CreditCard, Building2, Wallet, GitBranch, ChevronDown, ChevronRight, DollarSign, FileText, BarChart3, Settings, Shield, Upload, Clock, Wrench, RotateCcw, Calculator, ArrowRightLeft, Bell, Plug, UtensilsCrossed, Sun, Moon, Gift, Fuel, Factory, Sprout, FileSpreadsheet, Gauge, Truck, TrendingUp as TrendingUpIcon, ClipboardList as ClipboardIcon, BadgeDollarSign, CreditCard as CardIcon, Droplet, ClipboardCheck, UserCog, Tags, Award, Leaf, ShoppingBag, Wrench as WrenchIcon, Receipt, CalendarClock, CalendarDays, Star, Badge, Calendar, Store, Handshake, Table2, Beaker, ChefHat, Wine, Home, Activity, Globe2, Warehouse, GraduationCap, BookOpen, FlaskConical, Syringe } from 'lucide-react'
 import { useState, useEffect, useRef, type ComponentType } from 'react'
 import { cacheTenantFormattingSettings, cn } from '@/lib/utils'
 import { getApiBaseUrl } from '@/lib/apiConfig'
@@ -93,8 +93,10 @@ const salonSubItems = [
 const clinicSubItems = [
   { to: '/tenant/clinic/patients', label: 'Patients', icon: Users, feature: 'clinic_management', permission: ['canViewClinicPatients', 'canCreateClinicPatients', 'canEditClinicPatients'] },
   { to: '/tenant/clinic/appointments', label: 'Appointments', icon: CalendarClock, feature: 'clinic_management', permission: ['canViewClinicAppointments', 'canCreateClinicAppointments', 'canEditClinicAppointments'] },
-  { to: '/tenant/clinic/encounters', label: 'Clinical Encounters', icon: Activity, feature: 'clinic_management', permission: ['canViewClinicEncounters', 'canCreateClinicEncounters'] },
+  { to: '/tenant/clinic/encounters', label: 'Clinical Encounters', icon: Activity, feature: 'clinic_management', permission: ['canViewClinicEncounters', 'canCreateClinicEncounters', 'canEditClinicEncounters'] },
   { to: '/tenant/clinic/prescriptions', label: 'Prescriptions', icon: FileText, feature: 'clinic_management', permission: ['canViewClinicPrescriptions', 'canCreateClinicPrescriptions'] },
+  { to: '/tenant/clinic/labs', label: 'Laboratory', icon: FlaskConical, feature: 'clinic_management', permission: ['canViewClinicEncounters', 'canCreateClinicEncounters', 'canEditClinicEncounters'] },
+  { to: '/tenant/clinic/immunizations', label: 'Immunizations', icon: Syringe, feature: 'clinic_management', permission: ['canViewClinicPatients', 'canViewClinicEncounters', 'canCreateClinicPatients', 'canEditClinicPatients'] },
 ]
 
 const pharmacySubItems = [

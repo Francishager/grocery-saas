@@ -367,6 +367,7 @@ export const permissions: Permission[] = [
   { id: 'canEditClinicAppointments', name: 'Edit Clinic Appointments', description: 'Update appointment details and status.', category: 'clinic_appointments', accessesBusinessData: true },
   { id: 'canViewClinicEncounters', name: 'View Clinical Encounters', description: 'View clinical encounters and notes.', category: 'clinic_encounters', accessesBusinessData: true },
   { id: 'canCreateClinicEncounters', name: 'Record Clinical Encounters', description: 'Record clinical encounters and treatment notes.', category: 'clinic_encounters', accessesBusinessData: true },
+  { id: 'canEditClinicEncounters', name: 'Edit Clinical Encounters', description: 'Edit clinical encounters, vitals and follow-up dates.', category: 'clinic_encounters', accessesBusinessData: true },
   { id: 'canViewClinicPrescriptions', name: 'View Clinic Prescriptions', description: 'View prescriptions issued by the clinic.', category: 'clinic_prescriptions', accessesBusinessData: true },
   { id: 'canCreateClinicPrescriptions', name: 'Create Clinic Prescriptions', description: 'Create prescriptions for clinic patients.', category: 'clinic_prescriptions', accessesBusinessData: true },
   { id: 'canViewPharmacyCatalogue', name: 'View Pharmacy Catalogue', description: 'View medicine catalogue details.', category: 'pharmacy_catalogue', accessesBusinessData: true },

@@ -302,6 +302,7 @@ const PERMISSION_TO_FEATURES = {
   canEditClinicAppointments: ['clinic_management'],
   canViewClinicEncounters: ['clinic_management'],
   canCreateClinicEncounters: ['clinic_management'],
+  canEditClinicEncounters: ['clinic_management'],
   canViewClinicPrescriptions: ['clinic_management'],
   canCreateClinicPrescriptions: ['clinic_management'],
   canManageClinicPatients: ['clinic_management'],
@@ -464,7 +465,7 @@ const OWNER_CORE_PERMISSIONS = new Set([
 export const LEGACY_COMBINED_PERMISSION_GRANTS = {
   canManageClinicPatients: ['canCreateClinicPatients', 'canEditClinicPatients'],
   canManageClinicAppointments: ['canCreateClinicAppointments', 'canEditClinicAppointments'],
-  canManageClinicEncounters: ['canCreateClinicEncounters'],
+  canManageClinicEncounters: ['canCreateClinicEncounters', 'canEditClinicEncounters'],
   canManageClinicPrescriptions: ['canCreateClinicPrescriptions'],
   canManagePharmacyCatalogue: ['canCreatePharmacyCatalogue', 'canEditPharmacyCatalogue'],
   canManagePharmacyBatches: ['canCreatePharmacyBatches'],
@@ -601,7 +602,7 @@ export const ALL_PERMISSION_KEYS = [
   // Restaurant & Bar
   "canViewRestaurant", "canCreateRestaurant", "canEditRestaurant", "canDeleteRestaurant", "canViewBarMenu", "canCreateBarMenu", "canEditBarMenu", "canDeleteBarMenu", "canViewBarOrders", "canCreateBarOrders", "canEditBarOrders", "canCancelBarOrders", "canViewBarQueue", "canUpdateBarQueue",
   // Clinic Management
-  "canViewClinic", "canViewClinicPatients", "canCreateClinicPatients", "canEditClinicPatients", "canViewClinicAppointments", "canCreateClinicAppointments", "canEditClinicAppointments", "canViewClinicEncounters", "canCreateClinicEncounters", "canViewClinicPrescriptions", "canCreateClinicPrescriptions", "canManageClinicPatients", "canManageClinicAppointments", "canManageClinicEncounters", "canManageClinicPrescriptions", "canViewClinicReports",
+  "canViewClinic", "canViewClinicPatients", "canCreateClinicPatients", "canEditClinicPatients", "canViewClinicAppointments", "canCreateClinicAppointments", "canEditClinicAppointments", "canViewClinicEncounters", "canCreateClinicEncounters", "canEditClinicEncounters", "canViewClinicPrescriptions", "canCreateClinicPrescriptions", "canManageClinicPatients", "canManageClinicAppointments", "canManageClinicEncounters", "canManageClinicPrescriptions", "canViewClinicReports",
   // Pharmacy Management
   "canViewPharmacy", "canViewPharmacyCatalogue", "canCreatePharmacyCatalogue", "canEditPharmacyCatalogue", "canViewPharmacyBatches", "canCreatePharmacyBatches", "canViewPharmacyPrescriptions", "canViewPharmacyDispenses", "canManagePharmacyCatalogue", "canManagePharmacyBatches", "canDispensePharmacyPrescriptions", "canViewPharmacyReports",
   // Education Institute (School)
@@ -710,7 +711,7 @@ const PERMISSION_DETAIL_OVERRIDES = {
     canViewProcurementInvoice: 'View supplier invoices for matching', canApproveProcurementInvoice: 'Approve supplier invoices and create payables', canRejectProcurementInvoice: 'Reject supplier invoices',
     canViewClinicPatients: 'View clinic patient demographics and medical record numbers', canCreateClinicPatients: 'Register new clinic patients', canEditClinicPatients: 'Edit clinic patient profiles',
     canViewClinicAppointments: 'View clinic appointments', canCreateClinicAppointments: 'Schedule clinic appointments', canEditClinicAppointments: 'Update appointment status and details',
-    canViewClinicEncounters: 'View clinical encounters and notes', canCreateClinicEncounters: 'Record clinical encounters and treatment notes',
+    canViewClinicEncounters: 'View clinical encounters and notes', canCreateClinicEncounters: 'Record clinical encounters and treatment notes', canEditClinicEncounters: 'Edit clinical encounters, vitals and follow-up dates',
     canViewClinicPrescriptions: 'View clinic prescriptions', canCreateClinicPrescriptions: 'Create clinic prescriptions',
     canManageClinicPatients: 'Register and update clinic patient profiles (legacy permission)', canManageClinicAppointments: 'Schedule and update clinic appointments (legacy permission)',
     canManageClinicEncounters: 'Create clinical encounters and treatment notes (legacy permission)', canManageClinicPrescriptions: 'Create clinic prescriptions (legacy permission)',

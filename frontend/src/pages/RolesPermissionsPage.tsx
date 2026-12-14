@@ -140,7 +140,7 @@ const PERM_LABELS: Record<string, string> = {
   canViewAgriculture:'Can view agriculture', canCreateAgriculture:'Can create agriculture entries', canEditAgriculture:'Can edit agriculture entries', canDeleteAgriculture:'Can delete agriculture entries',
   canViewClinic:'Can view clinic management', canViewClinicPatients:'View clinic patient demographics and medical record numbers', canCreateClinicPatients:'Register new clinic patients', canEditClinicPatients:'Edit clinic patient profiles',
   canViewClinicAppointments:'View clinic appointments', canCreateClinicAppointments:'Schedule clinic appointments', canEditClinicAppointments:'Update appointment status and details',
-  canViewClinicEncounters:'View clinical encounters and notes', canCreateClinicEncounters:'Record clinical encounters and treatment notes',
+  canViewClinicEncounters:'View clinical encounters and notes', canCreateClinicEncounters:'Record clinical encounters and treatment notes', canEditClinicEncounters:'Edit clinical encounters, vitals and follow-up dates',
   canViewClinicPrescriptions:'View clinic prescriptions', canCreateClinicPrescriptions:'Create clinic prescriptions',
   canViewPharmacy:'Can view pharmacy management', canViewPharmacyCatalogue:'View medicines in the shared inventory catalogue', canCreatePharmacyCatalogue:'Link an inventory product as a pharmacy medicine', canEditPharmacyCatalogue:'Edit pharmacy medicine details',
   canViewPharmacyBatches:'View medicine batch and expiry details', canCreatePharmacyBatches:'Allocate received inventory to a medicine batch',

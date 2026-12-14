@@ -2,7 +2,7 @@ import prisma from '../db.js';
 
 const permissions = [
   'canViewClinic', 'canViewClinicPatients', 'canViewClinicAppointments', 'canViewClinicEncounters', 'canViewClinicPrescriptions',
-  'canCreateClinicPatients', 'canEditClinicPatients', 'canCreateClinicAppointments', 'canEditClinicAppointments', 'canCreateClinicEncounters', 'canCreateClinicPrescriptions',
+  'canCreateClinicPatients', 'canEditClinicPatients', 'canCreateClinicAppointments', 'canEditClinicAppointments', 'canCreateClinicEncounters', 'canEditClinicEncounters', 'canCreateClinicPrescriptions',
   'canManageClinicPatients', 'canManageClinicAppointments', 'canManageClinicEncounters', 'canManageClinicPrescriptions', 'canViewClinicReports',
   'canViewPharmacy', 'canViewPharmacyCatalogue', 'canViewPharmacyBatches', 'canViewPharmacyPrescriptions', 'canViewPharmacyDispenses',
   'canCreatePharmacyCatalogue', 'canEditPharmacyCatalogue', 'canCreatePharmacyBatches',
@@ -116,8 +116,48 @@ try {
   await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS clinic_encounters_patient_idx ON clinic_encounters("tenantId", "customerId", "createdAt" DESC)');
   await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS clinic_prescriptions_status_idx ON clinic_prescriptions("tenantId", status, "createdAt" DESC)');
 
+  // Patient insurance & longitudinal clinical data
+  await prisma.$executeRawUnsafe('ALTER TABLE clinic_patient_profiles ADD COLUMN IF NOT EXISTS "nationalId" TEXT');
+  await prisma.$executeRawUnsafe('ALTER TABLE clinic_patient_profiles ADD COLUMN IF NOT EXISTS "insuranceProvider" TEXT');
+  await prisma.$executeRawUnsafe('ALTER TABLE clinic_patient_profiles ADD COLUMN IF NOT EXISTS "insuranceNumber" TEXT');
+  await prisma.$executeRawUnsafe('ALTER TABLE clinic_patient_profiles ADD COLUMN IF NOT EXISTS "chronicConditions" TEXT');
+
+  // Structured vitals & follow-up scheduling on encounters
+  await prisma.$executeRawUnsafe('ALTER TABLE clinic_encounters ADD COLUMN IF NOT EXISTS "bpSystolic" INTEGER');
+  await prisma.$executeRawUnsafe('ALTER TABLE clinic_encounters ADD COLUMN IF NOT EXISTS "bpDiastolic" INTEGER');
+  await prisma.$executeRawUnsafe('ALTER TABLE clinic_encounters ADD COLUMN IF NOT EXISTS temperature NUMERIC(5,2)');
+  await prisma.$executeRawUnsafe('ALTER TABLE clinic_encounters ADD COLUMN IF NOT EXISTS pulse INTEGER');
+  await prisma.$executeRawUnsafe('ALTER TABLE clinic_encounters ADD COLUMN IF NOT EXISTS "respiratoryRate" INTEGER');
+  await prisma.$executeRawUnsafe('ALTER TABLE clinic_encounters ADD COLUMN IF NOT EXISTS spo2 INTEGER');
+  await prisma.$executeRawUnsafe('ALTER TABLE clinic_encounters ADD COLUMN IF NOT EXISTS "weightKg" NUMERIC(6,2)');
+  await prisma.$executeRawUnsafe('ALTER TABLE clinic_encounters ADD COLUMN IF NOT EXISTS "heightCm" NUMERIC(6,2)');
+  await prisma.$executeRawUnsafe('ALTER TABLE clinic_encounters ADD COLUMN IF NOT EXISTS "followUpDate" DATE');
+  await prisma.$executeRawUnsafe('ALTER TABLE clinic_encounters ADD COLUMN IF NOT EXISTS "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP');
+
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS clinic_lab_orders (
+    id TEXT PRIMARY KEY, "tenantId" TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    "customerId" TEXT NOT NULL REFERENCES customers(id) ON DELETE RESTRICT,
+    "encounterId" TEXT REFERENCES clinic_encounters(id) ON DELETE SET NULL,
+    "testName" TEXT NOT NULL, category TEXT, status TEXT NOT NULL DEFAULT 'ordered',
+    result TEXT, notes TEXT, "orderedByUserId" TEXT, "resultedAt" TIMESTAMP(3),
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT clinic_lab_order_status_check CHECK (status IN ('ordered', 'sample_collected', 'resulted', 'cancelled'))
+  )`);
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS clinic_immunizations (
+    id TEXT PRIMARY KEY, "tenantId" TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    "customerId" TEXT NOT NULL REFERENCES customers(id) ON DELETE RESTRICT,
+    vaccine TEXT NOT NULL, dose TEXT, "givenAt" DATE NOT NULL, "nextDueDate" DATE,
+    "batchNumber" TEXT, "administeredBy" TEXT, notes TEXT,
+    "createdByUserId" TEXT, "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`);
+  await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS clinic_lab_orders_tenant_idx ON clinic_lab_orders("tenantId", status, "createdAt" DESC)');
+  await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS clinic_lab_orders_patient_idx ON clinic_lab_orders("tenantId", "customerId", "createdAt" DESC)');
+  await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS clinic_immunizations_patient_idx ON clinic_immunizations("tenantId", "customerId", "givenAt" DESC)');
+  await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS clinic_immunizations_due_idx ON clinic_immunizations("tenantId", "nextDueDate")');
+
   for (const feature of [
-    { name: 'clinic_management', displayName: 'Clinic Management', description: 'Patient records, appointments, clinical encounters, prescriptions and clinic reporting.' },
+    { name: 'clinic_management', displayName: 'Clinic Management', description: 'Patient records with insurance and clinical history, appointments, encounters with vitals, lab orders, immunizations, prescriptions and clinic reporting.' },
     { name: 'pharmacy_management', displayName: 'Pharmacy Management', description: 'Medicine catalogue, batch and expiry control, prescription dispensing and pharmacy reporting.' },
   ]) {
     await prisma.feature.upsert({
