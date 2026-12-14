@@ -361,12 +361,12 @@ async function findOrCreateRenterCustomer(tx, tenantId, input) {
   } })
 }
 
-router.get('/payment-accounts', requireAnyPermission(['canRecordRentPayment', 'canRecordTenantDeposit', 'canRefundTenantDeposit', 'canRecordOwnerPayout', 'canManageRentPayment', 'canRecordPropertySalePayment', 'canCreatePropertyLandPurchase', 'canRecordPropertyLandPurchasePayment']), async (req, res) => {
+router.get('/payment-accounts', requireAnyPermission(['canRecordRentPayment', 'canRecordTenantDeposit', 'canRefundTenantDeposit', 'canRecordOwnerPayout', 'canVoidRentPayment', 'canRefundTenantDeposit', 'canRecordPropertySalePayment', 'canCreatePropertyLandPurchase', 'canRecordPropertyLandPurchasePayment']), async (req, res) => {
   try {
     const accounts = await prisma.cashAccount.findMany({ where: { tenantId: tenantIdOf(req), isActive: true }, orderBy: { name: 'asc' } })
     const permitted = accounts.flatMap(account => {
       const paymentMethod = paymentMethodsByAccount[String(account.type).toLowerCase()]
-      const hasAction = ['canRecordRentPayment', 'canRecordTenantDeposit', 'canRefundTenantDeposit', 'canRecordOwnerPayout', 'canManageRentPayment', 'canRecordPropertySalePayment', 'canCreatePropertyLandPurchase', 'canRecordPropertyLandPurchasePayment'].some(key => req.user?.permissions?.includes(key))
+      const hasAction = ['canRecordRentPayment', 'canRecordTenantDeposit', 'canRefundTenantDeposit', 'canRecordOwnerPayout', 'canVoidRentPayment', 'canRefundTenantDeposit', 'canRecordPropertySalePayment', 'canCreatePropertyLandPurchase', 'canRecordPropertyLandPurchasePayment'].some(key => req.user?.permissions?.includes(key))
       return hasAction && paymentMethod && canUseTransactionAccountForPayment(req, account, paymentMethod) ? [{ id: account.id, name: account.name, type: account.type, balance: account.balance, currency: account.currency, paymentMethod }] : []
     })
     res.json({ accounts: permitted, defaultCashAccountId: req.userCashAccountId || req.user?.cashAccountId || null })
@@ -526,7 +526,7 @@ router.post('/properties/:id/units', requirePermission('canCreatePropertyUnits')
     const validDimensionUnits = ['m', 'ft']
     if (isLand && (!Number.isFinite(areaSize) || areaSize <= 0 || !validAreaUnits.includes(areaUnit))) return badRequest(res, 'Enter the plot area and select sqm, sqft, acres, or hectares.')
     if ([frontage, depth].some(value => value != null && (!Number.isFinite(value) || value <= 0)) || ((frontage != null || depth != null) && !validDimensionUnits.includes(dimensionUnit))) return badRequest(res, 'Enter valid positive dimensions and select metres or feet.')
-    if (acquisitionCost > 0 && !req.user?.permissions?.includes('*') && !req.user?.permissions?.includes('canManagePropertyLandInventory')) return res.status(403).json({ error: 'You need permission to record owned plot inventory and its cost.' })
+    if (acquisitionCost > 0 && !req.user?.permissions?.includes('*') && !['canCreatePropertyLandInventory', 'canEditPropertyLandInventory'].some(k => req.user?.permissions?.includes(k))) return res.status(403).json({ error: 'You need permission to record owned plot inventory and its cost.' })
     if (acquisitionCost > 0 && String(property.propertyType).toLowerCase() !== 'land') return badRequest(res, 'Acquisition cost is only supported for a land/plot property. Keep rent units separate from land inventory.')
     const unit = await prisma.$transaction(async tx => {
       const created = await tx.propertyUnit.create({ data: { propertyId: property.id, unitCode, unitType: req.body.unitType?.trim() || null, areaSize, areaUnit, frontage, depth, dimensionUnit, plotNumber: String(req.body?.plotNumber || '').trim() || null, blockNumber: String(req.body?.blockNumber || '').trim() || null, titleReference: String(req.body?.titleReference || '').trim() || null, landTenure: String(req.body?.landTenure || '').trim() || null, bedrooms: req.body.bedrooms == null ? null : Number(req.body.bedrooms), bathrooms: req.body.bathrooms == null ? null : Number(req.body.bathrooms), rentAmount: money(rentAmount), acquisitionCost, currency: property.tenant.currency || 'UGX', notes: req.body.notes?.trim() || null } })
@@ -540,7 +540,7 @@ router.post('/properties/:id/units', requirePermission('canCreatePropertyUnits')
   } catch (error) { if (error.code === 'P2002') return res.status(409).json({ error: 'That unit code already exists in this property.' }); console.error('Create property unit failed:', error); res.status(500).json({ error: 'Could not save unit.' }) }
 })
 
-router.put('/units/:id/acquisition-cost', requirePermission('canManagePropertyLandInventory'), async (req, res) => {
+router.put('/units/:id/acquisition-cost', requireAnyPermission(['canCreatePropertyLandInventory', 'canEditPropertyLandInventory']), async (req, res) => {
   const acquisitionCost = money(req.body?.acquisitionCost)
   if (!(acquisitionCost > 0) || !Number.isFinite(acquisitionCost)) return badRequest(res, 'Enter an acquisition cost greater than zero.')
   try {
@@ -627,7 +627,7 @@ router.put('/units/:id', requirePermission('canEditPropertyUnits'), async (req, 
   }
 })
 
-router.get('/units/:id/rent-history', requireAnyPermission(['canViewPropertyPortfolio', 'canCreatePropertyUnits', 'canEditPropertyUnits', 'canManagePropertyUnits']), async (req, res) => {
+router.get('/units/:id/rent-history', requireAnyPermission(['canViewPropertyPortfolio', 'canCreatePropertyUnits', 'canEditPropertyUnits', 'canCreatePropertyUnits', 'canEditPropertyUnits']), async (req, res) => {
   try {
     const unit = await prisma.propertyUnit.findFirst({ where: { id: req.params.id, property: { tenantId: tenantIdOf(req) } }, select: { id: true } })
     if (!unit) return res.status(404).json({ error: 'Unit not found.' })
@@ -673,7 +673,7 @@ router.post('/tenancies', identityUpload.fields([{ name: 'profilePhoto', maxCoun
     : money(rentAmount * depositMonthsRequired)
   const depositHeld = Number(req.body?.depositHeld || 0)
   const lateFeeRequested = ['lateFeeType', 'lateFeeValue', 'lateFeeGraceDays'].some(field => req.body?.[field] !== undefined)
-  if (lateFeeRequested && !req.user?.permissions?.includes('*') && !req.user?.permissions?.includes('canManageRentLateFees')) return res.status(403).json({ error: 'You do not have permission to manage rent late fees.' })
+  if (lateFeeRequested && !req.user?.permissions?.includes('*') && !['canCreateRentLateFee', 'canEditRentLateFee', 'canDeleteRentLateFee'].some(k => req.user?.permissions?.includes(k))) return res.status(403).json({ error: 'You do not have permission to manage rent late fees.' })
   const lateFeeType = req.body?.lateFeeType == null || req.body.lateFeeType === '' ? null : String(req.body.lateFeeType)
   const lateFeeValue = req.body?.lateFeeValue == null || req.body.lateFeeValue === '' ? 0 : Number(req.body.lateFeeValue)
   const lateFeeGraceDays = req.body?.lateFeeGraceDays == null || req.body.lateFeeGraceDays === '' ? 0 : Number(req.body.lateFeeGraceDays)
@@ -774,7 +774,7 @@ router.put('/tenancies/:id', requireAnyPermission(['canEditTenancies', 'canEditT
     if (depositRequired !== undefined && (!Number.isFinite(depositRequired) || depositRequired < 0)) return badRequest(res, 'Required deposit cannot be negative.')
 
     const lateFeeRequested = ['lateFeeType', 'lateFeeValue', 'lateFeeGraceDays'].some(field => req.body[field] !== undefined)
-    if (lateFeeRequested && !req.user?.permissions?.includes('*') && !req.user?.permissions?.includes('canManageRentLateFees')) return res.status(403).json({ error: 'You do not have permission to manage rent late fees.' })
+    if (lateFeeRequested && !req.user?.permissions?.includes('*') && !['canCreateRentLateFee', 'canEditRentLateFee', 'canDeleteRentLateFee'].some(k => req.user?.permissions?.includes(k))) return res.status(403).json({ error: 'You do not have permission to manage rent late fees.' })
     const lateFeeType = req.body.lateFeeType === undefined ? undefined : (['percent', 'fixed'].includes(String(req.body.lateFeeType)) ? String(req.body.lateFeeType) : null)
     const lateFeeValue = req.body.lateFeeValue === undefined ? undefined : Number(req.body.lateFeeValue)
     const lateFeeGraceDays = req.body.lateFeeGraceDays === undefined ? undefined : Number(req.body.lateFeeGraceDays)
@@ -993,7 +993,7 @@ router.get('/customers/:customerId/notes', requirePermission('canViewTenantNotes
   } catch (error) { console.error('Load tenant communication notes failed:', error); res.status(500).json({ error: 'Could not load tenant notes.' }) }
 })
 
-router.post('/customers/:customerId/notes', requirePermission('canManageTenantNotes'), async (req, res) => {
+router.post('/customers/:customerId/notes', requireAnyPermission(['canEditTenantNotes', 'canCompleteTenantNotes', 'canAddTenantNoteFollowUps']), async (req, res) => {
   const body = String(req.body?.body || '').trim()
   const kind = ['communication', 'call', 'message', 'visit', 'email', 'other'].includes(req.body?.kind) ? req.body.kind : 'other'
   const priority = req.body?.priority === 'high' ? 'high' : 'normal'
@@ -1120,7 +1120,7 @@ router.post('/customers/:customerId/notes/:noteId/follow-ups', requirePermission
   }
 })
 
-router.get('/customers/:customerId/rent-promises', requireAnyPermission(['canViewRentPromises', 'canManageRentPromises', 'canEditRentPromiseNotes', 'canAddRentPromiseFollowUps', 'canCompleteRentPromiseFollowUps']), async (req, res) => {
+router.get('/customers/:customerId/rent-promises', requireAnyPermission(['canViewRentPromises', 'canCreateRentPromise', 'canEditRentPromiseNotes', 'canAddRentPromiseFollowUps', 'canCompleteRentPromiseFollowUps', 'canEditRentPromiseNotes', 'canAddRentPromiseFollowUps', 'canCompleteRentPromiseFollowUps']), async (req, res) => {
   try {
     const tenantId = tenantIdOf(req)
     const customer = await prisma.customer.findFirst({ where: { id: req.params.customerId, tenantId }, select: { id: true } })
@@ -1174,7 +1174,7 @@ router.get('/customers/:customerId/rent-promises', requireAnyPermission(['canVie
   } catch (error) { console.error('Load tenant payment promises failed:', error); res.status(500).json({ error: 'Could not load tenant payment promises.' }) }
 })
 
-router.post('/customers/:customerId/rent-promises', requirePermission('canManageRentPromises'), async (req, res) => {
+router.post('/customers/:customerId/rent-promises', requireAnyPermission(['canCreateRentPromise', 'canEditRentPromiseNotes', 'canAddRentPromiseFollowUps', 'canCompleteRentPromiseFollowUps']), async (req, res) => {
   const tenancyId = String(req.body?.tenancyId || '').trim()
   const amount = money(req.body?.amount)
   const dueDate = req.body?.dueDate ? new Date(`${req.body.dueDate}T23:59:59.999Z`) : null
@@ -1495,7 +1495,7 @@ router.post('/payment-plans/:id/payments', requirePermission('canRecordRentPayme
   } catch (error) { const status = error.statusCode || 500; if (status === 500) console.error('Record rent plan payment failed:', error); res.status(status).json({ error: status === 500 ? 'Could not record rent plan payment.' : error.message }) }
 })
 
-router.post('/tenancies/:id/end', requireAnyPermission(['canEndTenancies', 'canManageTenancies']), async (req, res) => {
+router.post('/tenancies/:id/end', requireAnyPermission(['canEndTenancies', 'canCreateTenancies', 'canEditTenancies', 'canEndTenancies', 'canReactivateTenancies']), async (req, res) => {
   try {
     const tenancy = await prisma.propertyTenancy.findFirst({ where: { id: req.params.id, tenantId: tenantIdOf(req), status: 'active' }, include: { charges: { where: { status: { in: ['unpaid', 'partial', 'overdue'] } } } } })
     if (!tenancy) return res.status(404).json({ error: 'Active tenancy not found.' })
@@ -1510,7 +1510,7 @@ router.post('/tenancies/:id/end', requireAnyPermission(['canEndTenancies', 'canM
   } catch (error) { console.error('End tenancy failed:', error); res.status(500).json({ error: 'Could not end tenancy.' }) }
 })
 
-router.post('/tenancies/:id/reactivate', requireAnyPermission(['canReactivateTenancies', 'canManageTenancies']), async (req, res) => {
+router.post('/tenancies/:id/reactivate', requireAnyPermission(['canReactivateTenancies', 'canCreateTenancies', 'canEditTenancies', 'canEndTenancies', 'canReactivateTenancies']), async (req, res) => {
   try {
     const tenantId = tenantIdOf(req)
     const result = await prisma.$transaction(async tx => {
@@ -1820,7 +1820,7 @@ router.get('/payments', requirePermission('canViewPropertyCollections'), async (
   } catch (error) { console.error('List rent payments failed:', error); res.status(500).json({ error: 'Could not load payment history.' }) }
 })
 
-router.get('/payments/:id/receipt', requireAnyPermission(['canViewPropertyCollections', 'canRecordRentPayment', 'canRecordTenantDeposit', 'canRefundTenantDeposit', 'canApplyTenantDepositToRent', 'canRecordOwnerPayout', 'canManageRentPayment']), async (req, res) => {
+router.get('/payments/:id/receipt', requireAnyPermission(['canViewPropertyCollections', 'canRecordRentPayment', 'canRecordTenantDeposit', 'canRefundTenantDeposit', 'canApplyTenantDepositToRent', 'canRecordOwnerPayout', 'canVoidRentPayment', 'canRefundTenantDeposit']), async (req, res) => {
   try {
     const payment = await prisma.propertyRentPayment.findFirst({ where: { id: req.params.id, tenantId: tenantIdOf(req) }, include: { cashAccount: { select: { name: true, type: true } }, tenancy: { include: { unit: { include: { property: { include: { owner: true } } } } } }, allocations: { include: { charge: true } } } })
     if (!payment) return res.status(404).json({ error: 'Payment receipt not found.' })
@@ -1830,7 +1830,7 @@ router.get('/payments/:id/receipt', requireAnyPermission(['canViewPropertyCollec
   } catch (error) { console.error('Rent receipt failed:', error); res.status(500).json({ error: 'Could not load receipt.' }) }
 })
 
-router.post('/payments/:id/void', requireAnyPermission(['canVoidRentPayment', 'canManageRentPayment']), async (req, res) => {
+router.post('/payments/:id/void', requireAnyPermission(['canVoidRentPayment', 'canVoidRentPayment', 'canRefundTenantDeposit']), async (req, res) => {
   const reason = String(req.body?.reason || '').trim()
   if (reason.length < 5) return badRequest(res, 'Enter a clear reason (at least 5 characters) for voiding this payment.')
   try {
@@ -2166,7 +2166,7 @@ router.post('/tenancies/:id/deposits/apply-to-rent', requirePermission('canApply
   } catch (error) { const status = error.statusCode || 500; if (status === 500) console.error('Apply tenant deposit to rent failed:', error); res.status(status).json({ error: status === 500 ? 'Could not apply tenant deposit to rent.' : error.message }) }
 })
 
-router.post('/tenancies/:id/deposits/refund', requireAnyPermission(['canRefundTenantDeposit', 'canManageRentPayment']), async (req, res) => {
+router.post('/tenancies/:id/deposits/refund', requireAnyPermission(['canRefundTenantDeposit', 'canVoidRentPayment', 'canRefundTenantDeposit']), async (req, res) => {
   const amount = money(req.body?.amount), reason = String(req.body?.reason || '').trim(), cashAccountId = String(req.body?.cashAccountId || ''), method = String(req.body?.paymentMethod || 'cash').toLowerCase(), idempotencyKey = String(req.body?.idempotencyKey || randomUUID()).trim()
   if (!(amount > 0) || reason.length < 5 || !cashAccountId || !Object.hasOwn(paymentMethodToAccount, method)) return badRequest(res, 'Enter a positive refund, reason, and permitted payment account.')
   try {
@@ -2466,7 +2466,7 @@ router.get('/land-purchases/payments/:paymentId/receipt', requirePermission('can
 
 router.get('/sale-buyers', requirePermission('canViewPropertySales'), async (req, res) => {
   try {
-    const canViewCreditLimit = req.user?.role === 'owner' || req.user?.permissions?.includes('*') || req.user?.permissions?.includes('canViewCustomerCreditLimit') || req.user?.permissions?.includes('canManageCustomerCreditLimit') || req.user?.permissions?.includes('canCreateCustomerCreditLimit') || req.user?.permissions?.includes('canEditCustomerCreditLimit')
+    const canViewCreditLimit = req.user?.role === 'owner' || req.user?.permissions?.includes('*') || req.user?.permissions?.includes('canViewCustomerCreditLimit') || ['canCreateCustomerCreditLimit', 'canEditCustomerCreditLimit'].some(k => req.user?.permissions?.includes(k))
     const buyers = await prisma.customer.findMany({ where: { tenantId: tenantIdOf(req), status: 'active' }, take: 500, orderBy: { name: 'asc' }, select: { id: true, name: true, phone: true, email: true, balance: true, ...(canViewCreditLimit ? { creditLimit: true } : {}) } })
     res.json(buyers)
   } catch (error) { console.error('Load plot sale buyers failed:', error); res.status(500).json({ error: 'Could not load buyer accounts.' }) }

@@ -321,6 +321,20 @@ const PERMISSION_TO_FEATURES = {
   canManagePharmacyBatches: ['pharmacy_management'],
   canDispensePharmacyPrescriptions: ['pharmacy_management'],
   canViewPharmacyReports: ['pharmacy_management'],
+  canViewSchool: ['education_management'],
+  canViewSchoolStudents: ['education_management'],
+  canCreateSchoolStudents: ['education_management'],
+  canEditSchoolStudents: ['education_management'],
+  canManageSchoolStudents: ['education_management'],
+  canViewSchoolAcademics: ['education_management'],
+  canManageSchoolAcademics: ['education_management'],
+  canViewSchoolAttendance: ['education_management'],
+  canManageSchoolAttendance: ['education_management'],
+  canViewSchoolAssessments: ['education_management'],
+  canManageSchoolAssessments: ['education_management'],
+  canViewSchoolFees: ['education_management'],
+  canManageSchoolFees: ['education_management'],
+  canViewSchoolReports: ['education_management'],
   canViewBarMenu: ['bar', 'restaurant.bar'],
   canCreateBarMenu: ['bar', 'restaurant.bar'],
   canEditBarMenu: ['bar', 'restaurant.bar'],
@@ -390,6 +404,45 @@ const PERMISSION_TO_FEATURES = {
   canUseMobileMoney: ['sales', 'sales.pos', 'receivables', 'receivables.payments', 'accounting', 'expenses', 'payables', 'payables.payments', 'hr'],
   canUseBank: ['sales', 'sales.pos', 'receivables', 'receivables.payments', 'accounting', 'expenses', 'payables', 'payables.payments', 'hr'],
   canUseCard: ['sales', 'sales.pos', 'receivables', 'receivables.payments', 'accounting', 'expenses', 'payables', 'payables.payments', 'hr'],
+  canCreateStorehouse: ['inventory.storehouse'],
+  canEditStorehouse: ['inventory.storehouse'],
+  canDeleteStorehouse: ['inventory.storehouse'],
+  canReviewProcurementRelationship: ['procurement.buyer', 'procurement.seller'],
+  canCreatePaymentAccount: ['jibusales_pay'],
+  canEditPaymentAccount: ['jibusales_pay'],
+  canCreatePlannerEntry: ['planner', 'rentals'],
+  canEditPlannerEntry: ['planner', 'rentals'],
+  canDeletePlannerEntry: ['planner', 'rentals'],
+  canEditHRPayrollSettings: ['hr', 'hr.payroll', 'payroll_processing'],
+  canRecordHROpeningBalance: ['hr', 'hr.payroll', 'payroll_processing'],
+  canRecordHRSalary: ['hr'],
+  canCreateTax: ['tax', 'settings.taxes', 'settings'],
+  canEditTax: ['tax', 'settings.taxes', 'settings'],
+  canDeleteTax: ['tax', 'settings.taxes', 'settings'],
+  canCreateServiceCategory: ['services', 'inventory.services', 'inventory.categories'],
+  canEditServiceCategory: ['services', 'inventory.services', 'inventory.categories'],
+  canDeleteServiceCategory: ['services', 'inventory.services', 'inventory.categories'],
+  canSourceRentalItems: ['rentals'],
+  canCreateRentLateFee: ['property_management.landlord', 'property_management.agent'],
+  canEditRentLateFee: ['property_management.landlord', 'property_management.agent'],
+  canDeleteRentLateFee: ['property_management.landlord', 'property_management.agent'],
+  canCreatePropertyLandInventory: ['property_management.agent'],
+  canEditPropertyLandInventory: ['property_management.agent'],
+  canCreateRentPromise: ['property_management.landlord', 'property_management.agent'],
+  canCreateSchoolAcademics: ['education_management'],
+  canEditSchoolAcademics: ['education_management'],
+  canDeleteSchoolAcademics: ['education_management'],
+  canCreateSchoolAttendance: ['education_management'],
+  canEditSchoolAttendance: ['education_management'],
+  canCreateSchoolAssessments: ['education_management'],
+  canEditSchoolAssessments: ['education_management'],
+  canDeleteSchoolAssessments: ['education_management'],
+  canCreateSchoolFees: ['education_management'],
+  canEditSchoolFees: ['education_management'],
+  canDeleteSchoolFees: ['education_management'],
+  canCreateFinancialYearClose: ['accounting'],
+  canEditStaffPermissions: [],
+  canEditWorkingHours: [],
 };
 
 const OWNER_CORE_PERMISSIONS = new Set([
@@ -415,19 +468,42 @@ export const LEGACY_COMBINED_PERMISSION_GRANTS = {
   canManageClinicPrescriptions: ['canCreateClinicPrescriptions'],
   canManagePharmacyCatalogue: ['canCreatePharmacyCatalogue', 'canEditPharmacyCatalogue'],
   canManagePharmacyBatches: ['canCreatePharmacyBatches'],
+  canManageSchoolStudents: ['canCreateSchoolStudents', 'canEditSchoolStudents'],
+  canManageSchoolAcademics: ['canCreateSchoolAcademics', 'canEditSchoolAcademics', 'canDeleteSchoolAcademics'],
+  canManageSchoolAttendance: ['canCreateSchoolAttendance', 'canEditSchoolAttendance'],
+  canManageSchoolAssessments: ['canCreateSchoolAssessments', 'canEditSchoolAssessments', 'canDeleteSchoolAssessments'],
+  canManageSchoolFees: ['canCreateSchoolFees', 'canEditSchoolFees', 'canDeleteSchoolFees'],
+  canManageStorehouses: ['canCreateStorehouse', 'canEditStorehouse', 'canDeleteStorehouse'],
+  canManageMarketplaceCatalogue: ['canCreateMarketplaceListing', 'canChangeMarketplacePrice'],
+  canManageSupplierRelationships: ['canReviewProcurementRelationship'],
+  canManagePaymentAccounts: ['canCreatePaymentAccount', 'canEditPaymentAccount'],
+  canManagePlanner: ['canCreatePlannerEntry', 'canEditPlannerEntry', 'canDeletePlannerEntry'],
+  canManageHRPayrollSettings: ['canEditHRPayrollSettings'],
+  canManageHROpeningBalances: ['canRecordHROpeningBalance'],
+  canManageHRSalaries: ['canRecordHRSalary'],
+  canManageTax: ['canCreateTax', 'canEditTax', 'canDeleteTax'],
+  canManageServiceCategory: ['canCreateServiceCategory', 'canEditServiceCategory', 'canDeleteServiceCategory'],
+  canManageRentalSourcing: ['canSourceRentalItems'],
+  canManageRentLateFees: ['canCreateRentLateFee', 'canEditRentLateFee', 'canDeleteRentLateFee'],
+  canManagePropertyLandInventory: ['canCreatePropertyLandInventory', 'canEditPropertyLandInventory'],
+  canManageTenantNotes: ['canEditTenantNotes', 'canCompleteTenantNotes', 'canAddTenantNoteFollowUps'],
+  canManageRentPromises: ['canCreateRentPromise', 'canEditRentPromiseNotes', 'canAddRentPromiseFollowUps', 'canCompleteRentPromiseFollowUps'],
+  canManageFinancialYearClose: ['canViewFinancialYearClose', 'canCreateFinancialYearClose', 'canSignOffFinancialYearClose', 'canReopenFinancialYearClose'],
+  canManageStaffPermissions: ['canEditStaffPermissions'],
+  canManageWorkingHours: ['canEditWorkingHours'],
   canCreateRestaurant: ['canCreateBarMenu', 'canCreateBarOrders'],
   canEditRestaurant: ['canEditBarMenu', 'canEditBarOrders'],
   canDeleteRestaurant: ['canDeleteBarMenu', 'canCancelBarOrders'],
   canViewRestaurant: ['canViewBarMenu', 'canViewBarOrders'],
   canManageCustomerCreditLimit: ['canCreateCustomerCreditLimit', 'canEditCustomerCreditLimit'],
-  canEditStaff: ['canEditStaffDetails', 'canManageStaffPermissions', 'canManageWorkingHours'],
+  canEditStaff: ['canEditStaffDetails', 'canEditStaffPermissions', 'canEditWorkingHours'],
   canManageHRStructure: ['canCreateHRStructure', 'canEditHRStructure', 'canDeleteHRStructure'],
   canManageHRContracts: ['canCreateHRContracts', 'canEditHRContracts', 'canTerminateHRContracts'],
   canManageHRDocuments: ['canUploadHRDocuments', 'canEditHRDocuments', 'canDeleteHRDocuments'],
   canManageHRAttendance: ['canRecordHRAttendance', 'canEditHRAttendance', 'canDeleteHRAttendance', 'canImportHRAttendance', 'canConfigureHRAttendance', 'canApproveHRAttendance'],
   canManageHRShifts: ['canCreateHRShifts', 'canEditHRShifts', 'canDeleteHRShifts', 'canAssignHRShifts', 'canApproveHRShifts'],
   canManageHRLeaveTypes: ['canCreateHRLeaveTypes', 'canEditHRLeaveTypes', 'canDeleteHRLeaveTypes', 'canAllocateHRLeave'],
-  canManageHRPayroll: ['canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canManageHRPayrollSettings', 'canManageHROpeningBalances'],
+  canManageHRPayroll: ['canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance'],
   canManagePropertyOwners: ['canCreatePropertyOwners', 'canEditPropertyOwners'],
   canManageProperties: ['canCreateProperties', 'canEditProperties'],
   canManagePropertyUnits: ['canCreatePropertyUnits', 'canEditPropertyUnits'],
@@ -435,12 +511,13 @@ export const LEGACY_COMBINED_PERMISSION_GRANTS = {
   canManageTenantPersonalDetails: ['canViewTenantPersonalDetails', 'canCreateTenantPersonalDetails', 'canEditTenantPersonalDetails'],
   canManageRentPayment: ['canVoidRentPayment', 'canRefundTenantDeposit'],
   canManageRentPaymentPlans: ['canCreateRentPaymentPlans', 'canCancelRentPaymentPlans'],
-  canManageSupplierNetwork: ['canEditMarketplaceSellerProfile', 'canRequestSupplierRelationship', 'canManageSupplierRelationships'],
+  canManageSupplierNetwork: ['canEditMarketplaceSellerProfile', 'canRequestSupplierRelationship', 'canReviewProcurementRelationship'],
   canManageMarketplacePromotions: ['canPauseMarketplaceCampaign', 'canResumeMarketplaceCampaign', 'canCancelMarketplaceCampaign'],
   canManageProcurementQuotes: ['canSelectProcurementQuote'],
   canReviewProcurementInvoice: ['canViewProcurementInvoice', 'canApproveProcurementInvoice', 'canRejectProcurementInvoice'],
   canUseAnyTransactionAccount: ['canUseOwnCashAccount', 'canUseSafeAccount', 'canUseBankAccount', 'canUseMobileMoneyAccount', 'canUseCardAccount'],
   canUseOtherCashAccount: ['canUseOtherStaffCashAccount'],
+  canManageSalonPackages: ['canViewSalonPackages', 'canCreateSalonPackages', 'canEditSalonPackages', 'canRecordSalonPackagePurchase', 'canCancelSalonPackagePurchase'],
 };
 export const LEGACY_COMBINED_PERMISSION_KEYS = Object.keys(LEGACY_COMBINED_PERMISSION_GRANTS);
 for (const [legacyKey, granularKeys] of Object.entries(LEGACY_COMBINED_PERMISSION_GRANTS)) {
@@ -454,7 +531,7 @@ export const ALL_PERMISSION_KEYS = [
   // Sales
   "canCreateSale", "canViewSale", "canEditSale", "canDeleteSale", "canRefundSale",
   // Inventory
-  "canCreateProduct", "canViewProduct", "canViewPriceHistory", "canEditProduct", "canDeleteProduct", "canAdjustStock", "canRecordStockIn", "canTransferStock", "canViewStorehouse", "canManageStorehouses", "canTransferStorehouseStock",
+  "canCreateProduct", "canViewProduct", "canViewPriceHistory", "canEditProduct", "canDeleteProduct", "canAdjustStock", "canRecordStockIn", "canTransferStock", "canViewStorehouse", "canManageStorehouses", "canCreateStorehouse", "canEditStorehouse", "canDeleteStorehouse", "canTransferStorehouseStock",
   // Purchases / Payables
   "canCreatePurchase", "canViewPurchase", "canEditPurchase", "canDeletePurchase",
   "canCreatePayable", "canViewPayable", "canEditPayable", "canDeletePayable",
@@ -472,26 +549,26 @@ export const ALL_PERMISSION_KEYS = [
   "canViewReceivableReconciliation", "canReviewReceivableReconciliation", "canApplyReceivableReconciliation",
   // Suppliers
   "canCreateSupplier", "canViewSupplier", "canEditSupplier", "canDeleteSupplier",
-  "canViewProcurement", "canFollowMarketplaceSellers", "canManageSupplierNetwork", "canEditMarketplaceSellerProfile", "canRequestSupplierRelationship", "canManageSupplierRelationships", "canManageMarketplaceCatalogue",
+  "canViewProcurement", "canFollowMarketplaceSellers", "canManageSupplierNetwork", "canEditMarketplaceSellerProfile", "canRequestSupplierRelationship", "canManageSupplierRelationships", "canReviewProcurementRelationship", "canManageMarketplaceCatalogue",
   "canCreateMarketplaceListing", "canChangeMarketplacePrice",
   "canCreateMarketplacePromotion", "canRunMarketplaceAds", "canManageMarketplacePromotions", "canPauseMarketplaceCampaign", "canResumeMarketplaceCampaign", "canCancelMarketplaceCampaign",
   "canCreateProcurementRFQ", "canRespondToProcurementRFQ", "canManageProcurementQuotes", "canSelectProcurementQuote",
   "canCreateProcurementOrder", "canApproveProcurementOrder", "canAcknowledgeProcurementOrder",
   "canReceiveProcurementGoods", "canSubmitProcurementInvoice", "canReviewProcurementInvoice", "canViewProcurementInvoice", "canApproveProcurementInvoice", "canRejectProcurementInvoice", "canApproveProcurementPayment", "canRecordProcurementPayment",
   // Staff
-  "canCreateStaff", "canViewStaff", "canEditStaff", "canDeleteStaff", "canEditStaffDetails", "canManageStaffPermissions", "canManageWorkingHours",
+  "canCreateStaff", "canViewStaff", "canEditStaff", "canDeleteStaff", "canEditStaffDetails", "canManageStaffPermissions", "canEditStaffPermissions", "canManageWorkingHours", "canEditWorkingHours",
   // HR Management
   "canViewHR", "canViewHREmployeesForAttendance", "canCreateHREmployee", "canEditHREmployee", "canDeleteHREmployee",
   "canManageHRStructure", "canCreateHRStructure", "canEditHRStructure", "canDeleteHRStructure", "canViewHRContracts", "canManageHRContracts", "canCreateHRContracts", "canEditHRContracts", "canTerminateHRContracts",
-  "canViewHRDocuments", "canManageHRDocuments", "canUploadHRDocuments", "canEditHRDocuments", "canDeleteHRDocuments", "canViewHRSalaries", "canManageHRSalaries",
+  "canViewHRDocuments", "canManageHRDocuments", "canUploadHRDocuments", "canEditHRDocuments", "canDeleteHRDocuments", "canViewHRSalaries", "canManageHRSalaries", "canRecordHRSalary",
   "canViewHRAttendance", "canRecordHRAttendance", "canRecordOwnHRAttendance", "canManageHRAttendance",
   "canEditHRAttendance", "canDeleteHRAttendance", "canImportHRAttendance",
   "canConfigureHRAttendance", "canApproveHRAttendance",
   "canViewHRShifts", "canManageHRShifts", "canCreateHRShifts", "canEditHRShifts", "canDeleteHRShifts", "canAssignHRShifts", "canApproveHRShifts",
   "canViewHRLeave", "canRequestHRLeave", "canManageHRLeaveTypes", "canCreateHRLeaveTypes", "canEditHRLeaveTypes", "canDeleteHRLeaveTypes", "canAllocateHRLeave", "canApproveHRLeave",
   "canViewHRPayroll", "canCreateHRPayroll", "canApproveHRPayroll",
-  "canPostHRPayroll", "canPayHRPayroll", "canManageHRPayrollSettings",
-  "canManageHRPayroll", "canManageHROpeningBalances",
+  "canPostHRPayroll", "canPayHRPayroll", "canManageHRPayrollSettings", "canEditHRPayrollSettings",
+  "canManageHRPayroll", "canManageHROpeningBalances", "canRecordHROpeningBalance",
   // Branches
   "canCreateBranch", "canViewBranch", "canEditBranch", "canDeleteBranch",
   // Reports
@@ -505,21 +582,21 @@ export const ALL_PERMISSION_KEYS = [
   // Discounts
   "canGiveDiscount",
   // Tax
-  "canViewTax", "canManageTax",
+  "canViewTax", "canManageTax", "canCreateTax", "canEditTax", "canDeleteTax",
   // Services (inventory service items)
   "canViewService", "canCreateService", "canEditService", "canDeleteService",
-  "canManageServiceCategory",
+  "canManageServiceCategory", "canCreateServiceCategory", "canEditServiceCategory", "canDeleteServiceCategory",
   // Rentals
   "canViewRental", "canCreateRental", "canEditRental", "canDeleteRental",
-  "canProcessRentalReturn", "canCancelRental", "canRecordRentalPayment", "canRefundRentalDeposit", "canRefundRentalAdvance", "canViewRentalCreditNotes", "canCreateRentalCreditNote", "canEditRentalCreditNote", "canRefundRentalCreditNote", "canForfeitRentalDeposit", "canGenerateRentalContract", "canManageRentalSourcing", "canRecordRentalSupplierPayment",
-  "canViewPlanner", "canManagePlanner", "canViewCRM", "canCreateCRM", "canEditCRM", "canDeleteCRM",
+  "canProcessRentalReturn", "canCancelRental", "canRecordRentalPayment", "canRefundRentalDeposit", "canRefundRentalAdvance", "canViewRentalCreditNotes", "canCreateRentalCreditNote", "canEditRentalCreditNote", "canRefundRentalCreditNote", "canForfeitRentalDeposit", "canGenerateRentalContract", "canManageRentalSourcing", "canSourceRentalItems", "canRecordRentalSupplierPayment",
+  "canViewPlanner", "canManagePlanner", "canCreatePlannerEntry", "canEditPlannerEntry", "canDeletePlannerEntry", "canViewCRM", "canCreateCRM", "canEditCRM", "canDeleteCRM",
   "canViewEmailMarketing", "canCreateEmailCampaign", "canEditEmailCampaign", "canDeleteEmailCampaign",
   "canViewPropertyManagement", "canViewPropertyPortfolio", "canViewPropertyCollections", "canViewPropertyStatements", "canViewTenantPersonalDetails", "canManageTenantPersonalDetails", "canCreateTenantPersonalDetails", "canEditTenantPersonalDetails",
   "canManagePropertyOwners", "canManageProperties", "canManagePropertyUnits", "canCreatePropertyOwners", "canEditPropertyOwners", "canCreateProperties", "canEditProperties", "canCreatePropertyUnits", "canEditPropertyUnits",
   "canCreateTenancies", "canEditTenancies", "canEndTenancies", "canReactivateTenancies", "canManageTenancies", "canEditRentPeriods", "canRecordRentPayment", "canRecordTenantDeposit",
-  "canRefundTenantDeposit", "canApplyTenantDepositToRent", "canVoidRentPayment", "canManageRentPayment", "canViewRentPaymentPlans", "canManageRentPaymentPlans", "canCreateRentPaymentPlans", "canCancelRentPaymentPlans", "canViewRentPromises", "canManageRentPromises", "canEditRentPromiseNotes", "canAddRentPromiseFollowUps", "canCompleteRentPromiseFollowUps", "canViewTenantNotes", "canManageTenantNotes", "canEditTenantNotes", "canCompleteTenantNotes", "canAddTenantNoteFollowUps", "canViewMaintenanceRequests", "canCreateMaintenanceRequests", "canEditMaintenanceRequests", "canDeleteMaintenanceRequests", "canViewTenancyDocuments", "canUploadTenancyDocuments", "canDeleteTenancyDocuments", "canManageRentLateFees",
+  "canRefundTenantDeposit", "canApplyTenantDepositToRent", "canVoidRentPayment", "canManageRentPayment", "canViewRentPaymentPlans", "canManageRentPaymentPlans", "canCreateRentPaymentPlans", "canCancelRentPaymentPlans", "canViewRentPromises", "canManageRentPromises", "canCreateRentPromise", "canEditRentPromiseNotes", "canAddRentPromiseFollowUps", "canCompleteRentPromiseFollowUps", "canViewTenantNotes", "canManageTenantNotes", "canEditTenantNotes", "canCompleteTenantNotes", "canAddTenantNoteFollowUps", "canViewMaintenanceRequests", "canCreateMaintenanceRequests", "canEditMaintenanceRequests", "canDeleteMaintenanceRequests", "canViewTenancyDocuments", "canUploadTenancyDocuments", "canDeleteTenancyDocuments", "canManageRentLateFees", "canCreateRentLateFee", "canEditRentLateFee", "canDeleteRentLateFee",
   "canViewPropertyReports", "canRecordOwnerPayout", "canViewPropertySales", "canCreatePropertySale",
-  "canRecordPropertySalePayment", "canVoidPropertySalePayment", "canCancelPropertySale", "canManagePropertyLandInventory",
+  "canRecordPropertySalePayment", "canVoidPropertySalePayment", "canCancelPropertySale", "canManagePropertyLandInventory", "canCreatePropertyLandInventory", "canEditPropertyLandInventory",
   "canViewPropertyLandPurchases", "canCreatePropertyLandPurchase", "canRecordPropertyLandPurchasePayment",
   // Restaurant & Bar
   "canViewRestaurant", "canCreateRestaurant", "canEditRestaurant", "canDeleteRestaurant", "canViewBarMenu", "canCreateBarMenu", "canEditBarMenu", "canDeleteBarMenu", "canViewBarOrders", "canCreateBarOrders", "canEditBarOrders", "canCancelBarOrders", "canViewBarQueue", "canUpdateBarQueue",
@@ -527,6 +604,8 @@ export const ALL_PERMISSION_KEYS = [
   "canViewClinic", "canViewClinicPatients", "canCreateClinicPatients", "canEditClinicPatients", "canViewClinicAppointments", "canCreateClinicAppointments", "canEditClinicAppointments", "canViewClinicEncounters", "canCreateClinicEncounters", "canViewClinicPrescriptions", "canCreateClinicPrescriptions", "canManageClinicPatients", "canManageClinicAppointments", "canManageClinicEncounters", "canManageClinicPrescriptions", "canViewClinicReports",
   // Pharmacy Management
   "canViewPharmacy", "canViewPharmacyCatalogue", "canCreatePharmacyCatalogue", "canEditPharmacyCatalogue", "canViewPharmacyBatches", "canCreatePharmacyBatches", "canViewPharmacyPrescriptions", "canViewPharmacyDispenses", "canManagePharmacyCatalogue", "canManagePharmacyBatches", "canDispensePharmacyPrescriptions", "canViewPharmacyReports",
+  // Education Institute (School)
+  "canViewSchool", "canViewSchoolStudents", "canCreateSchoolStudents", "canEditSchoolStudents", "canManageSchoolStudents", "canViewSchoolAcademics", "canManageSchoolAcademics", "canCreateSchoolAcademics", "canEditSchoolAcademics", "canDeleteSchoolAcademics", "canViewSchoolAttendance", "canManageSchoolAttendance", "canCreateSchoolAttendance", "canEditSchoolAttendance", "canViewSchoolAssessments", "canManageSchoolAssessments", "canCreateSchoolAssessments", "canEditSchoolAssessments", "canDeleteSchoolAssessments", "canViewSchoolFees", "canManageSchoolFees", "canCreateSchoolFees", "canEditSchoolFees", "canDeleteSchoolFees", "canViewSchoolReports",
   // Fuel Station
   "canViewFuelStation", "canCreateFuelStation", "canEditFuelStation", "canDeleteFuelStation",
   // Manufacturing
@@ -539,7 +618,7 @@ export const ALL_PERMISSION_KEYS = [
   "canViewCommunication", "canCreateCommunication", "canEditCommunication", "canDeleteCommunication",
   "canViewTeamMessaging", "canSendTeamMessages",
   // Accounting
-  "canViewAccounting", "canCreateAccounting", "canEditAccounting", "canViewFinancialYearClose", "canManageFinancialYearClose", "canSignOffFinancialYearClose", "canReopenFinancialYearClose", "canDeleteAccounting", "canReverseAccountingEntry", "canPostToProtectedAccounts", "canViewChartOfAccounts", "canCreateChartOfAccounts", "canEditChartOfAccounts",
+  "canViewAccounting", "canCreateAccounting", "canEditAccounting", "canViewFinancialYearClose", "canManageFinancialYearClose", "canCreateFinancialYearClose", "canSignOffFinancialYearClose", "canReopenFinancialYearClose", "canDeleteAccounting", "canReverseAccountingEntry", "canPostToProtectedAccounts", "canViewChartOfAccounts", "canCreateChartOfAccounts", "canEditChartOfAccounts",
   // Transaction Accounts & Cash Movements
   "canViewTransactionAccount", "canUseAnyTransactionAccount", "canUseOtherCashAccount", "canUseOwnCashAccount", "canUseOtherStaffCashAccount",
   "canUseSafeAccount", "canUseBankAccount", "canUseMobileMoneyAccount", "canUseCardAccount",
@@ -548,7 +627,7 @@ export const ALL_PERMISSION_KEYS = [
   "canUseCash", "canUseMobileMoney", "canUseBank", "canUseCard",
   // JibuSales Pay — customer payment acceptance
   "canViewPayments", "canCreatePayments", "canRefundPayments",
-  "canManagePaymentAccounts", "canViewPaymentDevices", "canViewPaymentSettlements",
+  "canManagePaymentAccounts", "canCreatePaymentAccount", "canEditPaymentAccount", "canViewPaymentDevices", "canViewPaymentSettlements",
   // Data Import
   "canImportInventory",
 ].filter((key) => !LEGACY_REPORT_GROUP_PERMISSION_KEYS.includes(key));
@@ -585,6 +664,11 @@ export const PERMISSION_CATEGORIES = [
   { id: 'clinic_prescriptions', name: 'Clinic Prescriptions' },
   { id: 'pharmacy_catalogue', name: 'Pharmacy Catalogue' },
   { id: 'pharmacy_batches', name: 'Pharmacy Batches & Expiry' },
+  { id: 'school_students', name: 'School Students & Guardians' },
+  { id: 'school_attendance', name: 'School Attendance' },
+  { id: 'school_academics', name: 'School Academic Structure' },
+  { id: 'school_assessments', name: 'School Assessments & Grades' },
+  { id: 'school_fees', name: 'School Fees' },
   ...REPORT_GROUPS.map(([id]) => ({ id, name: id.replace('reports_', '').replace(/^./, c => c.toUpperCase()) + ' Report Access' })),
   { id: 'settings', name: 'Settings' },
   { id: 'subscription_billing', name: 'Subscription & Billing' },
@@ -596,6 +680,7 @@ export const PERMISSION_CATEGORIES = [
   { id: 'restaurant', name: 'Restaurant & Bar' },
   { id: 'clinic_management', name: 'Clinic Management' },
   { id: 'pharmacy_management', name: 'Pharmacy Management' },
+  { id: 'education_management', name: 'Education Institute' },
   { id: 'bar_operations', name: 'Bar Operations' },
   { id: 'fuel_station', name: 'Fuel Station' },
   { id: 'manufacturing', name: 'Manufacturing' },
@@ -613,14 +698,14 @@ const PERMISSION_DETAIL_OVERRIDES = {
   ...reportPermissionMetadata,
   ...Object.fromEntries(SERVICE_PERMISSION_DEFINITIONS.map(p => [p.id, p])),
   ...Object.fromEntries(Object.entries({
-    canEditStaffDetails: 'Edit staff profiles and assignments', canManageStaffPermissions: 'Assign staff permissions', canManageWorkingHours: 'Manage business working hours',
+    canEditStaffDetails: 'Edit staff profiles and assignments', canManageStaffPermissions: 'Assign staff permissions (legacy permission)', canEditStaffPermissions: 'Assign staff permissions', canManageWorkingHours: 'Manage business working hours (legacy permission)', canEditWorkingHours: 'Edit business working hours',
     canCreateHRStructure: 'Create HR departments, positions, units, and teams', canEditHRStructure: 'Edit HR departments, positions, units, and teams', canDeleteHRStructure: 'Deactivate HR departments, positions, units, and teams',
     canCreateHRContracts: 'Create employee contracts', canEditHRContracts: 'Edit employee contracts', canTerminateHRContracts: 'Terminate employee contracts',
     canUploadHRDocuments: 'Upload employee documents', canEditHRDocuments: 'Replace or edit employee documents', canDeleteHRDocuments: 'Delete employee documents',
-    canCreateHRShifts: 'Create shift templates', canEditHRShifts: 'Edit shift templates', canDeleteHRShifts: 'Delete shift templates', canAllocateHRLeave: 'Allocate employee leave balances', canManageHROpeningBalances: 'Record employee opening balances', canRecordStockIn: 'Record stock received into inventory',
+    canCreateHRShifts: 'Create shift templates', canEditHRShifts: 'Edit shift templates', canDeleteHRShifts: 'Delete shift templates', canAllocateHRLeave: 'Allocate employee leave balances', canManageHROpeningBalances: 'Record employee opening balances (legacy permission)', canRecordHROpeningBalance: 'Record employee opening balances', canRecordHRSalary: 'Record employee salary changes', canEditHRPayrollSettings: 'Edit HR payroll accounting setup', canRecordStockIn: 'Record stock received into inventory',
     canCreatePropertyOwners: 'Create property owners', canEditPropertyOwners: 'Edit property owners', canCreateProperties: 'Create properties', canEditProperties: 'Edit properties', canCreatePropertyUnits: 'Create rental units', canEditPropertyUnits: 'Edit rental units',
     canCreateTenantPersonalDetails: 'Record tenant household details', canEditTenantPersonalDetails: 'Edit tenant household details', canCreateRentPaymentPlans: 'Create rent payment plans', canCancelRentPaymentPlans: 'Cancel rent payment plans',
-    canEditMarketplaceSellerProfile: 'Edit marketplace seller profile', canRequestSupplierRelationship: 'Request supplier relationships', canManageSupplierRelationships: 'Approve, reject, and suspend supplier relationships',
+    canEditMarketplaceSellerProfile: 'Edit marketplace seller profile', canRequestSupplierRelationship: 'Request supplier relationships', canManageSupplierRelationships: 'Approve, reject, and suspend supplier relationships (legacy permission)', canReviewProcurementRelationship: 'Approve, reject, and suspend supplier relationships',
     canPauseMarketplaceCampaign: 'Pause marketplace campaigns', canResumeMarketplaceCampaign: 'Resume marketplace campaigns', canCancelMarketplaceCampaign: 'Cancel marketplace campaigns', canSelectProcurementQuote: 'Select a supplier quote',
     canViewProcurementInvoice: 'View supplier invoices for matching', canApproveProcurementInvoice: 'Approve supplier invoices and create payables', canRejectProcurementInvoice: 'Reject supplier invoices',
     canViewClinicPatients: 'View clinic patient demographics and medical record numbers', canCreateClinicPatients: 'Register new clinic patients', canEditClinicPatients: 'Edit clinic patient profiles',
@@ -634,6 +719,13 @@ const PERMISSION_DETAIL_OVERRIDES = {
     canViewPharmacyBatches: 'View medicine batch and expiry details', canCreatePharmacyBatches: 'Allocate received inventory to a medicine batch', canManagePharmacyBatches: 'Allocate existing inventory quantities to medicine batches (legacy permission)',
     canViewPharmacyPrescriptions: 'View prescriptions in the pharmacy queue', canViewPharmacyDispenses: 'View completed pharmacy dispensing records',
     canDispensePharmacyPrescriptions: 'Verify and dispense a prescription against a completed sale', canViewPharmacyReports: 'View pharmacy operational reports',
+    canViewSchool: 'View the education institute dashboard',
+    canViewSchoolStudents: 'View students, guardians and fee balances', canCreateSchoolStudents: 'Register new students and link guardians', canEditSchoolStudents: 'Edit student profiles and guardian links', canManageSchoolStudents: 'Manage student records (legacy permission)',
+    canViewSchoolAcademics: 'View academic years, terms, classes and subjects', canManageSchoolAcademics: 'Manage academic structure (legacy permission)', canCreateSchoolAcademics: 'Create academic years, terms, classes and subjects', canEditSchoolAcademics: 'Edit academic years, terms, classes and subjects', canDeleteSchoolAcademics: 'Delete academic years, terms, classes and subjects',
+    canViewSchoolAttendance: 'View class attendance registers and summaries', canManageSchoolAttendance: 'Manage class attendance (legacy permission)', canCreateSchoolAttendance: 'Mark class attendance', canEditSchoolAttendance: 'Correct class attendance records',
+    canViewSchoolAssessments: 'View assessments, grades and report cards', canManageSchoolAssessments: 'Manage assessments and grades (legacy permission)', canCreateSchoolAssessments: 'Create assessments and exams', canEditSchoolAssessments: 'Enter and correct student grades', canDeleteSchoolAssessments: 'Delete assessments',
+    canViewSchoolFees: 'View fee structures, charges and statements', canManageSchoolFees: 'Manage school fees (legacy permission)', canCreateSchoolFees: 'Create fee structures, charges and payments', canEditSchoolFees: 'Edit fee structures, waive fees and send reminders', canDeleteSchoolFees: 'Delete fee structures and charges',
+    canViewSchoolReports: 'View school reports and report cards',
     canViewBarMenu: 'View bar menu items', canCreateBarMenu: 'Add items to the bar menu', canEditBarMenu: 'Edit bar menu items and availability', canDeleteBarMenu: 'Remove items from the bar menu',
     canViewBarOrders: 'View bar orders and order details', canCreateBarOrders: 'Create bar orders', canEditBarOrders: 'Update bar orders and service status', canCancelBarOrders: 'Cancel open bar orders',
   }).map(([key, name]) => [key, { name, description: `Allow the user to ${String(name).toLowerCase()}.` }])),
@@ -1537,10 +1629,20 @@ const PERMISSION_DETAIL_OVERRIDES = {
 
 const JIBUSALES_PAY_PERMISSION_KEYS = new Set([
   'canViewPayments', 'canCreatePayments', 'canRefundPayments',
-  'canManagePaymentAccounts', 'canViewPaymentDevices', 'canViewPaymentSettlements',
+  'canManagePaymentAccounts', 'canCreatePaymentAccount', 'canEditPaymentAccount',
+  'canViewPaymentDevices', 'canViewPaymentSettlements',
 ]);
 
+const PERMISSION_CATEGORY_OVERRIDES = {
+  canRecordHRSalary: 'hr_salaries',
+  canRecordHROpeningBalance: 'hr_payroll',
+  canCreateRentLateFee: 'property_management',
+  canEditRentLateFee: 'property_management',
+  canDeleteRentLateFee: 'property_management',
+};
+
 function permissionCategoryForKey(key) {
+  if (PERMISSION_CATEGORY_OVERRIDES[key]) return PERMISSION_CATEGORY_OVERRIDES[key];
   if (JIBUSALES_PAY_PERMISSION_KEYS.has(key)) return 'jibusales_pay';
   const report = REPORT_PERMISSION_ITEMS.find(([id]) => reportPermissionKey(id) === key);
   if (report) return report[2];
@@ -1562,6 +1664,14 @@ function permissionCategoryForKey(key) {
     if (key.includes('Catalogue')) return 'pharmacy_catalogue';
     if (key.includes('Batch')) return 'pharmacy_batches';
     return 'pharmacy_management';
+  }
+  if (key.includes('School')) {
+    if (key.includes('Student')) return 'school_students';
+    if (key.includes('Attendance')) return 'school_attendance';
+    if (key.includes('Academic')) return 'school_academics';
+    if (key.includes('Assessment')) return 'school_assessments';
+    if (key.includes('Fee')) return 'school_fees';
+    return 'education_management';
   }
   const servicePermission = SERVICE_PERMISSION_DEFINITIONS.find(p => p.id === key);
   if (servicePermission) return servicePermission.category;

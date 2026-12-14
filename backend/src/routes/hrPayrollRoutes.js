@@ -19,14 +19,14 @@ const viewAnyHRPayroll = requireAnyPermission([
   "canApproveHRPayroll",
   "canPostHRPayroll",
   "canPayHRPayroll",
-  "canManageHRPayrollSettings",
-  "canManageHRPayroll",
+  'canEditHRPayrollSettings',
+  'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance',
 ]);
 const useSalaryCalculator = requireAnyPermission([
   "canViewHR",
   "canViewHRPayroll",
   "canCreateHRPayroll",
-  "canManageHRPayroll",
+  'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance',
 ]);
 const salonCommissionPayrollAccess = (req, res, next) => {
   if (req.body?.includeSalonCommissions !== true) return next();
@@ -65,7 +65,7 @@ router.post("/calculate", useSalaryCalculator, salonCommissionPayrollAccess, asy
  * POST /api/hr/payroll
  * Create a new payroll record
  */
-router.post("/", requireAnyPermission(["canCreateHRPayroll", "canManageHRPayroll"]), salonCommissionPayrollAccess, async (req, res) => {
+router.post("/", requireAnyPermission(["canCreateHRPayroll", 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance']), salonCommissionPayrollAccess, async (req, res) => {
   try {
     const tenantId = tenantIdFromRequest(req);
     const userId = userIdFromRequest(req);
@@ -178,7 +178,7 @@ router.get("/", viewAnyHRPayroll, async (req, res) => {
  * POST /api/hr/payroll/:id/approve
  * Approve payroll (change status from draft to approved)
  */
-router.post("/:id/approve", requireAnyPermission(["canApproveHRPayroll", "canManageHRPayroll"]), async (req, res) => {
+router.post("/:id/approve", requireAnyPermission(["canApproveHRPayroll", 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance']), async (req, res) => {
   try {
     const tenantId = tenantIdFromRequest(req);
     const userId = userIdFromRequest(req);
@@ -209,7 +209,7 @@ router.post("/:id/approve", requireAnyPermission(["canApproveHRPayroll", "canMan
  * Post payroll to accounting
  * Creates journal entries and processes advance recoveries
  */
-router.post("/:id/post", requireAnyPermission(["canPostHRPayroll", "canManageHRPayroll"]), async (req, res) => {
+router.post("/:id/post", requireAnyPermission(["canPostHRPayroll", 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance']), async (req, res) => {
   try {
     const tenantId = tenantIdFromRequest(req);
     const userId = userIdFromRequest(req);
@@ -240,7 +240,7 @@ router.post("/:id/post", requireAnyPermission(["canPostHRPayroll", "canManageHRP
  * POST /api/hr/payroll/:id/pay
  * Record salary payment
  */
-router.post("/:id/pay", loadUserPermissions, requireAnyPermission(["canPayHRPayroll", "canManageHRPayroll"]), async (req, res) => {
+router.post("/:id/pay", loadUserPermissions, requireAnyPermission(["canPayHRPayroll", 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance']), async (req, res) => {
   try {
     const tenantId = tenantIdFromRequest(req);
     const userId = userIdFromRequest(req);

@@ -32,13 +32,9 @@ const emptyPrescriptionLine = () => ({ productId: '', quantity: '1', dosage: '',
 export default function ClinicManagementPage({ section }: { section: ClinicSection }) {
   const { hasPermission: granted } = useJWTAuth()
   const { canAccessFeature } = useFeatureAccess()
-  const hasPermission = useCallback((key: string) => {
-    const legacyGrant: Record<string, string[]> = {
-      canCreateClinicPatients: ['canManageClinicPatients'], canEditClinicPatients: ['canManageClinicPatients'],
-      canCreateClinicAppointments: ['canManageClinicAppointments'], canEditClinicAppointments: ['canManageClinicAppointments'],
-      canCreateClinicEncounters: ['canManageClinicEncounters'], canCreateClinicPrescriptions: ['canManageClinicPrescriptions'],
-    }
-    return granted(key) || (legacyGrant[key] || []).some(granted)
+  const hasPermission = useCallback((key: string | string[]) => {
+    const keys = Array.isArray(key) ? key : [key]
+    return keys.some(granted)
   }, [granted])
   const tab = sectionTabs[section]
   const [loading, setLoading] = useState(true)

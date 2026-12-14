@@ -333,8 +333,8 @@ export default function HRAccountingConfigPage({ view }: { view?: string } = {})
   const assignedCashAccountId = userCashAccountId(user)
   const activeTab = HR_ACCOUNTING_VIEWS.has(String(view ?? tab)) ? String(view ?? tab) : "overview"
   const isOwner = user?.role === "owner" || user?.role === "saas_admin"
-  const canUseLegacyPayroll = hasPermission("canManageHRPayroll")
-  const canManagePayrollSettings = isOwner || canUseLegacyPayroll || hasPermission("canManageHRPayrollSettings")
+  const canUseLegacyPayroll = hasPermission(['canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance'])
+  const canManagePayrollSettings = isOwner || canUseLegacyPayroll || hasPermission(['canEditHRPayrollSettings'])
   const canCreatePayroll = isOwner || canUseLegacyPayroll || hasPermission("canCreateHRPayroll")
   const canApprovePayroll = isOwner || canUseLegacyPayroll || hasPermission("canApproveHRPayroll")
   const canPostPayroll = isOwner || canUseLegacyPayroll || hasPermission("canPostHRPayroll")
@@ -351,7 +351,7 @@ export default function HRAccountingConfigPage({ view }: { view?: string } = {})
     hasPermission("canApproveHRPayroll") ||
     hasPermission("canPostHRPayroll") ||
     hasPermission("canPayHRPayroll") ||
-    hasPermission("canManageHRPayrollSettings")
+    hasPermission(['canEditHRPayrollSettings'])
 
   const [config, setConfig] = useState<any>(null)
   const [availableAccounts, setAvailableAccounts] = useState<{

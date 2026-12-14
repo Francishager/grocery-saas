@@ -43,6 +43,30 @@ const HIDDEN_LEGACY_PERMISSION_KEYS = new Set([
   'canManagePharmacyCatalogue', 'canManagePharmacyBatches',
   'canManageSupplierNetwork', 'canManageMarketplacePromotions', 'canManageProcurementQuotes', 'canReviewProcurementInvoice',
   'canManagePropertyOwners', 'canManageProperties', 'canManagePropertyUnits',
+  'canManageStorehouses',
+  'canManageMarketplaceCatalogue',
+  'canManageSupplierRelationships',
+  'canManagePaymentAccounts',
+  'canManagePlanner',
+  'canManageHRPayrollSettings',
+  'canManageHROpeningBalances',
+  'canManageHRSalaries',
+  'canManageTax',
+  'canManageServiceCategory',
+  'canManageRentalSourcing',
+  'canManageRentLateFees',
+  'canManagePropertyLandInventory',
+  'canManageTenantNotes',
+  'canManageRentPromises',
+  'canManageFinancialYearClose',
+  'canManageStaffPermissions',
+  'canManageWorkingHours',
+  'canManageSchoolAcademics',
+  'canManageSchoolAttendance',
+  'canManageSchoolAssessments',
+  'canManageSchoolFees',
+  'canManageSchoolStudents',
+  'canManageSalonPackages',
 ])
 
 const PERM_LABELS: Record<string, string> = {
@@ -51,7 +75,7 @@ const PERM_LABELS: Record<string, string> = {
   canUseBusinessAI:'Can use AI business advisor',
   canCreateSale:'Can create sales', canViewSale:'Can view sales', canEditSale:'Can edit sales', canDeleteSale:'Can delete sales', canRefundSale:'Can refund sales',
   canCreateProduct:'Can create products', canViewProduct:'Can view products', canEditProduct:'Can edit products', canDeleteProduct:'Can delete products',
-  canViewStorehouse:'Can view storehouse stock', canManageStorehouses:'Can manage storehouse locations', canTransferStorehouseStock:'Can transfer storehouse stock',
+  canViewStorehouse:'Can view storehouse stock', canTransferStorehouseStock:'Can transfer storehouse stock',
   canCreatePurchase:'Can create purchases', canViewPurchase:'Can view purchases', canEditPurchase:'Can edit purchases', canDeletePurchase:'Can delete purchases',
   canCreatePayable:'Can create bills', canViewPayable:'Can view bills', canEditPayable:'Can edit bills', canDeletePayable:'Can delete bills',
   canCreateExpense:'Can create expense records', canViewExpense:'Can view expense records', canEditExpense:'Can edit expense records', canDeleteExpense:'Can delete expense records', canViewStaffTillSheet:'Can view staff till sheet',
@@ -61,8 +85,7 @@ const PERM_LABELS: Record<string, string> = {
   canViewCustomerNotes:'Can view customer notes', canRecordCustomerPayment:'Can record customer payments', canPrintCustomerReceipts:'Can print and download customer receipts',
   canCreateReceivable:'Can create credit sales', canViewReceivable:'Can view receivables', canEditReceivable:'Can edit receivables', canDeleteReceivable:'Can delete receivables',
   canCreateSupplier:'Can create suppliers', canViewSupplier:'Can view suppliers', canEditSupplier:'Can edit suppliers', canDeleteSupplier:'Can delete suppliers',
-  canEditMarketplaceSellerProfile:'Edit seller marketplace profile', canRequestSupplierRelationship:'Request supplier relationships', canManageSupplierRelationships:'Approve, reject, or suspend supplier relationships',
-  canPauseMarketplaceCampaign:'Pause campaigns', canResumeMarketplaceCampaign:'Resume campaigns', canCancelMarketplaceCampaign:'Cancel campaigns',
+  canEditMarketplaceSellerProfile:'Edit seller marketplace profile', canRequestSupplierRelationship:'Request supplier relationships', canPauseMarketplaceCampaign:'Pause campaigns', canResumeMarketplaceCampaign:'Resume campaigns', canCancelMarketplaceCampaign:'Cancel campaigns',
   canSelectProcurementQuote:'Select a supplier quote',
   canViewProcurementInvoice:'View supplier invoices', canApproveProcurementInvoice:'Approve supplier invoices', canRejectProcurementInvoice:'Reject supplier invoices',
   canCreatePropertyOwners:'Create property owners', canEditPropertyOwners:'Edit property owners',
@@ -72,7 +95,7 @@ const PERM_LABELS: Record<string, string> = {
   canViewTenantPersonalDetails:'View tenant household details', canCreateTenantPersonalDetails:'Record tenant household details', canEditTenantPersonalDetails:'Edit tenant household details',
   canVoidRentPayment:'Reverse a rent receipt with a required reason and matched cash/ledger reversal', canRefundTenantDeposit:'Refund held security deposits with permission-checked cash movements and a reason',
   canCreateRentPaymentPlans:'Create rent payment plans', canCancelRentPaymentPlans:'Cancel rent payment plans',
-  canCreateStaff:'Can create staff', canViewStaff:'Can view staff', canEditStaffDetails:'Edit staff profiles and assignments', canManageStaffPermissions:'Assign staff permissions', canManageWorkingHours:'Manage business working hours', canDeleteStaff:'Can delete staff',
+  canCreateStaff:'Can create staff', canViewStaff:'Can view staff', canEditStaffDetails:'Edit staff profiles and assignments', canDeleteStaff:'Can delete staff',
   canViewHR:'Can view HR management',
   canViewHREmployeesForAttendance:'Can view employees for attendance only',
   canCreateHREmployee:'Can create HR employees',
@@ -84,11 +107,9 @@ const PERM_LABELS: Record<string, string> = {
   canViewHRDocuments:'Can view HR documents',
   canUploadHRDocuments:'Upload HR documents', canEditHRDocuments:'Edit or replace HR documents', canDeleteHRDocuments:'Delete HR documents',
   canViewHRSalaries:'Can view HR salaries',
-  canManageHRSalaries:'Can manage HR salary records',
   canViewHRAttendance:'Can view HR attendance',
   canRecordHRAttendance:'Can record employee check-in/check-out',
   canRecordOwnHRAttendance:'Can record own check-in/check-out only',
-  canManageHRAttendance:'Can manage HR attendance',
   canEditHRAttendance:'Can edit HR attendance',
   canDeleteHRAttendance:'Can delete HR attendance',
   canImportHRAttendance:'Can import HR attendance',
@@ -107,16 +128,12 @@ const PERM_LABELS: Record<string, string> = {
   canApproveHRPayroll:'Can approve HR payroll',
   canPostHRPayroll:'Can post HR payroll to accounting',
   canPayHRPayroll:'Can pay salaries',
-  canManageHRPayrollSettings:'Can manage HR payroll setup',
-  canManageHROpeningBalances:'Record employee opening balances',
   canCreateBranch:'Can create branches', canViewBranch:'Can view branches', canEditBranch:'Can edit branches', canDeleteBranch:'Can delete branches',
   canViewAuditReport:'Can view audit log', canExportReport:'Can export reports',
   canViewSettings:'Can view settings', canEditSettings:'Can edit settings', canGiveDiscount:'Can give discounts',
   canPaySubscriptionInvoice:'Can pay subscription invoices',
   canViewReceipt:'Can view receipts', canCreateReceipt:'Can create receipts',
-  canViewTax:'Can view tax', canManageTax:'Can manage tax',
-  canViewService:'Can view services', canCreateService:'Can create services', canEditService:'Can edit services', canDeleteService:'Can delete services', canManageServiceCategory:'Can manage service categories',
-  canViewRental:'Can view rentals', canCreateRental:'Can create rentals', canEditRental:'Can edit rentals', canDeleteRental:'Can cancel rentals', canProcessRentalReturn:'Can process returns',
+  canViewTax:'Can view tax', canViewService:'Can view services', canCreateService:'Can create services', canEditService:'Can edit services', canDeleteService:'Can delete services', canViewRental:'Can view rentals', canCreateRental:'Can create rentals', canEditRental:'Can edit rentals', canDeleteRental:'Can cancel rentals', canProcessRentalReturn:'Can process returns',
   canViewRestaurant:'Can view restaurant', canCreateRestaurant:'Can create restaurant entries', canEditRestaurant:'Can edit restaurant entries', canDeleteRestaurant:'Can delete restaurant entries',
   canViewFuelStation:'Can view fuel station', canCreateFuelStation:'Can create fuel station entries', canEditFuelStation:'Can edit fuel station entries', canDeleteFuelStation:'Can delete fuel station entries',
   canViewManufacturing:'Can view manufacturing', canCreateManufacturing:'Can create manufacturing entries', canEditManufacturing:'Can edit manufacturing entries', canDeleteManufacturing:'Can delete manufacturing entries',
@@ -130,7 +147,7 @@ const PERM_LABELS: Record<string, string> = {
   canViewPharmacyPrescriptions:'View prescriptions in the pharmacy queue', canViewPharmacyDispenses:'View completed pharmacy dispensing records', canDispensePharmacyPrescriptions:'Verify and dispense a prescription against a completed sale',
   canViewCommunication:'Can view communication records', canCreateCommunication:'Can create communication records', canEditCommunication:'Can edit communication', canDeleteCommunication:'Can delete communication',
   canViewTeamMessaging:'View Team Messaging', canSendTeamMessages:'Send Team Messages',
-  canViewAccounting:'Can view accounting module', canCreateAccounting:'Can create accounting entries', canEditAccounting:'Can edit accounting entries', canViewFinancialYearClose:'View financial-year close', canManageFinancialYearClose:'Prepare financial-year close', canSignOffFinancialYearClose:'Sign off and close financial year', canReopenFinancialYearClose:'Reopen financial year', canDeleteAccounting:'Can delete accounting entries', canReverseAccountingEntry:'Can reverse accounting entries', canPostToProtectedAccounts:'Post to protected system accounts', canViewChartOfAccounts:'Can view chart of accounts', canCreateChartOfAccounts:'Can create chart of accounts', canEditChartOfAccounts:'Can edit chart of accounts',
+  canViewAccounting:'Can view accounting module', canCreateAccounting:'Can create accounting entries', canEditAccounting:'Can edit accounting entries', canViewFinancialYearClose:'View financial-year close', canSignOffFinancialYearClose:'Sign off and close financial year', canReopenFinancialYearClose:'Reopen financial year', canDeleteAccounting:'Can delete accounting entries', canReverseAccountingEntry:'Can reverse accounting entries', canPostToProtectedAccounts:'Post to protected system accounts', canViewChartOfAccounts:'Can view chart of accounts', canCreateChartOfAccounts:'Can create chart of accounts', canEditChartOfAccounts:'Can edit chart of accounts',
   canViewTransactionAccount:'Can view transaction accounts', canUseOwnCashAccount:'Can use own cash till', canUseOtherStaffCashAccount:'Can use other staff cash tills', canUseSafeAccount:'Can use safe accounts', canUseBankAccount:'Can use bank accounts', canUseMobileMoneyAccount:'Can use mobile money accounts', canUseCardAccount:'Can use card accounts', canCreateTransactionAccount:'Can create transaction accounts', canEditTransactionAccount:'Can edit transaction accounts', canDeleteTransactionAccount:'Can deactivate transaction accounts',
   canCreateWithdrawal:'Can record customer withdrawals',
   canAdjustStock:'Can adjust stock out', canRecordStockIn:'Can record stock received', canTransferStock:'Can transfer stock', canViewPriceHistory:'Can view price history',
@@ -139,7 +156,7 @@ const PERM_LABELS: Record<string, string> = {
 }
 
 const ACCOUNTING_ACCESS_KEYS = [
-  'canViewAccounting', 'canCreateAccounting', 'canEditAccounting', 'canViewFinancialYearClose', 'canManageFinancialYearClose', 'canSignOffFinancialYearClose', 'canReopenFinancialYearClose', 'canDeleteAccounting', 'canReverseAccountingEntry', 'canPostToProtectedAccounts', 'canViewChartOfAccounts', 'canCreateChartOfAccounts', 'canEditChartOfAccounts',
+  'canViewAccounting', 'canCreateAccounting', 'canEditAccounting', 'canViewFinancialYearClose', 'canCreateFinancialYearClose', 'canSignOffFinancialYearClose', 'canReopenFinancialYearClose', 'canDeleteAccounting', 'canReverseAccountingEntry', 'canPostToProtectedAccounts', 'canViewChartOfAccounts', 'canCreateChartOfAccounts', 'canEditChartOfAccounts',
 ]
 
 const TRANSACTION_PERMISSION_KEYS = [
@@ -151,19 +168,19 @@ const TRANSACTION_PERMISSION_KEYS = [
 
 const PAYMENT_METHOD_PERMISSION_KEYS = ['canUseCash', 'canUseMobileMoney', 'canUseBank', 'canUseCard']
 
-const STAFF_PERMISSION_KEYS = ['canCreateStaff', 'canViewStaff', 'canEditStaffDetails', 'canManageStaffPermissions', 'canManageWorkingHours', 'canDeleteStaff']
+const STAFF_PERMISSION_KEYS = ['canCreateStaff', 'canViewStaff', 'canEditStaffDetails', 'canEditStaffPermissions', 'canEditWorkingHours', 'canDeleteStaff']
 const HR_PERMISSION_KEYS = [
   'canViewHR', 'canViewHREmployeesForAttendance', 'canCreateHREmployee', 'canEditHREmployee', 'canDeleteHREmployee',
   'canCreateHRStructure', 'canEditHRStructure', 'canDeleteHRStructure', 'canViewHRContracts', 'canCreateHRContracts', 'canEditHRContracts', 'canTerminateHRContracts',
-  'canViewHRDocuments', 'canUploadHRDocuments', 'canEditHRDocuments', 'canDeleteHRDocuments', 'canViewHRSalaries', 'canManageHRSalaries',
-  'canViewHRAttendance', 'canRecordHRAttendance', 'canRecordOwnHRAttendance', 'canManageHRAttendance',
+  'canViewHRDocuments', 'canUploadHRDocuments', 'canEditHRDocuments', 'canDeleteHRDocuments', 'canViewHRSalaries', 'canRecordHRSalary',
+  'canViewHRAttendance', 'canRecordHRAttendance', 'canRecordOwnHRAttendance',
   'canEditHRAttendance', 'canDeleteHRAttendance', 'canImportHRAttendance',
   'canConfigureHRAttendance', 'canApproveHRAttendance',
   'canViewHRShifts', 'canCreateHRShifts', 'canEditHRShifts', 'canDeleteHRShifts', 'canAssignHRShifts', 'canApproveHRShifts',
   'canViewHRLeave', 'canRequestHRLeave', 'canCreateHRLeaveTypes', 'canEditHRLeaveTypes', 'canDeleteHRLeaveTypes', 'canAllocateHRLeave', 'canApproveHRLeave',
   'canViewHRPayroll', 'canCreateHRPayroll', 'canApproveHRPayroll',
-  'canPostHRPayroll', 'canPayHRPayroll', 'canManageHRPayrollSettings',
-  'canManageHROpeningBalances',
+  'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings',
+  'canRecordHROpeningBalance',
 ]
 const EXPENSE_PERMISSION_KEYS = ['canCreateExpense', 'canViewExpense', 'canEditExpense', 'canDeleteExpense']
 
@@ -463,7 +480,7 @@ export default function RolesPermissionsPage() {
   const [hoursByUser, setHoursByUser] = useState<Record<string, WorkingHours | null>>({})
   const [savingHours, setSavingHours] = useState<string | null>(null)
   const [businessTimezone, setBusinessTimezone] = useState('Africa/Kampala')
-  const canManageHours = user?.role === 'owner' || user?.role === 'saas_admin' || hasPermission('canManageWorkingHours')
+  const canManageHours = user?.role === 'owner' || user?.role === 'saas_admin' || hasPermission('canEditWorkingHours')
   const staffHours = (member: any) => hoursByUser[member.id] !== undefined ? hoursByUser[member.id] : member.workingHours || null
   const saveHours = async (member: any) => {
     if (savingHours) return

@@ -59,7 +59,7 @@ export default function PaymentsPage() {
   const canView = hasPermission('canViewPayments') || hasPermission('*')
   const canCreate = hasPermission('canCreatePayments') || hasPermission('*')
   const canRefund = hasPermission('canRefundPayments') || hasPermission('*')
-  const canManageAccounts = hasPermission('canManagePaymentAccounts') || hasPermission('*')
+  const canManageAccounts = hasPermission(['canCreatePaymentAccount', 'canEditPaymentAccount']) || hasPermission('*')
   const canViewSettlements = hasPermission('canViewPaymentSettlements') || hasPermission('*')
 
   const [summary, setSummary] = useState<PaymentSummary | null>(null)

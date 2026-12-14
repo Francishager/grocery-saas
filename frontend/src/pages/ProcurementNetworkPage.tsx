@@ -119,7 +119,10 @@ export default function ProcurementNetworkPage({ mode = 'buyer', section = 'mark
   const { sellerTenantId } = useParams<{ sellerTenantId: string }>()
   const { user, hasPermission } = useJWTAuth()
   const { canAccessFeature } = useFeatureAccess()
-  const can = (permission: string) => !(mode === 'seller' && permission === 'canCreateProcurementRFQ') && (user?.role === 'owner' || hasPermission(permission))
+  const can = (permission: string | string[]) => {
+    const perms = Array.isArray(permission) ? permission : [permission]
+    return !(mode === 'seller' && perms.includes('canCreateProcurementRFQ')) && (user?.role === 'owner' || perms.some(hasPermission))
+  }
   const canViewMessages = canAccessFeature('communication') && (user?.role === 'owner' || hasPermission('canViewCommunication'))
   const canSendMessages = canAccessFeature('communication') && (user?.role === 'owner' || hasPermission('canCreateCommunication'))
   const [loading, setLoading] = useState(false)
@@ -573,7 +576,7 @@ export default function ProcurementNetworkPage({ mode = 'buyer', section = 'mark
             <p className="text-xs text-muted-foreground">This creates an in-app marketplace placement. It does not buy external ads or charge an advertising fee.</p>
             <Button type="submit" disabled={busy || !myListings.length || (campaignForm.campaignType === 'ad' ? !can('canRunMarketplaceAds') : !can('canCreateMarketplacePromotion'))}><Plus className="mr-2 size-4" />Publish campaign</Button>
           </form>
-          {myCampaigns.length > 0 && <div className="mt-4 space-y-2"><h4 className="text-xs font-semibold">Your campaigns</h4>{myCampaigns.map((campaign) => <div key={campaign.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-sm"><span className="min-w-0 truncate">{campaign.title} · {campaign.status}</span>{can('canManageMarketplacePromotions') && campaign.status !== 'cancelled' && <div className="flex gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => request(`/promotions/${campaign.id}/status`, { method: 'PATCH', body: JSON.stringify({ status: campaign.status === 'active' ? 'paused' : 'active' }) }), campaign.status === 'active' ? 'Campaign paused.' : 'Campaign resumed.')}>{campaign.status === 'active' ? 'Pause' : 'Resume'}</Button><Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => request(`/promotions/${campaign.id}/status`, { method: 'PATCH', body: JSON.stringify({ status: 'cancelled' }) }), 'Campaign cancelled.')}>Cancel</Button></div>}</div>)}</div>}
+          {myCampaigns.length > 0 && <div className="mt-4 space-y-2"><h4 className="text-xs font-semibold">Your campaigns</h4>{myCampaigns.map((campaign) => <div key={campaign.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2 text-sm"><span className="min-w-0 truncate">{campaign.title} · {campaign.status}</span>{can(['canPauseMarketplaceCampaign', 'canResumeMarketplaceCampaign', 'canCancelMarketplaceCampaign']) && campaign.status !== 'cancelled' && <div className="flex gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => request(`/promotions/${campaign.id}/status`, { method: 'PATCH', body: JSON.stringify({ status: campaign.status === 'active' ? 'paused' : 'active' }) }), campaign.status === 'active' ? 'Campaign paused.' : 'Campaign resumed.')}>{campaign.status === 'active' ? 'Pause' : 'Resume'}</Button><Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => request(`/promotions/${campaign.id}/status`, { method: 'PATCH', body: JSON.stringify({ status: 'cancelled' }) }), 'Campaign cancelled.')}>Cancel</Button></div>}</div>)}</div>}
         </div>}
       </aside>}
     </section>}

@@ -35,7 +35,7 @@ test('customer credit limits require their dedicated view or manage permission',
   const customer = { id: 'customer-1', name: 'A Customer', status: 'active', creditLimit: 200000, balance: 120000 }
   const balanceOnly = customerProfilePayload(customer, customerProfileAccess(['canViewCustomerBalance']))
   const limitViewer = customerProfilePayload(customer, customerProfileAccess(['canViewCustomerCreditLimit']))
-  const limitManager = customerProfilePayload(customer, customerProfileAccess(['canManageCustomerCreditLimit']))
+  const limitManager = customerProfilePayload(customer, customerProfileAccess(['canCreateCustomerCreditLimit', 'canEditCustomerCreditLimit']))
 
   assert.equal('creditLimit' in balanceOnly, false)
   assert.equal(limitViewer.creditLimit, 200000)

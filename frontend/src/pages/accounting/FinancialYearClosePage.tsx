@@ -35,7 +35,7 @@ export default function FinancialYearClosePage() {
   const [reopenReason, setReopenReason] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirmed, setConfirmed] = useState(false)
-  const canPrepare = hasPermission('canManageFinancialYearClose')
+  const canPrepare = hasPermission(['canViewFinancialYearClose', 'canCreateFinancialYearClose', 'canSignOffFinancialYearClose', 'canReopenFinancialYearClose'])
   const canSign = hasPermission('canSignOffFinancialYearClose')
   const canReopen = hasPermission('canReopenFinancialYearClose')
 

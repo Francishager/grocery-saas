@@ -16,8 +16,8 @@ const viewAnyHRPayroll = requireAnyPermission([
   "canApproveHRPayroll",
   "canPostHRPayroll",
   "canPayHRPayroll",
-  "canManageHRPayrollSettings",
-  "canManageHRPayroll",
+  'canEditHRPayrollSettings',
+  'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance',
 ]);
 
 // Check HR configuration and permissions
@@ -27,7 +27,7 @@ router.use(authenticateToken, requireTenant);
  * POST /api/hr/salary-advances
  * Issue a new salary advance
  */
-router.post("/", requireAnyPermission(["canCreateHRPayroll", "canPayHRPayroll", "canManageHRPayroll"]), async (req, res) => {
+router.post("/", requireAnyPermission(["canCreateHRPayroll", "canPayHRPayroll", 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance']), async (req, res) => {
   try {
     const tenantId = tenantIdFromRequest(req);
     const userId = userIdFromRequest(req);
@@ -158,7 +158,7 @@ router.get("/", viewAnyHRPayroll, async (req, res) => {
  * POST /api/hr/salary-advances/:id/direct-repayment
  * Record direct salary advance repayment
  */
-router.post("/:id/direct-repayment", requireAnyPermission(["canPayHRPayroll", "canManageHRPayroll"]), async (req, res) => {
+router.post("/:id/direct-repayment", requireAnyPermission(["canPayHRPayroll", 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance']), async (req, res) => {
   try {
     const tenantId = tenantIdFromRequest(req);
     const userId = userIdFromRequest(req);
@@ -199,7 +199,7 @@ router.post("/:id/direct-repayment", requireAnyPermission(["canPayHRPayroll", "c
  * POST /api/hr/salary-advances/:id/cancel
  * Cancel salary advance
  */
-router.post("/:id/cancel", requireAnyPermission(["canApproveHRPayroll", "canManageHRPayroll"]), async (req, res) => {
+router.post("/:id/cancel", requireAnyPermission(["canApproveHRPayroll", 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance']), async (req, res) => {
   try {
     const tenantId = tenantIdFromRequest(req);
     const userId = userIdFromRequest(req);

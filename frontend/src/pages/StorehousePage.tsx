@@ -27,7 +27,7 @@ const qty = (value: number | string | null | undefined) => Number(value || 0).to
 export default function StorehousePage() {
   const { hasPermission } = useAuth()
   const { toast } = useToast()
-  const canManage = hasPermission('canManageStorehouses')
+  const canManage = hasPermission(['canCreateStorehouse', 'canEditStorehouse', 'canDeleteStorehouse'])
   const canTransfer = hasPermission('canTransferStorehouseStock')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)

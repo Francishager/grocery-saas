@@ -20,12 +20,12 @@ const viewHRPayrollSetup = requireAnyPermission([
   "canApproveHRPayroll",
   "canPostHRPayroll",
   "canPayHRPayroll",
-  "canManageHRPayrollSettings",
-  "canManageHRPayroll",
+  'canEditHRPayrollSettings',
+  'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance',
 ]);
 const manageHRPayrollSetup = requireAnyPermission([
-  "canManageHRPayrollSettings",
-  "canManageHRPayroll",
+  'canEditHRPayrollSettings',
+  'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance',
 ]);
 
 /**

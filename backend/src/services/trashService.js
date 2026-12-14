@@ -36,7 +36,7 @@ export function allowedTrashPermissions(user) {
   const permissions = user?.permissions || [];
   if (permissions.includes('*')) return TRASH_PERMISSIONS;
   return TRASH_PERMISSIONS.filter(permission => permissions.includes(permission)
-    || (permission === 'canDeleteHRAttendance' && permissions.includes('canManageHRAttendance')));
+    || (permission === 'canDeleteHRAttendance' && ['canRecordHRAttendance', 'canEditHRAttendance', 'canDeleteHRAttendance', 'canImportHRAttendance', 'canConfigureHRAttendance', 'canApproveHRAttendance'].some(k => permissions?.includes(k))));
 }
 
 async function audit(tx, tenantId, actor, action, model, recordId) {

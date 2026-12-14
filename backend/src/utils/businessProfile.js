@@ -11,6 +11,7 @@ export const BUSINESS_CAPABILITIES = [
   'hospitality',       // restaurant/bar/cafe ordering, tables, kitchen
   'clinic',            // clinic / patient management
   'pharmacy',          // pharmacy batches, prescriptions
+  'education',         // school / college / institute management
 ];
 
 const GOODS_TYPES = new Set([
@@ -24,6 +25,7 @@ const SERVICE_TYPES = new Set(['service', 'salon_spa', 'repair_shop', 'consultan
 const PROPERTY_TYPES = new Set(['property', 'property_management', 'real_estate', 'rentals', 'rental']);
 const PHARMACY_TYPES = new Set(['pharmacy', 'chemistry']);
 const FUEL_TYPES = new Set(['fuel', 'fuel_station', 'petrol_station']);
+const EDUCATION_TYPES = new Set(['education', 'school', 'college', 'university', 'academy', 'institute', 'kindergarten', 'training']);
 
 export function defaultBusinessProfile(businessType) {
   const type = String(businessType || '').trim().toLowerCase();
@@ -35,9 +37,10 @@ export function defaultBusinessProfile(businessType) {
     hospitality: HOSPITALITY_TYPES.has(type),
     clinic: type === 'clinic',
     pharmacy: PHARMACY_TYPES.has(type),
+    education: EDUCATION_TYPES.has(type),
   };
-  // Pharmacy/hospitality businesses also sell physical goods.
-  if (profile.pharmacy || profile.hospitality) profile.sellsGoods = true;
+  // Pharmacy/hospitality/education businesses also sell physical goods.
+  if (profile.pharmacy || profile.hospitality || profile.education) profile.sellsGoods = true;
   // 'other' and empty types: show everything rather than hide something the
   // business may actually use; the admin can restrict it in settings.
   if (!type || type === 'other') {

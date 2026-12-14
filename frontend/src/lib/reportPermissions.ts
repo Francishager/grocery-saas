@@ -32,10 +32,11 @@ const LEGACY_REPORT_GROUP_PERMISSIONS = new Set([
 
 export function canViewReportItem(
   reportId: string,
-  categoryPermission: string,
-  hasPermission: (permission: string) => boolean,
+  categoryPermission: string | string[],
+  hasPermission: (permission: string | string[]) => boolean,
 ) {
   if ((GRANULAR_REPORT_IDS as readonly string[]).includes(reportId)) return hasPermission(salesReportPermissionKey(reportId))
+  if (Array.isArray(categoryPermission)) return categoryPermission.length > 0 && hasPermission(categoryPermission)
   if (categoryPermission && !LEGACY_REPORT_GROUP_PERMISSIONS.has(categoryPermission)) return hasPermission(categoryPermission)
   return false
 }

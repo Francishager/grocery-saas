@@ -91,8 +91,8 @@ export default function AttendanceListPage() {
     },
   ]
   const isOwner = user?.role === 'owner' || user?.role === 'saas_admin'
-  const canApproveAttendance = isOwner || hasPermission('canApproveHRAttendance') || hasPermission('canManageHRAttendance')
-  const canDeleteAttendance = isOwner || hasPermission('canDeleteHRAttendance') || hasPermission('canManageHRAttendance')
+  const canApproveAttendance = isOwner || hasPermission('canApproveHRAttendance') || hasPermission(['canRecordHRAttendance', 'canEditHRAttendance', 'canDeleteHRAttendance', 'canImportHRAttendance', 'canConfigureHRAttendance', 'canApproveHRAttendance'])
+  const canDeleteAttendance = isOwner || hasPermission('canDeleteHRAttendance') || hasPermission(['canRecordHRAttendance', 'canEditHRAttendance', 'canDeleteHRAttendance', 'canImportHRAttendance', 'canConfigureHRAttendance', 'canApproveHRAttendance'])
 
   const fetchRecords = async () => {
     try {

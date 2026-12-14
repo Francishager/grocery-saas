@@ -37,7 +37,7 @@ const HR_PERMISSION_DEFINITIONS = [
   ['HR_DOCUMENT_UPDATE', 'canEditHRDocuments', 'Edit HR documents', ['canManageHRDocuments']],
   ['HR_DOCUMENT_DELETE', 'canDeleteHRDocuments', 'Delete HR documents', ['canManageHRDocuments']],
   ['HR_SALARY_VIEW', 'canViewHRSalaries', 'View HR salaries'],
-  ['HR_SALARY_RECORD', 'canManageHRSalaries', 'Record HR salary changes'],
+  ['HR_SALARY_RECORD', 'canRecordHRSalary', 'Record HR salary changes', ['canManageHRSalaries']],
   ['ATTENDANCE_VIEW', 'canViewHRAttendance', 'View HR attendance'],
   ['ATTENDANCE_RECORD', 'canRecordHRAttendance', 'Record employee check-in/check-out', ['canManageHRAttendance']],
   ['ATTENDANCE_RECORD_OWN', 'canRecordOwnHRAttendance', 'Record own employee check-in/check-out'],
@@ -65,9 +65,9 @@ const HR_PERMISSION_DEFINITIONS = [
   ['HR_PAYROLL_APPROVE', 'canApproveHRPayroll', 'Approve HR payroll', ['canManageHRPayroll']],
   ['HR_PAYROLL_POST', 'canPostHRPayroll', 'Post HR payroll to accounting', ['canManageHRPayroll']],
   ['HR_PAYROLL_PAY', 'canPayHRPayroll', 'Pay HR salaries', ['canManageHRPayroll']],
-  ['HR_PAYROLL_SETTINGS', 'canManageHRPayrollSettings', 'Manage HR payroll accounting setup', ['canManageHRPayroll']],
-  ['HR_OPENING_BALANCES', 'canManageHROpeningBalances', 'Record employee opening balances', ['canManageHRPayroll']],
-  ['HR_PAYROLL_MANAGE', 'canManageHRPayroll', 'Manage HR payroll'],
+  ['HR_PAYROLL_SETTINGS', 'canEditHRPayrollSettings', 'Manage HR payroll accounting setup', ['canManageHRPayrollSettings', 'canManageHRPayroll']],
+  ['HR_OPENING_BALANCES', 'canRecordHROpeningBalance', 'Record employee opening balances', ['canManageHROpeningBalances', 'canManageHRPayroll']],
+  ['HR_PAYROLL_MANAGE', 'canManageHRPayroll', 'Manage HR payroll', ['canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance']],
 ];
 
 const permissionFieldsForDefinition = ([, field, , fallbackFields = []]) => [field, ...fallbackFields].filter(Boolean);

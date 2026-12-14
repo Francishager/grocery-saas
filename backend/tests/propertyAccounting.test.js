@@ -160,13 +160,13 @@ test('applying a held tenant deposit settles rent receivable without moving cash
 
 test('property permissions are exposed under the Property Management category', () => {
   const keys = [
-    'canViewPropertyPortfolio', 'canViewPropertyCollections', 'canViewPropertyStatements', 'canViewTenantPersonalDetails', 'canManageTenantPersonalDetails', 'canViewRentPaymentPlans', 'canManageRentPaymentPlans', 'canEditRentPeriods',
-    'canManagePropertyOwners', 'canManageProperties', 'canManagePropertyUnits',
+    'canViewPropertyPortfolio', 'canViewPropertyCollections', 'canViewPropertyStatements', 'canViewTenantPersonalDetails', 'canViewTenantPersonalDetails', 'canCreateTenantPersonalDetails', 'canEditTenantPersonalDetails', 'canViewRentPaymentPlans', 'canCreateRentPaymentPlans', 'canCancelRentPaymentPlans', 'canEditRentPeriods',
+    'canCreatePropertyOwners', 'canEditPropertyOwners', 'canCreateProperties', 'canEditProperties', 'canCreatePropertyUnits', 'canEditPropertyUnits',
     'canCreateTenancies', 'canEndTenancies', 'canRecordRentPayment', 'canRecordTenantDeposit',
     'canRefundTenantDeposit', 'canApplyTenantDepositToRent', 'canVoidRentPayment', 'canViewPropertyReports', 'canRecordOwnerPayout',
-    'canViewTenantNotes', 'canManageTenantNotes', 'canEditTenantNotes', 'canCompleteTenantNotes', 'canAddTenantNoteFollowUps',
+    'canViewTenantNotes', 'canEditTenantNotes', 'canCompleteTenantNotes', 'canAddTenantNoteFollowUps', 'canEditTenantNotes', 'canCompleteTenantNotes', 'canAddTenantNoteFollowUps',
     'canViewPropertySales', 'canCreatePropertySale', 'canRecordPropertySalePayment',
-    'canVoidPropertySalePayment', 'canCancelPropertySale', 'canManagePropertyLandInventory',
+    'canVoidPropertySalePayment', 'canCancelPropertySale', 'canCreatePropertyLandInventory', 'canEditPropertyLandInventory',
     'canViewPropertyLandPurchases', 'canCreatePropertyLandPurchase', 'canRecordPropertyLandPurchasePayment',
   ]
   for (const key of keys) assert.equal(PERMISSION_METADATA[key]?.category, 'property_management', `${key} must be grouped under Property Management`)

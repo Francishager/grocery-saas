@@ -24,7 +24,7 @@ export default function TaxManagementPage() {
   const [template, setTemplate] = useState<{ country: string | null; template: { name: string; rate: number }[] } | null>(null)
   const { toast } = useToast()
   const { hasPermission } = useAuth()
-  const canManageTax = hasPermission('canManageTax')
+  const canManageTax = hasPermission(['canCreateTax', 'canEditTax', 'canDeleteTax'])
   const online = useOnlineStatus()
 
   useEffect(() => {

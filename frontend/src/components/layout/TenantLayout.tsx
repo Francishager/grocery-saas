@@ -3,7 +3,7 @@ import { canViewReportItem, GRANULAR_REPORT_PERMISSION_KEYS } from '@/lib/report
 import { Outlet, NavLink, useNavigate, useSearchParams, useLocation } from 'react-router-dom'
 import { Fingerprint, MessageSquare, Trash2 } from 'lucide-react'
 import { trashPermissions } from '@/lib/trashPermissions'
-import { LayoutDashboard, ShoppingCart, Package, TrendingUp, LogOut, Menu, Users, ClipboardList, CreditCard, Building2, Wallet, GitBranch, ChevronDown, ChevronRight, DollarSign, FileText, BarChart3, Settings, Shield, Upload, Clock, Wrench, RotateCcw, Calculator, ArrowRightLeft, Bell, Plug, UtensilsCrossed, Sun, Moon, Gift, Fuel, Factory, Sprout, FileSpreadsheet, Gauge, Truck, TrendingUp as TrendingUpIcon, ClipboardList as ClipboardIcon, BadgeDollarSign, CreditCard as CardIcon, Droplet, ClipboardCheck, UserCog, Tags, Award, Leaf, ShoppingBag, Wrench as WrenchIcon, Receipt, CalendarClock, CalendarDays, Star, Badge, Calendar, Store, Handshake, Table2, Beaker, ChefHat, Wine, Home, Activity, Globe2, Warehouse } from 'lucide-react'
+import { LayoutDashboard, ShoppingCart, Package, TrendingUp, LogOut, Menu, Users, ClipboardList, CreditCard, Building2, Wallet, GitBranch, ChevronDown, ChevronRight, DollarSign, FileText, BarChart3, Settings, Shield, Upload, Clock, Wrench, RotateCcw, Calculator, ArrowRightLeft, Bell, Plug, UtensilsCrossed, Sun, Moon, Gift, Fuel, Factory, Sprout, FileSpreadsheet, Gauge, Truck, TrendingUp as TrendingUpIcon, ClipboardList as ClipboardIcon, BadgeDollarSign, CreditCard as CardIcon, Droplet, ClipboardCheck, UserCog, Tags, Award, Leaf, ShoppingBag, Wrench as WrenchIcon, Receipt, CalendarClock, CalendarDays, Star, Badge, Calendar, Store, Handshake, Table2, Beaker, ChefHat, Wine, Home, Activity, Globe2, Warehouse, GraduationCap, BookOpen } from 'lucide-react'
 import { useState, useEffect, useRef, type ComponentType } from 'react'
 import { cacheTenantFormattingSettings, cn } from '@/lib/utils'
 import { getApiBaseUrl } from '@/lib/apiConfig'
@@ -39,7 +39,7 @@ const inventorySubItems: Array<{ to: string; label: string; icon: ComponentType<
 
 const rentalSubItems = [
   { to: '/tenant/rentals/bookings', label: 'Bookings & Check-out', icon: Calendar, permission: 'canViewRental', feature: 'rentals' },
-  { to: '/tenant/rentals/planner', label: 'Planner', icon: CalendarClock, permission: ['canViewPlanner', 'canManagePlanner', 'canViewRental'], feature: ['rentals', 'planner'] },
+  { to: '/tenant/rentals/planner', label: 'Planner', icon: CalendarClock, permission: ['canViewPlanner', 'canCreatePlannerEntry', 'canEditPlannerEntry', 'canDeletePlannerEntry', 'canViewRental'], feature: ['rentals', 'planner'] },
   { to: '/tenant/rentals/crm', label: 'CRM', icon: Users, permission: ['canViewCRM', 'canViewRental'], feature: ['rentals', 'crm'] },
   { to: '/tenant/rentals/returns', label: 'Returns', icon: RotateCcw, permission: 'canViewRental', feature: 'rentals' },
   { to: '/tenant/rentals/payments', label: 'Payments & Receipts', icon: Receipt, permission: 'canViewRental', feature: 'rentals' },
@@ -104,6 +104,15 @@ const pharmacySubItems = [
   { to: '/tenant/pharmacy/history', label: 'Dispensing History', icon: Receipt, feature: 'pharmacy_management', allFeatures: ['clinic_management'], permission: 'canViewPharmacyDispenses' },
 ]
 
+const schoolSubItems = [
+  { to: '/tenant/school/overview', label: 'Overview', icon: LayoutDashboard, feature: 'education_management', permission: ['canViewSchool', 'canViewSchoolStudents', 'canViewSchoolFees'] },
+  { to: '/tenant/school/students', label: 'Students & Guardians', icon: GraduationCap, feature: 'education_management', permission: ['canViewSchoolStudents', 'canCreateSchoolStudents', 'canEditSchoolStudents'] },
+  { to: '/tenant/school/attendance', label: 'Attendance', icon: ClipboardCheck, feature: 'education_management', permission: ['canViewSchoolAttendance', 'canCreateSchoolAttendance', 'canEditSchoolAttendance'] },
+  { to: '/tenant/school/academics', label: 'Academics', icon: BookOpen, feature: 'education_management', permission: ['canViewSchoolAcademics', 'canCreateSchoolAcademics', 'canEditSchoolAcademics', 'canDeleteSchoolAcademics'] },
+  { to: '/tenant/school/assessments', label: 'Assessments & Reports', icon: FileSpreadsheet, feature: 'education_management', permission: ['canViewSchoolAssessments', 'canCreateSchoolAssessments', 'canEditSchoolAssessments', 'canDeleteSchoolAssessments', 'canViewSchoolReports'] },
+  { to: '/tenant/school/fees', label: 'School Fees', icon: Wallet, feature: 'education_management', permission: ['canViewSchoolFees', 'canCreateSchoolFees', 'canEditSchoolFees', 'canDeleteSchoolFees'] },
+]
+
 const procurementBuyerItems = [
   { to: '/tenant/procurement/buying/marketplace', label: 'Marketplace', icon: Store, permission: 'canViewProcurement', feature: 'procurement.buyer' },
   { to: '/tenant/procurement/buying/rfqs', label: 'Quote requests', icon: Tags, permission: 'canViewProcurement', feature: 'procurement.buyer' },
@@ -159,13 +168,14 @@ const navItems = [
   { to: '/tenant/payables', label: 'Payables', icon: Building2, feature: 'payables', permission: 'canViewPayable' },
   { to: '/tenant/procurement', label: 'Procurement Network', icon: Truck, permission: 'canViewProcurement', isProcurement: true },
   { to: '/tenant/rentals/bookings', label: 'Rentals', icon: Clock, permission: 'canViewRental', feature: 'rentals', isRentals: true },
-  { to: '/tenant/rentals/planner', label: 'Planner', icon: CalendarClock, permission: ['canViewPlanner', 'canManagePlanner'], feature: 'planner', isStandalonePlanner: true },
+  { to: '/tenant/rentals/planner', label: 'Planner', icon: CalendarClock, permission: ['canViewPlanner', 'canCreatePlannerEntry', 'canEditPlannerEntry', 'canDeletePlannerEntry'], feature: 'planner', isStandalonePlanner: true },
   { to: '/tenant/rentals/crm', label: 'CRM', icon: Users, permission: 'canViewCRM', feature: 'crm', isStandaloneCRM: true },
   { to: '/tenant/property-management/portfolio', label: 'Property Management', icon: Building2, isPropertyManagement: true },
   { to: '/tenant/restaurant', label: 'Restaurant & Bar', icon: UtensilsCrossed, feature: 'restaurant', permission: 'canViewRestaurant', isRestaurant: true },
   { to: '/tenant/bar/dashboard', label: 'Bar', icon: Wine, feature: 'bar', permission: ['canViewBarMenu', 'canViewBarOrders', 'canViewBarQueue'], isBar: true },
   { to: '/tenant/clinic/patients', label: 'Clinic Management', icon: Activity, feature: 'clinic_management', isClinic: true },
   { to: '/tenant/pharmacy/catalogue', label: 'Pharmacy Management', icon: Package, feature: 'pharmacy_management', isPharmacy: true },
+  { to: '/tenant/school/overview', label: 'Education Institute', icon: GraduationCap, feature: 'education_management', isSchool: true },
   { to: '/tenant/fuel-station', label: 'Fuel Station', icon: Fuel, feature: 'fuel_station', permission: 'canViewFuelStation', isFuelStation: true },
   { to: '/tenant/manufacturing', label: 'Manufacturing', icon: Factory, feature: 'manufacturing', permission: 'canViewManufacturing' },
   { to: '/tenant/agriculture', label: 'Agriculture', icon: Sprout, feature: 'agriculture', permission: 'canViewAgriculture' },
@@ -380,8 +390,8 @@ const reportCategories: ReportCategoryDef[] = [
 ]
 
 const accountingSubItems = [
-  { to: '/tenant/accounting', label: 'Accounting', icon: Calculator, feature: 'accounting', permission: ['canViewAccounting', 'canCreateAccounting', 'canEditAccounting', 'canManageFinancialYearClose', 'canSignOffFinancialYearClose', 'canReopenFinancialYearClose', 'canDeleteAccounting', 'canReverseAccountingEntry', 'canViewChartOfAccounts', 'canCreateChartOfAccounts', 'canEditChartOfAccounts'] },
-  { to: '/tenant/accounting/financial-year-close', label: 'Financial-year Close', icon: FileSpreadsheet, feature: 'accounting', permission: ['canViewFinancialYearClose', 'canManageFinancialYearClose', 'canSignOffFinancialYearClose', 'canReopenFinancialYearClose'] },
+  { to: '/tenant/accounting', label: 'Accounting', icon: Calculator, feature: 'accounting', permission: ['canViewAccounting', 'canCreateAccounting', 'canEditAccounting', 'canViewFinancialYearClose', 'canCreateFinancialYearClose', 'canSignOffFinancialYearClose', 'canReopenFinancialYearClose', 'canDeleteAccounting', 'canReverseAccountingEntry', 'canViewChartOfAccounts', 'canCreateChartOfAccounts', 'canEditChartOfAccounts'] },
+  { to: '/tenant/accounting/financial-year-close', label: 'Financial-year Close', icon: FileSpreadsheet, feature: 'accounting', permission: ['canViewFinancialYearClose', 'canCreateFinancialYearClose', 'canSignOffFinancialYearClose', 'canReopenFinancialYearClose'] },
   { to: '/tenant/accounting/transactions', label: 'Transaction Accounts', icon: Wallet, feature: ['accounting', 'expenses'], permission: 'canViewTransactionAccount' },
   { to: '/tenant/credit-debit-notes', label: 'Credit & Debit Notes', icon: Receipt, feature: 'accounting', permission: ['canViewReceivable', 'canViewPayable', 'canViewAccounting'] },
   { to: '/tenant/transfers', label: 'Branch Transfers', icon: ArrowRightLeft, feature: 'inventory.transfers', permission: 'canTransferStock' },
@@ -389,27 +399,27 @@ const accountingSubItems = [
 ]
 
 const hrAccountingSubItems = [
-  { to: '/tenant/hr/accounting/overview', label: 'Overview', icon: Calculator, feature: 'hr', permission: ['canViewHRPayroll', 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canManageHRPayrollSettings', 'canManageHRPayroll'] },
-  { to: '/tenant/hr/accounting/mappings', label: 'Account Mappings', icon: Settings, feature: 'hr', permission: ['canManageHRPayrollSettings', 'canManageHRPayroll'] },
-  { to: '/tenant/hr/accounting/calculator', label: 'Salary Calculator', icon: Calculator, feature: 'hr', permission: ['canViewHR', 'canViewHRPayroll', 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canManageHRPayrollSettings', 'canManageHRPayroll'] },
-  { to: '/tenant/hr/accounting/payroll', label: 'Payroll Posting', icon: Receipt, feature: 'hr', permission: ['canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canManageHRPayroll'] },
-  { to: '/tenant/hr/accounting/payments', label: 'Salary Payments', icon: Wallet, feature: 'hr', permission: ['canPayHRPayroll', 'canManageHRPayroll'] },
-  { to: '/tenant/hr/accounting/advances', label: 'Advances / Loans', icon: BadgeDollarSign, feature: 'hr', permission: ['canCreateHRPayroll', 'canPayHRPayroll', 'canManageHRPayroll'] },
+  { to: '/tenant/hr/accounting/overview', label: 'Overview', icon: Calculator, feature: 'hr', permission: ['canViewHRPayroll', 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance'] },
+  { to: '/tenant/hr/accounting/mappings', label: 'Account Mappings', icon: Settings, feature: 'hr', permission: ['canEditHRPayrollSettings', 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance'] },
+  { to: '/tenant/hr/accounting/calculator', label: 'Salary Calculator', icon: Calculator, feature: 'hr', permission: ['canViewHR', 'canViewHRPayroll', 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance'] },
+  { to: '/tenant/hr/accounting/payroll', label: 'Payroll Posting', icon: Receipt, feature: 'hr', permission: ['canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance'] },
+  { to: '/tenant/hr/accounting/payments', label: 'Salary Payments', icon: Wallet, feature: 'hr', permission: ['canPayHRPayroll', 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance'] },
+  { to: '/tenant/hr/accounting/advances', label: 'Advances / Loans', icon: BadgeDollarSign, feature: 'hr', permission: ['canCreateHRPayroll', 'canPayHRPayroll', 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance'] },
 ]
 
 const hrSubItems = [
   { to: '/tenant/hr/employees', label: 'Employees', icon: Users, feature: 'hr', permission: ['canViewHR', 'canCreateHREmployee', 'canEditHREmployee', 'canDeleteHREmployee'] },
-  { to: '/tenant/hr/departments', label: 'Departments', icon: Building2, feature: 'hr', permission: ['canViewHR', 'canManageHRStructure'] },
-  { to: '/tenant/hr/positions', label: 'Positions', icon: Badge, feature: 'hr', permission: ['canViewHR', 'canManageHRStructure'] },
-  { to: '/tenant/hr/units-teams', label: 'Teams', icon: Users, feature: 'hr', permission: ['canViewHR', 'canManageHRStructure'] },
-  { to: '/tenant/hr/contracts', label: 'Contracts', icon: FileText, feature: 'hr', permission: ['canViewHRContracts', 'canManageHRContracts'] },
-  { to: '/tenant/hr/documents', label: 'Documents', icon: ClipboardList, feature: 'hr', permission: ['canViewHRDocuments', 'canManageHRDocuments'] },
-  { to: '/tenant/hr/attendance', label: 'Attendance', icon: Clock, feature: 'hr', permission: ['canViewHRAttendance', 'canEditHRAttendance', 'canDeleteHRAttendance', 'canImportHRAttendance', 'canApproveHRAttendance', 'canManageHRAttendance'] },
-  { to: '/tenant/hr/attendance/check', label: 'Check In/Out', icon: Clock, feature: 'hr', permission: ['canRecordHRAttendance', 'canRecordOwnHRAttendance', 'canManageHRAttendance'] },
+  { to: '/tenant/hr/departments', label: 'Departments', icon: Building2, feature: 'hr', permission: ['canViewHR', 'canCreateHRStructure', 'canEditHRStructure', 'canDeleteHRStructure'] },
+  { to: '/tenant/hr/positions', label: 'Positions', icon: Badge, feature: 'hr', permission: ['canViewHR', 'canCreateHRStructure', 'canEditHRStructure', 'canDeleteHRStructure'] },
+  { to: '/tenant/hr/units-teams', label: 'Teams', icon: Users, feature: 'hr', permission: ['canViewHR', 'canCreateHRStructure', 'canEditHRStructure', 'canDeleteHRStructure'] },
+  { to: '/tenant/hr/contracts', label: 'Contracts', icon: FileText, feature: 'hr', permission: ['canViewHRContracts', 'canCreateHRContracts', 'canEditHRContracts', 'canTerminateHRContracts'] },
+  { to: '/tenant/hr/documents', label: 'Documents', icon: ClipboardList, feature: 'hr', permission: ['canViewHRDocuments', 'canUploadHRDocuments', 'canEditHRDocuments', 'canDeleteHRDocuments'] },
+  { to: '/tenant/hr/attendance', label: 'Attendance', icon: Clock, feature: 'hr', permission: ['canViewHRAttendance', 'canEditHRAttendance', 'canDeleteHRAttendance', 'canImportHRAttendance', 'canApproveHRAttendance', 'canRecordHRAttendance', 'canEditHRAttendance', 'canDeleteHRAttendance', 'canImportHRAttendance', 'canConfigureHRAttendance', 'canApproveHRAttendance'] },
+  { to: '/tenant/hr/attendance/check', label: 'Check In/Out', icon: Clock, feature: 'hr', permission: ['canRecordHRAttendance', 'canRecordOwnHRAttendance', 'canRecordHRAttendance', 'canEditHRAttendance', 'canDeleteHRAttendance', 'canImportHRAttendance', 'canConfigureHRAttendance', 'canApproveHRAttendance'] },
   { to: '/tenant/hr/shifts', label: 'Shifts', icon: Clock, feature: 'hr', permission: 'canViewHRShifts' },
   { to: '/tenant/hr/leaves', label: 'Leave Requests', icon: Calendar, feature: 'hr', permission: ['canViewHRLeave', 'canRequestHRLeave'] },
   { to: '/tenant/hr/leaves/approval', label: 'Leave Approvals', icon: ClipboardCheck, feature: 'hr', permission: 'canApproveHRLeave' },
-  { to: '/tenant/hr/accounting/overview', label: 'HR Accounting', icon: Calculator, feature: 'hr', permission: ['canViewHR', 'canViewHRPayroll', 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canManageHRPayrollSettings', 'canManageHRPayroll'], children: hrAccountingSubItems },
+  { to: '/tenant/hr/accounting/overview', label: 'HR Accounting', icon: Calculator, feature: 'hr', permission: ['canViewHR', 'canViewHRPayroll', 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance'], children: hrAccountingSubItems },
 ]
 
 const settingsSubItems = [
@@ -440,6 +450,7 @@ export function TenantLayout() {
   const [salonExpanded, setSalonExpanded] = useState(false)
   const [clinicExpanded, setClinicExpanded] = useState(false)
   const [pharmacyExpanded, setPharmacyExpanded] = useState(false)
+  const [schoolExpanded, setSchoolExpanded] = useState(false)
   const [procurementExpanded, setProcurementExpanded] = useState(false)
   const [procurementBuyerExpanded, setProcurementBuyerExpanded] = useState(false)
   const [procurementSellerExpanded, setProcurementSellerExpanded] = useState(false)
@@ -714,6 +725,7 @@ export function TenantLayout() {
     setSalonExpanded(group === 'salon')
     setClinicExpanded(group === 'clinic')
     setPharmacyExpanded(group === 'pharmacy')
+    setSchoolExpanded(group === 'school')
     setProcurementExpanded(group === 'procurement')
     setHRExpanded(group === 'hr')
   }
@@ -731,6 +743,7 @@ export function TenantLayout() {
   const toggleSalon = () => toggleExpandedGroup('salon', salonExpanded)
   const toggleClinic = () => toggleExpandedGroup('clinic', clinicExpanded)
   const togglePharmacy = () => toggleExpandedGroup('pharmacy', pharmacyExpanded)
+  const toggleSchool = () => toggleExpandedGroup('school', schoolExpanded)
   const toggleRestaurant = () => toggleExpandedGroup('restaurant', restaurantExpanded)
   const toggleBar = () => toggleExpandedGroup('bar', barExpanded)
   const togglePropertyManagement = () => toggleExpandedGroup('property-management', propertyManagementExpanded)
@@ -750,6 +763,7 @@ export function TenantLayout() {
     else if (path.startsWith('/tenant/salon')) group = 'salon'
     else if (path.startsWith('/tenant/clinic')) group = 'clinic'
     else if (path.startsWith('/tenant/pharmacy')) group = 'pharmacy'
+    else if (path.startsWith('/tenant/school')) group = 'school'
     else if (path.startsWith('/tenant/bar')) group = 'bar'
     else if (path.startsWith('/tenant/restaurant')) group = 'restaurant'
     else if (path.startsWith('/tenant/property-management')) group = 'property-management'
@@ -800,28 +814,29 @@ export function TenantLayout() {
   const visibleSalonSubItems = salonSubItems.filter(subItemVisible)
   const visibleClinicSubItems = clinicSubItems.filter(subItemVisible)
   const visiblePharmacySubItems = pharmacySubItems.filter(subItemVisible)
+  const visibleSchoolSubItems = schoolSubItems.filter(subItemVisible)
   const visibleRestaurantSubItems = restaurantSubItems.filter(subItemVisible).filter(item =>
     !waiterMode || ['/tenant/restaurant/orders', '/tenant/restaurant/menu'].includes(item.to)
   )
   const visibleBarSubItems = canAccessFeature('bar') ? barSubItems.filter(subItemVisible) : []
   const propertyManagementSubItems = [
     ...(canAccessFeature('property_management.landlord') ? [
-      { to: '/tenant/property-management/my-properties', label: 'My Properties', icon: Building2, permission: ['canViewPropertyPortfolio', 'canViewPropertyManagement', 'canCreateProperties', 'canEditProperties', 'canManageProperties', 'canCreatePropertyUnits', 'canEditPropertyUnits', 'canManagePropertyUnits'] },
-      { to: '/tenant/property-management/rental-units', label: 'Rental Units', icon: Home, permission: ['canViewPropertyPortfolio', 'canViewPropertyManagement', 'canCreatePropertyUnits', 'canEditPropertyUnits', 'canManagePropertyUnits'] },
-      { to: '/tenant/property-management/tenancies', label: 'Tenants & Tenancies', icon: Users, permission: ['canViewPropertyPortfolio', 'canViewPropertyManagement', 'canViewPropertyStatements', 'canCreateTenancies', 'canEditTenancies', 'canEndTenancies', 'canReactivateTenancies', 'canManageTenancies'] },
+      { to: '/tenant/property-management/my-properties', label: 'My Properties', icon: Building2, permission: ['canViewPropertyPortfolio', 'canViewPropertyManagement', 'canCreateProperties', 'canEditProperties', 'canCreateProperties', 'canEditProperties', 'canCreatePropertyUnits', 'canEditPropertyUnits', 'canCreatePropertyUnits', 'canEditPropertyUnits'] },
+      { to: '/tenant/property-management/rental-units', label: 'Rental Units', icon: Home, permission: ['canViewPropertyPortfolio', 'canViewPropertyManagement', 'canCreatePropertyUnits', 'canEditPropertyUnits', 'canCreatePropertyUnits', 'canEditPropertyUnits'] },
+      { to: '/tenant/property-management/tenancies', label: 'Tenants & Tenancies', icon: Users, permission: ['canViewPropertyPortfolio', 'canViewPropertyManagement', 'canViewPropertyStatements', 'canCreateTenancies', 'canEditTenancies', 'canEndTenancies', 'canReactivateTenancies', 'canCreateTenancies', 'canEditTenancies', 'canEndTenancies', 'canReactivateTenancies'] },
       { to: '/tenant/property-management/rent', label: 'Rent & Receivables', icon: Wallet, permission: ['canViewPropertyCollections', 'canViewPropertyReports'] },
     ] : []),
     ...(canAccessFeature('property_management.agent') ? [
-      { to: '/tenant/property-management/clients', label: 'Landlord Clients', icon: Users, permission: ['canViewPropertyPortfolio', 'canViewPropertyManagement', 'canCreatePropertyOwners', 'canEditPropertyOwners', 'canManagePropertyOwners'] },
-      { to: '/tenant/property-management/managed-properties', label: 'Managed Properties', icon: Building2, permission: ['canViewPropertyPortfolio', 'canViewPropertyManagement', 'canCreateProperties', 'canEditProperties', 'canManageProperties', 'canCreatePropertyUnits', 'canEditPropertyUnits', 'canManagePropertyUnits'] },
-      ...(!canAccessFeature('property_management.landlord') ? [{ to: '/tenant/property-management/rental-units', label: 'Rental Units', icon: Home, permission: ['canViewPropertyPortfolio', 'canViewPropertyManagement', 'canCreatePropertyUnits', 'canEditPropertyUnits', 'canManagePropertyUnits'] }] : []),
-      ...(!canAccessFeature('property_management.landlord') ? [{ to: '/tenant/property-management/tenancies', label: 'Tenants & Tenancies', icon: Users, permission: ['canViewPropertyPortfolio', 'canViewPropertyManagement', 'canViewPropertyStatements', 'canCreateTenancies', 'canEditTenancies', 'canEndTenancies', 'canReactivateTenancies', 'canManageTenancies'] }] : []),
+      { to: '/tenant/property-management/clients', label: 'Landlord Clients', icon: Users, permission: ['canViewPropertyPortfolio', 'canViewPropertyManagement', 'canCreatePropertyOwners', 'canEditPropertyOwners', 'canCreatePropertyOwners', 'canEditPropertyOwners'] },
+      { to: '/tenant/property-management/managed-properties', label: 'Managed Properties', icon: Building2, permission: ['canViewPropertyPortfolio', 'canViewPropertyManagement', 'canCreateProperties', 'canEditProperties', 'canCreateProperties', 'canEditProperties', 'canCreatePropertyUnits', 'canEditPropertyUnits', 'canCreatePropertyUnits', 'canEditPropertyUnits'] },
+      ...(!canAccessFeature('property_management.landlord') ? [{ to: '/tenant/property-management/rental-units', label: 'Rental Units', icon: Home, permission: ['canViewPropertyPortfolio', 'canViewPropertyManagement', 'canCreatePropertyUnits', 'canEditPropertyUnits', 'canCreatePropertyUnits', 'canEditPropertyUnits'] }] : []),
+      ...(!canAccessFeature('property_management.landlord') ? [{ to: '/tenant/property-management/tenancies', label: 'Tenants & Tenancies', icon: Users, permission: ['canViewPropertyPortfolio', 'canViewPropertyManagement', 'canViewPropertyStatements', 'canCreateTenancies', 'canEditTenancies', 'canEndTenancies', 'canReactivateTenancies', 'canCreateTenancies', 'canEditTenancies', 'canEndTenancies', 'canReactivateTenancies'] }] : []),
       { to: '/tenant/property-management/collections', label: 'Rent Collection', icon: Wallet, permission: 'canViewPropertyCollections' },
       { to: '/tenant/property-management/sales', label: 'Plot Sales & Installments', icon: Receipt, permission: 'canViewPropertySales' },
       { to: '/tenant/property-management/purchases', label: 'Plot Purchases & Supplier Payments', icon: Receipt, permission: ['canViewPropertyLandPurchases', 'canCreatePropertyLandPurchase', 'canRecordPropertyLandPurchasePayment'] },
     ] : []),
     ...(canAccessFeature('property_management.landlord') || canAccessFeature('property_management.agent') ? [
-      { to: '/tenant/property-management/maintenance', label: 'Maintenance', icon: Wrench, permission: ['canViewMaintenanceRequests', 'canManageMaintenanceRequests'] },
+      { to: '/tenant/property-management/maintenance', label: 'Maintenance', icon: Wrench, permission: ['canViewMaintenanceRequests', 'canCreateMaintenanceRequests', 'canEditMaintenanceRequests', 'canDeleteMaintenanceRequests'] },
     ] : []),
   ].filter(subItemVisible)
   const visiblePropertyManagementSubItems = propertyManagementSubItems
@@ -848,6 +863,7 @@ export function TenantLayout() {
     if (item.isSalon) return canAccessFeature('salon_spa') && visibleSalonSubItems.length > 0
     if (item.isClinic) return canAccessFeature('clinic_management') && visibleClinicSubItems.length > 0
     if (item.isPharmacy) return canAccessFeature('pharmacy_management') && visiblePharmacySubItems.length > 0
+    if (item.isSchool) return canAccessFeature('education_management') && visibleSchoolSubItems.length > 0
     if (item.isRestaurant) return visibleRestaurantSubItems.length > 0
     if (item.isBar) return visibleBarSubItems.length > 0
     if (item.isService && canAccessFeature('salon_spa')) return false
@@ -1197,6 +1213,17 @@ export function TenantLayout() {
                   </button>
                   {pharmacyExpanded && <div className="ml-4 mt-1 space-y-1 border-l border-white/10 pl-2">
                     {visiblePharmacySubItems.map(sub => <NavLink key={sub.to} to={sub.to} onClick={() => setSidebarOpen(false)} className={({ isActive }) => cn('flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors', isActive ? 'bg-primary/20 font-medium text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white')}><sub.icon className="h-4 w-4" />{t(sub.label)}</NavLink>)}
+                  </div>}
+                </div>
+              ) : item.isSchool ? (
+                <div key={item.to}>
+                  <button type="button" aria-expanded={schoolExpanded} onClick={toggleSchool}
+                    className={cn('flex w-full min-h-12 items-center gap-4 rounded-lg px-4 py-3 text-base font-medium transition-colors lg:min-h-0 lg:gap-3 lg:px-3 lg:py-2 lg:text-sm', schoolExpanded || location.pathname.startsWith('/tenant/school') ? 'bg-primary text-primary-foreground shadow-sm' : 'text-slate-300 hover:bg-white/10 hover:text-white')}>
+                    <item.icon className="h-6 w-6 lg:h-5 lg:w-5" /><span className="flex-1 text-left">{t(item.label)}</span>
+                    {schoolExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                  </button>
+                  {schoolExpanded && <div className="ml-4 mt-1 space-y-1 border-l border-white/10 pl-2">
+                    {visibleSchoolSubItems.map(sub => <NavLink key={sub.to} to={sub.to} onClick={() => setSidebarOpen(false)} className={({ isActive }) => cn('flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors', isActive ? 'bg-primary/20 font-medium text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white')}><sub.icon className="h-4 w-4" />{t(sub.label)}</NavLink>)}
                   </div>}
                 </div>
               ) : item.isReports ? (

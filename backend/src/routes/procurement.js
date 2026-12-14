@@ -317,7 +317,7 @@ router.post('/relationships', requireFeature('procurement.buyer'), requirePermis
 
 router.patch('/relationships/:id', async (req, res, next) => {
   const status = text(req.body?.status, 20);
-  const requiredPermission = 'canManageSupplierRelationships';
+  const requiredPermission = 'canReviewProcurementRelationship';
   const permissions = req.user?.permissions || [];
   if (!permissions.includes('*') && !permissions.includes(requiredPermission)) return res.status(403).json({ error: 'You do not have permission to manage supplier relationships.' });
   const tenantId = tenantIdOf(req);
@@ -550,7 +550,7 @@ router.get('/promotions', requireFeature('procurement.buyer'), requirePermission
   })) });
 });
 
-router.get('/promotions/mine', requireFeature('procurement.seller'), requireAnyPermission(['canCreateMarketplacePromotion', 'canRunMarketplaceAds', 'canManageMarketplacePromotions']), async (req, res) => {
+router.get('/promotions/mine', requireFeature('procurement.seller'), requireAnyPermission(['canCreateMarketplacePromotion', 'canRunMarketplaceAds', 'canPauseMarketplaceCampaign', 'canResumeMarketplaceCampaign', 'canCancelMarketplaceCampaign']), async (req, res) => {
   const campaigns = await prisma.marketplacePromotion.findMany({
     where: { sellerTenantId: tenantIdOf(req) }, include: { listing: { select: { id: true, name: true, price: true, currency: true } } },
     orderBy: { createdAt: 'desc' }, take: 200,
@@ -1523,7 +1523,7 @@ router.get('/rfqs/:id/quotes/:quoteId/messages', requireFeature('communication')
   res.json({ messages });
 });
 
-router.post('/rfqs/:id/quotes/:quoteId/messages', requireFeature('communication'), requirePermission('canCreateCommunication'), requireAnyPermission(['canManageProcurementQuotes', 'canRespondToProcurementRFQ']), async (req, res) => {
+router.post('/rfqs/:id/quotes/:quoteId/messages', requireFeature('communication'), requirePermission('canCreateCommunication'), requireAnyPermission(['canSelectProcurementQuote', 'canRespondToProcurementRFQ']), async (req, res) => {
   const tenantId = tenantIdOf(req);
   const body = text(req.body?.body, 4000);
   if (!body) return res.status(400).json({ error: 'Write a message before sending.' });

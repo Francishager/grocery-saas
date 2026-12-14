@@ -31,12 +31,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export default function PharmacyManagementPage({ section }: { section: PharmacySection }) {
   const navigate = useNavigate()
   const { hasPermission: granted } = useJWTAuth()
-  const hasPermission = useCallback((key: string) => {
-    const legacyGrant: Record<string, string[]> = {
-      canCreatePharmacyCatalogue: ['canManagePharmacyCatalogue'], canEditPharmacyCatalogue: ['canManagePharmacyCatalogue'],
-      canCreatePharmacyBatches: ['canManagePharmacyBatches'],
-    }
-    return granted(key) || (legacyGrant[key] || []).some(granted)
+  const hasPermission = useCallback((key: string | string[]) => {
+    const keys = Array.isArray(key) ? key : [key]
+    return keys.some(granted)
   }, [granted])
   const { hasFeature } = useFeatureAccess()
   const clinicPharmacyLinkEnabled = hasFeature('clinic_management')

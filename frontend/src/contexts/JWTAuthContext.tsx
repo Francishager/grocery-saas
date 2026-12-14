@@ -99,7 +99,7 @@ export interface JWTAuthContextValue {
   /** Update user */
   updateUser: (updates: Partial<User>) => void
   /** Check if user has permission */
-  hasPermission: (permission: string) => boolean
+  hasPermission: (permission: string | string[]) => boolean
   /** Check if user has role */
   hasRole: (role: string) => boolean
   /** Check if user is SaaS Admin (platform user) */
@@ -700,11 +700,12 @@ export const JWTAuthProvider: React.FC<JWTAuthProviderProps> = ({
     }
   }, [resolvedApiEndpoint, tokens, user, logout, onTokenRefresh])
 
-  const hasPermission = useCallback((permission: string): boolean => {
+  const hasPermission = useCallback((permission: string | string[]): boolean => {
     if (!user) return false
     if (user.role === 'owner' || user.role === 'saas_admin') return true
     const perms = user.permissions || []
-    return perms.includes(permission) || perms.includes('*')
+    const required = Array.isArray(permission) ? permission : [permission]
+    return required.some((perm) => perms.includes(perm)) || perms.includes('*')
   }, [user])
 
   const hasRole = useCallback((role: string): boolean => {

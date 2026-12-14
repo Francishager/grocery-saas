@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ComponentType, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Activity, CalendarDays, ChevronLeft, ChevronRight, CircleHelp, Clock3, Eye, Mail, Megaphone, MousePointerClick, Plus, Search, Share2, Ticket, Users, X } from 'lucide-react'
+import { Activity, CalendarDays, ChevronLeft, ChevronRight, CircleHelp, Clock3, Eye, Mail, Megaphone, MousePointerClick, Plus, Search, Settings2, Share2, Ticket, Users, X } from 'lucide-react'
 import { AIWritingAssist } from '@/components/AIWritingAssist'
 import { RichTextArea, RichTextDisplay } from '@/components/RichTextArea'
 import { rentalsApi } from '@/lib/api'

@@ -9,15 +9,15 @@ const teamSalesPermissions = new Set([
   "canCreateStaff",
   "canEditStaff",
   "canEditStaffDetails",
-  "canManageStaffPermissions",
+  'canEditStaffPermissions',
   "canDeleteStaff",
   "canViewStaffTillSheet",
-  "canManageHRPayroll",
+  'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance',
   "canCreateHRPayroll",
   "canApproveHRPayroll",
   "canPostHRPayroll",
   "canPayHRPayroll",
-  "canManageHROpeningBalances",
+  'canRecordHROpeningBalance',
   "canApproveHRPayroll",
 ]);
 

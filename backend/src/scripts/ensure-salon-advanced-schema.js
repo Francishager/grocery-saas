@@ -132,7 +132,7 @@ try {
   await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS salon_package_redemptions_purchase_idx ON salon_package_redemptions("purchaseId")');
 
   const permissionColumns = [
-    'canViewSalonPackages', 'canManageSalonPackages', 'canViewSalonReports',
+    'canViewSalonPackages', 'canManageSalonPackages', 'canCreateSalonPackages', 'canEditSalonPackages', 'canRecordSalonPackagePurchase', 'canCancelSalonPackagePurchase', 'canViewSalonReports',
   ];
   for (const column of permissionColumns) {
     await prisma.$executeRawUnsafe(`ALTER TABLE user_permissions ADD COLUMN IF NOT EXISTS "${column}" BOOLEAN NOT NULL DEFAULT FALSE`);

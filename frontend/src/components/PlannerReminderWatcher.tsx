@@ -8,7 +8,7 @@ export function PlannerReminderWatcher() {
   const { user, hasPermission } = useJWTAuth()
   const { toast } = useToast()
   const { hasFeature } = useFeatureAccess()
-  const canReadPlanner = ((hasPermission('canViewPlanner') || hasPermission('canManagePlanner')) && (hasFeature('planner') || hasFeature('rentals'))) || (hasFeature('rentals') && hasPermission('canViewRental'))
+  const canReadPlanner = ((hasPermission('canViewPlanner') || hasPermission(['canCreatePlannerEntry', 'canEditPlannerEntry', 'canDeletePlannerEntry'])) && (hasFeature('planner') || hasFeature('rentals'))) || (hasFeature('rentals') && hasPermission('canViewRental'))
 
   useEffect(() => {
     if (!user?.id || !canReadPlanner) return

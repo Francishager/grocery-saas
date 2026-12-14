@@ -139,7 +139,7 @@ test('no delete permission and platform accounts cannot access Trash', async () 
   await assert.rejects(trashScope({ ...actor, role: 'staff', permissions: ['canViewProduct'] }), { status: 403 });
   await assert.rejects(trashScope({ ...actor, isPlatformUser: true }), { status: 403 });
   await assert.rejects(trashScope({ ...actor, tenantId: null }), { status: 403 });
-  assert.deepEqual(allowedTrashPermissions({ permissions: ['canManageHRAttendance'] }), ['canDeleteHRAttendance']);
+  assert.deepEqual(allowedTrashPermissions({ permissions: ['canRecordHRAttendance', 'canEditHRAttendance', 'canDeleteHRAttendance', 'canImportHRAttendance', 'canConfigureHRAttendance', 'canApproveHRAttendance'] }), ['canDeleteHRAttendance']);
 });
 test('a module delete permission cannot restore a different module or tenant', async () => {
   const entry = await deleted();

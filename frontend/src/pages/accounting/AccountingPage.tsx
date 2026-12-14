@@ -228,7 +228,7 @@ const transactionAccountMatchesMethod = (account: Account, paymentMethod?: strin
 const canSelectPaymentTransactionAccount = (
   account: Account,
   assignedCashAccountId: string | null,
-  hasPermission: (permission: string) => boolean,
+  hasPermission: (permission: string | string[]) => boolean,
 ) => {
   const transactionType = getTransactionAccountType(account)
   const linkedAccountId = linkedCashAccountId(account)

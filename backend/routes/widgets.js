@@ -6,8 +6,8 @@ import { requireAnyFeature } from '../middleware/featureCheck.js'
 const router = Router()
 const plannerStorageId = (userId) => `planner_data_${userId}`
 const requirePlannerPermission = (permission, legacy = 'canViewRental') => (req, res, next) => {
-  const permissions = req.tenantFeatures?.has('rentals') ? [permission, 'canManagePlanner', legacy] : [permission, 'canManagePlanner']
-  return requireAnyPermission(permissions)(req, res, next)
+  const requested = req.tenantFeatures?.has('rentals') ? [permission, legacy] : [permission]
+  return requireAnyPermission(requested.flat())(req, res, next)
 }
 
 router.get('/planner', authenticateToken, requireTenant, requireAnyFeature(['planner', 'rentals']), requirePlannerPermission('canViewPlanner'), async (req, res) => {
@@ -36,7 +36,7 @@ router.get('/planner', authenticateToken, requireTenant, requireAnyFeature(['pla
   }
 })
 
-router.put('/planner', authenticateToken, requireTenant, requireAnyFeature(['planner', 'rentals']), requirePlannerPermission('canManagePlanner'), async (req, res) => {
+router.put('/planner', authenticateToken, requireTenant, requireAnyFeature(['planner', 'rentals']), requirePlannerPermission(['canCreatePlannerEntry', 'canEditPlannerEntry']), async (req, res) => {
   try {
     if (!Array.isArray(req.body?.items) || req.body.items.length > 500) return res.status(400).json({ error: 'Planner must contain no more than 500 entries.' })
     const allowedKinds = new Set(['task', 'appointment', 'goal', 'note', 'habit'])
@@ -93,7 +93,7 @@ router.put('/planner', authenticateToken, requireTenant, requireAnyFeature(['pla
   }
 })
 
-router.post('/planner/entry', authenticateToken, requireTenant, requireAnyFeature(['planner', 'rentals']), requirePlannerPermission('canManagePlanner'), async (req, res) => {
+router.post('/planner/entry', authenticateToken, requireTenant, requireAnyFeature(['planner', 'rentals']), requirePlannerPermission('canCreatePlannerEntry'), async (req, res) => {
   try {
     const input = req.body || {}
     const kinds = new Set(['task', 'appointment', 'goal', 'note', 'habit'])
@@ -143,7 +143,7 @@ router.post('/planner/entry', authenticateToken, requireTenant, requireAnyFeatur
   }
 })
 
-router.get('/planner/share-users', authenticateToken, requireTenant, requireAnyFeature(['planner', 'rentals']), requirePlannerPermission('canManagePlanner'), async (req, res) => {
+router.get('/planner/share-users', authenticateToken, requireTenant, requireAnyFeature(['planner', 'rentals']), requirePlannerPermission('canViewPlanner'), async (req, res) => {
   try {
     const tenantId = req.user.tenantId || req.user.tenant_id
     const users = await prisma.user.findMany({ where: { tenantId, isActive: true, id: { not: req.user.id } }, select: { id: true, fname: true, lname: true }, orderBy: [{ fname: 'asc' }, { lname: 'asc' }] })
@@ -154,7 +154,7 @@ router.get('/planner/share-users', authenticateToken, requireTenant, requireAnyF
   }
 })
 
-router.post('/planner/:entryId/share', authenticateToken, requireTenant, requireAnyFeature(['planner', 'rentals']), requirePlannerPermission('canManagePlanner'), async (req, res) => {
+router.post('/planner/:entryId/share', authenticateToken, requireTenant, requireAnyFeature(['planner', 'rentals']), requirePlannerPermission('canEditPlannerEntry'), async (req, res) => {
   try {
     const tenantId = req.user.tenantId || req.user.tenant_id
     const visibility = req.body?.visibility === 'restricted' ? 'restricted' : 'workspace'
@@ -186,7 +186,7 @@ router.post('/planner/:entryId/share', authenticateToken, requireTenant, require
   }
 })
 
-router.patch('/planner/:entryId', authenticateToken, requireTenant, requireAnyFeature(['planner', 'rentals']), requirePlannerPermission('canManagePlanner'), async (req, res) => {
+router.patch('/planner/:entryId', authenticateToken, requireTenant, requireAnyFeature(['planner', 'rentals']), requirePlannerPermission('canEditPlannerEntry'), async (req, res) => {
   try {
     const tenantId = req.user.tenantId || req.user.tenant_id
     const notes = await prisma.stickyNote.findMany({ where: { OR: [{ tenantId }, { id: plannerStorageId(req.user.id), userId: req.user.id }] }, select: { id: true, userId: true, tenantId: true, lines: true } })
@@ -227,7 +227,7 @@ router.patch('/planner/:entryId', authenticateToken, requireTenant, requireAnyFe
   }
 })
 
-router.delete('/planner/:entryId', authenticateToken, requireTenant, requireAnyFeature(['planner', 'rentals']), requirePlannerPermission('canManagePlanner'), async (req, res) => {
+router.delete('/planner/:entryId', authenticateToken, requireTenant, requireAnyFeature(['planner', 'rentals']), requirePlannerPermission('canDeletePlannerEntry'), async (req, res) => {
   try {
     const tenantId = req.user.tenantId || req.user.tenant_id || null
     const notes = await prisma.stickyNote.findMany({ where: { OR: [{ tenantId }, { id: plannerStorageId(req.user.id), userId: req.user.id }] }, select: { id: true, userId: true, tenantId: true, lines: true } })

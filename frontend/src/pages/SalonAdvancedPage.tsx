@@ -75,7 +75,7 @@ export default function SalonAdvancedPage({ section }: { section: 'schedule' | '
   const [reminderAppointments, setReminderAppointments] = useState<ReminderAppointment[]>([])
 
   const canEditSchedule = hasPermission('canEditSalonStylist')
-  const canManagePackages = hasPermission('canManageSalonPackages')
+  const canManagePackages = hasPermission(['canCreateSalonPackages', 'canEditSalonPackages', 'canRecordSalonPackagePurchase', 'canCancelSalonPackagePurchase'])
 
   const loadSchedule = useCallback(async (techId: string) => {
     const data = await request(`/api/salon/technicians/${techId}/schedule`)

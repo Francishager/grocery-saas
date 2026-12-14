@@ -11,7 +11,7 @@ export interface UseAuthReturn {
   register: (data: { email: string; password: string; name: string }) => Promise<void>
   refreshTokens: () => Promise<void>
   updateUser: (updates: Partial<User>) => void
-  hasPermission: (permission: string) => boolean
+  hasPermission: (permission: string | string[]) => boolean
   hasRole: (role: string) => boolean
   clearError: () => void
   isAdmin: boolean

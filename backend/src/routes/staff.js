@@ -3,7 +3,7 @@ import { moveToTrash, trashedRecordIds, assertOutsideTrash } from '../services/t
 import bcrypt from "bcryptjs";
 import { Prisma } from "@prisma/client";
 import prisma from "../db.js";
-import { authenticateToken, requirePermission } from "../../middleware/auth.js";
+import { authenticateToken, requirePermission, requireAnyPermission } from "../../middleware/auth.js";
 import { tenantIdFromUser } from "../utils/branchAccess.js";
 import { buildStaffDirectoryWhere, isCrossBusinessOwner } from "../utils/staffDirectory.js";
 import { checkUsageLimit } from "../utils/usageLimits.js";
@@ -32,11 +32,15 @@ const staffPasswordResetLimiter = createRateLimiter({
 
 // Get permission keys and role defaults
 router.get("/permissions/schema", authenticateToken, requirePermission("canViewStaff"), (req, res) => {
+  const editableKeys = PERM_KEYS.filter((key) => !LEGACY_COMBINED_PERMISSION_KEYS.includes(key));
   res.json({
-    keys: PERM_KEYS,
-    defaults: ROLE_DEFAULTS,
+    keys: editableKeys,
+    defaults: Object.fromEntries(Object.entries(ROLE_DEFAULTS).map(([role, perms]) => [
+      role,
+      Object.fromEntries(Object.entries(perms || {}).filter(([key]) => !LEGACY_COMBINED_PERMISSION_KEYS.includes(key))),
+    ])),
     categories: PERMISSION_CATEGORIES,
-    permissions: PERM_KEYS.map((key) => PERMISSION_METADATA[key] || { id: key, name: key, category: "settings" }),
+    permissions: editableKeys.map((key) => PERMISSION_METADATA[key] || { id: key, name: key, category: "settings" }),
   });
 });
 
@@ -428,7 +432,7 @@ router.get("/:id/permissions", authenticateToken, requirePermission("canViewStaf
 });
 
 // Update permissions for a staff member
-router.put("/:id/permissions", authenticateToken, requirePermission("canManageStaffPermissions"), async (req, res) => {
+router.put("/:id/permissions", authenticateToken, requireAnyPermission(['canEditStaffPermissions']), async (req, res) => {
   try {
     const tenantId = tenantIdFromUser(req.user);
     if (!tenantId) return res.status(403).json({ error: "Tenant access required" });

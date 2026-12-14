@@ -21,3 +21,8 @@ test('CRM assignees are active business users and branch-bound on reads and writ
 test('CRM stage age uses persisted stage history with a legacy timestamp fallback', () => {
   assert.match(frontend, /In stage since \{dateLabel\(lead\.stageHistory\?\.\[lead\.stageHistory\.length - 1\]\?\.at \|\| lead\.updatedAt \|\| lead\.createdAt\)\}/)
 })
+
+test('CRM Marketing tab imports its settings action icon so the tab can render', () => {
+  assert.match(frontend, /import \{[^}]*\bSettings2\b[^}]*\} from 'lucide-react'/)
+  assert.match(frontend, /<Settings2 className=/)
+})

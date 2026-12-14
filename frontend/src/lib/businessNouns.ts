@@ -141,6 +141,20 @@ const PROPERTY_NOUNS: BusinessNouns = {
   itemsLower: 'units',
 }
 
+const EDUCATION_TYPES = new Set(['education', 'school', 'college', 'university', 'academy', 'institute', 'kindergarten', 'training'])
+
+const EDUCATION_NOUNS: BusinessNouns = {
+  ...GOODS_NOUNS,
+  party: 'Guardian',
+  parties: 'Guardians',
+  partyLower: 'guardian',
+  partiesLower: 'guardians',
+  invoice: 'Fee Invoice',
+  invoices: 'Fee Invoices',
+  invoiceLower: 'fee invoice',
+  invoicesLower: 'fee invoices',
+}
+
 const EVENT_TYPES = new Set(['event', 'event_management', 'events', 'event_planning', 'catering'])
 const HOSPITALITY_TYPES = new Set(['restaurant', 'bar', 'restaurant_bar', 'cafe', 'coffee_shop', 'fast_food', 'hotel_restaurant', 'bakery', 'food_beverage', 'catering_business'])
 const PHARMACY_TYPES = new Set(['pharmacy', 'chemistry'])
@@ -155,6 +169,7 @@ export function getBusinessNouns(businessType?: string | null, hasFeature?: (fea
   if (PHARMACY_TYPES.has(type)) return PHARMACY_NOUNS
   if (FUEL_TYPES.has(type)) return FUEL_NOUNS
   if (PROPERTY_TYPES.has(type)) return PROPERTY_NOUNS
+  if (EDUCATION_TYPES.has(type)) return EDUCATION_NOUNS
   if (type === 'salon_spa') return { ...SERVICE_NOUNS, item: 'Treatment', items: 'Treatments', itemLower: 'treatment', itemsLower: 'treatments' }
   if (SERVICE_BUSINESS_TYPES.has(type)) return SERVICE_NOUNS
   if (!type || type === 'other') {

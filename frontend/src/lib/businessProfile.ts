@@ -12,6 +12,7 @@ export interface BusinessProfile {
   hospitality: boolean
   clinic: boolean
   pharmacy: boolean
+  education: boolean
 }
 
 const GOODS_TYPES = new Set([
@@ -25,9 +26,10 @@ const SERVICE_TYPES = new Set(['service', 'salon_spa', 'repair_shop', 'consultan
 const PROPERTY_TYPES = new Set(['property', 'property_management', 'real_estate', 'rentals', 'rental'])
 const PHARMACY_TYPES = new Set(['pharmacy', 'chemistry'])
 const FUEL_TYPES = new Set(['fuel', 'fuel_station', 'petrol_station'])
+const EDUCATION_TYPES = new Set(['education', 'school', 'college', 'university', 'academy', 'institute', 'kindergarten', 'training'])
 
 export const BUSINESS_CAPABILITY_KEYS: (keyof BusinessProfile)[] = [
-  'sellsGoods', 'offersServices', 'managesProperty', 'sellsFuel', 'hospitality', 'clinic', 'pharmacy',
+  'sellsGoods', 'offersServices', 'managesProperty', 'sellsFuel', 'hospitality', 'clinic', 'pharmacy', 'education',
 ]
 
 export function defaultBusinessProfile(businessType?: string | null): BusinessProfile {
@@ -40,8 +42,9 @@ export function defaultBusinessProfile(businessType?: string | null): BusinessPr
     hospitality: HOSPITALITY_TYPES.has(type),
     clinic: type === 'clinic',
     pharmacy: PHARMACY_TYPES.has(type),
+    education: EDUCATION_TYPES.has(type),
   }
-  if (profile.pharmacy || profile.hospitality) profile.sellsGoods = true
+  if (profile.pharmacy || profile.hospitality || profile.education) profile.sellsGoods = true
   if (!type || type === 'other') {
     profile.sellsGoods = true
     profile.offersServices = true

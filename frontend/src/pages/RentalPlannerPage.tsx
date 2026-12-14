@@ -69,7 +69,7 @@ export default function RentalPlannerPage() {
   const { toast } = useToast()
   const { hasPermission, user } = useJWTAuth()
   const { hasFeature } = useFeatureAccess()
-  const canManage = hasPermission('canManagePlanner') || (hasFeature('rentals') && hasPermission('canViewRental'))
+  const canManage = hasPermission(['canCreatePlannerEntry', 'canEditPlannerEntry', 'canDeletePlannerEntry']) || (hasFeature('rentals') && hasPermission('canViewRental'))
   const [entries, setEntries] = useState<PlannerEntry[]>([])
   const [loaded, setLoaded] = useState(false)
   const [saving, setSaving] = useState(false)

@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { Prisma } from "@prisma/client";
 import prisma from "../db.js";
-import { authenticateToken, requirePermission } from "../../middleware/auth.js";
+import { authenticateToken, requirePermission, requireAnyPermission } from "../../middleware/auth.js";
 import { tenantIdFromUser } from "../utils/branchAccess.js";
 import multer from "multer";
 import cloudinary from "cloudinary";
@@ -92,7 +92,7 @@ router.put("/", authenticateToken, requirePermission("canEditSettings"), async (
       }
     }
     if (req.body.workingHours !== undefined) {
-      if (!workingHoursAdmin(req.user) && !req.user.permissions?.includes('canManageWorkingHours')) {
+      if (!workingHoursAdmin(req.user) && !['canEditWorkingHours'].some(k => req.user.permissions?.includes(k))) {
         return res.status(403).json({ error: 'Staff access management permission is required to change working hours.' });
       }
       data.workingHours = validateWorkingHours(req.body.workingHours) ?? Prisma.DbNull;
@@ -123,7 +123,7 @@ router.put("/", authenticateToken, requirePermission("canEditSettings"), async (
       const code = String(country || '').trim().toUpperCase().slice(0, 2);
       const preset = getCountryPreset(code);
       if (!preset) return res.status(400).json({ error: 'Unknown country. Pick a supported country.' });
-      const canChangeLocale = workingHoursAdmin(req.user) || req.user.permissions?.includes('canManageWorkingHours');
+      const canChangeLocale = workingHoursAdmin(req.user) || ['canEditWorkingHours'].some(k => req.user.permissions?.includes(k));
       const current = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { country: true } });
       const countryChanged = (current?.country || '').toUpperCase() !== code;
       if (countryChanged && !canChangeLocale) {
@@ -143,7 +143,7 @@ router.put("/", authenticateToken, requirePermission("canEditSettings"), async (
     }
     if (timezone !== undefined) {
       data.timezone = validateTimezone(timezone);
-      if (!workingHoursAdmin(req.user) && !req.user.permissions?.includes('canManageWorkingHours')) {
+      if (!workingHoursAdmin(req.user) && !['canEditWorkingHours'].some(k => req.user.permissions?.includes(k))) {
         const current = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { timezone: true } });
         if (current?.timezone !== timezone) return res.status(403).json({ error: 'Staff access management permission is required to change the business timezone.' });
       }
@@ -224,7 +224,7 @@ router.get("/tax-components", authenticateToken, requirePermission("canViewTax")
   }
 });
 
-router.post("/tax-components", authenticateToken, requirePermission("canManageTax"), async (req, res) => {
+router.post("/tax-components", authenticateToken, requireAnyPermission(['canCreateTax', 'canEditTax', 'canDeleteTax']), async (req, res) => {
   try {
     const tenantId = tenantIdFromUser(req.user);
     if (!tenantId) return res.status(403).json({ error: "Tenant access required" });
@@ -250,7 +250,7 @@ router.post("/tax-components", authenticateToken, requirePermission("canManageTa
   }
 });
 
-router.put("/tax-components/:id", authenticateToken, requirePermission("canManageTax"), async (req, res) => {
+router.put("/tax-components/:id", authenticateToken, requireAnyPermission(['canCreateTax', 'canEditTax', 'canDeleteTax']), async (req, res) => {
   try {
     const tenantId = tenantIdFromUser(req.user);
     if (!tenantId) return res.status(403).json({ error: "Tenant access required" });
@@ -281,7 +281,7 @@ router.put("/tax-components/:id", authenticateToken, requirePermission("canManag
   }
 });
 
-router.delete("/tax-components/:id", authenticateToken, requirePermission("canManageTax"), async (req, res) => {
+router.delete("/tax-components/:id", authenticateToken, requireAnyPermission(['canCreateTax', 'canEditTax', 'canDeleteTax']), async (req, res) => {
   try {
     const tenantId = tenantIdFromUser(req.user);
     if (!tenantId) return res.status(403).json({ error: "Tenant access required" });
@@ -342,7 +342,7 @@ router.get("/efris-config", authenticateToken, requirePermission("canViewTax"), 
   }
 });
 
-router.put("/efris-config", authenticateToken, requirePermission("canManageTax"), async (req, res) => {
+router.put("/efris-config", authenticateToken, requireAnyPermission(['canCreateTax', 'canEditTax', 'canDeleteTax']), async (req, res) => {
   try {
     const tenantId = tenantIdFromUser(req.user);
     if (!tenantId) return res.status(403).json({ error: "Tenant access required" });

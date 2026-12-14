@@ -1192,6 +1192,23 @@ const BUSINESS_TYPE_CATEGORY_MAP = {
     'Filters',
     'Conveyor Belts',
   ],
+  education: [
+    'Books & Stationery',
+    'Uniforms & Clothing',
+    'Laboratory Equipment & Consumables',
+    'Library Books & Resources',
+    'IT Equipment & Accessories',
+    'Sports & Games Equipment',
+    'Furniture & Fittings',
+    'Art & Craft Supplies',
+    'Musical Instruments',
+    'Catering & Food Services',
+    'Transport Services',
+    'Tuition & Academic Services',
+    'Boarding & Hostel Services',
+    'Extracurricular Activities',
+    'Examination Services',
+  ],
   other: [
     'General Merchandise',
     'Household Items',
@@ -1245,6 +1262,12 @@ const normalizeBusinessType = (businessType = 'other') => {
     repair: 'repair_shop',
     manufacturing_company: 'manufacturing',
     service_business: 'service',
+    school: 'education',
+    college: 'education',
+    university: 'education',
+    academy: 'education',
+    institute: 'education',
+    kindergarten: 'education',
   };
   return aliases[value] || 'other';
 };

@@ -549,7 +549,7 @@ router.get('/packages', requirePermission('canViewSalonPackages'), requireFeatur
   } catch { res.status(500).json({ error: 'Could not load service packages.' }); }
 });
 
-router.post('/packages', requirePermission('canManageSalonPackages'), requireFeature('salon.packages'), async (req, res) => {
+router.post('/packages', requirePermission('canCreateSalonPackages'), requireFeature('salon.packages'), async (req, res) => {
   try {
     const name = String(req.body?.name || '').trim();
     const productId = String(req.body?.productId || '').trim();
@@ -574,7 +574,7 @@ router.post('/packages', requirePermission('canManageSalonPackages'), requireFea
   } catch { res.status(500).json({ error: 'Could not create the package.' }); }
 });
 
-router.put('/packages/:id', requirePermission('canManageSalonPackages'), requireFeature('salon.packages'), async (req, res) => {
+router.put('/packages/:id', requirePermission('canEditSalonPackages'), requireFeature('salon.packages'), async (req, res) => {
   try {
     const existing = await prisma.salonServicePackage.findFirst({ where: { id: req.params.id, tenantId: tenantId(req) } });
     if (!existing) return res.status(404).json({ error: 'Package not found.' });
@@ -601,7 +601,7 @@ router.put('/packages/:id', requirePermission('canManageSalonPackages'), require
   } catch { res.status(500).json({ error: 'Could not update the package.' }); }
 });
 
-router.post('/packages/:id/deactivate', requirePermission('canManageSalonPackages'), requireFeature('salon.packages'), async (req, res) => {
+router.post('/packages/:id/deactivate', requirePermission('canEditSalonPackages'), requireFeature('salon.packages'), async (req, res) => {
   try {
     const result = await prisma.salonServicePackage.updateMany({ where: { id: req.params.id, tenantId: tenantId(req) }, data: { isActive: false } });
     if (!result.count) return res.status(404).json({ error: 'Package not found.' });
@@ -609,7 +609,7 @@ router.post('/packages/:id/deactivate', requirePermission('canManageSalonPackage
   } catch { res.status(500).json({ error: 'Could not deactivate the package.' }); }
 });
 
-router.post('/package-purchases', requirePermission('canManageSalonPackages'), requireFeature('salon.packages'), async (req, res) => {
+router.post('/package-purchases', requirePermission('canRecordSalonPackagePurchase'), requireFeature('salon.packages'), async (req, res) => {
   try {
     const pkg = await prisma.salonServicePackage.findFirst({ where: { id: req.body?.packageId, tenantId: tenantId(req), isActive: true }, include: { product: { select: { id: true, name: true } } } });
     if (!pkg) return res.status(400).json({ error: 'Choose an active package belonging to this business.' });
@@ -643,7 +643,7 @@ router.post('/package-purchases', requirePermission('canManageSalonPackages'), r
   } catch { res.status(500).json({ error: 'Could not record the package purchase.' }); }
 });
 
-router.post('/package-purchases/:id/cancel', requirePermission('canManageSalonPackages'), requireFeature('salon.packages'), async (req, res) => {
+router.post('/package-purchases/:id/cancel', requirePermission('canCancelSalonPackagePurchase'), requireFeature('salon.packages'), async (req, res) => {
   try {
     const purchase = await prisma.salonPackagePurchase.findFirst({ where: { id: req.params.id, tenantId: tenantId(req) }, include: { redemptions: { select: { id: true } } } });
     if (!purchase) return res.status(404).json({ error: 'Package purchase not found.' });

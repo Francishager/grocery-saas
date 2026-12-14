@@ -1564,7 +1564,7 @@ router.post("/", authenticateToken, requirePermission("canCreateRental"), requir
       const sourcingCost = sourceType === "outsourced" ? toMoney(item.sourcingCost, -1) : 0;
       const settlementMode = item.settlementMode === "rental" ? "rental" : "payables";
       if (sourceType === "outsourced") {
-        if (!hasRentalPermission(req, "canManageRentalSourcing")) throw Object.assign(new Error("You do not have permission to source rental items externally."), { statusCode: 403 });
+        if (!hasRentalPermission(req, "canSourceRentalItems")) throw Object.assign(new Error("You do not have permission to source rental items externally."), { statusCode: 403 });
         if (sourcingCost <= 0) throw Object.assign(new Error(`Enter a positive supplier cost per ${product.name}.`), { statusCode: 400 });
         if (!String(item.supplierId || "").trim() && !String(item.supplierName || "").trim()) throw Object.assign(new Error(`Enter or select a supplier for ${product.name}.`), { statusCode: 400 });
         if (settlementMode === "payables" && !hasRentalPermission(req, "canCreatePayable")) throw Object.assign(new Error("You need supplier-purchase permission to choose Payables settlement."), { statusCode: 403 });
@@ -1756,7 +1756,7 @@ router.post("/:id/checkout", authenticateToken, requirePermission("canEditRental
     const rental = await prisma.rental.findFirst({ where: scopedWhere(scope, { id: req.params.id }), include: { items: true, chargeLines: true } });
     if (!rental) return res.status(404).json({ error: "Rental not found." });
     if (rental.status !== "active" || !["reserved", "confirmed"].includes(rental.bookingState) || rental.isHistoricalRecord) return res.status(409).json({ error: "Only an active, uncompleted reservation can be checked out." });
-    if (rental.items.some(item => item.sourceType === "outsourced") && !hasRentalPermission(req, "canManageRentalSourcing")) return res.status(403).json({ error: "You do not have permission to confirm outsourced rental sourcing at check-out." });
+    if (rental.items.some(item => item.sourceType === "outsourced") && !hasRentalPermission(req, "canSourceRentalItems")) return res.status(403).json({ error: "You do not have permission to confirm outsourced rental sourcing at check-out." });
     if (!rental.customerId && Number(rental.totalAmount) - Number(rental.amountPaid || 0) > 0.01) {
       return res.status(409).json({ error: "Link this renter to an existing customer before check-out so any unpaid rental balance can be tracked and collected." });
     }

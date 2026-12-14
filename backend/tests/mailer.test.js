@@ -39,6 +39,7 @@ test("SMTP2GO provider sends through HTTPS with the verified sender", async () =
       to: ["owner@example.com"],
       subject: "Reset code",
       html_body: "<p>Code</p>",
+      text_body: "Code",
       fastaccept: true,
     });
   });

@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import prisma from '../db.js';
-import { authenticateToken, requirePermission } from '../../middleware/auth.js';
+import { authenticateToken, requirePermission, requireAnyPermission } from '../../middleware/auth.js';
 import { requireFeature } from '../../middleware/featureCheck.js';
 import { resolveBranchScope } from '../utils/branchAccess.js';
 import { normalizeStorehouseQuantity } from '../utils/storehouseInventory.js';
@@ -23,7 +23,7 @@ router.get('/', authenticateToken, featureGate, requirePermission('canViewStoreh
   }
 });
 
-router.post('/', authenticateToken, featureGate, requirePermission('canManageStorehouses'), async (req, res) => {
+router.post('/', authenticateToken, featureGate, requireAnyPermission(['canCreateStorehouse', 'canEditStorehouse', 'canDeleteStorehouse']), async (req, res) => {
   try {
     const scope = await branchFor(req, 'body');
     const name = String(req.body?.name || '').trim();
@@ -51,7 +51,7 @@ router.get('/products', authenticateToken, featureGate, requirePermission('canVi
   }
 });
 
-router.put('/:id', authenticateToken, featureGate, requirePermission('canManageStorehouses'), async (req, res) => {
+router.put('/:id', authenticateToken, featureGate, requireAnyPermission(['canCreateStorehouse', 'canEditStorehouse', 'canDeleteStorehouse']), async (req, res) => {
   try {
     const scope = await branchFor(req, 'body');
     const existing = await prisma.storehouse.findFirst({ where: { id: req.params.id, tenantId: scope.tenantId, branchId: scope.branchId } });

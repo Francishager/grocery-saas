@@ -45,7 +45,7 @@ export default function BusinessSettingsPage() {
   const { hasFeature } = useFeatureAccess()
   const canViewBusinessSettings = user?.role === 'owner' || hasPermission('canViewSettings')
   const canPaySubscriptionInvoice = user?.role === 'owner' || hasPermission('canPaySubscriptionInvoice')
-  const canManageHours = user?.role === 'owner' || user?.role === 'saas_admin' || hasPermission('canManageWorkingHours')
+  const canManageHours = user?.role === 'owner' || user?.role === 'saas_admin' || hasPermission(['canEditWorkingHours'])
 
   useEffect(() => { loadSettings() }, [online, canViewBusinessSettings])
   useEffect(() => {

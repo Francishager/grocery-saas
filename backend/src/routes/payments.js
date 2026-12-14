@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import prisma from '../db.js';
-import { authenticateToken, requirePermission, requireTenant, requireFeature } from '../../middleware/auth.js';
+import { authenticateToken, requirePermission, requireAnyPermission, requireTenant, requireFeature } from '../../middleware/auth.js';
 import { createRateLimiter } from '../middleware/rateLimit.js';
 import { handleBranchError, resolveBranchScope } from '../utils/branchAccess.js';
 import { auditLog } from '../utils/audit.js';
@@ -102,13 +102,13 @@ router.get('/gateways', requirePermission('canViewPayments'), asyncHandler(async
   res.json({ gateways: await listMerchantAccounts(req.tenantId) });
 }));
 
-router.post('/accounts/:id/validate', requirePermission('canManagePaymentAccounts'), asyncHandler(async (req, res) => {
+router.post('/accounts/:id/validate', requireAnyPermission(['canCreatePaymentAccount', 'canEditPaymentAccount']), asyncHandler(async (req, res) => {
   const result = await validateMerchantAccount(req.tenantId, req.params.id);
   if (!result) return res.status(404).json({ error: 'Payment account not found' });
   res.json(result);
 }));
 
-router.post('/accounts', requirePermission('canManagePaymentAccounts'), asyncHandler(async (req, res) => {
+router.post('/accounts', requireAnyPermission(['canCreatePaymentAccount', 'canEditPaymentAccount']), asyncHandler(async (req, res) => {
   const { provider, adapter, label, country, currency, accountNo, credentials, methods, branchId, settlementAccount, config, status } = req.body || {};
   if (!provider && !adapter) return res.status(400).json({ error: 'provider or adapter is required' });
   const account = await createMerchantAccount({
@@ -122,7 +122,7 @@ router.post('/accounts', requirePermission('canManagePaymentAccounts'), asyncHan
   res.status(201).json({ account });
 }));
 
-router.patch('/accounts/:id', requirePermission('canManagePaymentAccounts'), asyncHandler(async (req, res) => {
+router.patch('/accounts/:id', requireAnyPermission(['canCreatePaymentAccount', 'canEditPaymentAccount']), asyncHandler(async (req, res) => {
   const account = await updateMerchantAccount(req.tenantId, req.params.id, req.body || {});
   if (!account) return res.status(404).json({ error: 'Payment account not found' });
   await auditLog({ action: 'payment_account.update', model: 'MerchantPaymentAccount', recordId: account.id, userId: req.user?.id, userEmail: req.user?.email, tenantId: req.tenantId, ip: req.ip });
@@ -266,7 +266,7 @@ router.get('/devices', requirePermission('canViewPaymentDevices'), asyncHandler(
   res.json({ devices: await listDevices(req.tenantId, { branchId: req.query.branchId || null }) });
 }));
 
-router.post('/devices', requirePermission('canManagePaymentAccounts'), asyncHandler(async (req, res) => {
+router.post('/devices', requireAnyPermission(['canCreatePaymentAccount', 'canEditPaymentAccount']), asyncHandler(async (req, res) => {
   const { provider, name, deviceRef, accountId, branchId, meta } = req.body || {};
   if (!provider || !name) return res.status(400).json({ error: 'provider and name are required' });
   const device = await registerDevice({
@@ -420,7 +420,7 @@ router.get('/reconciliation', requirePermission('canViewPaymentSettlements'), as
 }));
 
 // Manual sweep trigger (also runs on a schedule server-side)
-router.post('/sweep', requirePermission('canManagePaymentAccounts'), asyncHandler(async (req, res) => {
+router.post('/sweep', requireAnyPermission(['canCreatePaymentAccount', 'canEditPaymentAccount']), asyncHandler(async (req, res) => {
   res.json(await expireStalePayments({ olderThanMinutes: Number(req.body?.olderThanMinutes) || 10 }));
 }));
 
