@@ -32,7 +32,8 @@ const bundle = await build({
           return [state[index], value => { state[index] = typeof value === 'function' ? value(state[index]) : value; }];
         }` };
       if (name.endsWith('/utils')) return { contents: `export const formatCurrency = n => 'UGX ' + Number(n).toFixed(2);
-        export const formatDisplayDate = value => String(value || '');` };
+        export const formatDisplayDate = value => String(value || '');
+        export const getTenantFormattingSettings = () => ({ timezone: 'Africa/Kampala' });` };
       if (name.endsWith('/card')) return { contents: `export const Card='section', CardContent='div', CardHeader='header', CardTitle='h2';` };
       if (name.endsWith('/button')) return { contents: `export const Button='button';` };
       if (name.endsWith('/badge')) return { contents: `export const Badge='span';` };
