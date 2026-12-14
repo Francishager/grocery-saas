@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Building2, Users, Home, Wallet, Search, Plus, RefreshCw, ReceiptText, FileText, Printer, X, AlertTriangle, CalendarDays, Pencil, MoreHorizontal, Phone, MessageCircle, Wrench, Paperclip, Trash2 } from 'lucide-react'
 import { api } from '@/lib/api'
 import { apiFetch } from '@/lib/api'
+import { getTenantCurrency } from '@/lib/utils'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { appNotify, appConfirm } from '@/lib/appFeedback'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
@@ -51,7 +52,7 @@ function TenancyAgreementNotesField({ defaultValue }: { defaultValue?: string | 
   </div>
 }
 
-function MoveInTermsFields({ monthlyRent, currency = 'UGX' }: { monthlyRent: number; currency?: string }) {
+function MoveInTermsFields({ monthlyRent, currency = getTenantCurrency() }: { monthlyRent: number; currency?: string }) {
   const { user } = useJWTAuth()
   const canConfigureLateFees = user?.permissions?.includes('*') || user?.permissions?.includes('canManageRentLateFees')
   const [rentAmount, setRentAmount] = useState(String(monthlyRent || ''))
@@ -89,7 +90,7 @@ const tabFromRoute = (route?: string): PropertyTab => {
   if (route === 'maintenance') return 'Maintenance'
   return 'Portfolio'
 }
-const money = (value: number | string | undefined, currency = 'UGX') => new Intl.NumberFormat('en-UG', { style: 'currency', currency, maximumFractionDigits: 0 }).format(Number(value || 0))
+const money = (value: number | string | undefined, currency = getTenantCurrency()) => new Intl.NumberFormat('en-UG', { style: 'currency', currency, maximumFractionDigits: 0 }).format(Number(value || 0))
 const today = () => new Date().toISOString().slice(0, 10)
 const monthInput = (value?: string | null) => value ? value.slice(0, 7) : ''
 const html = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!)

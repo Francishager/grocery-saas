@@ -462,7 +462,8 @@ router.post('/listings', requireFeature('procurement.seller'), requirePermission
   const price = positive(req.body?.price, { zero: true });
   const minimumQty = positive(req.body?.minimumQty ?? 1);
   const visibility = req.body?.visibility === 'private' ? 'private' : 'public';
-  const currency = text(req.body?.currency || 'UGX', 3).toUpperCase();
+  const tenantCurrency = (await prisma.tenant.findUnique({ where: { id: tenantId }, select: { currency: true } }))?.currency || 'UGX';
+  const currency = text(req.body?.currency || tenantCurrency, 3).toUpperCase();
   if (!name || !category || !unit || price === null || minimumQty === null || !/^[A-Z]{3}$/.test(currency)) return res.status(400).json({ error: 'Enter a valid item name, category, unit, price, quantity and currency.' });
   if (req.body?.priceValidTo && !optionalDate(req.body.priceValidTo)) return res.status(400).json({ error: 'Price validity date is invalid.' });
   const profile = await prisma.procurementProfile.findUnique({ where: { tenantId } });
@@ -642,6 +643,7 @@ router.get('/listings/:id/price-history', requireFeature('procurement.buyer'), r
 
 router.post('/rfqs', requireFeature('procurement.buyer'), requirePermission('canCreateProcurementRFQ'), async (req, res) => {
   const tenantId = tenantIdOf(req);
+  const tenantCurrency = (await prisma.tenant.findUnique({ where: { id: tenantId }, select: { currency: true } }))?.currency || 'UGX';
   const title = text(req.body?.title, 180);
   const lines = Array.isArray(req.body?.lines) ? req.body.lines.slice(0, 100) : [];
   const sourceOffer = req.body?.sourceOffer && typeof req.body.sourceOffer === 'object' ? req.body.sourceOffer : null;
@@ -717,7 +719,7 @@ router.post('/rfqs', requireFeature('procurement.buyer'), requirePermission('can
   const result = await prisma.$transaction(async (tx) => {
     const rfq = await tx.procurementRFQ.create({ data: {
       buyerTenantId: tenantId, createdById: req.user.id, title, notes: text(req.body?.notes, 3000), visibility,
-      currency: sourceOffer ? originListing.currency : text(req.body?.currency || 'UGX', 3).toUpperCase(), deliveryAddress: text(req.body?.deliveryAddress, 500) || null,
+      currency: sourceOffer ? originListing.currency : text(req.body?.currency || tenantCurrency || 'UGX', 3).toUpperCase(), deliveryAddress: text(req.body?.deliveryAddress, 500) || null,
       closesAt,
     } });
     const createdLines = [];

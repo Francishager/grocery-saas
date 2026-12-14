@@ -93,6 +93,12 @@ test('Cloudflare Worker keeps the public homepage public and sends root-domain l
     assert.equal(response.status, 302);
     assert.equal(response.headers.get('location'), `https://core.jibusales.app${path.startsWith('/login') ? path : '/login'}`);
   }
+
+  for (const path of ['/ghana', '/zambia', '/south-africa', '/malawi', '/morocco', '/morocco/fr', '/morocco/ar']) {
+    const response = await worker.fetch(new Request(`https://jibusales.app${path}`), env);
+    assert.equal(response.status, 200, `${path} should load on the public domain`);
+    assert.equal(requestedAssets.at(-1), `https://jibusales.app${path}`);
+  }
 });
 
 test('Cloudflare Worker serves app navigations from the app shell and leaves assets intact', async () => {
@@ -116,6 +122,12 @@ test('Cloudflare Worker serves app navigations from the app shell and leaves ass
   const marketing = await worker.fetch(new Request('https://core.jibusales.app/features?from=app'), env);
   assert.equal(marketing.status, 302);
   assert.equal(marketing.headers.get('location'), 'https://jibusales.app/features?from=app');
+
+  for (const path of ['/ghana', '/south-africa', '/malawi', '/morocco/fr']) {
+    const response = await worker.fetch(new Request(`https://core.jibusales.app${path}`), env);
+    assert.equal(response.status, 302, `${path} on the app host should redirect to the public site`);
+    assert.equal(response.headers.get('location'), `https://jibusales.app${path}`);
+  }
 
   await worker.fetch(new Request('https://core.jibusales.app/assets/app.js'), env);
   assert.equal(requestedAssets.at(-1), 'https://core.jibusales.app/assets/app.js');

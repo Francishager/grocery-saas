@@ -156,7 +156,7 @@ router.post('/payment-invoices', requirePermission('canCreatePayments'), asyncHa
     branchId: scope?.branchId || body.branchId || null,
     customerId: body.customerId || null,
     invoiceNo: body.invoiceNo || null,
-    currency: body.currency || 'UGX',
+    currency: body.currency || (await prisma.tenant.findUnique({ where: { id: scope?.tenantId || req.tenantId }, select: { currency: true } }))?.currency || 'UGX',
     country: body.country || null,
     totalAmount: body.totalAmount ?? body.amount ?? body.total,
     description: body.description || null,

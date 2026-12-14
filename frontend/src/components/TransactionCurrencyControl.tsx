@@ -3,6 +3,7 @@ import { RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { currencyApi, type LiveCurrencyRates } from '@/lib/api'
 import { currencies } from '@/components/Currency/Currencies'
+import { getTenantCurrency } from '@/lib/utils'
 
 type Props = {
   baseCurrency: string
@@ -18,7 +19,7 @@ export function TransactionCurrencyControl({ baseCurrency, currency, enabled, am
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const onRateChangeRef = useRef(onRateChange)
-  const base = String(baseCurrency || 'UGX').toUpperCase()
+  const base = String(baseCurrency || getTenantCurrency()).toUpperCase()
 
   useEffect(() => { onRateChangeRef.current = onRateChange }, [onRateChange])
 

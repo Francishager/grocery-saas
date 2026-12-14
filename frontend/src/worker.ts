@@ -62,6 +62,7 @@ export default {
         || /\.[a-z0-9]+$/i.test(requestUrl.pathname)
       const isMarketingPath = requestUrl.pathname === '/'
         || /^\/(features|solutions(?:\/[^/]+)?|pricing|about|contact|book-a-demo)$/.test(requestUrl.pathname)
+        || /^\/(ghana|zambia|south-africa|malawi|morocco)(?:\/(?:fr|ar))?\/?$/.test(requestUrl.pathname)
 
       if (hostname === 'app.jibusales.app' && !isMarketingPath) {
         return withSecurityHeaders(Response.redirect(`${appOrigin}${requestUrl.pathname}${requestUrl.search}`, 302))

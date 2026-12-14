@@ -1,7 +1,9 @@
+import { getTenantFormattingSettings } from '@/lib/utils';
+
 type TrendRow = { label: string; sales: number; netRevenue: number; collections: number; returns: number; expenses: number };
 
 const dateParts = (date: Date) => Object.fromEntries(
-  new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kampala', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' })
+  new Intl.DateTimeFormat('en-CA', { timeZone: getTenantFormattingSettings().timezone || undefined, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' })
     .formatToParts(date).filter((part) => part.type !== 'literal').map(({ type, value }) => [type, value]),
 );
 

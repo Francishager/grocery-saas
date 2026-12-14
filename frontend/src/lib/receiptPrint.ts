@@ -1,5 +1,5 @@
 import type { ReceiptPreview } from '@/lib/api'
-import { formatCurrency } from '@/lib/utils'
+import { formatCurrency, getTenantCurrency } from '@/lib/utils'
 
 type ReceiptLoader = ReceiptPreview | (() => Promise<ReceiptPreview>)
 
@@ -70,8 +70,8 @@ function normalizeReceipt(receipt: Partial<ReceiptPreview> | null | undefined): 
     customerName: receipt?.customerName ?? null,
     paymentMethod: receipt?.paymentMethod || 'cash',
     createdAt: receipt?.createdAt || new Date().toISOString(),
-    baseCurrency: receipt?.baseCurrency || receipt?.business?.currency || 'UGX',
-    transactionCurrency: receipt?.transactionCurrency || receipt?.baseCurrency || receipt?.business?.currency || 'UGX',
+    baseCurrency: receipt?.baseCurrency || receipt?.business?.currency || getTenantCurrency(),
+    transactionCurrency: receipt?.transactionCurrency || receipt?.baseCurrency || receipt?.business?.currency || getTenantCurrency(),
     foreignTotal: Number(receipt?.foreignTotal ?? receipt?.total ?? 0),
     exchangeRateToBase: Number(receipt?.exchangeRateToBase || 1),
     exchangeRateAsOf: receipt?.exchangeRateAsOf ?? null,
@@ -108,7 +108,7 @@ function receiptHtml(receipt: ReceiptPreview): string {
   const cashier = receipt.cashier || '-'
   const customerName = receipt.customerName || ''
   const paymentMethod = receipt.paymentMethod || 'cash'
-  const baseCurrency = receipt.baseCurrency || receipt.business.currency || 'UGX'
+  const baseCurrency = receipt.baseCurrency || receipt.business.currency || getTenantCurrency()
   const transactionCurrency = receipt.transactionCurrency || baseCurrency
   const foreign = transactionCurrency !== baseCurrency
 

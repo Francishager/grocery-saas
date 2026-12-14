@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Download, FileCheck2, Printer, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react'
 import { api } from '@/lib/api'
+import { getTenantCurrency } from '@/lib/utils'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { appNotify, appConfirm } from '@/lib/appFeedback'
 
@@ -20,7 +21,7 @@ type CloseSnapshot = {
 type CloseRecord = { id: string; status: string; startDate: string; endDate: string; snapshot: CloseSnapshot; createdByName?: string; signedOffById?: string | null; signedOffByName?: string | null; signedOffAt?: string | null; closedAt?: string | null; reopenedByName?: string | null; reopenedAt?: string | null; reopenReason?: string | null; lifecycleEvents?: { action: string; userId: string; actorName?: string; at: string; reason?: string }[] }
 
 const today = new Date().toISOString().slice(0, 10)
-const money = (value: number, currency: string) => new Intl.NumberFormat('en-UG', { style: 'currency', currency: currency || 'UGX', maximumFractionDigits: 2 }).format(Number(value || 0))
+const money = (value: number, currency: string) => new Intl.NumberFormat('en-UG', { style: 'currency', currency: currency || getTenantCurrency(), maximumFractionDigits: 2 }).format(Number(value || 0))
 const dateLabel = (value: string) => new Date(value).toLocaleDateString('en-GB')
 
 export default function FinancialYearClosePage() {
@@ -102,7 +103,7 @@ export default function FinancialYearClosePage() {
 
   const selectedClose = closes.find(row => row.id === selectedCloseId)
   const blockingIssues = snapshot?.checks.filter(check => check.severity === 'blocking' && !check.passed) || []
-  const formatRows = (rows: { code: string; name: string; amount: number }[]) => rows.map(row => <tr key={`${row.code}-${row.name}`} className="border-t"><td className="py-2 pr-3">{row.code} · {row.name}</td><td className="py-2 text-right tabular-nums">{money(row.amount, snapshot?.business.currency || 'UGX')}</td></tr>)
+  const formatRows = (rows: { code: string; name: string; amount: number }[]) => rows.map(row => <tr key={`${row.code}-${row.name}`} className="border-t"><td className="py-2 pr-3">{row.code} · {row.name}</td><td className="py-2 text-right tabular-nums">{money(row.amount, snapshot?.business.currency || getTenantCurrency())}</td></tr>)
 
   return <main className="mx-auto max-w-[1500px] space-y-6 p-4 sm:p-6 print:max-w-none print:p-0">
     <header className="flex flex-wrap items-start justify-between gap-4 border-b pb-4 print:hidden"><div><p className="text-sm font-medium text-muted-foreground">Accounting</p><h1 className="text-2xl font-semibold">Financial-year close</h1><p className="mt-1 max-w-3xl text-sm text-muted-foreground">Review a ledger-based close pack, resolve exceptions, sign off, and lock a completed period. This does not submit a statutory or tax return.</p></div><button onClick={() => void load()} className="inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm"><RefreshCw className="h-4 w-4"/>Refresh history</button></header>

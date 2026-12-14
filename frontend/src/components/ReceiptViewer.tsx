@@ -21,7 +21,7 @@ import {
   printReceiptViaAgent,
 } from '@/lib/printAgent'
 import { useToast } from '@/hooks/use-toast'
-import { formatCurrency } from '@/lib/utils'
+import { formatCurrency, getTenantCurrency } from '@/lib/utils'
 import { hasNativePrinterBridge, listNativePrinters, printWithNativePrinter, type NativePrinter } from '@/lib/nativePrinter'
 import type { TransactionReceiptData } from '@/lib/transactionReceipt'
 import { downloadReceiptPreviewPdf } from '@/lib/receiptPdf'
@@ -51,7 +51,7 @@ export default function ReceiptViewer({ saleId, receiptNo, onClose, transactionD
   const [nativePrinters, setNativePrinters] = useState<NativePrinter[]>([])
   const { toast } = useToast()
   const directPrintAvailable = isDirectThermalPrintingAvailable()
-  const baseCurrency = receipt?.baseCurrency || receipt?.business.currency || 'UGX'
+  const baseCurrency = receipt?.baseCurrency || receipt?.business.currency || getTenantCurrency()
   const transactionCurrency = receipt?.transactionCurrency || baseCurrency
   const isForeignCurrencyReceipt = Boolean(receipt && transactionCurrency !== baseCurrency)
 
@@ -627,7 +627,7 @@ async function loadTransactionReceipt(data: TransactionReceiptData, fallbackRece
   const fieldValue = (label: string) => fields.find(field => field.label.toLowerCase() === label.toLowerCase())?.value
   const receivedBy = fieldValue('Received by') ?? fieldValue('Cashier')
   const paymentMethod = fieldValue('Payment method')
-  const currency = data.currency || profile.currency || 'UGX'
+  const currency = data.currency || profile.currency || getTenantCurrency()
   const amount = Number(data.amount || 0)
 
   return {

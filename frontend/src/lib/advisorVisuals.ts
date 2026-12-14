@@ -1,4 +1,5 @@
 import { drawCreative } from './advisorCreativeLayout'
+import { getTenantCurrency } from './utils'
 
 export type CreativeCopy = { headline: string; subheading: string; body: string; cta: string; caption: string; hashtags: string[]; offer?: string }
 export type VisualReport = { title: string; metrics: { label: string; value: number; format: string }[];
@@ -81,7 +82,7 @@ export async function renderAdvisorVisual(artifact: AdvisorVisual, imageUrl?: st
   await document.fonts.ready
   if (!artifact.data || artifact.status !== 'complete') throw new Error('This visual is not ready yet.')
   const data = artifact.data, palette = palettes[data.palette] || palettes.green
-  const currency = data.brand.currency || 'UGX'
+  const currency = data.brand.currency || getTenantCurrency()
   const brandLogo = await loadOptionalImage(data.brand.logo)
   if (artifact.kind !== 'report') {
     const height = data.format === 'story' ? 1920 : data.format === 'square' ? 1080 : 1350

@@ -1,5 +1,5 @@
 import type { ReceiptPreview } from '@/lib/api'
-import { formatCurrency, formatDisplayDate } from '@/lib/utils'
+import { formatCurrency, formatDisplayDate, getTenantCurrency } from '@/lib/utils'
 
 declare global {
   interface Window {
@@ -92,8 +92,8 @@ export async function downloadReceiptPreviewPdf(receipt: ReceiptPreview, fallbac
   pdf.setDrawColor(180)
   pdf.line(left, y, right, y)
   y += 8
-  const totalCurrency = receipt.transactionCurrency || receipt.baseCurrency || receipt.business.currency || 'UGX'
-  const displayedTotal = totalCurrency !== (receipt.baseCurrency || receipt.business.currency || 'UGX')
+  const totalCurrency = receipt.transactionCurrency || receipt.baseCurrency || receipt.business.currency || getTenantCurrency()
+  const displayedTotal = totalCurrency !== (receipt.baseCurrency || receipt.business.currency || getTenantCurrency())
     ? Number(receipt.foreignTotal ?? receipt.total)
     : Number(receipt.total)
   line(receipt.amountLabel || 'Amount', formatCurrency(displayedTotal, totalCurrency), true)

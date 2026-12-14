@@ -348,7 +348,7 @@ model Tenant {
   // BUSINESS SETTINGS
   // =====================
   currency              String    @default("UGX")
-  country               String? // ISO-3166 alpha-2 country code set at provisioning (e.g. "UG", "KE")
+  country               String    @default("UG") // ISO-3166 alpha-2 country code set at provisioning (e.g. "UG", "KE")
   timezone              String    @default("Africa/Kampala")
   workingHours          Json?
   dateFormat            String    @default("DD/MM/YY")
@@ -591,6 +591,7 @@ model BillingWithdrawal {
   msisdn            String
   networkProvider   String?
   reference         String    @unique
+  idempotencyKey    String?   @unique
   internalReference String?
   status            String    @default("pending") // pending, completed, failed, cancelled
   failureReason     String?

@@ -6,9 +6,11 @@ import {
   normalizeMsisdn,
   buildBillingPaymentRequest,
   getBillingGatewaySummary,
+  getBillingPayoutGatewaySummary,
   normalizeRelworxStatus,
   verifyRelworxWebhookSignature,
   processTenantBillingPayment,
+  sendMobileMoneyPayment,
 } from '../src/services/paymentGateway.js';
 
 test('normalizeMsisdn converts local Ugandan numbers into E.164 format', () => {
@@ -41,6 +43,50 @@ test('Relworx is the selected provider but fails closed unless gateway, webhook 
   assert.equal(summary.provider, 'relworx');
   assert.equal(summary.mode, 'unconfigured');
   assert.deepEqual(summary.missing.sort(), ['FIXIE_URL', 'RELWORX_ACCOUNT_NO', 'RELWORX_API_KEY', 'RELWORX_WEBHOOK_KEY', 'RELWORX_WEBHOOK_URL'].sort());
+});
+
+test('outbound payouts require the Relworx API, account and Fixie, not collection webhook secrets', () => {
+  const names = ['RELWORX_API_KEY', 'RELWORX_ACCOUNT_NO', 'RELWORX_WEBHOOK_KEY', 'RELWORX_WEBHOOK_URL', 'FIXIE_URL', 'FIXIE_PROXY_URL'];
+  const previous = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  process.env.RELWORX_API_KEY = 'test-api-key';
+  process.env.RELWORX_ACCOUNT_NO = 'RELTEST123';
+  process.env.FIXIE_URL = 'http://user:pass@proxy.example:80';
+  delete process.env.RELWORX_WEBHOOK_KEY;
+  delete process.env.RELWORX_WEBHOOK_URL;
+  const payout = getBillingPayoutGatewaySummary();
+  const collection = getBillingGatewaySummary();
+  for (const [name, value] of Object.entries(previous)) value === undefined ? delete process.env[name] : process.env[name] = value;
+
+  assert.equal(payout.configured, true);
+  assert.deepEqual(payout.missing, []);
+  assert.equal(collection.configured, false);
+  assert.ok(collection.missing.includes('RELWORX_WEBHOOK_KEY'));
+});
+
+test('outbound Relworx payout can be initiated without collection webhook configuration', async () => {
+  const names = ['RELWORX_API_KEY', 'RELWORX_ACCOUNT_NO', 'RELWORX_WEBHOOK_KEY', 'RELWORX_WEBHOOK_URL', 'FIXIE_URL', 'FIXIE_PROXY_URL', 'RELWORX_BASE_URL'];
+  const previous = Object.fromEntries(names.map(name => [name, process.env[name]]));
+  const originalFetch = globalThis.fetch;
+  process.env.RELWORX_API_KEY = 'test-api-key';
+  process.env.RELWORX_ACCOUNT_NO = 'RELTEST123';
+  process.env.FIXIE_URL = 'http://user:pass@proxy.example:80';
+  process.env.RELWORX_BASE_URL = 'https://payments.example/api';
+  delete process.env.RELWORX_WEBHOOK_KEY;
+  delete process.env.RELWORX_WEBHOOK_URL;
+  let sentBody;
+  globalThis.fetch = async (_url, options) => {
+    sentBody = JSON.parse(options.body);
+    return Response.json({ success: true, internal_reference: 'relworx-int-1' });
+  };
+  try {
+    const payout = await sendMobileMoneyPayment({ amount: 5000, msisdn: '+256700000000', currency: 'UGX', reference: 'WDR_1234567890' });
+    assert.equal(payout.internalReference, 'relworx-int-1');
+    assert.equal(sentBody.account_no, 'RELTEST123');
+    assert.equal(sentBody.reference, 'WDR_1234567890');
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [name, value] of Object.entries(previous)) value === undefined ? delete process.env[name] : process.env[name] = value;
+  }
 });
 
 test('an unconfigured Relworx request is rejected instead of simulated as a completed payment', async () => {

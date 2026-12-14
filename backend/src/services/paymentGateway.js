@@ -61,7 +61,8 @@ export function buildBillingPaymentRequest({ amount, msisdn, networkProvider, te
 }
 
 export function getBillingGatewaySummary() {
-  const configured = Boolean(process.env.RELWORX_API_KEY && process.env.RELWORX_ACCOUNT_NO && process.env.RELWORX_WEBHOOK_KEY && process.env.RELWORX_WEBHOOK_URL && getFixieProxyUrl());
+  const payoutSummary = getBillingPayoutGatewaySummary();
+  const configured = Boolean(payoutSummary.configured && process.env.RELWORX_WEBHOOK_KEY && process.env.RELWORX_WEBHOOK_URL);
   return {
     configured,
     provider: 'relworx',
@@ -72,6 +73,21 @@ export function getBillingGatewaySummary() {
       ...(!process.env.RELWORX_ACCOUNT_NO ? ['RELWORX_ACCOUNT_NO'] : []),
       ...(!process.env.RELWORX_WEBHOOK_KEY ? ['RELWORX_WEBHOOK_KEY'] : []),
       ...(!process.env.RELWORX_WEBHOOK_URL ? ['RELWORX_WEBHOOK_URL'] : []),
+      ...(!getFixieProxyUrl() ? ['FIXIE_URL'] : []),
+    ],
+  };
+}
+
+export function getBillingPayoutGatewaySummary() {
+  const configured = Boolean(process.env.RELWORX_API_KEY && process.env.RELWORX_ACCOUNT_NO && getFixieProxyUrl());
+  return {
+    configured,
+    provider: 'relworx',
+    mode: configured ? 'live' : 'unconfigured',
+    accountNo: process.env.RELWORX_ACCOUNT_NO || null,
+    missing: [
+      ...(!process.env.RELWORX_API_KEY ? ['RELWORX_API_KEY'] : []),
+      ...(!process.env.RELWORX_ACCOUNT_NO ? ['RELWORX_ACCOUNT_NO'] : []),
       ...(!getFixieProxyUrl() ? ['FIXIE_URL'] : []),
     ],
   };
@@ -181,8 +197,8 @@ export async function processTenantBillingPayment({ amount, msisdn, networkProvi
 }
 
 export async function getMobileMoneyWalletBalance(currency = 'UGX') {
-  const summary = getBillingGatewaySummary();
-  if (!summary.configured) throw new Error('Mobile money payments are not configured');
+  const summary = getBillingPayoutGatewaySummary();
+  if (!summary.configured) throw new Error(`Mobile money payouts are not configured (${summary.missing.join(', ')} missing)`);
   const url = new URL(relworxApiUrl('/mobile-money/check-wallet-balance'));
   url.searchParams.set('account_no', String(summary.accountNo));
   url.searchParams.set('currency', String(currency || 'UGX').toUpperCase());
@@ -202,7 +218,7 @@ export async function getMobileMoneyWalletBalance(currency = 'UGX') {
 }
 
 export async function sendMobileMoneyPayment({ amount, msisdn, currency = 'UGX', reference, description }) {
-  const summary = getBillingGatewaySummary();
+  const summary = getBillingPayoutGatewaySummary();
   if (!summary.configured) throw new Error('Mobile money payments are not configured');
   const normalizedAmount = Number(amount || 0);
   if (!Number.isFinite(normalizedAmount) || normalizedAmount <= 0) throw new Error('A valid payout amount is required');
@@ -228,9 +244,15 @@ export async function sendMobileMoneyPayment({ amount, msisdn, currency = 'UGX',
   });
 
   const data = await response.json().catch(() => ({}));
+  if (response.status >= 400 && response.status < 500 || response.ok && data?.success === false) {
+    const error = new Error(data?.message || data?.error || 'Relworx rejected the payout request');
+    error.definitivePayoutFailure = true;
+    throw error;
+  }
   if (!response.ok || data?.success !== true || !data?.internal_reference) {
-    const errorText = data?.message || data?.error || 'Mobile money payout request failed';
-    throw new Error(errorText);
+    const error = new Error(data?.message || data?.error || 'Relworx response did not confirm whether the payout was accepted');
+    error.uncertainPayoutOutcome = true;
+    throw error;
   }
 
   return {
@@ -244,6 +266,30 @@ export async function sendMobileMoneyPayment({ amount, msisdn, currency = 'UGX',
     message: data?.message || 'Mobile money payout initiated successfully.',
     rawResponse: data,
   };
+}
+
+export async function findRelworxPayoutByReference(reference) {
+  const summary = getBillingPayoutGatewaySummary();
+  if (!summary.configured) throw new Error(`Mobile money payouts are not configured (${summary.missing.join(', ')} missing)`);
+  const url = new URL(relworxApiUrl('/payment-requests/transactions'));
+  url.searchParams.set('account_no', String(summary.accountNo));
+  const response = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${process.env.RELWORX_API_KEY}`,
+      Accept: 'application/vnd.relworx.v2',
+      'Content-Type': 'application/json',
+    },
+    dispatcher: getFixieDispatcher(),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data?.success !== true) {
+    throw new Error(data?.message || data?.error || 'Could not reconcile payout with Relworx transaction history');
+  }
+  const matches = (Array.isArray(data.transactions) ? data.transactions : []).filter(transaction =>
+    String(transaction?.customer_reference || '') === String(reference)
+    && String(transaction?.transaction_type || '').toLowerCase() === 'payout'
+  );
+  return matches.length === 1 ? matches[0] : null;
 }
 
 export async function getRelworxRequestStatus(internalReference) {

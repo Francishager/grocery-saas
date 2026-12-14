@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { cn } from '@/lib/utils'
+import { cn, getTenantCurrency } from '@/lib/utils'
 import { currencies, formatCurrency, Currency } from '@/components/Currency/Currencies'
 
 export interface CurrencyConverterFormProps {
@@ -37,7 +37,7 @@ export interface CurrencyConverterFormProps {
 
 export const CurrencyConverterForm: React.FC<CurrencyConverterFormProps> = ({
   defaultFrom = 'USD',
-  defaultTo = 'UGX',
+  defaultTo = getTenantCurrency(),
   defaultAmount = 100,
   exchangeRates = {
     USD: 1,

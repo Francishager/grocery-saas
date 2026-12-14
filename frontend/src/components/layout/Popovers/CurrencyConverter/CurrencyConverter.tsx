@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { cn } from '@/lib/utils'
+import { cn, getTenantCurrency } from '@/lib/utils'
 import { ArrowRightLeft, RefreshCw } from 'lucide-react'
 import { currencies, formatCurrency, getCurrency, Currency } from '@/components/Currency/Currencies'
 
@@ -36,7 +36,7 @@ export interface CurrencyConverterProps {
 
 export const CurrencyConverter: React.FC<CurrencyConverterProps> = ({
   defaultFrom = 'USD',
-  defaultTo = 'UGX',
+  defaultTo = getTenantCurrency(),
   defaultAmount = 100,
   exchangeRates = {
     USD: 1,

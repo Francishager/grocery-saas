@@ -11,7 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/hooks/useAuth'
 import { paymentsApi, type PaymentTransactionRecord, type PaymentInvoiceRecord, type MerchantPaymentAccountRecord, type PaymentSummary } from '@/lib/api'
-import { formatCurrency, formatDisplayDate } from '@/lib/utils'
+import { formatCurrency, formatDisplayDate, getTenantCountry, getTenantCurrency } from '@/lib/utils'
 import QRCode from 'qrcode'
 import {
   CreditCard, Smartphone, QrCode, Banknote, RefreshCw, Plus, XCircle,
@@ -92,8 +92,8 @@ export default function PaymentsPage() {
   const [refundReason, setRefundReason] = useState('')
 
   const [initForm, setInitForm] = useState({ method: 'mobile_money', amount: '', msisdn: '', customerName: '', description: '', accountId: '' })
-  const [accountForm, setAccountForm] = useState({ adapter: 'relworx', label: '', country: 'UG', currency: 'UGX', accountNo: '', apiKey: '', consumerKey: '', consumerSecret: '', secretKey: '', publicKey: '', webhookSecret: '', merchantId: '', appPackage: '', appAction: '', returnScheme: '', environment: 'live', settlementAccount: '', methods: ['mobile_money'] as string[], status: 'active' })
-  const [invoiceForm, setInvoiceForm] = useState({ invoiceNo: '', customerId: '', totalAmount: '', currency: 'UGX', country: 'UG', description: '', dueDate: '', status: 'unpaid' })
+  const [accountForm, setAccountForm] = useState({ adapter: 'relworx', label: '', country: getTenantCountry(), currency: getTenantCurrency(), accountNo: '', apiKey: '', consumerKey: '', consumerSecret: '', secretKey: '', publicKey: '', webhookSecret: '', merchantId: '', appPackage: '', appAction: '', returnScheme: '', environment: 'live', settlementAccount: '', methods: ['mobile_money'] as string[], status: 'active' })
+  const [invoiceForm, setInvoiceForm] = useState({ invoiceNo: '', customerId: '', totalAmount: '', currency: getTenantCurrency(), country: getTenantCountry(), description: '', dueDate: '', status: 'unpaid' })
   const [collectForm, setCollectForm] = useState({ method: 'mobile_money', amount: '', msisdn: '', customerName: '', customerPhone: '', customerEmail: '', accountId: '', description: '' })
 
   const loadOverview = useCallback(async () => {
@@ -229,7 +229,7 @@ export default function PaymentsPage() {
       })
       toast({ title: 'Payment invoice created' })
       setInvoiceOpen(false)
-      setInvoiceForm({ invoiceNo: '', customerId: '', totalAmount: '', currency: 'UGX', country: 'UG', description: '', dueDate: '', status: 'unpaid' })
+      setInvoiceForm({ invoiceNo: '', customerId: '', totalAmount: '', currency: getTenantCurrency(), country: getTenantCountry(), description: '', dueDate: '', status: 'unpaid' })
       await loadInvoices()
     } catch (err: any) {
       toast({ title: 'Could not create invoice', description: err?.message, variant: 'destructive' })
@@ -840,7 +840,7 @@ export default function PaymentsPage() {
               {activeAccounts.length === 0 && <p className="text-xs text-amber-600 mt-1">No active payment accounts — connect a provider under Payment Methods first.</p>}
             </div>
             <div>
-              <Label>Amount ({activeAccounts[0]?.currency || 'UGX'})</Label>
+              <Label>Amount ({activeAccounts[0]?.currency || getTenantCurrency()})</Label>
               <Input type="number" min="0" step="any" value={initForm.amount} onChange={(e) => setInitForm((f) => ({ ...f, amount: e.target.value }))} placeholder="0" />
             </div>
             {initForm.method === 'mobile_money' && (

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type InputHTMLAttrib
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Building2, ChevronsUpDown, ChevronLeft, ChevronRight, CircleDollarSign, Clock3, Globe2, Handshake, LoaderCircle, Megaphone, Package, Plus, Printer, RefreshCw, Search, Send, Share2, ShieldCheck, Sparkles, Store, Tags, UserPlus, UserRoundCheck, X } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
+import { getTenantCurrency } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/Popover'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
@@ -168,11 +169,11 @@ export default function ProcurementNetworkPage({ mode = 'buyer', section = 'mark
   const [sellerPaymentAccounts, setSellerPaymentAccounts] = useState<Record<string, Array<{ id: string; name: string; type: string; currency: string; paymentMethod: string }>>>({})
   const [sellerPaymentDraft, setSellerPaymentDraft] = useState<Record<string, { amount: string; accountId: string; reference: string }>>({})
   const [profile, setProfile] = useState({ sellerType: 'supplier', category: '', description: '', website: '', discoverable: false })
-  const [listingForm, setListingForm] = useState({ name: '', category: '', description: '', unit: 'Piece', price: '', currency: 'UGX', minimumQty: '1', availableQty: '', leadTimeDays: '', visibility: 'public' })
+  const [listingForm, setListingForm] = useState({ name: '', category: '', description: '', unit: 'Piece', price: '', currency: getTenantCurrency(), minimumQty: '1', availableQty: '', leadTimeDays: '', visibility: 'public' })
   const [campaignForm, setCampaignForm] = useState({ campaignType: (can('canCreateMarketplacePromotion') ? 'promotion' : 'ad') as 'promotion' | 'ad', listingId: '', title: '', message: '', startsAt: '', endsAt: '' })
   const campaignImagePreviews = useMemo(() => campaignImages.map((file) => ({ file, url: URL.createObjectURL(file) })), [campaignImages])
   useEffect(() => () => campaignImagePreviews.forEach(({ url }) => URL.revokeObjectURL(url)), [campaignImagePreviews])
-  const [rfqForm, setRfqForm] = useState({ title: '', notes: '', visibility: 'open', currency: 'UGX', deliveryAddress: '', sellerTenantIds: [] as string[], lines: [{ ...blankLine }] })
+  const [rfqForm, setRfqForm] = useState({ title: '', notes: '', visibility: 'open', currency: getTenantCurrency(), deliveryAddress: '', sellerTenantIds: [] as string[], lines: [{ ...blankLine }] })
   const [offerRequest, setOfferRequest] = useState<OfferRequestDraft | null>(null)
   const [activeRFQ, setActiveRFQ] = useState<RFQ | null>(null)
   const [quotes, setQuotes] = useState<any[]>([])

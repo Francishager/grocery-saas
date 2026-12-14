@@ -45,6 +45,8 @@ try {
     });
     console.log('Billing withdrawals schema ready.');
   }
+  await prisma.$executeRawUnsafe(`ALTER TABLE "${WITHDRAWALS_TABLE}" ADD COLUMN IF NOT EXISTS "idempotencyKey" TEXT`);
+  await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS "billing_withdrawals_idempotencyKey_key" ON "${WITHDRAWALS_TABLE}"("idempotencyKey")`);
 } catch (error) {
   console.error('Billing withdrawals schema ensure failed:', error);
   process.exitCode = 1;

@@ -10,12 +10,12 @@ import { auditLog } from "../utils/audit.js";
 import { resolveSubscriptionCharge, calculateBillingReminder, calculateDefaultSubscriptionEndDate } from "../utils/subscriptionPricing.js";
 import { getPesapalCallbackUrl, getPesapalIpnUrl, registerPesapalIpn, submitPesapalOrder } from "../services/pesapal.js";
 import { cancelManualSubscriptionPayment, extendSettledSubscriptionTerm, getRefundableSubscriptionPaymentAmount, getSubscriptionPaymentProgress, normalizeSubscriptionPaymentAmount, recordSubscriptionPaymentRefund, refreshSubscriptionPaymentStatus, syncBillingWithdrawalStatus, syncPendingGatewayPayments } from "../utils/subscriptionPayments.js";
-import { getBillingGatewaySummary, getMobileMoneyWalletBalance, normalizeMsisdn, sendMobileMoneyPayment } from "../services/paymentGateway.js";
+import { findRelworxPayoutByReference, getBillingGatewaySummary, getBillingPayoutGatewaySummary, getMobileMoneyWalletBalance, normalizeMsisdn, normalizeRelworxStatus, sendMobileMoneyPayment } from "../services/paymentGateway.js";
 import { ensureTenantAccountingSetup } from "../services/tenantAccountingSetupService.js";
 import { buildOwnerWelcomeEmail } from "../services/ownerWelcomeEmail.js";
 import { PLATFORM_JOB_PRESETS, PLATFORM_PERMISSION_DEFINITIONS, canDelegatePlatformPermissions, sanitizePlatformPermissions } from "../utils/platformPermissions.js";
 import { createRateLimiter } from "../middleware/rateLimit.js";
-import { getCountryPreset, listCountryPresets } from "../utils/countryPresets.js";
+import { getCountryPreset, listCountryPresets, resolveTenantLocale } from "../utils/countryPresets.js";
 
 const router = Router();
 const VALID_TENANT_STATUSES = new Set(["active", "suspended", "cancelled", "trial"]);
@@ -24,6 +24,12 @@ const ownerResetCodeLimiter = createRateLimiter({
   max: 5,
   keyGenerator: req => `${req.user?.id || 'unknown'}:${req.params?.id || 'unknown'}`,
   policyName: 'owner-reset-code',
+});
+const billingWithdrawalLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  keyGenerator: req => req.user?.id || 'unknown',
+  policyName: 'platform-billing-withdrawal',
 });
 
 router.get("/country-presets", authenticateToken, requirePlatformAdmin, (req, res) => {
@@ -542,12 +548,19 @@ router.get("/businesses", authenticateToken, requirePlatformAdmin, async (req, r
 // Create business
 router.post("/businesses", authenticateToken, requirePlatformAdmin, async (req, res) => {
   try {
-    const { name, slug: requestedSlug, email, phone, address, planId } = req.body;
+    const { name, slug: requestedSlug, email, phone, address, planId, country, currency, timezone } = req.body;
     if (!name) return res.status(400).json({ error: "Business name required" });
+
+    let locale;
+    try {
+      locale = resolveTenantLocale({ country, currency, timezone });
+    } catch (e) {
+      return res.status(400).json({ error: e.message });
+    }
 
     const slug = (requestedSlug || name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
     const tenant = await prisma.$transaction(async (tx) => {
-      const createdTenant = await tx.tenant.create({ data: { name, slug, email: email || `${slug}@placeholder.com`, phone, address, planId, status: "active", dateFormat: "DD/MM/YY" } });
+      const createdTenant = await tx.tenant.create({ data: { name, slug, email: email || `${slug}@placeholder.com`, phone, address, planId, status: "active", dateFormat: "DD/MM/YY", ...locale } });
       await ensureTenantAccountingSetup(tx, { tenantId: createdTenant.id, userId: req.user?.id, enableNewSetups: true });
       return createdTenant;
     });
@@ -1365,8 +1378,8 @@ router.post("/subscriptions/:id/payment-requests/:requestId/cancel", authenticat
 
 router.get("/billing/wallet-balance", authenticateToken, requirePlatformAdmin, async (req, res) => {
   try {
-    const summary = getBillingGatewaySummary();
-    if (!summary.configured) return res.status(503).json({ error: "Mobile money payments are not configured", missing: summary.missing });
+    const summary = getBillingPayoutGatewaySummary();
+    if (!summary.configured) return res.status(503).json({ error: "Mobile money payouts are not configured", missing: summary.missing });
     const currency = String(req.query.currency || "UGX").trim().toUpperCase();
     if (!/^[A-Z]{3}$/.test(currency)) return res.status(400).json({ error: "Enter a valid 3-letter currency code" });
     const balance = await getMobileMoneyWalletBalance(currency);
@@ -1390,10 +1403,10 @@ router.get("/billing/withdrawals", authenticateToken, requirePlatformAdmin, asyn
   }
 });
 
-router.post("/billing/withdrawals", authenticateToken, requirePlatformAdmin, async (req, res) => {
+router.post("/billing/withdrawals", authenticateToken, requirePlatformAdmin, billingWithdrawalLimiter, async (req, res) => {
   try {
-    const summary = getBillingGatewaySummary();
-    if (!summary.configured) return res.status(503).json({ error: "Mobile money payments are not configured", missing: summary.missing });
+    const summary = getBillingPayoutGatewaySummary();
+    if (!summary.configured) return res.status(503).json({ error: "Mobile money payouts are not configured", missing: summary.missing });
 
     let normalizedAmount;
     try {
@@ -1402,111 +1415,140 @@ router.post("/billing/withdrawals", authenticateToken, requirePlatformAdmin, asy
       return res.status(400).json({ error: error.message });
     }
     const currency = String(req.body?.currency || "UGX").trim().toUpperCase();
-    if (!/^[A-Z]{3}$/.test(currency)) return res.status(400).json({ error: "Enter a valid 3-letter currency code" });
+    const currencyPrefixes = { UGX: '+256', KES: '+254', TZS: '+255' };
+    const payoutLimits = { UGX: [500, 5000000], KES: [10, 70000], TZS: [500, 5000000] };
+    if (!currencyPrefixes[currency]) return res.status(400).json({ error: "Payouts currently support UGX, KES, and TZS" });
+    const [minimumAmount, maximumAmount] = payoutLimits[currency];
+    if (Number(normalizedAmount) < minimumAmount || Number(normalizedAmount) > maximumAmount) {
+      return res.status(400).json({ error: `${currency} payout amount must be between ${minimumAmount} and ${maximumAmount}` });
+    }
     const msisdn = normalizeMsisdn(req.body?.msisdn);
-    const networkProvider = String(req.body?.networkProvider || "").trim().toUpperCase().slice(0, 20) || null;
+    if (!msisdn.startsWith(currencyPrefixes[currency])) return res.status(400).json({ error: `Enter a recipient number with the ${currencyPrefixes[currency]} country code for ${currency}` });
     const notes = String(req.body?.notes || "").trim().slice(0, 500) || null;
+    const idempotencyKey = String(req.body?.idempotencyKey || '').trim();
+    if (!/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey)) return res.status(400).json({ error: 'A valid payout request key is required. Refresh the page and try again.' });
 
-    // IDEMPOTENCY CHECK: Prevent duplicate payouts to same phone number
-    const existingPending = await prisma.billingWithdrawal.findFirst({
+    const sameRequest = (withdrawal) => Number(withdrawal.amount) === Number(normalizedAmount)
+      && String(withdrawal.currency).toUpperCase() === currency
+      && withdrawal.msisdn === msisdn;
+    const existingByKey = await prisma.billingWithdrawal.findUnique({ where: { idempotencyKey } });
+    if (existingByKey) {
+      if (!sameRequest(existingByKey)) return res.status(409).json({ error: 'This payout request key was already used for different payout details.' });
+      return res.status(existingByKey.status === 'processing' ? 202 : 200).json({
+        message: existingByKey.status === 'processing'
+          ? 'This payout is already recorded and its provider outcome is being verified. Do not submit it again.'
+          : existingByKey.status === 'failed'
+            ? 'This payout request was already recorded as failed. Review payout history before making a new request.'
+          : 'This payout request was already recorded.',
+        withdrawal: { ...existingByKey, amount: existingByKey.amount.toString() },
+        idempotentReplay: true,
+      });
+    }
+
+    const existingUnsettled = await prisma.billingWithdrawal.findFirst({
       where: {
         msisdn,
         amount: new Prisma.Decimal(normalizedAmount),
-        status: "pending",
-        createdAt: { gte: new Date(Date.now() - 5 * 60 * 1000) }, // within 5 minutes
+        currency,
+        status: { in: ['pending', 'processing'] },
+        createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) },
       },
       orderBy: { createdAt: "desc" },
     });
 
-    if (existingPending) {
+    if (existingUnsettled) {
       return res.status(409).json({
-        error: "A pending payout to this phone number with the same amount already exists. Please check its status before retrying.",
-        existingWithdrawalId: existingPending.id,
-        existingReference: existingPending.reference,
-        createdAt: existingPending.createdAt,
+        error: "A matching payout is still unsettled. Check its status before requesting another payout.",
+        existingWithdrawalId: existingUnsettled.id,
+        existingReference: existingUnsettled.reference,
+        createdAt: existingUnsettled.createdAt,
       });
     }
 
-    // Use transaction to ensure atomicity between record creation and provider communication
-    const withdrawal = await prisma.$transaction(async (tx) => {
-      // Generate deterministic reference
-      const tempId = randomBytes(8).toString("hex").toUpperCase();
-      const reference = `WDR_${tempId}`;
-
-      const withdrawal = await tx.billingWithdrawal.create({
+    const reference = `WDR_${randomBytes(12).toString("hex").toUpperCase()}`;
+    let withdrawal;
+    try {
+      withdrawal = await prisma.billingWithdrawal.create({
         data: {
           amount: new Prisma.Decimal(normalizedAmount),
           currency,
           msisdn,
-          networkProvider,
           reference,
+          idempotencyKey,
           notes,
-          status: "processing", // Temporarily "processing" to indicate in-flight
+          status: "processing",
           requestedById: req.user?.id || null,
           requestedByEmail: req.user?.email || null,
         },
       });
-
-      try {
-        const payout = await sendMobileMoneyPayment({
-          amount: normalizedAmount,
-          msisdn,
-          currency,
-          reference,
-          description: `JibuSales payout${notes ? `: ${notes}` : ""}`,
-        });
-
-        // Update with internal reference and revert to pending in same transaction
-        const updated = await tx.billingWithdrawal.update({
-          where: { id: withdrawal.id },
-          data: {
-            internalReference: payout.internalReference,
-            status: "pending", // Back to pending after provider response
-          },
-        });
-
-        // Log success in transaction
-        await auditLog({
-          tenantId: "platform",
-          userId: req.user?.id || "unknown",
-          userEmail: req.user?.email || "",
-          action: "billing_withdrawal_initiated",
-          model: "BillingWithdrawal",
-          recordId: updated.id,
-          changes: { amount: normalizedAmount, currency, msisdn, reference, internalReference: payout.internalReference },
-          ip: req.ip || req.connection?.remoteAddress,
-          severity: "warning",
-        });
-
-        return updated;
-      } catch (sendError) {
-        // Mark as failed in transaction
-        await tx.billingWithdrawal.update({
-          where: { id: withdrawal.id },
-          data: {
-            status: "failed",
-            failureReason: String(sendError?.message || "Payout request failed").slice(0, 500),
-          },
-        });
-
-        // Log failure in transaction
-        await auditLog({
-          tenantId: "platform",
-          userId: req.user?.id || "unknown",
-          userEmail: req.user?.email || "",
-          action: "billing_withdrawal_failed",
-          model: "BillingWithdrawal",
-          recordId: withdrawal.id,
-          changes: { amount: normalizedAmount, currency, msisdn, reference, failureReason: String(sendError?.message).slice(0, 500) },
-          ip: req.ip || req.connection?.remoteAddress,
-          severity: "critical",
-        });
-
-        throw sendError;
+    } catch (createError) {
+      if (createError?.code === 'P2002') {
+        const racedRequest = await prisma.billingWithdrawal.findUnique({ where: { idempotencyKey } });
+        if (racedRequest && sameRequest(racedRequest)) {
+          return res.status(racedRequest.status === 'processing' ? 202 : 200).json({
+            message: 'This payout request was already recorded.', withdrawal: { ...racedRequest, amount: racedRequest.amount.toString() }, idempotentReplay: true,
+          });
+        }
       }
-    });
+      throw createError;
+    }
 
-    res.status(201).json({ message: "Payout request sent to the mobile money provider", withdrawal: { ...withdrawal, amount: withdrawal.amount.toString() } });
+    const writeAudit = (entry) => auditLog({
+      tenantId: "platform", userId: req.user?.id || "unknown", userEmail: req.user?.email || "",
+      model: "BillingWithdrawal", recordId: withdrawal.id, ip: req.ip || req.connection?.remoteAddress, ...entry,
+    }).catch(error => console.error('Billing withdrawal audit failed:', error?.message || error));
+
+    let payout;
+    try {
+      payout = await sendMobileMoneyPayment({
+        amount: normalizedAmount, msisdn, currency, reference,
+        description: `JibuSales payout${notes ? `: ${notes}` : ""}`,
+      });
+    } catch (sendError) {
+      const definitiveFailure = Boolean(sendError?.definitivePayoutFailure);
+      const failureReason = definitiveFailure
+        ? String(sendError?.message || "Relworx rejected the payout request").slice(0, 500)
+        : 'Provider response was inconclusive. Check Relworx transaction history before retrying.';
+      const updated = await prisma.billingWithdrawal.update({
+        where: { id: withdrawal.id },
+        data: { status: definitiveFailure ? 'failed' : 'processing', failureReason },
+      });
+      await writeAudit({
+        action: definitiveFailure ? 'billing_withdrawal_failed' : 'billing_withdrawal_outcome_uncertain',
+        changes: { amount: normalizedAmount, currency, msisdn, reference, failureReason },
+        severity: definitiveFailure ? 'critical' : 'warning',
+      });
+      if (definitiveFailure) return res.status(502).json({ error: failureReason, withdrawal: { ...updated, amount: updated.amount.toString() } });
+      return res.status(202).json({
+        message: 'The payout request is saved, but Relworx did not confirm the result. Check payout status; do not submit it again.',
+        withdrawal: { ...updated, amount: updated.amount.toString() },
+      });
+    }
+
+    let updated;
+    try {
+      updated = await prisma.billingWithdrawal.update({
+        where: { id: withdrawal.id },
+        data: { internalReference: payout.internalReference, status: 'pending', failureReason: null },
+      });
+    } catch (saveError) {
+      console.error('Relworx accepted payout but local status could not be updated:', { withdrawalId: withdrawal.id, reference });
+      await writeAudit({
+        action: 'billing_withdrawal_outcome_uncertain',
+        changes: { amount: normalizedAmount, currency, msisdn, reference, internalReference: payout.internalReference },
+        severity: 'critical',
+      });
+      return res.status(202).json({
+        message: 'Relworx accepted the payout request; local status is still processing. Reconcile this reference before retrying.',
+        withdrawal: { ...withdrawal, amount: withdrawal.amount.toString() },
+      });
+    }
+    await writeAudit({
+      action: 'billing_withdrawal_initiated',
+      changes: { amount: normalizedAmount, currency, msisdn, reference, internalReference: payout.internalReference },
+      severity: 'warning',
+    });
+    res.status(201).json({ message: "Payout request sent to the mobile money provider", withdrawal: { ...updated, amount: updated.amount.toString() } });
   } catch (err) {
     console.error("Billing withdrawal error:", err);
     res.status(502).json({ error: err.message || "Failed to send payout" });
@@ -1515,9 +1557,27 @@ router.post("/billing/withdrawals", authenticateToken, requirePlatformAdmin, asy
 
 router.post("/billing/withdrawals/:id/check-status", authenticateToken, requirePlatformAdmin, async (req, res) => {
   try {
-    const withdrawal = await prisma.billingWithdrawal.findUnique({ where: { id: req.params.id } });
+    let withdrawal = await prisma.billingWithdrawal.findUnique({ where: { id: req.params.id } });
     if (!withdrawal) return res.status(404).json({ error: "Withdrawal not found" });
-    if (!withdrawal.internalReference) return res.status(409).json({ error: "This payout has not been submitted to the provider yet" });
+    if (!withdrawal.internalReference) {
+      if (withdrawal.status !== 'processing') return res.status(409).json({ error: "This payout has not been submitted to the provider" });
+      const transaction = await findRelworxPayoutByReference(withdrawal.reference);
+      if (!transaction) return res.status(202).json({ message: 'Relworx has not returned this payout in transaction history yet. Keep it under review and do not submit it again.', withdrawal: { ...withdrawal, amount: withdrawal.amount.toString() } });
+      const amountMatches = transaction.amount == null || Number(transaction.amount) === Number(withdrawal.amount);
+      const currencyMatches = !transaction.currency || String(transaction.currency).toUpperCase() === withdrawal.currency;
+      if (!amountMatches || !currencyMatches) return res.status(409).json({ error: 'Relworx transaction details do not match the saved payout. Status was not changed.' });
+      const normalizedStatus = normalizeRelworxStatus(transaction.status);
+      const status = normalizedStatus === 'COMPLETED' ? 'completed' : normalizedStatus === 'FAILED' ? 'failed' : 'pending';
+      const updated = await prisma.billingWithdrawal.update({
+        where: { id: withdrawal.id },
+        data: {
+          status,
+          failureReason: status === 'failed' ? 'Relworx transaction history reports a failed payout.' : null,
+          completedAt: status === 'completed' ? new Date() : null,
+        },
+      });
+      return res.json({ message: 'Payout reconciled from Relworx transaction history.', withdrawal: { ...updated, amount: updated.amount.toString() } });
+    }
     const updated = await syncBillingWithdrawalStatus(prisma, withdrawal);
     res.json({ withdrawal: { ...updated, amount: updated.amount.toString() } });
   } catch (err) {

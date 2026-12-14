@@ -7,7 +7,7 @@ import multer from "multer";
 import cloudinary from "cloudinary";
 import { validateWorkingHours, validateTimezone, workingHoursAdmin } from "../utils/workingHours.js";
 import { validCoordinates } from "../utils/attendanceLocation.js";
-import { getCountryPreset } from "../utils/countryPresets.js";
+import { getCountryPreset, listCountryPresets } from "../utils/countryPresets.js";
 import { resolveTaxConfig } from "../utils/taxEngine.js";
 import { BUSINESS_CAPABILITIES, resolveBusinessProfile } from "../utils/businessProfile.js";
 
@@ -34,7 +34,7 @@ router.get("/", authenticateToken, requirePermission("canViewSettings"), async (
       where: { id: tenantId },
       select: {
         id: true, name: true, slug: true, email: true, phone: true, address: true, businessType: true, businessProfile: true, attendanceLatitude: true, attendanceLongitude: true, attendanceRadiusMeters: true,
-        logo: true, status: true, currency: true, timezone: true, dateFormat: true, taxRate: true,
+        logo: true, status: true, country: true, currency: true, timezone: true, dateFormat: true, taxRate: true,
         taxEnabled: true, taxId: true, receiptHeader: true, receiptFooter: true,
         createdAt: true, updatedAt: true, workingHours: true,
       },
@@ -58,7 +58,7 @@ router.get("/business-profile", authenticateToken, async (req, res) => {
       where: { id: tenantId },
       select: {
         id: true, name: true, slug: true, email: true, phone: true, address: true, businessType: true, businessProfile: true, attendanceLatitude: true, attendanceLongitude: true, attendanceRadiusMeters: true,
-        logo: true, currency: true, timezone: true, dateFormat: true, taxRate: true, taxEnabled: true, taxId: true,
+        logo: true, currency: true, country: true, timezone: true, dateFormat: true, taxRate: true, taxEnabled: true, taxId: true,
         receiptHeader: true, receiptFooter: true,
       },
     });
@@ -76,7 +76,7 @@ router.put("/", authenticateToken, requirePermission("canEditSettings"), async (
     const tenantId = tenantIdFromUser(req.user);
     if (!tenantId) return res.status(403).json({ error: "Tenant access required" });
 
-    const { name, email, phone, address, attendanceLatitude, attendanceLongitude, attendanceRadiusMeters, currency, timezone, dateFormat, taxRate, taxEnabled, taxId, receiptHeader, receiptFooter, businessProfile } = req.body;
+    const { name, email, phone, address, attendanceLatitude, attendanceLongitude, attendanceRadiusMeters, country, currency, timezone, dateFormat, taxRate, taxEnabled, taxId, receiptHeader, receiptFooter, businessProfile } = req.body;
     const data = {};
     if (businessProfile !== undefined) {
       if (businessProfile === null) {
@@ -119,7 +119,28 @@ router.put("/", authenticateToken, requirePermission("canEditSettings"), async (
       if (!Number.isInteger(radius) || radius < 25 || radius > 2000) return res.status(400).json({ error: 'Attendance radius must be between 25 and 2,000 metres.' });
       data.attendanceRadiusMeters = radius;
     }
-    if (currency !== undefined) data.currency = currency;
+    if (country !== undefined) {
+      const code = String(country || '').trim().toUpperCase().slice(0, 2);
+      const preset = getCountryPreset(code);
+      if (!preset) return res.status(400).json({ error: 'Unknown country. Pick a supported country.' });
+      const canChangeLocale = workingHoursAdmin(req.user) || req.user.permissions?.includes('canManageWorkingHours');
+      const current = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { country: true } });
+      const countryChanged = (current?.country || '').toUpperCase() !== code;
+      if (countryChanged && !canChangeLocale) {
+        return res.status(403).json({ error: 'Staff access management permission is required to change the business country.' });
+      }
+      data.country = code;
+      // Keep currency and timezone consistent with the country preset when the
+      // country actually changes, unless the caller overrides them explicitly.
+      if (countryChanged) {
+        if (currency === undefined) data.currency = preset.currency;
+        if (timezone === undefined) data.timezone = preset.timezone;
+      }
+    }
+    if (currency !== undefined) {
+      data.currency = String(currency).trim().toUpperCase().slice(0, 8);
+      if (data.currency.length < 3) return res.status(400).json({ error: 'Currency is required' });
+    }
     if (timezone !== undefined) {
       data.timezone = validateTimezone(timezone);
       if (!workingHoursAdmin(req.user) && !req.user.permissions?.includes('canManageWorkingHours')) {
@@ -139,7 +160,7 @@ router.put("/", authenticateToken, requirePermission("canEditSettings"), async (
       data,
       select: {
         id: true, name: true, slug: true, email: true, phone: true, address: true, attendanceLatitude: true, attendanceLongitude: true, attendanceRadiusMeters: true,
-        logo: true, status: true, currency: true, timezone: true, dateFormat: true, taxRate: true,
+        logo: true, status: true, country: true, currency: true, timezone: true, dateFormat: true, taxRate: true,
         taxEnabled: true, taxId: true, receiptHeader: true, receiptFooter: true, businessProfile: true,
         createdAt: true, updatedAt: true, workingHours: true,
       },
@@ -272,6 +293,13 @@ router.delete("/tax-components/:id", authenticateToken, requirePermission("canMa
     console.error("Delete tax component error:", err);
     res.status(500).json({ error: "Failed to delete tax component" });
   }
+});
+
+// Country presets for the business locale (country → currency/timezone defaults).
+// Available to any authenticated tenant user so the settings page can offer the
+// supported country list without platform-admin access.
+router.get("/country-presets", authenticateToken, (req, res) => {
+  res.json({ countries: listCountryPresets() });
 });
 
 // Suggested tax layers for the tenant's country (set at provisioning). These are

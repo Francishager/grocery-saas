@@ -77,9 +77,30 @@ export const COUNTRY_PRESETS = {
   MG: { name: 'Madagascar', currency: 'MGA', timezone: 'Indian/Antananarivo', taxRate: 20, taxEnabled: true, phoneCode: '+261' },
 }
 
+export const DEFAULT_COUNTRY_CODE = 'UG';
+
 export function getCountryPreset(code) {
   if (!code) return null
   return COUNTRY_PRESETS[String(code).trim().toUpperCase()] || null
+}
+
+// Resolve the tenant locale triple (country, currency, timezone). Country is
+// mandatory — it defaults to DEFAULT_COUNTRY_CODE and must be a supported
+// preset. Currency and timezone default to the country's preset values but may
+// be overridden explicitly (e.g. a business billing in USD).
+// Returns { country, currency, timezone } or throws an Error with a message
+// suitable for a 400 response.
+export function resolveTenantLocale({ country, currency, timezone } = {}) {
+  const code = String(country || DEFAULT_COUNTRY_CODE).trim().toUpperCase().slice(0, 2);
+  const preset = getCountryPreset(code);
+  if (!preset) throw new Error('Unknown country. Pick a supported country.');
+
+  const resolvedCurrency = String(currency || preset.currency).trim().toUpperCase().slice(0, 8);
+  if (!resolvedCurrency || resolvedCurrency.length < 3) throw new Error('Currency is required');
+  const resolvedTimezone = String(timezone || preset.timezone).trim().slice(0, 64);
+  if (!resolvedTimezone) throw new Error('Timezone is required');
+
+  return { country: code, currency: resolvedCurrency, timezone: resolvedTimezone };
 }
 
 export function listCountryPresets() {

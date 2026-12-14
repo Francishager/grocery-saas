@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { currencyApi, type LiveCurrencyRates } from '@/lib/api'
+import { getTenantCurrency } from '@/lib/utils'
 
 export function CurrencyRatesPanel({ baseCurrency }: { baseCurrency: string }) {
   const [data, setData] = useState<LiveCurrencyRates | null>(null)
@@ -10,7 +11,7 @@ export function CurrencyRatesPanel({ baseCurrency }: { baseCurrency: string }) {
   const [quoteCurrency, setQuoteCurrency] = useState('')
   const [showAllRates, setShowAllRates] = useState(false)
   const requestId = useRef(0)
-  const normalizedBase = String(baseCurrency || 'UGX').toUpperCase()
+  const normalizedBase = String(baseCurrency || getTenantCurrency()).toUpperCase()
 
   const refresh = useCallback(async () => {
     const currentRequestId = ++requestId.current

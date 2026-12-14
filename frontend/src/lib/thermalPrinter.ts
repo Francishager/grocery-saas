@@ -1,4 +1,5 @@
 import type { ReceiptPreview } from '@/lib/api'
+import { getTenantCurrency } from '@/lib/utils'
 
 /**
  * ESC/POS Thermal Printer Integration via Web Serial and Web Bluetooth APIs
@@ -457,7 +458,7 @@ export function buildEscPosReceiptCommands(receipt: ReceiptPreview): string[] {
   const align = (value: number) => bytes.push(0x1b, 0x61, value)
   const bold = (value: boolean) => bytes.push(0x1b, 0x45, value ? 1 : 0)
   const divider = () => text('--------------------------------')
-  const currency = receipt.transactionCurrency || receipt.baseCurrency || receipt.business.currency || 'UGX'
+  const currency = receipt.transactionCurrency || receipt.baseCurrency || receipt.business.currency || getTenantCurrency()
 
   align(1)
   bold(true)
@@ -484,7 +485,7 @@ export function buildEscPosReceiptCommands(receipt: ReceiptPreview): string[] {
   }
   if (receipt.items.length) divider()
 
-  const foreign = currency !== (receipt.baseCurrency || receipt.business.currency || 'UGX')
+  const foreign = currency !== (receipt.baseCurrency || receipt.business.currency || getTenantCurrency())
   const total = foreign ? Number(receipt.foreignTotal ?? receipt.total) : Number(receipt.total)
   text(`${receipt.amountLabel || 'TOTAL'} (${currency}): ${formatNum(total)}`)
   for (const detail of receipt.additionalDetails || []) {

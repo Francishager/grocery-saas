@@ -1,4 +1,5 @@
 import type { AdvisorVisual } from './advisorVisuals'
+import { getTenantCurrency } from './utils'
 
 type Data = NonNullable<AdvisorVisual['data']>
 export type CreativePalette = { accent: string; pale: string; secondary: string; ink: string; soft: string }
@@ -59,7 +60,7 @@ function fill(ctx: CanvasRenderingContext2D, color: string, box: Box) { ctx.fill
 function productText(data: Data) {
   if (!data.product) return ''
   const price = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 2 }).format(data.product.price)
-  return `${data.product.name}\nListed price: ${data.brand.currency || 'UGX'} ${price}${data.product.unit ? ` / ${data.product.unit}` : ''}`
+  return `${data.product.name}\nListed price: ${data.brand.currency || getTenantCurrency()} ${price}${data.product.unit ? ` / ${data.product.unit}` : ''}`
 }
 
 export function drawCreative(ctx: CanvasRenderingContext2D, data: Data, image: HTMLImageElement | null, logo: HTMLImageElement | null, palette: CreativePalette, height: number) {

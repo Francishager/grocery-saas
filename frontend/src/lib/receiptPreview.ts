@@ -1,4 +1,5 @@
 import type { ReceiptPreview } from '@/lib/api'
+import { getTenantCurrency } from '@/lib/utils'
 
 export interface ReceiptPreviewFallback {
   id?: string
@@ -52,8 +53,8 @@ export function buildReceiptPreviewFromData(data: ReceiptPreviewFallback): Recei
     customerName: data.customerName ?? null,
     paymentMethod: data.paymentMethod || 'cash',
     createdAt: data.createdAt || new Date().toISOString(),
-    baseCurrency: data.baseCurrency || data.business?.currency || 'UGX',
-    transactionCurrency: data.transactionCurrency || data.baseCurrency || data.business?.currency || 'UGX',
+    baseCurrency: data.baseCurrency || data.business?.currency || getTenantCurrency(),
+    transactionCurrency: data.transactionCurrency || data.baseCurrency || data.business?.currency || getTenantCurrency(),
     foreignTotal: data.foreignTotal ?? data.total ?? 0,
     exchangeRateToBase: data.exchangeRateToBase || 1,
     exchangeRateAsOf: data.exchangeRateAsOf ?? null,

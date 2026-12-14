@@ -1,4 +1,5 @@
 import { apiFetch } from '@/lib/api'
+import { getTenantCurrency } from '@/lib/utils'
 import { openReceiptPrintWindow, printHtmlInBrowser } from '@/lib/receiptPrint'
 
 export interface TransactionReceiptData {
@@ -42,7 +43,7 @@ export function printTransactionReceipt(data: TransactionReceiptData): boolean {
     const itemRows = printableItems.map(item => `<tr><td>${escapeHtml(item.name)}${item.unitName ? ` <span class="muted">(${escapeHtml(item.unitName)})</span>` : ''}</td><td>${Number(item.quantity || 0).toLocaleString()}</td><td>${Number(item.unitPrice || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td><td>${Number(item.discount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td><td>${Number(item.total || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td></tr>`).join('')
     const itemsHtml = itemRows ? `<table class="items"><thead><tr><th>${escapeHtml(data.itemsLabel || 'Item')}</th><th>Qty</th><th>Unit price</th><th>Discount</th><th>${data.itemsLabel ? 'Line total' : 'Total'}</th></tr></thead><tbody>${itemRows}</tbody></table>` : ''
     const logo = business.logo ? `<img class="logo" src="${escapeHtml(business.logo)}" alt="">` : ''
-    const amount = `${escapeHtml(data.currency || business.currency || 'UGX')} ${Number(data.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    const amount = `${escapeHtml(data.currency || business.currency || getTenantCurrency())} ${Number(data.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
     const date = new Date(data.date)
 
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(data.title)} ${escapeHtml(data.reference)}</title><style>

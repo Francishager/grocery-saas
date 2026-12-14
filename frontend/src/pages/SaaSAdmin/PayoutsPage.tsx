@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiFetch } from '../../lib/api'
 import { appConfirm, appNotify } from '../../lib/appFeedback'
 import { AlertCircle, ArrowDownToLine, Loader2, RefreshCw, Send, Wallet } from 'lucide-react'
@@ -19,19 +19,21 @@ interface Withdrawal {
   completedAt: string | null
 }
 
-const CURRENCIES = ['UGX', 'KES', 'TZS']
+const CURRENCY_PREFIXES: Record<string, string> = { UGX: '+256', KES: '+254', TZS: '+255' }
+const CURRENCIES = Object.keys(CURRENCY_PREFIXES)
+const PAYOUT_LIMITS: Record<string, [number, number]> = { UGX: [500, 5000000], KES: [10, 70000], TZS: [500, 5000000] }
 
 export default function PayoutsPage() {
   const [balance, setBalance] = useState<number | null>(null)
-  const [balanceCurrency, setBalanceCurrency] = useState('UGX')
   const [balanceLoading, setBalanceLoading] = useState(false)
   const [balanceError, setBalanceError] = useState('')
   const [withdrawals, setWithdrawals] = useState<Withdrawal[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [checkingId, setCheckingId] = useState<string | null>(null)
-  const [form, setForm] = useState({ amount: '', msisdn: '', currency: 'UGX', networkProvider: 'MTN', notes: '' })
+  const [form, setForm] = useState({ amount: '', msisdn: '', currency: 'UGX', notes: '' })
   const [submitting, setSubmitting] = useState(false)
+  const idempotencyKeyRef = useRef<string | null>(null)
 
   const fmt = (value: number | string, currency = 'UGX') =>
     new Intl.NumberFormat('en-US', { style: 'currency', currency, minimumFractionDigits: 0 }).format(Number(value))
@@ -42,19 +44,20 @@ export default function PayoutsPage() {
     const styles: Record<string, string> = {
       completed: 'bg-emerald-100 text-emerald-800 border-emerald-200',
       pending: 'bg-amber-100 text-amber-800 border-amber-200',
+      processing: 'bg-blue-100 text-blue-800 border-blue-200',
       failed: 'bg-red-100 text-red-800 border-red-200',
       cancelled: 'bg-slate-100 text-slate-600 border-slate-200',
     }
     return <span className={`inline-flex rounded-full border px-2.5 py-0.5 text-xs font-semibold capitalize ${styles[status] || styles.pending}`}>{status}</span>
   }
 
-  const loadBalance = useCallback(async (currency = balanceCurrency) => {
+  const loadBalance = useCallback(async (currency: string) => {
     setBalanceLoading(true)
     setBalanceError('')
     try {
       const res = await apiFetch(`/api/admin/billing/wallet-balance?currency=${encodeURIComponent(currency)}`)
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data?.error || 'Could not load wallet balance')
+      if (!res.ok) throw new Error([data?.error || 'Could not load wallet balance', data?.missing?.length ? `Missing: ${data.missing.join(', ')}` : ''].filter(Boolean).join(' · '))
       setBalance(Number(data?.balance ?? 0))
     } catch (error: any) {
       setBalance(null)
@@ -62,7 +65,7 @@ export default function PayoutsPage() {
     } finally {
       setBalanceLoading(false)
     }
-  }, [balanceCurrency])
+  }, [])
 
   const loadWithdrawals = useCallback(async () => {
     setLoading(true)
@@ -79,7 +82,7 @@ export default function PayoutsPage() {
     }
   }, [])
 
-  useEffect(() => { void loadBalance() }, [balanceCurrency])
+  useEffect(() => { void loadBalance(form.currency) }, [form.currency, loadBalance])
   useEffect(() => { void loadWithdrawals() }, [])
 
   const handleSubmit = async () => {
@@ -88,32 +91,53 @@ export default function PayoutsPage() {
       appNotify('Enter a valid payout amount.')
       return
     }
+    const [minimumAmount, maximumAmount] = PAYOUT_LIMITS[form.currency]
+    if (amount < minimumAmount || amount > maximumAmount) {
+      appNotify(`${form.currency} payouts must be between ${fmt(minimumAmount, form.currency)} and ${fmt(maximumAmount, form.currency)}.`)
+      return
+    }
     if (!form.msisdn.trim()) {
       appNotify('Enter the mobile money number to receive the payout.')
       return
     }
+    const recipientNumber = form.msisdn.replace(/[\s()-]/g, '')
+    const recipientE164 = recipientNumber.startsWith('+') ? recipientNumber : `+${recipientNumber}`
+    if (!recipientE164.startsWith(CURRENCY_PREFIXES[form.currency])) {
+      appNotify(`Enter the recipient number with the ${CURRENCY_PREFIXES[form.currency]} country code.`)
+      return
+    }
     const confirmed = await appConfirm(
-      `Send ${fmt(amount, form.currency)} to ${form.msisdn.trim()}${form.networkProvider ? ` (${form.networkProvider})` : ''}? This payout cannot be undone once the provider accepts it.`
+      `Send ${fmt(amount, form.currency)} to ${form.msisdn.trim()}? The mobile network is determined by the recipient number. This payout cannot be undone once Relworx accepts it.`
     )
     if (!confirmed) return
 
     setSubmitting(true)
     try {
+      idempotencyKeyRef.current ||= globalThis.crypto?.randomUUID?.() || `payout-${Date.now()}-${Math.random().toString(36).slice(2)}`
       const res = await apiFetch('/api/admin/billing/withdrawals', {
         method: 'POST',
         body: JSON.stringify({
           amount,
           msisdn: form.msisdn.trim(),
           currency: form.currency,
-          networkProvider: form.networkProvider || undefined,
           notes: form.notes.trim() || undefined,
+          idempotencyKey: idempotencyKeyRef.current,
         }),
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data?.error || 'Payout request failed')
+      if (!res.ok) {
+        if (res.status === 400 || res.status === 409 || data?.withdrawal?.status === 'failed') idempotencyKeyRef.current = null
+        if (res.status === 409 && data?.existingReference) {
+          appNotify(`${data?.error || 'A matching payout is still unsettled.'} Ref: ${data.existingReference}`)
+          await loadWithdrawals()
+          return
+        }
+        throw new Error(data?.error || 'Payout request failed')
+      }
+      idempotencyKeyRef.current = null
       appNotify(data?.message || 'Payout request sent.')
-      setForm({ amount: '', msisdn: '', currency: 'UGX', networkProvider: 'MTN', notes: '' })
-      await Promise.all([loadWithdrawals(), loadBalance()])
+      setForm(current => ({ ...current, amount: '', msisdn: '', notes: '' }))
+      await Promise.all([loadWithdrawals(), loadBalance(form.currency)])
     } catch (error: any) {
       appNotify(error?.message || 'Payout request failed.')
     } finally {
@@ -127,8 +151,8 @@ export default function PayoutsPage() {
       const res = await apiFetch(`/api/admin/billing/withdrawals/${withdrawal.id}/check-status`, { method: 'POST', body: JSON.stringify({}) })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data?.error || 'Could not verify payout status')
-      appNotify(`Payout status: ${data?.withdrawal?.status || 'unknown'}`)
-      await loadWithdrawals()
+      appNotify(data?.message || `Payout status: ${data?.withdrawal?.status || 'unknown'}`)
+      await Promise.all([loadWithdrawals(), loadBalance(form.currency)])
     } catch (error: any) {
       appNotify(error?.message || 'Could not verify payout status.')
     } finally {
@@ -156,13 +180,7 @@ export default function PayoutsPage() {
                 <Wallet className="h-5 w-5 text-blue-600" />
                 <h2 className="font-semibold">Collection wallet balance</h2>
               </div>
-              <select
-                value={balanceCurrency}
-                onChange={e => setBalanceCurrency(e.target.value)}
-                className="rounded-md border px-2 py-1 text-sm"
-              >
-                {CURRENCIES.map(currency => <option key={currency} value={currency}>{currency}</option>)}
-              </select>
+              <span className="rounded-md border px-2 py-1 text-sm font-medium">{form.currency}</span>
             </div>
             {balanceLoading ? (
               <div className="flex items-center gap-2 py-4 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" /> Checking balance…</div>
@@ -172,9 +190,9 @@ export default function PayoutsPage() {
                 <span>{balanceError}</span>
               </div>
             ) : (
-              <p className="text-3xl font-bold">{fmt(balance ?? 0, balanceCurrency)}</p>
+              <p className="text-3xl font-bold">{fmt(balance ?? 0, form.currency)}</p>
             )}
-            <p className="mt-2 text-xs text-gray-500">Available balance in the mobile money collection account.</p>
+            <p className="mt-2 text-xs text-gray-500">Live Relworx account balance in the selected payout currency.</p>
           </div>
 
           <div className="rounded-lg border bg-white p-6">
@@ -184,10 +202,11 @@ export default function PayoutsPage() {
             </div>
             <div className="space-y-3">
               <div>
-                <label className="mb-1 block text-xs font-medium text-gray-500">Amount</label>
+                <label className="mb-1 block text-xs font-medium text-gray-500">Amount ({form.currency})</label>
                 <input
                   type="number"
-                  min="1"
+                  min={PAYOUT_LIMITS[form.currency][0]}
+                  max={PAYOUT_LIMITS[form.currency][1]}
                   step="0.01"
                   inputMode="decimal"
                   value={form.amount}
@@ -195,28 +214,29 @@ export default function PayoutsPage() {
                   placeholder="0.00"
                   className="w-full rounded-lg border px-3 py-2 text-sm"
                 />
+                <p className="mt-1 text-xs text-gray-500">Allowed range: {fmt(PAYOUT_LIMITS[form.currency][0], form.currency)}–{fmt(PAYOUT_LIMITS[form.currency][1], form.currency)}.</p>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-gray-500">Payout currency</label>
+                <select
+                  value={form.currency}
+                  onChange={e => setForm(current => ({ ...current, currency: e.target.value, msisdn: '' }))}
+                  className="w-full rounded-lg border bg-white px-3 py-2 text-sm"
+                >
+                  {CURRENCIES.map(currency => <option key={currency} value={currency}>{currency}</option>)}
+                </select>
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-gray-500">Recipient mobile number</label>
+                  <label className="mb-1 block text-xs font-medium text-gray-500">Recipient number (include country code)</label>
                   <input
                     type="tel"
                     value={form.msisdn}
                     onChange={e => setForm({ ...form, msisdn: e.target.value })}
-                    placeholder="+256700000000"
+                    placeholder={`${CURRENCY_PREFIXES[form.currency]}700000000`}
                     className="w-full rounded-lg border px-3 py-2 text-sm"
                   />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-gray-500">Network</label>
-                  <select
-                    value={form.networkProvider}
-                    onChange={e => setForm({ ...form, networkProvider: e.target.value })}
-                    className="w-full rounded-lg border px-3 py-2 text-sm"
-                  >
-                    <option value="MTN">MTN</option>
-                    <option value="Airtel">Airtel</option>
-                  </select>
+                  <p className="mt-1 text-xs text-gray-500">Use a {CURRENCY_PREFIXES[form.currency]} number. Relworx determines the mobile network.</p>
                 </div>
               </div>
               <div>
@@ -239,7 +259,7 @@ export default function PayoutsPage() {
                 {submitting ? <Loader2 size={16} className="animate-spin" /> : <ArrowDownToLine size={16} />}
                 Send payout
               </button>
-              <p className="text-xs text-gray-500">The payout is sent to the mobile money wallet and confirmed asynchronously. Check the status below if it stays pending.</p>
+              <p className="text-xs text-gray-500">The payout is sent through Relworx and confirmed asynchronously. If the request outcome is uncertain, check its status before trying again.</p>
             </div>
           </div>
         </div>
@@ -278,7 +298,7 @@ export default function PayoutsPage() {
                       {withdrawal.notes && <div className="mt-0.5 text-xs text-gray-500">{withdrawal.notes}</div>}
                       {withdrawal.status === 'failed' && withdrawal.failureReason && <div className="mt-1 text-xs text-red-700">{withdrawal.failureReason}</div>}
                     </div>
-                    {withdrawal.status === 'pending' && withdrawal.internalReference && (
+                    {['pending', 'processing'].includes(withdrawal.status) && (
                       <button
                         type="button"
                         onClick={() => void handleCheckStatus(withdrawal)}

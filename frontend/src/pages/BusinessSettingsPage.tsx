@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Upload, Building2, MapPin, Receipt, Printer, CreditCard, Smartphone, Send, Loader2 } from 'lucide-react'
-import { settingsApi, subscriptionBillingApi } from '@/lib/api'
+import { apiFetch, settingsApi, subscriptionBillingApi } from '@/lib/api'
 import { cacheTenantFormattingSettings, DEFAULT_SYSTEM_DATE_FORMAT, getTenantCurrency } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -38,6 +38,7 @@ export default function BusinessSettingsPage() {
   const [billingAmountMode, setBillingAmountMode] = useState<'full' | 'custom'>('full')
   const [billingCustomAmount, setBillingCustomAmount] = useState('')
   const [activePaymentRequest, setActivePaymentRequest] = useState<any>(null)
+  const [countries, setCountries] = useState<any[]>([])
   const { toast } = useToast()
   const online = useOnlineStatus()
   const { user, hasPermission } = useJWTAuth()
@@ -47,6 +48,13 @@ export default function BusinessSettingsPage() {
   const canManageHours = user?.role === 'owner' || user?.role === 'saas_admin' || hasPermission('canManageWorkingHours')
 
   useEffect(() => { loadSettings() }, [online, canViewBusinessSettings])
+  useEffect(() => {
+    if (!online || !canViewBusinessSettings) return
+    apiFetch('/api/settings/country-presets')
+      .then(res => res.ok ? res.json() : null)
+      .then(data => { if (data?.countries) setCountries(data.countries) })
+      .catch(() => {})
+  }, [online, canViewBusinessSettings])
   useEffect(() => { if (online) void loadBilling() }, [online])
   useEffect(() => {
     if (!online) return
@@ -89,7 +97,7 @@ export default function BusinessSettingsPage() {
     finally { setBillingLoading(false) }
   }
 
-  const billingMoney = (value: number, currency = billing?.currency || settings?.currency || 'UGX') =>
+  const billingMoney = (value: number, currency = billing?.currency || settings?.currency || getTenantCurrency()) =>
     `${currency} ${new Intl.NumberFormat('en', { maximumFractionDigits: 2 }).format(Number(value || 0))}`
 
   const partialBalanceDue = Boolean(billing?.isPartiallyPaid && Number(billing?.amountDue) > 0)
@@ -338,6 +346,26 @@ export default function BusinessSettingsPage() {
               <div className="space-y-2">
                 <Label>Location Status</Label>
                 <div className="min-h-10 break-words text-sm text-muted-foreground">{locationPending ? 'Not saved yet' : settings.attendanceLatitude != null && settings.attendanceLongitude != null ? 'Configured' : 'Not configured'}{settings.attendanceLatitude != null && settings.attendanceLongitude != null && <div>{Number(settings.attendanceLatitude).toFixed(6)}, {Number(settings.attendanceLongitude).toFixed(6)}</div>}</div>
+              </div>
+              <div className="space-y-2">
+                <Label>Country</Label>
+                <select
+                  disabled={!canManageHours}
+                  value={settings.country || 'UG'}
+                  onChange={e => {
+                    const code = e.target.value
+                    const preset = countries.find((c: any) => c.code === code)
+                    setSettings((s: any) => ({
+                      ...s,
+                      country: code,
+                      ...(preset ? { currency: preset.currency, timezone: preset.timezone } : {}),
+                    }))
+                  }}
+                  className="h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
+                  {countries.length === 0 && <option value={settings.country || 'UG'}>{settings.country || 'UG'}</option>}
+                  {countries.map((c: any) => <option key={c.code} value={c.code}>{c.name} ({c.code})</option>)}
+                </select>
+                <p className="text-xs text-muted-foreground">Changing the country updates the default currency and timezone to match.</p>
               </div>
               <div className="space-y-2">
                 <Label>Currency</Label>
