@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
-import { Loader2, MoreHorizontal, Plus, RefreshCw } from 'lucide-react'
+import { Loader2, MoreHorizontal, Plus } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 
 type Stylist = { id: string; name: string; employeeId?: string | null; phone?: string | null; email?: string | null; role?: string; isActive: boolean }
@@ -59,7 +59,7 @@ export default function SalonStylistsPage() {
   }
 
   return <main className="mx-auto w-full max-w-[1440px] space-y-5 p-4 md:p-6">
-    <header className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-xl font-semibold">Salon Team</h1><p className="text-sm text-muted-foreground">Manage stylists, barbers, shampoo assistants, and other salon team members.</p></div><Button variant="outline" onClick={() => void load()} disabled={loading}><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button></header>
+    <header className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-xl font-semibold">Salon Team</h1><p className="text-sm text-muted-foreground">Manage stylists, barbers, shampoo assistants, and other salon team members.</p></div></header>
     {(hasPermission('canCreateSalonStylist') || hasPermission('canEditSalonStylist')) && <Card className="rounded-md"><CardHeader><CardTitle className="text-base">{editingId ? 'Edit team member' : 'Add team member'}</CardTitle></CardHeader><CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
       <div><Label>Name</Label><Input value={form.name} onChange={e => setForm(v => ({ ...v, name: e.target.value }))} placeholder="Team member name" /></div>
       <div><Label>HR employee ID (optional)</Label><Input value={form.employeeId} onChange={e => setForm(v => ({ ...v, employeeId: e.target.value }))} placeholder="Only if HR is enabled" /><p className="mt-1 text-xs text-muted-foreground">Salon staffing, appointments, and direct commission payments work without HR.</p></div>

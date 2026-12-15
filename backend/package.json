@@ -16,6 +16,7 @@
     "test:login-portal": "node --test tests/loginPortal.test.js",
     "test:waiter-portal": "node --test tests/waiterPortal.test.js",
     "test:billing": "node --test tests/receivableSourceBilling.test.js tests/restaurantAccountingIntegration.test.js tests/happyHourPricing.test.js tests/staffTill.test.js tests/serverTill.test.js tests/barQueueVisibility.test.js",
+    "test:subscription": "node --test tests/subscriptionPayments.test.js tests/subscriptionSharingIsolation.test.js",
     "test:owner-welcome": "node --test tests/ownerWelcomeEmail.test.js",
     "test:provisioning": "node --test tests/tenantProvisioning.test.js",
     "test:permissions": "node --test tests/permissions.test.js tests/manualJournalPolicy.test.js tests/financialYearClosing.test.js",

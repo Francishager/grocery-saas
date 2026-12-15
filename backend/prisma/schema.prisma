@@ -6545,7 +6545,7 @@ model SalonTimeOff {
   updatedAt       DateTime          @updatedAt
 
   @@index([tenantId, technicianId, startDate])
-  @@map("salon_time_off")
+  @@map("salon_time_offs")
 }
 
 // Per-business online booking configuration (one row per tenant).

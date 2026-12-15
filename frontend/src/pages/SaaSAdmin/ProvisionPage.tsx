@@ -205,10 +205,11 @@ export const ProvisionPage: React.FC = () => {
     e.preventDefault()
     if (!form.businessName.trim()) { setError('Business name is required'); return }
     if (!form.businessType) { setError('Business type is required'); return }
+    if (!form.planId) { setError('Subscription plan is required for this business'); return }
     if (form.subscriptionMode === 'shared') {
       if (!form.reuseExistingOwner) { setError('Use an existing owner login before sharing its subscription'); return }
       if (!form.subscriptionBillingTenantId) { setError('Choose the business whose subscription will be shared'); return }
-    } else if (!form.planId) { setError('Subscription plan is required'); return }
+    }
     if (!form.ownerEmail.trim()) { setError('Owner email is required'); return }
     if (!form.reuseExistingOwner && (!form.ownerPassword || form.ownerPassword.length < 12)) { setError('Password must be at least 12 characters'); return }
     setLoading(true)
@@ -265,7 +266,7 @@ export const ProvisionPage: React.FC = () => {
         </div>
         <h2 className="text-xl font-semibold">{result?.alreadyProvisioned ? 'Business Already Provisioned' : 'Business Provisioned!'}</h2>
         <p className="text-gray-500 mt-2">{result?.alreadyProvisioned ? 'This request matched the business already linked to this owner. No duplicate was created.' : 'The business and owner account have been created successfully.'}</p>
-        {result?.subscriptionMode === 'shared' && <div className="mt-4 rounded-md border border-blue-200 bg-blue-50 p-3 text-left text-sm text-blue-900"><p className="font-medium">Subscription shared</p><p className="mt-1">{result.planName || 'The existing plan'} is billed through {result.subscriptionBillingBusinessName || 'the selected billing business'}. Both businesses use that subscription term and payment history; their business records and plan limits remain separate.</p></div>}
+        {result?.subscriptionMode === 'shared' && <div className="mt-4 rounded-md border border-blue-200 bg-blue-50 p-3 text-left text-sm text-blue-900"><p className="font-medium">Payment billing shared</p><p className="mt-1">Payments and the subscription term are handled through {result.subscriptionBillingBusinessName || 'the selected billing business'}. This business keeps its selected plan, feature access, limits, and records.</p></div>}
         {result?.status === 'trial' && result.trialEndsAt && (
           <div className="mt-4 rounded-md border border-blue-200 bg-blue-50 p-3 text-left text-sm text-blue-900">
             <p className="font-medium">{result.subscriptionMode === 'shared' ? 'Existing subscription trial shared' : `Trial activated for ${result.trialDays} days`}</p>
@@ -399,11 +400,11 @@ export const ProvisionPage: React.FC = () => {
           </div>
           <div>
             <label className="block text-sm font-medium mb-1">Subscription Plan *</label>
-            <select value={form.planId} onChange={(e) => handleChange('planId', e.target.value)} disabled={form.subscriptionMode === 'shared'} className="w-full px-3 py-2 border rounded-lg disabled:bg-gray-100 disabled:text-gray-500">
+            <select value={form.planId} onChange={(e) => handleChange('planId', e.target.value)} className="w-full px-3 py-2 border rounded-lg">
               <option value="">Select a plan</option>
               {plans.map((p) => <option key={p.id} value={p.id}>{p.name} - {p.price} {p.currency}/{p.billingCycle}</option>)}
             </select>
-            {form.subscriptionMode === 'shared' && <p className="mt-1 text-xs text-gray-500">The new business inherits the selected billing business’s plan and term.</p>}
+            {form.subscriptionMode === 'shared' && <p className="mt-1 text-xs text-gray-500">This plan controls this business’s features and limits. Only subscription billing and payment history are shared.</p>}
           </div>
           <div className="rounded-md border p-4">
             <label className="flex items-start gap-3">
@@ -453,7 +454,7 @@ export const ProvisionPage: React.FC = () => {
               </label>
               <label className="flex items-start gap-3">
                 <input type="radio" name="subscription-mode" checked={form.subscriptionMode === 'shared'} onChange={() => handleChange('subscriptionMode', 'shared')} className="mt-1" />
-                <span><span className="block text-sm font-medium">Share an existing subscription</span><span className="block text-xs text-gray-500">One subscription payment covers both businesses. Their operations, records, feature overrides, and plan limits remain separate per business.</span></span>
+                <span><span className="block text-sm font-medium">Share payment billing</span><span className="block text-xs text-gray-500">One payment arrangement covers both businesses. Each business keeps its own selected plan, features, overrides, limits, and records.</span></span>
               </label>
             </div>
             {form.subscriptionMode === 'shared' && <div>

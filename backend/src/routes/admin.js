@@ -157,7 +157,7 @@ function subscriptionPayload(tenant) {
     startDate: tenant.subscriptionStart || tenant.createdAt,
     endDate: tenant.subscriptionEnd || null,
     trialEndsAt: tenant.trialEndsAt || null,
-    tenant: { id: tenant.id, name: tenant.name, status: tenant.status },
+    tenant: { id: tenant.id, name: tenant.name, status: tenant.status, subscriptionBillingTenantId: tenant.subscriptionBillingTenantId || null },
     customPrice: tenant.customPrice ?? null,
     customCurrency: tenant.customCurrency || null,
     customBillingCycle: tenant.customBillingCycle || null,
@@ -261,13 +261,28 @@ async function updateSubscription(req, res) {
 
     const tenant = await prisma.tenant.findUnique({ where: { id: req.params.id }, include: { plan: true } });
     if (!tenant) return res.status(404).json({ error: "Subscription not found" });
-    if (tenant.subscriptionBillingTenantId) return res.status(409).json({ error: "This business shares its subscription. Update billing from the linked billing business instead." });
-
     const targetPlanId = planId || tenant.planId;
     let plan;
     if (targetPlanId) {
       plan = await prisma.plan.findUnique({ where: { id: targetPlanId } });
       if (!plan) return res.status(404).json({ error: "Plan not found" });
+    }
+
+    if (tenant.subscriptionBillingTenantId) {
+      const independentPlanOnly = Object.keys(req.body || {}).every(key => key === 'planId') && Boolean(planId);
+      if (!independentPlanOnly) {
+        return res.status(409).json({ error: "This business shares payment billing. Its plan can be changed independently; payment terms are managed by the billing business." });
+      }
+      const snapshot = tenant.subscriptionBillingSnapshot && typeof tenant.subscriptionBillingSnapshot === 'object' && !Array.isArray(tenant.subscriptionBillingSnapshot)
+        ? { ...tenant.subscriptionBillingSnapshot, planId: targetPlanId }
+        : undefined;
+      const updatedTenant = await prisma.tenant.update({
+        where: { id: tenant.id },
+        data: { planId: targetPlanId, ...(snapshot ? { subscriptionBillingSnapshot: snapshot } : {}) },
+        include: { plan: true },
+      });
+      invalidateFeatureCache(tenant.id);
+      return res.json({ message: "Business plan updated independently. Shared payment billing is unchanged.", subscription: subscriptionPayload(updatedTenant) });
     }
 
     const normalizedStatus = normalizeTenantStatus(status);
@@ -465,7 +480,6 @@ async function updateSubscription(req, res) {
         OR: [{ paymentReminderStatus: null }, { paymentReminderStatus: { not: 'admin_suspended' } }],
       },
       data: {
-        planId: updatedTenant.planId,
         status: updatedTenant.status,
         subscriptionStart: updatedTenant.subscriptionStart,
         subscriptionEnd: updatedTenant.subscriptionEnd,
@@ -838,6 +852,8 @@ router.post("/subscription/upgrade", authenticateToken, requirePlatformAdmin, as
     if (!tenantId || !planId) return res.status(400).json({ error: "tenantId and planId required" });
     
     const oldTenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
+    if (!oldTenant) return res.status(404).json({ error: "Tenant not found" });
+    if (oldTenant.subscriptionBillingTenantId) return res.status(409).json({ error: "This business shares payment billing. Change its local plan from the business subscription editor." });
     await prisma.tenant.update({ where: { id: tenantId }, data: { planId, status: "active" } });
     invalidateFeatureCache(tenantId);
 
@@ -867,6 +883,9 @@ router.post("/subscription/downgrade", authenticateToken, requirePlatformAdmin, 
   try {
     const { tenantId, planId } = req.body;
     if (!tenantId || !planId) return res.status(400).json({ error: "tenantId and planId required" });
+    const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { subscriptionBillingTenantId: true } });
+    if (!tenant) return res.status(404).json({ error: "Tenant not found" });
+    if (tenant.subscriptionBillingTenantId) return res.status(409).json({ error: "This business shares payment billing. Change its local plan from the business subscription editor." });
     await prisma.tenant.update({ where: { id: tenantId }, data: { planId } });
     invalidateFeatureCache(tenantId);
     res.json({ message: "Subscription downgraded" });
@@ -881,6 +900,9 @@ router.post("/subscription/edit", authenticateToken, requirePlatformAdmin, async
   try {
     const { tenantId, planId, status } = req.body;
     if (!tenantId) return res.status(400).json({ error: "tenantId required" });
+    const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { subscriptionBillingTenantId: true } });
+    if (!tenant) return res.status(404).json({ error: "Tenant not found" });
+    if (tenant.subscriptionBillingTenantId) return res.status(409).json({ error: "This business shares payment billing. Change its local plan from the business subscription editor." });
     const data = {};
     if (planId) data.planId = planId;
     const normalizedStatus = normalizeTenantStatus(status);
@@ -1730,6 +1752,8 @@ router.patch('/tenants/:id/subscription-sharing', authenticateToken, requirePlat
         ? target.subscriptionBillingSnapshot || billingSnapshot(target)
         : billingSnapshot(target);
       const billingData = billingSnapshot(source);
+      delete billingData.planId;
+      if (target.subscriptionBillingTenantId && Object.hasOwn(snapshot, 'planId')) billingData.planId = snapshot.planId == null ? null : String(snapshot.planId);
       if (target.paymentReminderStatus === 'admin_suspended' && target.status === 'suspended') {
         billingData.status = 'suspended';
         billingData.paymentReminderStatus = 'admin_suspended';
@@ -1928,7 +1952,9 @@ router.post(["/create-tenant", "/provision-tenant"], authenticateToken, requireP
       return res.status(400).json({ error: 'Choose a separate or shared subscription.' });
     }
     const subscriptionMode = business?.subscriptionMode === 'shared' ? 'shared' : 'separate';
-    if (!business?.planId && subscriptionMode !== 'shared') return res.status(400).json({ error: "Subscription plan is required" });
+    if (!business?.planId) return res.status(400).json({ error: "A plan is required for each business, including businesses that share payment billing" });
+    const businessPlan = await prisma.plan.findUnique({ where: { id: String(business.planId) } });
+    if (!businessPlan) return res.status(404).json({ error: "The selected business plan was not found" });
     const ownerEmail = String(owner?.email || '').trim().toLowerCase();
     requestedOwnerReuse = owner?.reuseExistingAccount === true;
     if (!ownerEmail) return res.status(400).json({ error: "Owner email is required" });
@@ -2016,7 +2042,7 @@ router.post(["/create-tenant", "/provision-tenant"], authenticateToken, requireP
           address: business.address,
           businessType: business.businessType || null,
           status: billingSource ? billingSource.status : startTrial ? "trial" : "active",
-          planId: billingSource?.planId || business.planId,
+          planId: business.planId,
           subscriptionStart: billingSource ? billingSource.subscriptionStart : startTrial ? provisionedAt : null,
           subscriptionEnd: billingSource?.subscriptionEnd || null,
           trialEndsAt: billingSource ? billingSource.trialEndsAt : trialEndsAt,

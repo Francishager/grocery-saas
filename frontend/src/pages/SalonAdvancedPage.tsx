@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { apiFetch } from '@/lib/api'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { useToast } from '@/hooks/use-toast'
@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Bell, CalendarClock, CalendarDays, Copy, ExternalLink, Loader2, Package, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { Bell, CalendarClock, CalendarDays, Copy, ExternalLink, Loader2, Package, Plus, Trash2 } from 'lucide-react'
 
 type Stylist = { id: string; name: string; role?: string | null; isActive?: boolean }
 type WorkingHours = { id: string; dayOfWeek: number; startTime: string; endTime: string; breakStart?: string | null; breakEnd?: string | null }
@@ -45,6 +45,9 @@ export default function SalonAdvancedPage({ section }: { section: 'schedule' | '
   // schedule
   const [stylists, setStylists] = useState<Stylist[]>([])
   const [selectedTech, setSelectedTech] = useState('')
+  const [scheduleLoading, setScheduleLoading] = useState(false)
+  const [scheduleError, setScheduleError] = useState('')
+  const scheduleLoadId = useRef(0)
   const [timeOffs, setTimeOffs] = useState<TimeOff[]>([])
   const [dayDrafts, setDayDrafts] = useState<Record<number, { enabled: boolean; startTime: string; endTime: string; breakStart: string; breakEnd: string }>>({})
   const [timeOffForm, setTimeOffForm] = useState({ startDate: '', endDate: '', reason: '' })
@@ -78,16 +81,31 @@ export default function SalonAdvancedPage({ section }: { section: 'schedule' | '
   const canManagePackages = hasPermission(['canCreateSalonPackages', 'canEditSalonPackages', 'canRecordSalonPackagePurchase', 'canCancelSalonPackagePurchase'])
 
   const loadSchedule = useCallback(async (techId: string) => {
-    const data = await request(`/api/salon/technicians/${techId}/schedule`)
-    setTimeOffs(data.timeOffs || [])
-    const drafts: Record<number, { enabled: boolean; startTime: string; endTime: string; breakStart: string; breakEnd: string }> = {}
-    for (let day = 0; day < 7; day++) {
-      const row = (data.workingHours || []).find((w: WorkingHours) => w.dayOfWeek === day)
-      drafts[day] = row
-        ? { enabled: true, startTime: row.startTime, endTime: row.endTime, breakStart: row.breakStart || '', breakEnd: row.breakEnd || '' }
-        : { enabled: false, startTime: '09:00', endTime: '18:00', breakStart: '', breakEnd: '' }
+    const loadId = ++scheduleLoadId.current
+    setScheduleLoading(true)
+    setScheduleError('')
+    try {
+      const data = await request(`/api/salon/technicians/${techId}/schedule`)
+      if (loadId !== scheduleLoadId.current) return
+      setTimeOffs(data.timeOffs || [])
+      const drafts: Record<number, { enabled: boolean; startTime: string; endTime: string; breakStart: string; breakEnd: string }> = {}
+      for (let day = 0; day < 7; day++) {
+        const row = (data.workingHours || []).find((w: WorkingHours) => w.dayOfWeek === day)
+        drafts[day] = row
+          ? { enabled: true, startTime: row.startTime, endTime: row.endTime, breakStart: row.breakStart || '', breakEnd: row.breakEnd || '' }
+          : { enabled: false, startTime: '09:00', endTime: '18:00', breakStart: '', breakEnd: '' }
+      }
+      setDayDrafts(drafts)
+    } catch (error) {
+      if (loadId !== scheduleLoadId.current) return
+      const message = error instanceof Error ? error.message : 'Could not load team schedule.'
+      setScheduleError(message)
+      setTimeOffs([])
+      setDayDrafts({})
+      throw error
+    } finally {
+      if (loadId === scheduleLoadId.current) setScheduleLoading(false)
     }
-    setDayDrafts(drafts)
   }, [])
 
   const load = useCallback(async () => {
@@ -95,10 +113,10 @@ export default function SalonAdvancedPage({ section }: { section: 'schedule' | '
     try {
       if (section === 'schedule') {
         const data = await request('/api/salon/stylists')
-        const list: Stylist[] = Array.isArray(data) ? data : []
+        const list: Stylist[] = (Array.isArray(data) ? data : []).filter((person: Stylist) => person.isActive !== false)
         setStylists(list)
-        const target = selectedTech || list[0]?.id || ''
-        if (target) { setSelectedTech(target); await loadSchedule(target) }
+        setSelectedTech(current => list.some(person => person.id === current) ? current : list[0]?.id || '')
+        if (!list.length) { setTimeOffs([]); setDayDrafts({}); setScheduleError('') }
       } else if (section === 'booking') {
         const [settingsData, waitlistData] = await Promise.all([
           request('/api/salon/booking-settings').catch(() => null),
@@ -130,9 +148,13 @@ export default function SalonAdvancedPage({ section }: { section: 'schedule' | '
     } catch (error) {
       toast({ variant: 'destructive', title: error instanceof Error ? error.message : 'Unable to load Salon & Spa data' })
     } finally { setLoading(false) }
-  }, [section, selectedTech, waitlistStatus, range, toast, loadSchedule])
+  }, [section, waitlistStatus, range, toast])
 
   useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    if (section !== 'schedule' || !selectedTech) return
+    void loadSchedule(selectedTech).catch(error => toast({ variant: 'destructive', title: error instanceof Error ? error.message : 'Could not load team schedule' }))
+  }, [section, selectedTech, loadSchedule, toast])
 
   // ---------- schedule ----------
   const saveWorkingHours = async () => {
@@ -282,18 +304,18 @@ export default function SalonAdvancedPage({ section }: { section: 'schedule' | '
   return <div className="mx-auto w-full max-w-[1440px] space-y-5 p-4 md:p-6">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-lg bg-pink-100 text-pink-700 dark:bg-pink-950 dark:text-pink-200"><meta.icon className="h-5 w-5" /></div><div><h1 className="text-xl font-semibold">{meta.title}</h1><p className="text-sm text-muted-foreground">{meta.subtitle}</p></div></div>
-      <Button variant="outline" onClick={() => void load()} disabled={loading}><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button>
     </header>
 
     {loading ? <div className="flex min-h-40 items-center justify-center text-muted-foreground"><Loader2 className="mr-2 h-5 w-5 animate-spin" />Loading…</div> : section === 'schedule' ? (
-      <div className="grid gap-5 lg:grid-cols-[280px_1fr]">
-        <Card className="rounded-md"><CardHeader><CardTitle className="text-base">Team member</CardTitle></CardHeader><CardContent className="space-y-2">
-          {stylists.map(person => <button key={person.id} onClick={() => { setSelectedTech(person.id); void loadSchedule(person.id) }} className={`w-full rounded-lg border px-3 py-2 text-left text-sm ${selectedTech === person.id ? 'border-pink-500 bg-pink-50 font-medium' : 'hover:bg-muted/50'}`}>{person.name}<span className="ml-2 text-xs text-muted-foreground">{person.role || 'stylist'}</span></button>)}
+      <div className="grid min-w-0 gap-5 lg:grid-cols-[280px_minmax(0,1fr)]">
+        <Card className="rounded-md"><CardHeader><CardTitle className="text-base">Team member</CardTitle></CardHeader><CardContent className="max-h-72 space-y-2 overflow-y-auto lg:max-h-[calc(100vh-16rem)]">
+          {stylists.map(person => <button key={person.id} onClick={() => setSelectedTech(person.id)} className={`w-full rounded-lg border px-3 py-2 text-left text-sm ${selectedTech === person.id ? 'border-pink-500 bg-pink-50 font-medium dark:bg-pink-950/40' : 'hover:bg-muted/50'}`} aria-pressed={selectedTech === person.id}>{person.name}<span className="ml-2 text-xs text-muted-foreground">{person.role || 'stylist'}</span></button>)}
           {stylists.length === 0 && <p className="text-sm text-muted-foreground">No salon team profiles yet.</p>}
         </CardContent></Card>
-        {selectedTech && <div className="space-y-5">
+        {selectedTech && <div className="min-w-0 space-y-5">
           <Card className="rounded-md"><CardHeader><CardTitle className="text-base">Weekly working hours</CardTitle></CardHeader><CardContent>
-            <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-sm">
+            {scheduleLoading ? <div className="flex min-h-32 items-center justify-center text-sm text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" />Loading schedule…</div> : scheduleError ? <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{scheduleError}</p> : <>
+            <div className="hidden overflow-x-auto md:block"><table className="w-full min-w-[560px] text-sm">
               <thead className="bg-muted/60 text-left"><tr><th className="p-2">Day</th><th className="p-2">Working</th><th className="p-2">Start</th><th className="p-2">End</th><th className="p-2">Break</th><th className="p-2">Break end</th></tr></thead>
               <tbody>{DAY_NAMES.map((name, day) => { const draft = dayDrafts[day] || { enabled: false, startTime: '09:00', endTime: '18:00', breakStart: '', breakEnd: '' }; return <tr key={day} className="border-t">
                 <td className="p-2 font-medium">{name}</td>
@@ -304,7 +326,12 @@ export default function SalonAdvancedPage({ section }: { section: 'schedule' | '
                 <td className="p-2"><Input type="time" className="w-28" value={draft.breakEnd} disabled={!draft.enabled || !canEditSchedule} onChange={e => setDayDrafts(v => ({ ...v, [day]: { ...draft, breakEnd: e.target.value } }))} /></td>
               </tr> })}</tbody>
             </table></div>
-            {canEditSchedule && <div className="mt-4"><Button onClick={() => void saveWorkingHours()} disabled={saving}>{saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}Save working hours</Button></div>}
+            <div className="space-y-3 md:hidden">{DAY_NAMES.map((name, day) => { const draft = dayDrafts[day] || { enabled: false, startTime: '09:00', endTime: '18:00', breakStart: '', breakEnd: '' }; return <div key={day} className="rounded-md border p-3">
+              <div className="mb-3 flex items-center justify-between gap-3"><span className="font-medium">{name}</span><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.enabled} disabled={!canEditSchedule} onChange={e => setDayDrafts(v => ({ ...v, [day]: { ...draft, enabled: e.target.checked } }))} />Working</label></div>
+              <div className="grid grid-cols-2 gap-3"><div><Label className="text-xs">Start</Label><Input type="time" value={draft.startTime} disabled={!draft.enabled || !canEditSchedule} onChange={e => setDayDrafts(v => ({ ...v, [day]: { ...draft, startTime: e.target.value } }))} /></div><div><Label className="text-xs">End</Label><Input type="time" value={draft.endTime} disabled={!draft.enabled || !canEditSchedule} onChange={e => setDayDrafts(v => ({ ...v, [day]: { ...draft, endTime: e.target.value } }))} /></div><div><Label className="text-xs">Break starts</Label><Input type="time" value={draft.breakStart} disabled={!draft.enabled || !canEditSchedule} onChange={e => setDayDrafts(v => ({ ...v, [day]: { ...draft, breakStart: e.target.value } }))} /></div><div><Label className="text-xs">Break ends</Label><Input type="time" value={draft.breakEnd} disabled={!draft.enabled || !canEditSchedule} onChange={e => setDayDrafts(v => ({ ...v, [day]: { ...draft, breakEnd: e.target.value } }))} /></div></div>
+            </div> })}</div>
+            </>}
+            {canEditSchedule && !scheduleError && !scheduleLoading && <div className="mt-4"><Button onClick={() => void saveWorkingHours()} disabled={saving}>{saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}Save working hours</Button></div>}
             {!canEditSchedule && <p className="mt-3 text-xs text-muted-foreground">You have view-only access to schedules.</p>}
           </CardContent></Card>
           <Card className="rounded-md"><CardHeader><CardTitle className="text-base">Upcoming time off</CardTitle></CardHeader><CardContent className="space-y-4">
@@ -314,10 +341,12 @@ export default function SalonAdvancedPage({ section }: { section: 'schedule' | '
               <div><Label>Reason</Label><Input value={timeOffForm.reason} onChange={e => setTimeOffForm(v => ({ ...v, reason: e.target.value }))} placeholder="Leave, appointment…" /></div>
               <div className="flex items-end"><Button variant="outline" onClick={() => void addTimeOff()} disabled={saving}>Add</Button></div>
             </div>}
-            <div className="overflow-x-auto"><table className="w-full text-sm">
+            <div className="hidden overflow-x-auto md:block"><table className="w-full text-sm">
               <thead className="bg-muted/60 text-left"><tr><th className="p-2">Dates</th><th className="p-2">Reason</th><th className="p-2 text-right">Actions</th></tr></thead>
               <tbody>{timeOffs.map(off => <tr key={off.id} className="border-t"><td className="p-2">{new Date(off.startDate).toLocaleDateString()} – {new Date(off.endDate).toLocaleDateString()}</td><td className="p-2">{off.reason || '—'}</td><td className="p-2 text-right">{canEditSchedule && <Button variant="ghost" size="sm" onClick={() => void removeTimeOff(off.id)} disabled={saving}><Trash2 className="h-4 w-4 text-destructive" /></Button>}</td></tr>)}</tbody>
-            </table>{timeOffs.length === 0 && <p className="p-4 text-sm text-muted-foreground">No upcoming time off.</p>}</div>
+            </table></div>
+            <div className="space-y-2 md:hidden">{timeOffs.map(off => <div key={off.id} className="flex items-start justify-between gap-3 rounded-md border p-3"><div className="min-w-0"><div className="text-sm font-medium">{new Date(off.startDate).toLocaleDateString()} – {new Date(off.endDate).toLocaleDateString()}</div><div className="break-words text-sm text-muted-foreground">{off.reason || 'No reason provided'}</div></div>{canEditSchedule && <Button variant="ghost" size="sm" aria-label="Remove time off" onClick={() => void removeTimeOff(off.id)} disabled={saving}><Trash2 className="h-4 w-4 text-destructive" /></Button>}</div>)}</div>
+            {timeOffs.length === 0 && <p className="p-4 text-sm text-muted-foreground">No upcoming time off.</p>}
           </CardContent></Card>
         </div>}
       </div>

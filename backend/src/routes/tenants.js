@@ -189,7 +189,7 @@ router.get("/me/billing-reminder", authenticateToken, async (req, res) => {
       billingShared: tenant.id !== businessTenant.id,
       billingBusinessName: tenant.id !== businessTenant.id ? tenant.name : null,
       currency: resolveSubscriptionCharge(tenant.plan || {}, tenant).currency,
-      planName: tenant.plan?.name || 'Subscription',
+      planName: businessTenant.plan?.name || tenant.plan?.name || 'Subscription',
       billingCycle: charge.billingCycle,
       isAnnualPartialPayment,
       isAnnualPartialReminderWindow: isAnnualPartialPayment && partialReminderWindow.isInWindow,
@@ -706,12 +706,25 @@ router.put("/:id/plan", authenticateToken, requirePlatformAdmin, async (req, res
     const { planId, subscriptionStart, subscriptionEnd, trialEndsAt } = req.body;
     if (!planId) return res.status(400).json({ error: "planId required" });
 
-    const currentTenant = await prisma.tenant.findUnique({ where: { id: req.params.id }, select: { subscriptionBillingTenantId: true } });
+    const currentTenant = await prisma.tenant.findUnique({ where: { id: req.params.id }, select: { id: true, subscriptionBillingTenantId: true, subscriptionBillingSnapshot: true } });
     if (!currentTenant) return res.status(404).json({ error: "Tenant not found" });
-    if (currentTenant.subscriptionBillingTenantId) return res.status(409).json({ error: "This business shares its subscription. Change the billing business or detach it first." });
-
     const plan = await prisma.plan.findUnique({ where: { id: planId } });
     if (!plan) return res.status(404).json({ error: "Plan not found" });
+    if (currentTenant.subscriptionBillingTenantId) {
+      if (subscriptionStart !== undefined || subscriptionEnd !== undefined || trialEndsAt !== undefined) {
+        return res.status(409).json({ error: "This business shares payment billing. Its plan can change independently, but subscription dates are controlled by the billing business." });
+      }
+      const snapshot = currentTenant.subscriptionBillingSnapshot && typeof currentTenant.subscriptionBillingSnapshot === 'object' && !Array.isArray(currentTenant.subscriptionBillingSnapshot)
+        ? { ...currentTenant.subscriptionBillingSnapshot, planId }
+        : undefined;
+      const tenant = await prisma.tenant.update({
+        where: { id: currentTenant.id },
+        data: { planId, ...(snapshot ? { subscriptionBillingSnapshot: snapshot } : {}) },
+        include: { plan: true },
+      });
+      invalidateFeatureCache(currentTenant.id);
+      return res.json({ message: "Business plan updated independently. Shared payment billing is unchanged.", tenant });
+    }
 
     // Build subscription data
     const data = { planId };

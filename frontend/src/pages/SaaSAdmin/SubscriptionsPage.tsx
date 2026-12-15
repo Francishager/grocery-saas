@@ -7,7 +7,7 @@ import { CreditCard, Search, Loader2, RefreshCw, X, ArrowRightLeft, Calendar, Ba
 
 interface Subscription {
   id: string; status: string; startDate: string; endDate: string | null; trialEndsAt: string | null
-  tenant: { id: string; name: string; status: string }
+  tenant: { id: string; name: string; status: string; subscriptionBillingTenantId?: string | null }
   price?: number
   currency?: string
   billingCycle?: string
@@ -70,6 +70,7 @@ function formatSubscriptionCurrency(value: number, currency: string) {
 }
 
 function getSubscriptionArrearsEstimate(subscription: Subscription, now = new Date()) {
+  if (subscription.tenant?.subscriptionBillingTenantId) return null
   const status = String(subscription.tenant?.status || subscription.status || '').toLowerCase()
   if (status === 'trial' || status === 'cancelled') return null
   const cycle = String(subscription.customBillingCycle || subscription.billingCycle || subscription.plan?.billingCycle || 'monthly').toLowerCase() === 'yearly' ? 'yearly' : 'monthly'
@@ -523,35 +524,37 @@ export const SubscriptionsPage: React.FC = () => {
     try {
       const body: Record<string, string | boolean> = {}
       if (selectedPlanId) body.planId = selectedPlanId
-      if (tenantStatus) body.status = tenantStatus
-      if (subStart) body.subscriptionStart = subStart
-      if (!autoEnd && subEnd) body.subscriptionEnd = subEnd
-      if (tenantStatus === 'trial') {
-        if (trialDays) body.trialDays = trialDays
-        else if (trialEnd) body.trialEndsAt = trialEnd
+      if (!selected.tenant.subscriptionBillingTenantId) {
+        if (tenantStatus) body.status = tenantStatus
+        if (subStart) body.subscriptionStart = subStart
+        if (!autoEnd && subEnd) body.subscriptionEnd = subEnd
+        if (tenantStatus === 'trial') {
+          if (trialDays) body.trialDays = trialDays
+          else if (trialEnd) body.trialEndsAt = trialEnd
+        }
+        if (planPrice !== '') body.customPrice = planPrice
+        if (customCurrency) body.customCurrency = customCurrency
+        if (customBillingCycle) body.customBillingCycle = customBillingCycle
+        if (monthlyServiceFee !== '') body.monthlyServiceFee = monthlyServiceFee
+        if (annualServiceFee !== '') body.annualServiceFee = annualServiceFee
+        if (staticIpFee !== '') body.staticIpFee = staticIpFee
+        body.billingChargeMode = billingChargeMode
+        if (gracePeriodDays !== '') body.gracePeriodDays = gracePeriodDays
+        if (readOnlyPeriodDays !== '') body.readOnlyPeriodDays = readOnlyPeriodDays
+        if (reminderDaysBeforeDue !== '') body.reminderDaysBeforeDue = reminderDaysBeforeDue
+        if (planMaxUsers) body.maxUsers = planMaxUsers
+        if (planMaxProducts) body.maxProducts = planMaxProducts
+        if (autoEnd) body.autoEnd = true
       }
-      if (planPrice !== '') body.customPrice = planPrice
-      if (customCurrency) body.customCurrency = customCurrency
-      if (customBillingCycle) body.customBillingCycle = customBillingCycle
-      if (monthlyServiceFee !== '') body.monthlyServiceFee = monthlyServiceFee
-      if (annualServiceFee !== '') body.annualServiceFee = annualServiceFee
-      if (staticIpFee !== '') body.staticIpFee = staticIpFee
-      body.billingChargeMode = billingChargeMode
-      if (gracePeriodDays !== '') body.gracePeriodDays = gracePeriodDays
-      if (readOnlyPeriodDays !== '') body.readOnlyPeriodDays = readOnlyPeriodDays
-      if (reminderDaysBeforeDue !== '') body.reminderDaysBeforeDue = reminderDaysBeforeDue
-      if (planMaxUsers) body.maxUsers = planMaxUsers
-      if (planMaxProducts) body.maxProducts = planMaxProducts
-      if (autoEnd) body.autoEnd = true
       const res = await apiFetch(`/api/admin/subscriptions/${selected.id}`, { method: 'PUT', body: JSON.stringify(body) })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data?.error || 'Failed to update subscription')
-      if (autoEnd && !data?.subscription?.endDate) {
+      if (!selected.tenant.subscriptionBillingTenantId && autoEnd && !data?.subscription?.endDate) {
         throw new Error('The subscription was updated, but the server did not return a calculated end date. Keep this editor open and retry after checking the backend deployment.')
       }
       await fetchData()
       setSelected(null)
-      appNotify(autoEnd ? `Subscription saved through ${new Date(data.subscription.endDate).toLocaleDateString('en-GB')}.` : 'Subscription updated.')
+      appNotify(selected.tenant.subscriptionBillingTenantId ? 'Business plan updated; shared payment billing is unchanged.' : autoEnd ? `Subscription saved through ${new Date(data.subscription.endDate).toLocaleDateString('en-GB')}.` : 'Subscription updated.')
     } catch (error) { appNotify(error instanceof Error ? error.message : 'Request failed') }
     finally { setChanging(null) }
   }
@@ -928,6 +931,7 @@ export const SubscriptionsPage: React.FC = () => {
               <input value={requestDescription} onChange={e => setRequestDescription(e.target.value)} maxLength={500} className="mt-3 w-full rounded-lg border px-3 py-2 text-sm" placeholder="What is this payment for? (shown to the business, optional)" />
             </section>
 
+            {!selected.tenant.subscriptionBillingTenantId && <>
             <div className="border-t pt-4 mb-4">
               <label className="block text-sm font-medium mb-2">Tenant Status</label>
               <select value={tenantStatus} onChange={(e) => { setTenantStatus(e.target.value); if (e.target.value === 'trial' && !trialDays && !trialEnd) setTrialDays('14') }} className="w-full px-3 py-2 border rounded-lg text-sm">
@@ -975,6 +979,8 @@ export const SubscriptionsPage: React.FC = () => {
               )}
             </div>
 
+            </>}
+
             <div className="border-t pt-4">
               <label className="block text-sm font-medium mb-2">Plan Details</label>
               <div className="space-y-3">
@@ -984,6 +990,15 @@ export const SubscriptionsPage: React.FC = () => {
                     {plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </select>
                 </div>
+                {selected.tenant.subscriptionBillingTenantId ? (
+                  <>
+                    <p className="text-sm text-gray-600">This plan controls this business’s features and limits. Payment records, invoice pricing, and subscription dates are managed by its billing business.</p>
+                    <button onClick={handleSave} disabled={changing === selected.id} className="w-full px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 flex items-center justify-center gap-2">
+                      {changing === selected.id ? <Loader2 size={16} className="animate-spin" /> : <CreditCard size={16} />}
+                      Save Business Plan
+                    </button>
+                  </>
+                ) : <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-medium text-gray-500 mb-1">Tenant-specific price override</label>
@@ -1069,6 +1084,7 @@ export const SubscriptionsPage: React.FC = () => {
                   {changing === selected.id ? <Loader2 size={16} className="animate-spin" /> : <CreditCard size={16} />}
                   Save Subscription Plan
                 </button>
+                </>}
               </div>
             </div>
             <button onClick={() => setSelected(null)} className="mt-4 w-full px-4 py-2 border rounded-lg hover:bg-gray-50">Cancel</button>

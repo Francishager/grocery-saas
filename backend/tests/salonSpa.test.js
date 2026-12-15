@@ -178,3 +178,22 @@ test('Salon coordinator can be delegated stylist and chair assignment separately
   assert.match(serviceRoutes, /You do not have permission to assign a Salon chair/);
   assert.match(serviceRoutes, /validateChairSlot\(tx, \{ tenantId: tenant, chairId/);
 });
+
+test('Salon team schedules query the bootstrapped time-off table and stay usable on mobile without refresh controls', async () => {
+  const schema = await read('../prisma/schema.prisma');
+  const runtimeSchema = await read('../src/scripts/ensure-salon-advanced-schema.js');
+  const salonRoutes = await read('../routes/salon.js');
+  const schedulePage = await read('../../frontend/src/pages/SalonAdvancedPage.tsx');
+  const salonPages = await Promise.all([
+    read('../../frontend/src/pages/SalonAdvancedPage.tsx'),
+    read('../../frontend/src/pages/SalonPage.tsx'),
+    read('../../frontend/src/pages/SalonStylistsPage.tsx'),
+  ]);
+  assert.match(runtimeSchema, /CREATE TABLE IF NOT EXISTS salon_time_offs/);
+  assert.match(schema, /model SalonTimeOff\s*\{[\s\S]*?@@map\("salon_time_offs"\)/);
+  assert.match(salonRoutes, /prisma\.salonTimeOff\.findMany/);
+  assert.match(schedulePage, /filter\(\(person: Stylist\) => person\.isActive !== false\)/);
+  assert.match(schedulePage, /setScheduleError\(message\)/);
+  assert.match(schedulePage, /md:hidden/);
+  assert.ok(salonPages.every(page => !page.includes('RefreshCw')));
+});

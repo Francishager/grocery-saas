@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Armchair, Award, Loader2, MoreHorizontal, Plus, RefreshCw, Save } from 'lucide-react'
+import { Armchair, Award, Loader2, MoreHorizontal, Plus, Save } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 
 type Chair = { id: string; name: string; code?: string | null; location?: string | null; branchId?: string | null; branch?: { id: string; name: string } | null; isActive: boolean; notes?: string | null }
@@ -127,7 +127,6 @@ export default function SalonPage({ section }: { section: 'chairs' | 'commission
   return <div className="mx-auto w-full max-w-[1440px] space-y-5 p-4 md:p-6">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex items-center gap-3"><div className="flex h-10 w-10 items-center justify-center rounded-lg bg-pink-100 text-pink-700 dark:bg-pink-950 dark:text-pink-200">{section === 'chairs' ? <Armchair className="h-5 w-5" /> : <Award className="h-5 w-5" />}</div><div><h1 className="text-xl font-semibold">{title}</h1><p className="text-sm text-muted-foreground">{section === 'chairs' ? 'Manage bookable chairs and stations by branch.' : 'Set commission rules and review completed-service earnings for payroll.'}</p></div></div>
-      <Button variant="outline" onClick={() => void load()} disabled={loading}><RefreshCw className="mr-2 h-4 w-4" />Refresh</Button>
     </header>
 
     {section === 'chairs' && canManageChairs && <Card className="rounded-md"><CardHeader><CardTitle className="text-base">{editingChair ? 'Edit chair or station' : 'Add chair or station'}</CardTitle></CardHeader><CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">

@@ -119,8 +119,8 @@ export const BusinessesPage: React.FC = () => {
 
   const saveSubscriptionSharing = async (billingTenantId: string | null) => {
     if (!selected) return
-    if (billingTenantId && !(await appConfirm(`Link ${selected.name} to the selected business’s subscription? Its standalone subscription settings will be saved so they can be restored if you detach it later.`))) return
-    if (!billingTenantId && !(await appConfirm(`Detach ${selected.name} from shared billing and restore its saved standalone subscription settings?`))) return
+    if (billingTenantId && !(await appConfirm(`Share payment billing for ${selected.name} through the selected business? Its plan, feature access, limits, and records will remain separate.`))) return
+    if (!billingTenantId && !(await appConfirm(`Stop sharing payment billing for ${selected.name}? Its current plan and business data will remain unchanged.`))) return
     setBillingSharingBusy(true)
     try {
       const response = await apiFetch(`/api/admin/tenants/${selected.id}/subscription-sharing`, {
@@ -189,8 +189,10 @@ export const BusinessesPage: React.FC = () => {
     setPlanChanging(planId)
     try {
       const body: Record<string, string> = { planId }
-      if (subStart) body.subscriptionStart = subStart
-      if (!autoEnd && subEnd) body.subscriptionEnd = subEnd
+      if (!tenant.subscriptionBillingTenantId) {
+        if (subStart) body.subscriptionStart = subStart
+        if (!autoEnd && subEnd) body.subscriptionEnd = subEnd
+      }
       const res = await apiFetch(`/api/tenants/${tenant.id}/plan`, {
         method: 'PUT',
         body: JSON.stringify(body),
@@ -373,7 +375,7 @@ export const BusinessesPage: React.FC = () => {
             </section>
             <section className="mt-5 border-t pt-4" aria-label="Subscription sharing management">
               <h3 className="text-sm font-semibold">Subscription billing</h3>
-              <p className="mt-1 text-xs text-muted-foreground">Attach this business to another active subscription owned by the same account. Its current standalone billing settings are saved for a later detach.</p>
+              <p className="mt-1 text-xs text-muted-foreground">Share payment billing with another business owned by the same account. This business keeps its own plan, feature access, limits, and records.</p>
               <label className="mt-3 block text-sm">
                 Billing business
                 <select value={billingBusinessId} onChange={event => setBillingBusinessId(event.target.value)} disabled={billingBusinessesLoading || billingSharingBusy} className="mt-1 w-full rounded-md border bg-background px-3 py-2 text-sm disabled:opacity-60">
@@ -383,7 +385,7 @@ export const BusinessesPage: React.FC = () => {
               </label>
               {selected.subscriptionBillingTenantId && <p className="mt-2 text-xs text-blue-700">Currently shares billing with {billingBusinesses.find(business => business.id === selected.subscriptionBillingTenantId)?.name || 'another business owned by this account'}.</p>}
               <div className="mt-3 flex flex-wrap justify-end gap-2">
-                <button type="button" disabled={billingSharingBusy || billingBusinessesLoading || !billingBusinessId || billingBusinessId === selected.subscriptionBillingTenantId} onClick={() => void saveSubscriptionSharing(billingBusinessId)} className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">{billingSharingBusy ? 'Saving…' : selected.subscriptionBillingTenantId ? 'Change billing business' : 'Share subscription'}</button>
+                <button type="button" disabled={billingSharingBusy || billingBusinessesLoading || !billingBusinessId || billingBusinessId === selected.subscriptionBillingTenantId} onClick={() => void saveSubscriptionSharing(billingBusinessId)} className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">{billingSharingBusy ? 'Saving…' : selected.subscriptionBillingTenantId ? 'Change billing business' : 'Share payment billing'}</button>
                 {selected.subscriptionBillingTenantId && <button type="button" disabled={billingSharingBusy} onClick={() => void saveSubscriptionSharing(null)} className="rounded-md border px-3 py-2 text-sm disabled:opacity-50">Detach</button>}
               </div>
             </section>
@@ -433,7 +435,9 @@ export const BusinessesPage: React.FC = () => {
                 ))
               )}
             </div>
-            <div className="space-y-3 border-t pt-4">
+            {planTenant.subscriptionBillingTenantId ? (
+              <p className="border-t pt-4 text-sm text-gray-600">This business’s plan can be changed independently. Subscription dates and payments remain shared with its billing business.</p>
+            ) : <div className="space-y-3 border-t pt-4">
               <div className="text-sm font-medium text-gray-700">Subscription Period</div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -454,7 +458,7 @@ export const BusinessesPage: React.FC = () => {
                   Current: {fmtDate(planTenant.subscriptionStart)} → {planTenant.subscriptionEnd ? fmtDate(planTenant.subscriptionEnd) : '—'}
                 </div>
               )}
-            </div>
+            </div>}
             <button onClick={() => setPlanTenant(null)} className="mt-4 w-full px-4 py-2 border rounded-lg hover:bg-gray-50">Cancel</button>
           </div>
         </div>
