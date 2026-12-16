@@ -18,7 +18,7 @@ import {
 } from "../utils/enrichedReportTransform.js";
 import { saleJobInclude, saleJobReportRow } from '../services/saleServiceJobs.js';
 import { LEGACY_REPORT_GROUP_PERMISSION_KEYS, userHasReportAccess } from '../utils/permissions.js';
-import { expenseDateWhere, cashMovementDirection, loadJournalExpenseRows, summarizeCashMovements, accountCashBalances, loadLedgerBalances, ledgerBalanceSheet, postedJournalWhere } from '../utils/reportAccounting.js';
+import { expenseDateWhere, cashMovementDirection, loadJournalExpenseRows, summarizeCashMovements, accountCashBalances, loadLedgerBalances, ledgerBalanceSheet, postedJournalWhere, isCostOfSalesAccount } from '../utils/reportAccounting.js';
 import { aggregateInventorySales, calendarDaysBetween, inventoryQuantityChange, isExplicitDamageReason, summarizeInventoryMovements } from '../utils/inventoryReportHelpers.js';
 import { customerReceivablePaymentAmount, customerWalletDepositAmount, customerWalletDepositReferenceKeys, customerWalletReclassificationStatementRow, customerWalletWithdrawalReferenceKeys, isCustomerWalletDeposit, isCustomerWalletDepositMovement, isCustomerWalletWithdrawalMovement } from '../utils/customerWalletReporting.js';
 
@@ -513,6 +513,187 @@ async function journalExpenseRows(scope, dateWhere, { userId = null, requestedMe
   return rows.filter((row) => paymentMethodMatches(row.paymentMethod, requestedMethod));
 }
 
+// Revenue and cost of sales recognized through journal entries rather than the
+// sales tables (property rent, equipment rentals, fuel meter sales, land/plot
+// sales, manual journals, etc.) so the shared P&L serves every business type.
+// Source types already represented as direct rows are excluded to avoid double
+// counting; reversal entries resolve to their original's source type.
+const JOURNAL_REVENUE_DIRECT_SOURCE_TYPES = new Set(['POS_SALE', 'RECEIVABLE_SALE', 'SCHOOL_FEE', 'SCHOOL_FEE_PAYMENT', 'SCHOOL_FEE_WAIVER', 'FUEL_CUSTOMER_INVOICE']);
+const JOURNAL_RETURN_SOURCE_TYPES = new Set(['POS_SALE_RETURN', 'RECEIVABLE_CREDIT_NOTE']);
+const isRevenueAccount = (account) => ['revenue', 'revenues', 'income'].includes(String(account?.type || '').toLowerCase());
+
+async function loadJournalOperatingRows(scope, dateWhere) {
+  const entries = await prisma.journalEntry.findMany({
+    where: {
+      tenantId: scope.tenantId,
+      ...(dateWhere && Object.keys(dateWhere).length ? { date: dateWhere } : {}),
+      AND: [postedJournalWhere, ...(scope.branchId ? [{ OR: [{ branchId: scope.branchId }, { branchId: null }] }] : [])],
+      lines: { some: { OR: [
+        { account: { type: { in: ['revenue', 'revenues', 'income'] } } },
+        { account: { subType: 'cost_of_sales' } },
+        { account: { name: { contains: 'cost of', mode: 'insensitive' } } },
+      ] } },
+    },
+    include: {
+      user: { select: { id: true, fname: true, lname: true, email: true } },
+      branch: { select: { id: true, name: true } },
+      lines: { include: { account: { select: { id: true, code: true, name: true, type: true, subType: true, description: true } } } },
+    },
+    orderBy: [{ date: 'asc' }, { id: 'asc' }],
+  });
+  if (!entries.length) return { revenueRows: [], cogsRows: [] };
+
+  const reversalOfIds = [...new Set(entries.map((entry) => entry.reversalOfId).filter(Boolean))];
+  const originals = reversalOfIds.length
+    ? await prisma.journalEntry.findMany({ where: { tenantId: scope.tenantId, id: { in: reversalOfIds } }, select: { id: true, sourceType: true, sourceId: true } })
+    : [];
+  const originalById = new Map(originals.map((original) => [original.id, original]));
+  const effectiveSource = (entry) => {
+    const original = entry.reversalOfId ? originalById.get(entry.reversalOfId) : null;
+    return { sourceType: original?.sourceType ?? entry.sourceType, sourceId: original?.sourceId ?? entry.sourceId };
+  };
+
+  // Returns reduce revenue/COGS through journal lines. POS returns need the
+  // debit kept unless the whole sale dropped out of the revenue rows
+  // (cancelled/refunded). Credit notes linked to a sale record are already netted
+  // inside the receivable-sales view, so their journal lines are skipped; only
+  // standalone notes (no saleId) adjust revenue here.
+  const skippedReturnSources = new Set();
+  const returnEntries = entries.filter((entry) => JOURNAL_RETURN_SOURCE_TYPES.has(effectiveSource(entry).sourceType));
+  const posReturnIds = [...new Set(returnEntries.filter((entry) => effectiveSource(entry).sourceType === 'POS_SALE_RETURN').map((entry) => effectiveSource(entry).sourceId).filter(Boolean))];
+  const creditNoteIds = [...new Set(returnEntries.filter((entry) => effectiveSource(entry).sourceType === 'RECEIVABLE_CREDIT_NOTE').map((entry) => effectiveSource(entry).sourceId).filter(Boolean))];
+  if (posReturnIds.length) {
+    const returns = await prisma.saleReturn.findMany({ where: { tenantId: scope.tenantId, id: { in: posReturnIds }, saleId: { not: null } }, select: { id: true, saleId: true } });
+    const saleIds = [...new Set(returns.map((row) => row.saleId))];
+    const deadSales = saleIds.length ? new Set((await prisma.sale.findMany({ where: { tenantId: scope.tenantId, id: { in: saleIds }, status: { in: ['cancelled', 'refunded'] } }, select: { id: true } })).map((row) => row.id)) : new Set();
+    for (const row of returns) if (deadSales.has(row.saleId)) skippedReturnSources.add(row.id);
+  }
+  if (creditNoteIds.length) {
+    const notes = await prisma.creditNote.findMany({ where: { tenantId: scope.tenantId, id: { in: creditNoteIds } }, select: { id: true, saleId: true } });
+    for (const row of notes) if (row.saleId) skippedReturnSources.add(row.id);
+  }
+
+  const revenueRows = [];
+  const cogsRows = [];
+  const fuelMeterEntries = [];
+  const baseRow = (entry, line, amount, type, account) => ({
+    id: `${type === 'Cost of Goods Sold' ? 'journal-cogs' : 'journal-revenue'}-${entry.id}-${line.id}`,
+    sourceId: entry.sourceId || entry.id,
+    journalEntryId: entry.id,
+    date: entry.date || entry.createdAt,
+    type,
+    account,
+    description: line.description || entry.description || account,
+    reference: entry.reference || entry.entryNo,
+    customer: '',
+    branch: branchLabel(entry),
+    staff: userLabel(entry.user || entry.User),
+    paymentMethod: 'accrual',
+    debit: amount,
+    credit: amount,
+    amount,
+    grossAmount: type === 'Cost of Goods Sold' ? 0 : amount,
+    revenue: type === 'Cost of Goods Sold' ? 0 : amount,
+    productRevenue: 0,
+    serviceRevenue: type === 'Cost of Goods Sold' ? 0 : amount,
+    tax: 0,
+    discount: 0,
+    cogs: 0,
+    grossProfit: type === 'Cost of Goods Sold' ? 0 : amount,
+    itemCount: 0,
+    status: entry.status === 'reversed' ? 'Reversed' : 'Posted',
+    details: `${account}${entry.description ? ` - ${entry.description}` : ''}`,
+    items: [],
+  });
+
+  for (const entry of entries) {
+    const { sourceType, sourceId } = effectiveSource(entry);
+    if (sourceType && JOURNAL_REVENUE_DIRECT_SOURCE_TYPES.has(sourceType)) continue;
+    if (JOURNAL_RETURN_SOURCE_TYPES.has(sourceType) && sourceId && skippedReturnSources.has(sourceId)) continue;
+    let meterRevenue = 0;
+    for (const line of entry.lines) {
+      if (isRevenueAccount(line.account)) {
+        const amount = toMoney(Number(line.credit || 0) - Number(line.debit || 0));
+        if (!amount) continue;
+        if (sourceType === 'FUEL_METER_SALE') { meterRevenue = toMoney(meterRevenue + amount); continue; }
+        revenueRows.push(baseRow(entry, line, amount, 'Journal Revenue', line.account.name));
+      } else if (isCostOfSalesAccount(line.account)) {
+        const amount = toMoney(Number(line.debit || 0) - Number(line.credit || 0));
+        if (!amount) continue;
+        cogsRows.push(baseRow(entry, line, amount, 'Cost of Goods Sold', line.account.name));
+      }
+    }
+    if (meterRevenue) fuelMeterEntries.push({ entry, sourceId, revenue: meterRevenue });
+  }
+
+  // Fuel meter journals recognize the full pump volume as revenue, but fuel
+  // sold on credit invoices is already a direct revenue row. Consolidate each
+  // shift to its unticketed (walk-in) fuel revenue only.
+  if (fuelMeterEntries.length) {
+    const readingIds = [...new Set(fuelMeterEntries.map((item) => item.sourceId).filter(Boolean))];
+    const readings = readingIds.length
+      ? await prisma.fuelMeterReading.findMany({ where: { tenantId: scope.tenantId, id: { in: readingIds } }, select: { id: true, shiftId: true } })
+      : [];
+    const shiftIdByReading = new Map(readings.map((row) => [row.id, row.shiftId]));
+    const shiftIds = [...new Set([...shiftIdByReading.values()].filter(Boolean))];
+    const [shifts, fuelSales] = await Promise.all([
+      shiftIds.length ? prisma.fuelShiftReport.findMany({ where: { tenantId: scope.tenantId, id: { in: shiftIds } }, select: { id: true, shiftNo: true } }) : [],
+      shiftIds.length ? prisma.fuelSale.findMany({ where: { tenantId: scope.tenantId, shiftId: { in: shiftIds } }, select: { shiftId: true, sale: { select: { total: true, status: true } } } }) : [],
+    ]);
+    const shiftNoById = new Map(shifts.map((row) => [row.id, row.shiftNo]));
+    const ticketedByShift = new Map();
+    for (const row of fuelSales) {
+      if (row.sale?.status === 'completed') ticketedByShift.set(row.shiftId, toMoney((ticketedByShift.get(row.shiftId) || 0) + Number(row.sale.total || 0)));
+    }
+    const groups = new Map();
+    for (const item of fuelMeterEntries) {
+      const shiftId = item.sourceId ? shiftIdByReading.get(item.sourceId) : null;
+      const key = shiftId || `entry:${item.entry.id}`;
+      if (!groups.has(key)) groups.set(key, { shiftId, items: [] });
+      groups.get(key).items.push(item);
+    }
+    for (const group of groups.values()) {
+      const meterTotal = toMoney(group.items.reduce((sum, item) => sum + item.revenue, 0));
+      const unticketed = Math.max(0, toMoney(meterTotal - (group.shiftId ? (ticketedByShift.get(group.shiftId) || 0) : 0)));
+      if (!unticketed) continue;
+      const last = group.items[group.items.length - 1].entry;
+      const shiftNo = group.shiftId ? shiftNoById.get(group.shiftId) : null;
+      const account = 'Fuel Sales Revenue';
+      revenueRows.push({
+        id: `journal-revenue-fuel-${group.shiftId || last.id}`,
+        sourceId: last.sourceId || last.id,
+        journalEntryId: last.id,
+        date: last.date || last.createdAt,
+        type: 'Journal Revenue',
+        account,
+        description: `Fuel sales (unticketed)${shiftNo ? ` - shift ${shiftNo}` : ''}`,
+        reference: shiftNo || last.reference || last.entryNo,
+        customer: '',
+        branch: branchLabel(last),
+        staff: userLabel(last.user || last.User),
+        paymentMethod: 'accrual',
+        debit: unticketed,
+        credit: unticketed,
+        amount: unticketed,
+        grossAmount: unticketed,
+        revenue: unticketed,
+        productRevenue: 0,
+        serviceRevenue: unticketed,
+        tax: 0,
+        discount: 0,
+        cogs: 0,
+        grossProfit: unticketed,
+        itemCount: 0,
+        status: last.status === 'reversed' ? 'Reversed' : 'Posted',
+        details: `${account}${shiftNo ? ` - shift ${shiftNo}` : ''}`,
+        items: [],
+      });
+    }
+  }
+
+  return { revenueRows, cogsRows };
+}
+
 function paymentMethodMatches(value, requestedMethod) {
   if (!requestedMethod || requestedMethod === "all") return true;
   return normalizedPaymentMethod(value) === requestedMethod;
@@ -835,7 +1016,9 @@ async function loadFinancialReportData(req, scope, createdAtRange = null) {
   const journalDateWhere = dateRange && Object.keys(dateRange).length ? dateRange : {};
   const taxWhere = scopedWhere(scope, dateRange && Object.keys(dateRange).length ? { dateOfPayment: dateRange } : {});
 
-  const [sales, saleRecords, expenses, journalRows, customerPayments, walletWithdrawals, supplierPayments, cashTransactions, taxPayments] = await Promise.all([
+  const feeFrom = dateRange?.gte || dateRange?.gt || null;
+  const feeTo = dateRange?.lte || dateRange?.lt || null;
+  const [sales, saleRecords, expenses, journalRows, customerPayments, walletWithdrawals, supplierPayments, cashTransactions, taxPayments, schoolFees, farmExpenses, journalOperating] = await Promise.all([
     prisma.sale.findMany({ where: saleWhere, include: { user: { select: { id: true, fname: true, lname: true, email: true } }, branch: { select: { id: true, name: true } }, items: { include: { product: { select: { id: true, name: true, sku: true, cost: true } } } } }, orderBy: { createdAt: "asc" } }),
     salesView.findMany({ where: saleWhere, include: { User: { select: { id: true, fname: true, lname: true, email: true } }, customer: { select: { id: true, name: true, phone: true } }, branch: { select: { id: true, name: true } }, items: { include: { product: { select: { id: true, name: true, sku: true, cost: true } } } } }, orderBy: { createdAt: "asc" } }),
     prisma.expense.findMany({ where: expenseWhere, include: { User: { select: { id: true, fname: true, lname: true, email: true } }, branch: { select: { id: true, name: true } }, cashAccount: { select: { id: true, name: true, type: true } } }, orderBy: { date: "asc" } }),
@@ -845,16 +1028,63 @@ async function loadFinancialReportData(req, scope, createdAtRange = null) {
     prisma.supplierPayment.findMany({ where: scopedWhere(scope, createdWhere), include: { supplier: { select: { id: true, name: true, phone: true } }, purchase: { select: { id: true, refNo: true } }, branch: { select: { id: true, name: true } } }, orderBy: { createdAt: "asc" } }),
     prisma.cashTransaction.findMany({ where: { tenantId: scope.tenantId, ...createdWhere, account: { tenantId: scope.tenantId, ...(scope.branchId ? { OR: [{ branchId: scope.branchId }, { branchId: null }] } : {}) } }, include: { account: { select: { id: true, name: true, type: true, balance: true, branch: { select: { id: true, name: true } } } }, User: { select: { id: true, fname: true, lname: true, email: true } } }, orderBy: { createdAt: "asc" } }),
     prisma.taxPayment.findMany({ where: taxWhere, include: { branch: { select: { id: true, name: true } } }, orderBy: { dateOfPayment: "asc" } }),
+    prisma.$queryRaw`
+      SELECT f.id, f.amount, f.status, f."paidAmount", f."createdAt", f.description,
+        st."firstName" || ' ' || st."lastName" AS "studentName", c.name AS "className"
+      FROM school_fees f
+      JOIN school_students st ON st.id = f."studentId"
+      LEFT JOIN school_classes c ON c.id = st."classId"
+      WHERE f."tenantId" = ${scope.tenantId}
+        AND (${feeFrom}::timestamp IS NULL OR f."createdAt" >= ${feeFrom})
+        AND (${feeTo}::timestamp IS NULL OR f."createdAt" <= ${feeTo})
+      ORDER BY f."createdAt" ASC`,
+    prisma.farmExpense.findMany({
+      where: { tenantId: scope.tenantId, ...(scope.branchId ? { OR: [{ branchId: scope.branchId }, { branchId: null }] } : {}), ...(dateRange && Object.keys(dateRange).length ? { date: dateRange } : {}) },
+      include: { branch: { select: { id: true, name: true } }, cashAccount: { select: { id: true, name: true, type: true } } },
+      orderBy: { date: "asc" },
+    }),
+    loadJournalOperatingRows(scope, journalDateWhere),
   ]);
 
   const directExpenseReferences = new Set(expenses.flatMap((expense) => [expense.id, expense.reference].filter(Boolean)));
   const uniqueJournalRows = journalRows.filter((expense) => !directExpenseReferences.has(expense.reference) && !directExpenseReferences.has(expense.journalEntryId));
   const saleRows = sales.map((sale) => financialSaleRow(sale, "Sale"));
   const receivableSaleRows = saleRecords.map((sale) => financialSaleRow(sale, "Credit Sale"));
-  const cogsRows = [...sales.map((sale) => financialCogsRow(sale, "Sale")), ...saleRecords.map((sale) => financialCogsRow(sale, "Credit Sale"))].filter((row) => row.amount > 0);
+  const cogsRows = [...sales.map((sale) => financialCogsRow(sale, "Sale")), ...saleRecords.map((sale) => financialCogsRow(sale, "Credit Sale")), ...(journalOperating?.cogsRows || [])].filter((row) => row.amount !== 0);
   const taxRows = [...sales.map((sale) => financialTaxRow(sale, "Sale")), ...saleRecords.map((sale) => financialTaxRow(sale, "Credit Sale"))].filter(Boolean);
   const discountRows = [...sales.map((sale) => financialDiscountRow(sale, "Sale")), ...saleRecords.map((sale) => financialDiscountRow(sale, "Credit Sale"))].filter(Boolean);
-  const expenseRows = [...expenses, ...uniqueJournalRows].map(financialExpenseDetailRow).filter((row) => row.amount !== 0);
+  const schoolFeeRows = (schoolFees || []).map((fee) => {
+    const revenue = fee.status === 'waived' ? toMoney(fee.paidAmount) : toMoney(fee.amount);
+    if (revenue <= 0) return null;
+    return {
+      id: `school-fee-${fee.id}`,
+      sourceId: fee.id,
+      date: fee.createdAt,
+      type: 'School Fee',
+      account: 'Fee Revenue',
+      description: `School fee - ${fee.description || fee.id}`,
+      reference: fee.id,
+      customer: fee.studentName || 'Student',
+      branch: fee.className || '',
+      paymentMethod: 'credit',
+      debit: revenue,
+      credit: revenue,
+      amount: revenue,
+      grossAmount: revenue,
+      revenue,
+      productRevenue: 0,
+      serviceRevenue: revenue,
+      tax: 0,
+      discount: 0,
+      cogs: 0,
+      grossProfit: revenue,
+      itemCount: 0,
+      status: fee.status === 'waived' ? 'Waived' : 'Posted',
+      details: `School fee billed to ${fee.studentName || 'student'}${fee.className ? ` (${fee.className})` : ''}`,
+      items: [],
+    };
+  }).filter(Boolean);
+  const expenseRows = [...expenses, ...farmExpenses, ...uniqueJournalRows].map(financialExpenseDetailRow).filter((row) => row.amount !== 0);
   const movementByReference = new Map();
   cashTransactions.forEach((movement) => {
     if (movement.reference && !movementByReference.has(movement.reference)) movementByReference.set(movement.reference, movement);
@@ -911,7 +1141,7 @@ async function loadFinancialReportData(req, scope, createdAtRange = null) {
   }).filter((row) => row.amount > 0)
   const taxPaymentRows = taxPayments.map(financialTaxPaymentRow).filter((row) => row.amount > 0);
 
-  return { sales, saleRecords, expenses, journalRows: uniqueJournalRows, saleRows, receivableSaleRows, revenueRows: [...saleRows, ...receivableSaleRows], cogsRows, taxRows, discountRows, expenseRows, customerPaymentRows, walletDepositRows, walletWithdrawalRows, supplierPaymentRows, cashRows, taxPaymentRows };
+  return { sales, saleRecords, expenses, journalRows: uniqueJournalRows, saleRows, receivableSaleRows, revenueRows: [...saleRows, ...receivableSaleRows, ...schoolFeeRows, ...(journalOperating?.revenueRows || [])], cogsRows, taxRows, discountRows, expenseRows, customerPaymentRows, walletDepositRows, walletWithdrawalRows, supplierPaymentRows, cashRows, taxPaymentRows };
 }
 
 function financialTotalsFromData(data) {

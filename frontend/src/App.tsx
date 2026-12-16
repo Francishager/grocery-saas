@@ -25,8 +25,10 @@ const DashboardPage = lazy(() => import('@/pages/DashboardPage'))
 const ClinicManagementPage = lazy(() => import('@/pages/ClinicManagementPage'))
 const PharmacyManagementPage = lazy(() => import('@/pages/PharmacyManagementPage'))
 const SchoolManagementPage = lazy(() => import('@/pages/SchoolManagementPage'))
+const StudentAdmissionPage = lazy(() => import('@/pages/StudentAdmissionPage'))
 const ReportsPage = lazy(() => import('@/pages/ReportsPage'))
 const SalesPage = lazy(() => import('@/pages/SalesPage'))
+const QuotationsPage = lazy(() => import('@/pages/QuotationsPage'))
 const InventoryPage = lazy(() => import('@/pages/InventoryPage'))
 const StorehousePage = lazy(() => import('@/pages/StorehousePage'))
 const BusinessAdvisorPage = lazy(() => import('@/pages/BusinessAdvisorPage'))
@@ -345,6 +347,7 @@ function App() {
           <Route path="dashboard" element={<FeatureGuard feature="dashboard"><DashboardPage /></FeatureGuard>} />
           <Route path="ai-advisor" element={<FeatureGuard feature="dashboard" permission="canUseBusinessAI"><BusinessAdvisorPage /></FeatureGuard>} />
           <Route path="sales" element={<FeatureGuard feature="sales"><SalesPage /></FeatureGuard>} />
+          <Route path="quotations" element={<FeatureGuard feature="sales" permission={['canViewQuotation', 'canCreateQuotation', 'canEditQuotation', 'canDeleteQuotation', 'canSendQuotation', 'canAcceptQuotation', 'canDeclineQuotation', 'canCancelQuotation', 'canConvertQuotationToSale']}><QuotationsPage /></FeatureGuard>} />
           <Route path="inventory" element={<Navigate to="/tenant/inventory/products" replace />} />
           <Route path="inventory/rentals" element={<FeatureGuard feature="rentals" permission="canViewRental"><RentalItemsPage /></FeatureGuard>} />
           <Route path="inventory/storehouse" element={<FeatureGuard feature="inventory.storehouse" permission="canViewStorehouse"><StorehousePage /></FeatureGuard>} />
@@ -443,15 +446,16 @@ function App() {
           <Route path="school" element={<Navigate to="/tenant/school/overview" replace />} />
           <Route path="school/overview" element={<FeatureGuard feature="education_management" permission={['canViewSchool', 'canViewSchoolStudents', 'canViewSchoolFees']}><SchoolManagementPage section="overview" /></FeatureGuard>} />
           <Route path="school/students" element={<FeatureGuard feature="education_management" permission={['canViewSchoolStudents', 'canCreateSchoolStudents', 'canEditSchoolStudents']}><SchoolManagementPage section="students" /></FeatureGuard>} />
+          <Route path="school/students/new" element={<FeatureGuard feature="education_management" permission={['canCreateSchoolStudents']}><StudentAdmissionPage /></FeatureGuard>} />
           <Route path="school/attendance" element={<FeatureGuard feature="education_management" permission={['canViewSchoolAttendance', 'canCreateSchoolAttendance', 'canEditSchoolAttendance']}><SchoolManagementPage section="attendance" /></FeatureGuard>} />
           <Route path="school/academics" element={<FeatureGuard feature="education_management" permission={['canViewSchoolAcademics', 'canCreateSchoolAcademics', 'canEditSchoolAcademics', 'canDeleteSchoolAcademics']}><SchoolManagementPage section="academics" /></FeatureGuard>} />
           <Route path="school/assessments" element={<FeatureGuard feature="education_management" permission={['canViewSchoolAssessments', 'canCreateSchoolAssessments', 'canEditSchoolAssessments', 'canDeleteSchoolAssessments', 'canViewSchoolReports']}><SchoolManagementPage section="assessments" /></FeatureGuard>} />
           <Route path="school/fees" element={<FeatureGuard feature="education_management" permission={['canViewSchoolFees', 'canCreateSchoolFees', 'canEditSchoolFees', 'canDeleteSchoolFees']}><SchoolManagementPage section="fees" /></FeatureGuard>} />
           <Route path="salon/appointments" element={<FeatureGuard feature="salon_spa" permission={servicePagePermissions('appointments')}><ServiceBusinessPage initialTab="appointments" /></FeatureGuard>} />
-          <Route path="salon/stylists" element={<FeatureGuard feature="salon_spa" permission="canViewSalonStylist"><SalonStylistsPage /></FeatureGuard>} />
+          <Route path="salon/stylists" element={<FeatureGuard feature="salon_spa" permission={['canViewSalonStylist', 'canViewSalonAssistant', 'canCreateSalonStylist', 'canCreateSalonAssistant', 'canEditSalonStylist', 'canEditSalonAssistant', 'canDeactivateSalonStylist', 'canDeactivateSalonAssistant']}><SalonStylistsPage /></FeatureGuard>} />
           <Route path="salon/chairs" element={<FeatureGuard feature="salon_spa"><FeatureGuard feature="salon.chair_scheduling" permission="canViewSalonChair"><SalonPage section="chairs" /></FeatureGuard></FeatureGuard>} />
           <Route path="salon/commissions" element={<FeatureGuard feature="salon_spa"><FeatureGuard feature="salon.stylist_commissions" permission="canViewSalonCommission"><SalonPage section="commissions" /></FeatureGuard></FeatureGuard>} />
-          <Route path="salon/schedule" element={<FeatureGuard feature="salon_spa" permission="canViewSalonStylist"><SalonAdvancedPage section="schedule" /></FeatureGuard>} />
+          <Route path="salon/schedule" element={<FeatureGuard feature="salon_spa" permission={['canViewSalonStylist', 'canViewSalonAssistant']}><SalonAdvancedPage section="schedule" /></FeatureGuard>} />
           <Route path="salon/booking" element={<FeatureGuard feature="salon_spa"><FeatureGuard feature="salon.online_booking" permission="canViewSalonStylist"><SalonAdvancedPage section="booking" /></FeatureGuard></FeatureGuard>} />
           <Route path="salon/reminders" element={<FeatureGuard feature="salon_spa"><FeatureGuard feature="salon.booking_reminders" permission={servicePagePermissions('appointments')}><SalonAdvancedPage section="reminders" /></FeatureGuard></FeatureGuard>} />
           <Route path="salon/packages" element={<FeatureGuard feature="salon_spa"><FeatureGuard feature="salon.packages" permission="canViewSalonPackages"><SalonAdvancedPage section="packages" /></FeatureGuard></FeatureGuard>} />

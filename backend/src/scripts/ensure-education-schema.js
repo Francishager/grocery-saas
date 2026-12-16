@@ -140,6 +140,7 @@ try {
     id TEXT PRIMARY KEY, "tenantId" TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
     "feeId" TEXT NOT NULL REFERENCES school_fees(id) ON DELETE CASCADE,
     amount NUMERIC(18,2) NOT NULL, method TEXT, reference TEXT, note TEXT,
+    "cashAccountId" TEXT,
     "receivedByUserId" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`);
@@ -156,6 +157,16 @@ try {
   await prisma.$executeRawUnsafe(`ALTER TABLE school_classes ADD COLUMN IF NOT EXISTS "stream" TEXT`);
   await prisma.$executeRawUnsafe(`ALTER TABLE school_classes ADD COLUMN IF NOT EXISTS "classTeacherEmployeeId" TEXT`);
   await prisma.$executeRawUnsafe(`ALTER TABLE school_class_subjects ADD COLUMN IF NOT EXISTS "teacherEmployeeId" TEXT`);
+
+  // Admission wizard: structured names, prior-school background and entrance scores
+  await prisma.$executeRawUnsafe(`ALTER TABLE school_students ADD COLUMN IF NOT EXISTS "middleName" TEXT`);
+  await prisma.$executeRawUnsafe(`ALTER TABLE school_students ADD COLUMN IF NOT EXISTS "previousSchool" TEXT`);
+  await prisma.$executeRawUnsafe(`ALTER TABLE school_students ADD COLUMN IF NOT EXISTS "entranceScores" TEXT`);
+  await prisma.$executeRawUnsafe(`ALTER TABLE school_students ADD COLUMN IF NOT EXISTS "backgroundInfo" TEXT`);
+  // Guardian identity documents & portal photo
+  await prisma.$executeRawUnsafe(`ALTER TABLE school_guardians ADD COLUMN IF NOT EXISTS "nationalId" TEXT`);
+  await prisma.$executeRawUnsafe(`ALTER TABLE school_guardians ADD COLUMN IF NOT EXISTS "photoUrl" TEXT`);
+  await prisma.$executeRawUnsafe(`ALTER TABLE school_fee_payments ADD COLUMN IF NOT EXISTS "cashAccountId" TEXT`);
 
   await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS school_students_tenant_class_idx ON school_students("tenantId", "classId", status)');
   await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS school_students_tenant_name_idx ON school_students("tenantId", "lastName", "firstName")');

@@ -14,7 +14,7 @@ import { useToast } from '@/hooks/use-toast'
 interface FarmField { id: string; name: string; areaSize: number; areaUnit: string; cropType: string | null; status: string; notes: string | null; _count?: { harvests: number; fieldExpenses: number } }
 interface Livestock { id: string; name: string; type: string; breed: string | null; count: number; notes: string | null; _count?: { harvests: number } }
 interface Harvest { id: string; type: string; productName: string | null; product?: { id: string; name: string } | null; field?: { name: string } | null; livestock?: { name: string } | null; quantity: number; unit: string; quality: string | null; harvestDate: string }
-interface FarmExpense { id: string; category: string; description: string; amount: number; date: string; field?: { name: string } | null; livestock?: { name: string } | null }
+interface FarmExpense { id: string; category: string; description: string; amount: number; date: string; paymentMethod?: string | null; field?: { name: string } | null; livestock?: { name: string } | null; cashAccount?: { name: string; type?: string } | null }
 
 export default function AgriculturePage() {
   const [tab, setTab] = useState('fields')
@@ -29,21 +29,25 @@ export default function AgriculturePage() {
   const [fieldForm, setFieldForm] = useState({ name: '', areaSize: 0, areaUnit: 'acre', cropType: '', notes: '' })
   const [livestockForm, setLivestockForm] = useState({ name: '', type: 'cattle', breed: '', count: 0, notes: '' })
   const [harvestForm, setHarvestForm] = useState({ fieldId: '', livestockId: '', type: 'crop', productName: '', productId: '', quantity: 0, unit: 'kg', quality: '' })
-  const [expenseForm, setExpenseForm] = useState({ fieldId: '', livestockId: '', category: 'seeds', description: '', amount: 0 })
+  const [expenseForm, setExpenseForm] = useState({ fieldId: '', livestockId: '', category: 'seeds', description: '', amount: 0, paymentMethod: 'cash', cashAccountId: '' })
+  const [cashAccounts, setCashAccounts] = useState<{ id: string; name: string; type?: string }[]>([])
   const { toast } = useToast()
 
   const loadData = useCallback(async () => {
     try {
-      const [f, l, h, e] = await Promise.all([
+      const [f, l, h, e, acc] = await Promise.all([
         apiFetch('/api/agriculture/fields').then(r => r.json()).catch(() => []),
         apiFetch('/api/agriculture/livestock').then(r => r.json()).catch(() => []),
         apiFetch('/api/agriculture/harvests').then(r => r.json()).catch(() => []),
         apiFetch('/api/agriculture/expenses').then(r => r.json()).catch(() => []),
+        apiFetch('/api/expenses/cash-accounts').then(r => r.json()).catch(() => null),
       ])
       setFields(Array.isArray(f) ? f : [])
       setLivestock(Array.isArray(l) ? l : [])
       setHarvests(Array.isArray(h) ? h : [])
       setExpenses(Array.isArray(e) ? e : [])
+      const accounts = Array.isArray(acc) ? acc : (acc as any)?.accounts
+      setCashAccounts(Array.isArray(accounts) ? accounts : [])
     } catch (e) { console.error(e) }
   }, [])
 
@@ -66,7 +70,7 @@ export default function AgriculturePage() {
   const createExpense = async () => {
     if (!expenseForm.description.trim()) { toast({ variant: 'destructive', title: 'Description is required' }); return }
     if (expenseForm.amount <= 0) { toast({ variant: 'destructive', title: 'Amount must be greater than 0' }); return }
-    try { await apiFetch('/api/agriculture/expenses', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(expenseForm) }); setShowExpenseModal(false); setExpenseForm({ fieldId: '', livestockId: '', category: 'seeds', description: '', amount: 0 }); loadData() } catch { toast({ variant: 'destructive', title: 'Failed to add expense' }) }
+    try { await apiFetch('/api/agriculture/expenses', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...expenseForm, cashAccountId: expenseForm.cashAccountId || undefined }) }); setShowExpenseModal(false); setExpenseForm({ fieldId: '', livestockId: '', category: 'seeds', description: '', amount: 0, paymentMethod: 'cash', cashAccountId: '' }); loadData() } catch { toast({ variant: 'destructive', title: 'Failed to add expense' }) }
   }
   const deleteField = async (id: string) => { try { await apiFetch(`/api/agriculture/fields/${id}`, { method: 'DELETE' }) } catch {} ; loadData() }
   const deleteLivestock = async (id: string) => { try { await apiFetch(`/api/agriculture/livestock/${id}`, { method: 'DELETE' }) } catch {} ; loadData() }
@@ -157,14 +161,15 @@ export default function AgriculturePage() {
           <Button onClick={() => setShowExpenseModal(true)}><Plus className="mr-1 h-4 w-4" /> Add Farm Expense</Button>
           <div className="rounded-md border overflow-x-auto">
             <table className="w-full text-sm min-w-[500px]">
-              <thead className="bg-muted"><tr><th className="p-2 text-left">Date</th><th className="p-2 text-left">Category</th><th className="p-2 text-left">Description</th><th className="p-2 text-left">Source</th><th className="p-2 text-right">Amount</th></tr></thead>
+              <thead className="bg-muted"><tr><th className="p-2 text-left">Date</th><th className="p-2 text-left">Category</th><th className="p-2 text-left">Description</th><th className="p-2 text-left">Source</th><th className="p-2 text-left">Paid From</th><th className="p-2 text-right">Amount</th></tr></thead>
               <tbody>
                 {expenses.map(e => (
                   <tr key={e.id} className="border-t">
                     <td className="p-2">{new Date(e.date).toLocaleDateString()}</td>
                     <td className="p-2"><Badge variant="secondary">{e.category}</Badge></td>
-                    <td className="p-2">{e.description}</td>
+                    <td className="p-2">{e.description}{e.paymentMethod ? <span className="text-xs text-muted-foreground"> ({e.paymentMethod})</span> : null}</td>
                     <td className="p-2">{e.field?.name || e.livestock?.name || '—'}</td>
+                    <td className="p-2">{e.cashAccount?.name || '—'}</td>
                     <td className="p-2 text-right font-medium">{e.amount.toFixed(0)}</td>
                   </tr>
                 ))}
@@ -260,6 +265,22 @@ export default function AgriculturePage() {
             </div>
             <div><Label>Description</Label><Input value={expenseForm.description} onChange={e => setExpenseForm({ ...expenseForm, description: e.target.value })} /></div>
             <div><Label>Amount</Label><Input type="number" value={expenseForm.amount} onChange={e => setExpenseForm({ ...expenseForm, amount: +e.target.value })} /></div>
+            <div><Label>Payment Method</Label>
+              <Select value={expenseForm.paymentMethod} onValueChange={v => setExpenseForm({ ...expenseForm, paymentMethod: v })}>
+                <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>
+                  <SelectItem value="cash">Cash</SelectItem><SelectItem value="bank">Bank</SelectItem><SelectItem value="mobile_money">Mobile Money</SelectItem><SelectItem value="card">Card</SelectItem><SelectItem value="credit">Credit</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            {cashAccounts.length > 0 && (
+              <div><Label>Paid From Account</Label>
+                <Select value={expenseForm.cashAccountId} onValueChange={v => setExpenseForm({ ...expenseForm, cashAccountId: v })}>
+                  <SelectTrigger><SelectValue placeholder="Optional — debit a transaction account" /></SelectTrigger><SelectContent>
+                    {cashAccounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}{a.type ? ` (${a.type})` : ''}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             <div><Label>Field</Label>
               <Select value={expenseForm.fieldId} onValueChange={v => setExpenseForm({ ...expenseForm, fieldId: v })}>
                 <SelectTrigger><SelectValue placeholder="Optional" /></SelectTrigger><SelectContent>

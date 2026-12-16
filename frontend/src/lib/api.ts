@@ -998,6 +998,9 @@ export const reportsApiV2 = {
   clinicOperations: (params?: ReportParams) => api.get<any>('/api/clinic/reports', { params }),
   pharmacyOperations: (params?: ReportParams) => api.get<any>('/api/pharmacy/reports', { params }),
   propertyManagement: (params?: ReportParams) => api.get<any>('/api/property-management/reports', { params }),
+  schoolReports: (params?: ReportParams) => api.get<any>('/api/school/reports', { params }),
+  restaurantReports: (params?: ReportParams) => api.get<any>('/api/restaurant/reports/sales', { params }),
+  agricultureReports: (params?: ReportParams) => api.get<any>('/api/agriculture/reports', { params }),
   propertyTenancies: () => api.get<any[]>('/api/property-management/reports/tenancies'),
   propertyTenancyStatement: (tenancyId: string) => api.get<any>(`/api/property-management/tenancies/${encodeURIComponent(tenancyId)}/statement`),
   // Sales Reports
@@ -1450,6 +1453,9 @@ export interface DashboardKpis {
   propertyRentTenantCount?: number | null
   propertyRentCollected?: number | null
   propertyRentIncome?: number | null
+  schoolFeesCollected?: number | null
+  schoolFeesOutstanding?: number | null
+  schoolActiveStudents?: number | null
 }
 
 export interface SalesChartData {

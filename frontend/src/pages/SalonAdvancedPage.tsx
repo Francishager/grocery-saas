@@ -77,7 +77,8 @@ export default function SalonAdvancedPage({ section }: { section: 'schedule' | '
   const [reportTab, setReportTab] = useState<'performance' | 'chairs'>('performance')
   const [reminderAppointments, setReminderAppointments] = useState<ReminderAppointment[]>([])
 
-  const canEditSchedule = hasPermission('canEditSalonStylist')
+  const selectedTeamMember = stylists.find(person => person.id === selectedTech)
+  const canEditSchedule = hasPermission(/(assistant|shampoo|wash|washer|massage)/i.test(selectedTeamMember?.role || '') ? 'canEditSalonAssistant' : 'canEditSalonStylist')
   const canManagePackages = hasPermission(['canCreateSalonPackages', 'canEditSalonPackages', 'canRecordSalonPackagePurchase', 'canCancelSalonPackagePurchase'])
 
   const loadSchedule = useCallback(async (techId: string) => {

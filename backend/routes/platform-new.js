@@ -12,6 +12,17 @@ import { BUSINESS_CAPABILITIES, resolveBusinessProfile } from '../src/utils/busi
 const router = express.Router()
 const VALID_TENANT_STATUSES = new Set(['active', 'suspended', 'cancelled', 'trial'])
 
+function sanitizeInstallmentOptions(value) {
+  if (value === undefined) return undefined
+  if (value === null) return null
+  if (typeof value !== 'object' || Array.isArray(value)) return null
+  const min = Number(value.minInstallmentAmount ?? value.minAmount ?? 0)
+  return {
+    enabled: value.enabled !== false,
+    minInstallmentAmount: Number.isFinite(min) && min > 0 ? min : 0,
+  }
+}
+
 // === FEATURE ACCESS CONTROL ===
 
 // Platform stats
@@ -258,7 +269,7 @@ router.get('/plans', authenticateToken, requirePlatformAdmin, async (req, res) =
 // Create new plan
 router.post('/plans', authenticateToken, requirePlatformAdmin, async (req, res) => {
   try {
-    const { name, slug, price, currency = 'USD', billingCycle = 'monthly', maxUsers = 5, maxProducts = 100, maxBranches = 3, maxCustomers = 100, maxSuppliers = 50, maxTransactionAccounts = 10, features = [] } = req.body
+    const { name, slug, price, currency = 'USD', billingCycle = 'monthly', maxUsers = 5, maxProducts = 100, maxBranches = 3, maxCustomers = 100, maxSuppliers = 50, maxTransactionAccounts = 10, isDefault = false, installmentOptions, features = [] } = req.body
 
     if (!name || !name.trim()) return res.status(400).json({ error: 'Plan name is required' })
     if (!slug || !slug.trim()) return res.status(400).json({ error: 'Plan slug is required' })
@@ -292,6 +303,8 @@ router.post('/plans', authenticateToken, requirePlatformAdmin, async (req, res) 
         maxCustomers,
         maxSuppliers,
         maxTransactionAccounts,
+        isDefault: Boolean(isDefault),
+        ...(sanitizeInstallmentOptions(installmentOptions) !== undefined ? { installmentOptions: sanitizeInstallmentOptions(installmentOptions) } : {}),
         features
       }
     })
@@ -336,12 +349,18 @@ router.post('/plans', authenticateToken, requirePlatformAdmin, async (req, res) 
 router.put('/plans/:id', authenticateToken, requirePlatformAdmin, async (req, res) => {
   try {
     const { id } = req.params
-    const { name, price, currency, billingCycle, maxUsers, maxProducts, maxBranches, maxCustomers, maxSuppliers, maxTransactionAccounts, features = [] } = req.body
+    const { name, slug, price, currency, billingCycle, maxUsers, maxProducts, maxBranches, maxCustomers, maxSuppliers, maxTransactionAccounts, isDefault, installmentOptions, features = [] } = req.body
+
+    if (slug !== undefined && slug !== null && String(slug).trim()) {
+      const slugOwner = await prisma.plan.findUnique({ where: { slug: String(slug).trim() } })
+      if (slugOwner && slugOwner.id !== id) return res.status(400).json({ error: 'Plan with this slug already exists' })
+    }
 
     const plan = await prisma.plan.update({
       where: { id },
       data: {
         name,
+        ...(slug !== undefined ? { slug: String(slug).trim() } : {}),
         price,
         currency,
         billingCycle,
@@ -351,6 +370,8 @@ router.put('/plans/:id', authenticateToken, requirePlatformAdmin, async (req, re
         maxCustomers,
         maxSuppliers,
         maxTransactionAccounts,
+        ...(isDefault !== undefined ? { isDefault: Boolean(isDefault) } : {}),
+        ...(sanitizeInstallmentOptions(installmentOptions) !== undefined ? { installmentOptions: sanitizeInstallmentOptions(installmentOptions) } : {}),
         features
       }
     })

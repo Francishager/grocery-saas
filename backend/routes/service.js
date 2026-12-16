@@ -256,7 +256,7 @@ router.get("/appointments", authenticateToken, requirePermission(servicePermissi
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
-router.put('/appointments/:id/salon-assignment', authenticateToken, requireAnyPermission(['canAssignSalonStylist', 'canAssignSalonChair']), requireAnyFeature(['service.appointments', 'salon_spa']), async (req, res) => {
+router.put('/appointments/:id/salon-assignment', authenticateToken, requireAnyPermission(['canAssignSalonStylist', 'canAssignSalonAssistant', 'canAssignSalonChair']), requireAnyFeature(['service.appointments', 'salon_spa']), async (req, res) => {
   try {
     const hasField = key => Object.prototype.hasOwnProperty.call(req.body || {}, key);
     const assignsStylist = hasField('salonStylistId');
@@ -264,9 +264,10 @@ router.put('/appointments/:id/salon-assignment', authenticateToken, requireAnyPe
     const assignsChair = hasField('salonChairId');
     const permissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
     const permissionRecord = req.userPermissions || {};
-    const permitted = key => req.user?.isPlatformUser || ['saas_admin', 'platform_admin', 'super_admin'].includes(req.user?.role) || permissions.includes('*') || permissions.includes(key) || permissionRecord[key] === true;
+    const permitted = key => req.user?.isPlatformUser || ['saas_admin', 'platform_admin', 'super_admin', 'owner'].includes(req.user?.role) || permissions.includes('*') || permissions.includes(key) || permissionRecord[key] === true;
     if (!assignsStylist && !assignsAssistant && !assignsChair) return res.status(400).json({ error: 'Choose a stylist, salon assistant or chair assignment to update.' });
-    if ((assignsStylist || assignsAssistant) && !permitted('canAssignSalonStylist')) return res.status(403).json({ error: 'You do not have permission to assign Salon team members.' });
+    if (assignsStylist && !permitted('canAssignSalonStylist')) return res.status(403).json({ error: 'You do not have permission to assign a Salon stylist.' });
+    if (assignsAssistant && !permitted('canAssignSalonAssistant')) return res.status(403).json({ error: 'You do not have permission to assign a Salon assistant.' });
     if (assignsChair && !permitted('canAssignSalonChair')) return res.status(403).json({ error: 'You do not have permission to assign Salon chairs.' });
 
     const tenant = t(req);
@@ -321,9 +322,9 @@ router.post("/appointments", authenticateToken, requirePermission(servicePermiss
     const salonAssistantId = req.body.salonAssistantId || null;
     const salonChairId = req.body.salonChairId || null;
     const effectivePermissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
-    const platformAdmin = req.user?.isPlatformUser || ['saas_admin', 'platform_admin', 'super_admin'].includes(req.user?.role);
+    const platformAdmin = req.user?.isPlatformUser || ['saas_admin', 'platform_admin', 'super_admin', 'owner'].includes(req.user?.role);
     if (salonStylistId && !platformAdmin && !effectivePermissions.includes('*') && !effectivePermissions.includes('canAssignSalonStylist')) return res.status(403).json({ error: 'You do not have permission to assign a Salon stylist.' });
-    if (salonAssistantId && !platformAdmin && !effectivePermissions.includes('*') && !effectivePermissions.includes('canAssignSalonStylist')) return res.status(403).json({ error: 'You do not have permission to assign a Salon assistant.' });
+    if (salonAssistantId && !platformAdmin && !effectivePermissions.includes('*') && !effectivePermissions.includes('canAssignSalonAssistant')) return res.status(403).json({ error: 'You do not have permission to assign a Salon assistant.' });
     if (salonChairId && !platformAdmin && !effectivePermissions.includes('*') && !effectivePermissions.includes('canAssignSalonChair')) return res.status(403).json({ error: 'You do not have permission to assign a Salon chair.' });
     if (!customerName) return res.status(400).json({ error: 'Customer name is required' });
     if (!scheduledDate) return res.status(400).json({ error: 'Date is required' });
@@ -371,9 +372,9 @@ router.put("/appointments/:id", authenticateToken, requireServiceUpdate('appoint
     if (status !== undefined && !['scheduled', 'confirmed', 'in_progress', 'completed', 'cancelled', 'no_show'].includes(status)) return res.status(400).json({ error: 'Invalid appointment status' });
     if (existing.status === 'completed' && status !== undefined && status !== 'completed') return res.status(409).json({ error: 'Completed appointments are retained for reporting and cannot be reopened or cancelled.' });
     const effectivePermissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
-    const platformAdmin = req.user?.isPlatformUser || ['saas_admin', 'platform_admin', 'super_admin'].includes(req.user?.role);
+    const platformAdmin = req.user?.isPlatformUser || ['saas_admin', 'platform_admin', 'super_admin', 'owner'].includes(req.user?.role);
     if (requestedStylistId !== undefined && !platformAdmin && !effectivePermissions.includes('*') && !effectivePermissions.includes('canAssignSalonStylist')) return res.status(403).json({ error: 'You do not have permission to assign a Salon stylist.' });
-    if (requestedAssistantId !== undefined && !platformAdmin && !effectivePermissions.includes('*') && !effectivePermissions.includes('canAssignSalonStylist')) return res.status(403).json({ error: 'You do not have permission to assign a Salon assistant.' });
+    if (requestedAssistantId !== undefined && !platformAdmin && !effectivePermissions.includes('*') && !effectivePermissions.includes('canAssignSalonAssistant')) return res.status(403).json({ error: 'You do not have permission to assign a Salon assistant.' });
     if (req.body.salonChairId !== undefined && !platformAdmin && !effectivePermissions.includes('*') && !effectivePermissions.includes('canAssignSalonChair')) return res.status(403).json({ error: 'You do not have permission to assign a Salon chair.' });
     const nextStylistId = requestedStylistId === undefined ? existing.salonStylistId : requestedStylistId || null;
     const nextAssistantId = requestedAssistantId === undefined ? existing.salonAssistantId : requestedAssistantId || null;

@@ -7,6 +7,7 @@ const tenantRoutes = await readFile(new URL('../src/routes/tenants.js', import.m
 const sharedBillingSchema = await readFile(new URL('../src/scripts/ensure-shared-subscription-schema.js', import.meta.url), 'utf8')
 const provisionPage = await readFile(new URL('../../frontend/src/pages/SaaSAdmin/ProvisionPage.tsx', import.meta.url), 'utf8')
 const businessesPage = await readFile(new URL('../../frontend/src/pages/SaaSAdmin/BusinessesPage.tsx', import.meta.url), 'utf8')
+const subscriptionsPage = await readFile(new URL('../../frontend/src/pages/SaaSAdmin/SubscriptionsPage.tsx', import.meta.url), 'utf8')
 
 test('shared billing provisioning requires and retains the new business own plan', () => {
   assert.match(adminRoutes, /if \(!business\?\.planId\) return res\.status\(400\)/)
@@ -41,4 +42,13 @@ test('SaaS Admin copy makes plan/features independent and only shares payment bi
   assert.match(provisionPage, /Each business keeps its own selected plan, features, overrides, limits, and records/)
   assert.match(businessesPage, /Share payment billing/)
   assert.match(businessesPage, /This business’s plan can be changed independently/)
+})
+
+test('SaaS Admin can detach shared payment billing from the subscription editor without reversing payment history', () => {
+  assert.match(subscriptionsPage, /Detach from shared payment/)
+  assert.match(subscriptionsPage, /subscriptionBillingTenantId: null/)
+  assert.match(subscriptionsPage, /payment history is retained/i)
+  assert.match(subscriptionsPage, /api\/admin\/tenants\/\$\{selected\.tenant\.id\}\/subscription-sharing/)
+  assert.match(adminRoutes, /const data = target\.subscriptionBillingSnapshot[\s\S]*?data\.subscriptionBillingTenantId = null/)
+  assert.match(adminRoutes, /restoredStandaloneSnapshot/)
 })

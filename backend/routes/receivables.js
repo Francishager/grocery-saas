@@ -2449,7 +2449,10 @@ router.get('/source-invoices', authenticateToken, requirePermission('canCreateRe
   } catch (error) { handleBranchError(res, error, 'Could not load linked invoices.') }
 })
 
-router.post('/sales', authenticateToken, requirePermission('canCreateReceivable'), requireFeature('receivables'), requireTenant, loadUserPermissions, async (req, res) => {
+router.post('/sales', authenticateToken, requireTenant, loadUserPermissions, (req, res, next) => {
+  const permission = req.body?.sourceType === 'quotation' ? 'canConvertQuotationToSale' : 'canCreateReceivable'
+  return requirePermission(permission)(req, res, next)
+}, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, {
       source: 'body',
@@ -2476,6 +2479,21 @@ router.post('/sales', authenticateToken, requirePermission('canCreateReceivable'
     const sourceType = String(requestedSourceType || '').trim() || null
     const sourceId = String(requestedSourceId || '').trim() || null
     let items = requestedItems
+    let linkedQuotation = null
+    if (sourceType === 'quotation') {
+      const features = await getTenantFeatures(scope.tenantId)
+      if (!hasFeatureAccess(features, 'sales')) return res.status(403).json({ error: 'Sales are not enabled for this business.' })
+      if (!hasFeatureAccess(features, 'receivables')) return res.status(403).json({ error: 'Receivables must be enabled to convert a quotation into an unpaid customer invoice.' })
+      linkedQuotation = await prisma.salesQuotation.findFirst({ where: { id: sourceId, tenantId: scope.tenantId, branchId: scope.branchId } })
+      if (!linkedQuotation) return res.status(404).json({ error: 'Quotation not found in this branch.' })
+      if (linkedQuotation.status !== 'accepted') return res.status(409).json({ error: 'Only accepted quotations can be converted to an invoice.' })
+      if (linkedQuotation.validUntil && linkedQuotation.validUntil < new Date()) return res.status(409).json({ error: 'This quotation has expired and cannot be converted.' })
+      if (linkedQuotation.customerId && linkedQuotation.customerId !== customerId) return res.status(400).json({ error: 'The selected customer does not match the quotation.' })
+      items = Array.isArray(linkedQuotation.items) ? linkedQuotation.items : []
+    } else {
+      const features = await getTenantFeatures(scope.tenantId)
+      if (!hasFeatureAccess(features, 'receivables')) return res.status(403).json({ error: 'Receivables are not enabled for this business.' })
+    }
     let linkedRestaurantOrder = null
     const fx = await resolveTenantTransactionCurrency(prisma, scope.tenantId, currency, unitsPerBase)
 
@@ -2560,12 +2578,12 @@ router.post('/sales', authenticateToken, requirePermission('canCreateReceivable'
       let price = toMoney(item.price, product?.price || 0)
       let conversionFactor = item.conversionFactor != null ? Number(item.conversionFactor) : null
       const unitName = item.unitName || null
-      if (unitName) {
+      if (unitName && sourceType !== 'quotation') {
         const unit = (product.units || []).find((entry) => entry.unitName === unitName)
         if (!unit) throw Object.assign(new Error(`Selling unit "${unitName}" is not configured for ${product.name}.`), { statusCode: 400 })
         price = toMoney(unit.sellingPrice, price)
         conversionFactor = Number(unit.conversionFactor)
-      } else {
+      } else if (!unitName) {
         conversionFactor = 1
       }
       // Customer-group price override (base-unit sales flagged by the client).
@@ -2601,7 +2619,7 @@ router.post('/sales', authenticateToken, requirePermission('canCreateReceivable'
     })
 
     if (Boolean(sourceType) !== Boolean(sourceId)) return res.status(400).json({ error: 'A source type and source record are both required.' })
-    if (sourceType && !['service_appointment', 'service_work_order', 'clinic_encounter', 'service_contract_period', 'restaurant_order'].includes(sourceType)) {
+    if (sourceType && !['service_appointment', 'service_work_order', 'clinic_encounter', 'service_contract_period', 'restaurant_order', 'quotation'].includes(sourceType)) {
       return res.status(400).json({ error: 'This invoice source is not supported.' })
     }
     let linkedServiceAppointment = null
@@ -2686,8 +2704,8 @@ router.post('/sales', authenticateToken, requirePermission('canCreateReceivable'
     await applyLinkedServiceRevenueSplit(prisma, scope, saleItems, productsById)
 
     const computedSubtotal = saleItems.reduce((sum, item) => sum + item.price * item.quantity, 0)
-    const computedDiscount = saleItems.reduce((sum, item) => sum + item.discount, 0) + toMoney(discount)
-    const computedTax = toMoney(tax)
+    const computedDiscount = saleItems.reduce((sum, item) => sum + item.discount, 0) + toMoney(linkedQuotation ? linkedQuotation.discount : discount)
+    const computedTax = toMoney(linkedQuotation ? linkedQuotation.tax : tax)
     const itemTaxAmounts = allocateSaleTaxToItems(saleItems, computedTax)
     saleItems.forEach((item, index) => { item.taxAmount = itemTaxAmounts[index] })
     const computedTotal = Math.max(0, computedSubtotal + computedTax - computedDiscount)
@@ -2759,6 +2777,15 @@ router.post('/sales', authenticateToken, requirePermission('canCreateReceivable'
         if (transactionRestaurantOrder.customerId && transactionRestaurantOrder.customerId !== customerId) throw Object.assign(new Error('The selected customer does not match this order.'), { statusCode: 409 })
         const lockedTotal = transactionRestaurantOrder.items.reduce((sum, item) => sum + toMoney(item.total), 0)
         if (Math.abs(lockedTotal - computedTotal) > 0.01) throw Object.assign(new Error('The saved order total changed. Refresh the order and try again.'), { statusCode: 409 })
+      } else if (sourceType === 'quotation') {
+        await tx.$queryRaw`SELECT id FROM sales_quotations WHERE id = ${sourceId} AND "tenantId" = ${scope.tenantId} FOR UPDATE`
+        const transactionQuotation = await tx.salesQuotation.findFirst({ where: { id: sourceId, tenantId: scope.tenantId, branchId: scope.branchId } })
+        if (!transactionQuotation || transactionQuotation.status !== 'accepted' || transactionQuotation.convertedSaleId) {
+          throw Object.assign(new Error('This quotation is no longer available for conversion.'), { statusCode: 409 })
+        }
+        if (transactionQuotation.customerId && transactionQuotation.customerId !== customerId) {
+          throw Object.assign(new Error('The selected customer does not match the quotation.'), { statusCode: 400 })
+        }
       }
       if (sourceType) {
         const alreadyInvoiced = await tx.saleRecord.findFirst({ where: { tenantId: scope.tenantId, sourceType, sourceId }, select: { receiptNo: true } })
@@ -3029,6 +3056,9 @@ router.post('/sales', authenticateToken, requirePermission('canCreateReceivable'
       }
 
       await reconcileCustomerReceivableBalance(tx, scope, customerId)
+      if (sourceType === 'quotation') {
+        await tx.salesQuotation.update({ where: { id: sourceId }, data: { status: 'converted', convertedSaleId: createdSale.id } })
+      }
       return { ...createdSale, creditApplied }
     })
 

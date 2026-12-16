@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { TrendingUp, TrendingDown, DollarSign, Package, ShoppingCart, Users, Receipt, CreditCard, ArrowUpRight, ArrowDownRight, Banknote, PiggyBank, WalletCards, LayoutDashboard, WifiOff, CalendarDays, Award, TrendingDown as TrendDown, ChevronDown, ChevronRight, ChevronUp, Building2 } from 'lucide-react'
+import { TrendingUp, TrendingDown, DollarSign, Package, ShoppingCart, Users, Receipt, CreditCard, ArrowUpRight, ArrowDownRight, Banknote, PiggyBank, WalletCards, LayoutDashboard, WifiOff, CalendarDays, Award, TrendingDown as TrendDown, ChevronDown, ChevronRight, ChevronUp, Building2, GraduationCap } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 import { RefreshCw, Smartphone } from 'lucide-react'
 import { useDashboardData } from '@/hooks/useDashboardData'
@@ -102,6 +102,7 @@ export default function DashboardPage() {
   const canViewPropertyCollections = hasPropertyManagement && hasPermission('canViewPropertyCollections')
   const canViewPropertyPayables = canViewPropertyReports && hasPermission('canViewPayable')
   const canViewPropertyDashboard = canViewPropertyReports || canViewPropertyCollections
+  const canViewSchoolFeesDashboard = hasFeature('education_management') && (hasPermission('canViewSchoolFees') || hasPermission('canViewSchoolReports'))
   const dashboardAccess = {
     sales: canViewSalesDashboard,
     revenue: canViewRevenueDashboard,
@@ -435,6 +436,11 @@ export default function DashboardPage() {
           caption="Rent income recognized from owned properties" icon={<Building2 className="size-4 text-emerald-600" />} accent="border-l-emerald-500" details={<div className="flex justify-between gap-3"><span className="text-muted-foreground">Posted rent income this month</span><span className="font-medium tabular-nums">{formatCurrency(k.propertyRentIncome)}</span></div>} />}
         {canViewPropertyDashboard && <DashboardMetricCard title="Rent collected" value={formatCurrency(k.propertyRentCollected)}
           caption="Posted rent receipts this month" icon={<WalletCards className="size-4 text-cyan-700" />} accent="border-l-cyan-500" details={<div className="flex justify-between gap-3"><span className="text-muted-foreground">Rent receipts posted</span><span className="font-medium tabular-nums">{formatCurrency(k.propertyRentCollected)}</span></div>} />}
+        {canViewSchoolFeesDashboard && <DashboardMetricCard title="School fees collected" value={formatCurrency(k.schoolFeesCollected)}
+          caption="Fee payments received this month" icon={<GraduationCap className="size-4 text-indigo-600" />} accent="border-l-indigo-500" details={<>
+            <div className="flex justify-between gap-3"><span className="text-muted-foreground">Fees outstanding</span><span className="font-medium tabular-nums">{formatCurrency(k.schoolFeesOutstanding || 0)}</span></div>
+            <div className="flex justify-between gap-3"><span className="text-muted-foreground">Active students</span><span className="font-medium tabular-nums">{Number(k.schoolActiveStudents || 0).toLocaleString()}</span></div>
+          </>} />}
 
         {canViewFinancialDashboard && <DashboardMetricCard title="Net Profit" value={<span className={k.netProfit >= 0 ? 'text-green-700' : 'text-red-600'}>{formatCurrency(k.netProfit)}</span>}
           caption={`${profitMargin}% margin`} icon={<PiggyBank className="size-4 text-green-600" />} accent="border-l-green-500" details={<>

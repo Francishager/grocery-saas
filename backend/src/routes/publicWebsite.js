@@ -82,8 +82,13 @@ router.post('/assistant', limitPublicAssistant, async (req, res) => {
     const businessName = clean(body.businessName).slice(0, 120)
     const businessType = clean(body.businessType).slice(0, 100)
     if (!Array.isArray(body.messages) || !body.messages.length || body.messages.length > MAX_PUBLIC_ASSISTANT_MESSAGES) throw advisorError(400, 'Please start a new conversation to continue chatting.', 'INVALID_CHAT')
+    // The widget seeds the transcript with an assistant greeting; drop leading
+    // assistant turns so validation sees the user/assistant exchange pairs.
+    const transcriptMessages = [...body.messages]
+    while (transcriptMessages.length && transcriptMessages[0] && transcriptMessages[0].role === 'assistant') transcriptMessages.shift()
+    if (!transcriptMessages.length) throw advisorError(400, 'Please start a new conversation to continue chatting.', 'INVALID_CHAT')
     let totalLength = 0
-    const messages = body.messages.map((message, index) => {
+    const messages = transcriptMessages.map((message, index) => {
       if (!message || !['user', 'assistant'].includes(message.role) || message.role !== (index % 2 === 0 ? 'user' : 'assistant') || typeof message.content !== 'string' || !message.content.trim()) {
         throw advisorError(400, 'Messages must alternate between visitor and assistant.', 'INVALID_CHAT')
       }

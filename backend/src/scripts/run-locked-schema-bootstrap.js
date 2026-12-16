@@ -49,6 +49,7 @@ const requiredScripts = [
   'ensure-audit-subject-branch-schema.js',
   'ensure-business-type-categories-schema.js',
   'ensure-granular-sales-report-permissions-schema.js',
+  'ensure-sales-quotations-schema.js',
   'ensure-customer-profile-permissions-schema.js',
   'ensure-restaurant-menu-schema.js',
   'ensure-restaurant-table-guests-schema.js',
@@ -74,6 +75,7 @@ const requiredScripts = [
   'ensure-transaction-accounts-limit-schema.js',
   'ensure-business-profile-schema.js',
   'ensure-jibusales-pay-schema.js',
+  'ensure-agriculture-schema.js',
   'ensure-education-schema.js',
 ];
 

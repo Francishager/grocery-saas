@@ -1,7 +1,8 @@
 import { Router } from "express";
 import prisma from "../src/db.js";
 import { authenticateToken, requirePermission } from "../middleware/auth.js";
-import { requireFeature } from "../middleware/featureCheck.js";
+import { requireFeature, requireAnyFeature } from "../middleware/featureCheck.js";
+import { syncLinkedTransactionAccountBalance } from "../src/utils/accountingSync.js";
 
 const router = Router();
 const t = (req) => req.user.tenantId || req.user.tenant_id;
@@ -96,18 +97,108 @@ router.post("/harvests", authenticateToken, requirePermission("canCreateAgricult
 // ===== FARM EXPENSES =====
 router.get("/expenses", authenticateToken, requirePermission("canViewAgriculture"), requireFeature("agriculture.expenses"), async (req, res) => {
   try {
-    const expenses = await prisma.farmExpense.findMany({ where: { tenantId: t(req) }, include: { field: true, livestock: true }, orderBy: { date: "desc" } });
+    const expenses = await prisma.farmExpense.findMany({ where: { tenantId: t(req) }, include: { field: true, livestock: true, cashAccount: { select: { id: true, name: true, type: true } } }, orderBy: { date: "desc" } });
     res.json(expenses);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 router.post("/expenses", authenticateToken, requirePermission("canCreateAgriculture"), requireFeature("agriculture.expenses"), async (req, res) => {
   try {
-    const { fieldId, livestockId, category, description, amount, date, branchId } = req.body;
+    const { fieldId, livestockId, category, description, amount, date, branchId, paymentMethod, cashAccountId } = req.body;
     if (!description?.trim()) return res.status(400).json({ error: 'Description is required' });
     if (!amount || amount <= 0) return res.status(400).json({ error: 'Amount must be greater than 0' });
-    const expense = await prisma.farmExpense.create({ data: { fieldId, livestockId, category, description, amount, date: date ? new Date(date) : undefined, branchId, tenantId: t(req) } });
+    const tenantId = t(req);
+    let resolvedCashAccountId = String(cashAccountId || '').trim() || null;
+    if (!resolvedCashAccountId) {
+      const userRec = await prisma.user.findUnique({ where: { id: req.user.id }, select: { cashAccountId: true } });
+      resolvedCashAccountId = userRec?.cashAccountId || null;
+    }
+    const expense = await prisma.$transaction(async (tx) => {
+      const created = await tx.farmExpense.create({ data: { fieldId, livestockId, category, description, amount, date: date ? new Date(date) : undefined, branchId, paymentMethod: paymentMethod || null, cashAccountId: resolvedCashAccountId, tenantId } });
+      if (resolvedCashAccountId) {
+        const cashAccount = await tx.cashAccount.findFirst({ where: { id: resolvedCashAccountId, tenantId, isActive: true } });
+        if (!cashAccount) throw Object.assign(new Error('Select an active transaction account belonging to this business.'), { statusCode: 400 });
+        const updatedAccount = await tx.cashAccount.update({ where: { id: cashAccount.id }, data: { balance: { decrement: Number(amount) } } });
+        await tx.cashTransaction.create({
+          data: {
+            tenantId,
+            accountId: updatedAccount.id,
+            type: 'expense',
+            amount: Number(amount),
+            balanceAfter: updatedAccount.balance,
+            reference: created.id,
+            description: `Farm expense - ${description}`,
+            userId: req.user.id,
+          },
+        });
+        await syncLinkedTransactionAccountBalance(tx, tenantId, updatedAccount.id);
+      }
+      return created;
+    });
     res.status(201).json(expense);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ===== REPORTS =====
+router.get("/reports", authenticateToken, requirePermission("canViewAgriculture"), requireAnyFeature(["agriculture.fields", "agriculture.livestock", "agriculture.harvests", "agriculture.expenses"]), async (req, res) => {
+  try {
+    const tenantId = t(req);
+    const [fields, livestock, harvests, expenses] = await Promise.all([
+      prisma.farmField.findMany({ where: { tenantId }, select: { name: true, areaSize: true, areaUnit: true, cropType: true, status: true } }),
+      prisma.livestock.findMany({ where: { tenantId }, select: { name: true, type: true, breed: true, count: true } }),
+      prisma.harvest.findMany({ where: { tenantId }, select: { type: true, productName: true, quantity: true, unit: true, quality: true, harvestDate: true }, orderBy: { harvestDate: "desc" } }),
+      prisma.farmExpense.findMany({ where: { tenantId }, select: { category: true, description: true, amount: true, date: true }, orderBy: { date: "desc" } }),
+    ]);
+
+    const groupSum = (rows, keyFn, qtyFn = () => 0, amountFn = () => 0) => {
+      const map = new Map();
+      for (const row of rows) {
+        const key = keyFn(row);
+        const entry = map.get(key) || { count: 0, quantity: 0, amount: 0 };
+        entry.count += 1;
+        entry.quantity += qtyFn(row) || 0;
+        entry.amount += amountFn(row) || 0;
+        map.set(key, entry);
+      }
+      return [...map.entries()].map(([key, v]) => ({ key, ...v })).sort((a, b) => b.amount - a.amount || b.quantity - a.quantity || a.key.localeCompare(b.key));
+    };
+
+    const areaByUnit = new Map();
+    for (const f of fields) {
+      const unit = f.areaUnit || 'acre';
+      areaByUnit.set(unit, (areaByUnit.get(unit) || 0) + (Number(f.areaSize) || 0));
+    }
+
+    const livestockHeads = livestock.reduce((sum, l) => sum + (Number(l.count) || 0), 0);
+    const totalExpenses = expenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+    const qtyByUnit = new Map();
+    for (const h of harvests) qtyByUnit.set(h.unit || 'kg', (qtyByUnit.get(h.unit || 'kg') || 0) + (Number(h.quantity) || 0));
+
+    res.json({
+      summary: {
+        activeFields: fields.filter(f => (f.status || 'active') === 'active').length,
+        totalFields: fields.length,
+        totalArea: [...areaByUnit.entries()].map(([unit, size]) => ({ unit, size })),
+        livestockHeads,
+        livestockGroups: livestock.length,
+        harvestCount: harvests.length,
+        harvestQuantity: [...qtyByUnit.entries()].map(([unit, quantity]) => ({ unit, quantity })),
+        totalExpenses,
+        expenseCount: expenses.length,
+      },
+      fieldsByCrop: groupSum(fields.filter(f => f.cropType), f => f.cropType),
+      livestockByType: groupSum(livestock, l => l.type || 'other', l => Number(l.count) || 0),
+      harvestsByType: groupSum(harvests, h => `${h.type || 'crop'}${h.unit ? ` (${h.unit})` : ''}`, h => Number(h.quantity) || 0),
+      harvestsByMonth: groupSum(harvests, h => (h.harvestDate ? new Date(h.harvestDate).toISOString().slice(0, 7) : 'unknown'), h => Number(h.quantity) || 0),
+      expensesByCategory: groupSum(expenses, e => e.category || 'other', () => 0, e => Number(e.amount) || 0),
+      expensesByMonth: groupSum(expenses, e => (e.date ? new Date(e.date).toISOString().slice(0, 7) : 'unknown'), () => 0, e => Number(e.amount) || 0),
+      recentHarvests: harvests.slice(0, 15).map(h => ({
+        date: h.harvestDate, product: h.productName || '—', type: h.type, quantity: h.quantity, unit: h.unit, quality: h.quality || '—',
+      })),
+      recentExpenses: expenses.slice(0, 15).map(e => ({
+        date: e.date, category: e.category || 'other', description: e.description, amount: Number(e.amount) || 0,
+      })),
+    });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 

@@ -80,10 +80,10 @@ const serviceSubItems = [
 
 const salonSubItems = [
   { to: '/tenant/salon/appointments', label: 'Appointments', icon: CalendarClock, permission: servicePagePermissions('appointments'), feature: 'salon_spa' },
-  { to: '/tenant/salon/stylists', label: 'Salon Team', icon: UserCog, permission: 'canViewSalonStylist', feature: 'salon_spa' },
+  { to: '/tenant/salon/stylists', label: 'Salon Team', icon: UserCog, permission: ['canViewSalonStylist', 'canViewSalonAssistant', 'canCreateSalonStylist', 'canCreateSalonAssistant', 'canEditSalonStylist', 'canEditSalonAssistant', 'canDeactivateSalonStylist', 'canDeactivateSalonAssistant'], feature: 'salon_spa' },
   { to: '/tenant/salon/chairs', label: 'Chair Schedule', icon: CalendarClock, permission: 'canViewSalonChair', feature: 'salon.chair_scheduling' },
   { to: '/tenant/salon/commissions', label: 'Stylist Commissions', icon: Award, permission: 'canViewSalonCommission', feature: 'salon.stylist_commissions' },
-  { to: '/tenant/salon/schedule', label: 'Team Schedules', icon: CalendarClock, permission: 'canViewSalonStylist', feature: 'salon_spa' },
+  { to: '/tenant/salon/schedule', label: 'Team Schedules', icon: CalendarClock, permission: ['canViewSalonStylist', 'canViewSalonAssistant'], feature: 'salon_spa' },
   { to: '/tenant/salon/booking', label: 'Online Booking', icon: CalendarDays, permission: 'canViewSalonStylist', feature: 'salon.online_booking' },
   { to: '/tenant/salon/reminders', label: 'Booking Reminders', icon: Bell, permission: servicePagePermissions('appointments'), feature: 'salon.booking_reminders' },
   { to: '/tenant/salon/packages', label: 'Service Packages', icon: Package, permission: 'canViewSalonPackages', feature: 'salon.packages' },
@@ -109,6 +109,7 @@ const pharmacySubItems = [
 const schoolSubItems = [
   { to: '/tenant/school/overview', label: 'Overview', icon: LayoutDashboard, feature: 'education_management', permission: ['canViewSchool', 'canViewSchoolStudents', 'canViewSchoolFees'] },
   { to: '/tenant/school/students', label: 'Students & Guardians', icon: GraduationCap, feature: 'education_management', permission: ['canViewSchoolStudents', 'canCreateSchoolStudents', 'canEditSchoolStudents'] },
+  { to: '/tenant/school/students/new', label: 'New Admission', icon: Users, feature: 'education_management', permission: ['canCreateSchoolStudents'] },
   { to: '/tenant/school/attendance', label: 'Attendance', icon: ClipboardCheck, feature: 'education_management', permission: ['canViewSchoolAttendance', 'canCreateSchoolAttendance', 'canEditSchoolAttendance'] },
   { to: '/tenant/school/academics', label: 'Academics', icon: BookOpen, feature: 'education_management', permission: ['canViewSchoolAcademics', 'canCreateSchoolAcademics', 'canEditSchoolAcademics', 'canDeleteSchoolAcademics'] },
   { to: '/tenant/school/assessments', label: 'Assessments & Reports', icon: FileSpreadsheet, feature: 'education_management', permission: ['canViewSchoolAssessments', 'canCreateSchoolAssessments', 'canEditSchoolAssessments', 'canDeleteSchoolAssessments', 'canViewSchoolReports'] },
@@ -164,6 +165,7 @@ const barSubItems = [
 const navItems = [
   { to: '/tenant/dashboard', label: 'Dashboard', icon: LayoutDashboard, permission: 'canViewDashboard', feature: 'dashboard' },
   { to: '/tenant/sales', label: 'Sales', icon: ShoppingCart, feature: 'sales', permission: 'canViewSale' },
+  { to: '/tenant/quotations', label: 'Quotations', icon: FileText, feature: 'sales', permission: ['canViewQuotation', 'canCreateQuotation', 'canEditQuotation', 'canDeleteQuotation', 'canSendQuotation', 'canAcceptQuotation', 'canDeclineQuotation', 'canCancelQuotation', 'canConvertQuotationToSale'] },
   { to: '/tenant/ai-advisor', label: 'AI Advisor', icon: MessageSquare, permission: 'canUseBusinessAI' },
   { to: '/tenant/inventory', label: 'Inventory', icon: Package, feature: 'inventory', permission: 'canViewProduct', isInventory: true },
   { to: '/tenant/receivables', label: 'Receivables', icon: CreditCard, feature: 'receivables', permission: 'canViewReceivable', isReceivables: true },

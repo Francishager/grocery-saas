@@ -13,6 +13,7 @@ export interface BusinessProfile {
   clinic: boolean
   pharmacy: boolean
   education: boolean
+  agriculture: boolean
 }
 
 const GOODS_TYPES = new Set([
@@ -20,31 +21,35 @@ const GOODS_TYPES = new Set([
 ])
 const HOSPITALITY_TYPES = new Set([
   'restaurant', 'bar', 'restaurant_bar', 'cafe', 'coffee_shop', 'fast_food',
-  'hotel_restaurant', 'bakery', 'food_beverage', 'catering_business',
+  'hotel_restaurant', 'bakery', 'food_beverage', 'catering_business', 'catering',
 ])
 const SERVICE_TYPES = new Set(['service', 'salon_spa', 'repair_shop', 'consultancy', 'freelance'])
-const PROPERTY_TYPES = new Set(['property', 'property_management', 'real_estate', 'rentals', 'rental'])
+const EVENT_TYPES = new Set(['event', 'event_management', 'events', 'event_planning'])
+const PROPERTY_TYPES = new Set(['property', 'property_management', 'real_estate', 'rentals', 'rental',
+  'hotel', 'lodge', 'guest_house', 'hostel', 'resort', 'motel'])
 const PHARMACY_TYPES = new Set(['pharmacy', 'chemistry'])
 const FUEL_TYPES = new Set(['fuel', 'fuel_station', 'petrol_station'])
 const EDUCATION_TYPES = new Set(['education', 'school', 'college', 'university', 'academy', 'institute', 'kindergarten', 'training'])
+const AGRICULTURE_TYPES = new Set(['agriculture', 'farming', 'farm', 'agribusiness', 'crop_farming', 'livestock'])
 
 export const BUSINESS_CAPABILITY_KEYS: (keyof BusinessProfile)[] = [
-  'sellsGoods', 'offersServices', 'managesProperty', 'sellsFuel', 'hospitality', 'clinic', 'pharmacy', 'education',
+  'sellsGoods', 'offersServices', 'managesProperty', 'sellsFuel', 'hospitality', 'clinic', 'pharmacy', 'education', 'agriculture',
 ]
 
 export function defaultBusinessProfile(businessType?: string | null): BusinessProfile {
   const type = String(businessType || '').trim().toLowerCase()
   const profile: BusinessProfile = {
     sellsGoods: GOODS_TYPES.has(type) || HOSPITALITY_TYPES.has(type),
-    offersServices: SERVICE_TYPES.has(type) || type === 'clinic',
+    offersServices: SERVICE_TYPES.has(type) || EVENT_TYPES.has(type) || type === 'clinic',
     managesProperty: PROPERTY_TYPES.has(type),
     sellsFuel: FUEL_TYPES.has(type),
     hospitality: HOSPITALITY_TYPES.has(type),
     clinic: type === 'clinic',
     pharmacy: PHARMACY_TYPES.has(type),
     education: EDUCATION_TYPES.has(type),
+    agriculture: AGRICULTURE_TYPES.has(type),
   }
-  if (profile.pharmacy || profile.hospitality || profile.education) profile.sellsGoods = true
+  if (profile.pharmacy || profile.hospitality || profile.education || profile.agriculture) profile.sellsGoods = true
   if (!type || type === 'other') {
     profile.sellsGoods = true
     profile.offersServices = true

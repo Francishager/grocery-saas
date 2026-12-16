@@ -1,4 +1,4 @@
-import { appNotify, appPrompt } from '@/lib/appFeedback'
+import { appConfirm, appNotify, appPrompt } from '@/lib/appFeedback'
 ﻿import { apiFetch } from '../../lib/api'
 import React, { useState, useEffect, useMemo } from 'react'
 import { usePagination } from '@/hooks/usePagination'
@@ -559,6 +559,32 @@ export const SubscriptionsPage: React.FC = () => {
     finally { setChanging(null) }
   }
 
+  const handleDetachSharedBilling = async () => {
+    if (!selected?.tenant.subscriptionBillingTenantId) return
+    const confirmed = await appConfirm(
+      `Detach ${selected.tenant.name} from its shared subscription payment? Its saved standalone billing settings will be restored when available. Previous subscription payments will remain in the payment ledger.`
+    )
+    if (!confirmed) return
+
+    setChanging(selected.id)
+    try {
+      const response = await apiFetch(`/api/admin/tenants/${selected.tenant.id}/subscription-sharing`, {
+        method: 'PATCH',
+        body: JSON.stringify({ subscriptionBillingTenantId: null }),
+      })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(data.error || 'Could not detach shared subscription billing.')
+      await fetchData()
+      await fetchPaymentLedger()
+      setSelected(null)
+      appNotify(data.message || 'Shared subscription billing detached.')
+    } catch (error) {
+      appNotify(error instanceof Error ? error.message : 'Could not detach shared subscription billing.')
+    } finally {
+      setChanging(null)
+    }
+  }
+
   const handlePlanSelect = (planId: string) => {
     const plan = plans.find((item) => item.id === planId)
     setSelectedPlanId(planId)
@@ -992,7 +1018,14 @@ export const SubscriptionsPage: React.FC = () => {
                 </div>
                 {selected.tenant.subscriptionBillingTenantId ? (
                   <>
-                    <p className="text-sm text-gray-600">This plan controls this business’s features and limits. Payment records, invoice pricing, and subscription dates are managed by its billing business.</p>
+                    <div className="space-y-2 rounded-md border border-blue-200 bg-blue-50 p-3">
+                      <p className="text-sm text-blue-900">This business shares subscription payments with another business. Its plan still controls its own features and limits.</p>
+                      <p className="text-xs text-blue-800">Detaching restores its saved standalone billing settings when available. Existing payment history is retained; no payment is refunded or reversed.</p>
+                      <button type="button" onClick={() => void handleDetachSharedBilling()} disabled={changing === selected.id} className="rounded-md border border-red-300 bg-white px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50">
+                        {changing === selected.id ? <Loader2 size={14} className="mr-2 inline animate-spin" /> : null}
+                        Detach from shared payment
+                      </button>
+                    </div>
                     <button onClick={handleSave} disabled={changing === selected.id} className="w-full px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 flex items-center justify-center gap-2">
                       {changing === selected.id ? <Loader2 size={16} className="animate-spin" /> : <CreditCard size={16} />}
                       Save Business Plan

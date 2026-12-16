@@ -950,6 +950,15 @@ model UserPermission {
   canEditSale                            Boolean  @default(false)
   canDeleteSale                          Boolean  @default(false)
   canRefundSale                          Boolean  @default(false)
+  canViewQuotation                       Boolean  @default(false)
+  canCreateQuotation                     Boolean  @default(false)
+  canEditQuotation                       Boolean  @default(false)
+  canDeleteQuotation                     Boolean  @default(false)
+  canSendQuotation                       Boolean  @default(false)
+  canAcceptQuotation                     Boolean  @default(false)
+  canDeclineQuotation                    Boolean  @default(false)
+  canCancelQuotation                     Boolean  @default(false)
+  canConvertQuotationToSale              Boolean  @default(false)
   // Inventory
   canCreateProduct                       Boolean  @default(false)
   canViewProduct                         Boolean  @default(false)
@@ -1506,6 +1515,11 @@ model UserPermission {
   canCreateSalonStylist                  Boolean  @default(false)
   canEditSalonStylist                    Boolean  @default(false)
   canDeactivateSalonStylist              Boolean  @default(false)
+  canViewSalonAssistant                  Boolean  @default(false)
+  canCreateSalonAssistant                Boolean  @default(false)
+  canEditSalonAssistant                  Boolean  @default(false)
+  canDeactivateSalonAssistant            Boolean  @default(false)
+  canAssignSalonAssistant                Boolean  @default(false)
   canViewSalonPackages                   Boolean  @default(false)
   canManageSalonPackages                 Boolean  @default(false)
   canCreateSalonPackages                 Boolean  @default(false)
@@ -2183,6 +2197,36 @@ model SaleRecord {
   @@unique([tenantId, sourceType, sourceId], map: "sale_records_tenant_source_key")
   @@index([tenantId, branchId])
   @@map("sale_records")
+}
+
+model SalesQuotation {
+  id              String   @id @default(cuid())
+  tenantId        String
+  branchId        String?
+  quoteNumber     String
+  customerId      String?
+  customerName    String
+  customerEmail   String?
+  customerPhone   String?
+  issueDate       DateTime @default(now())
+  validUntil      DateTime?
+  status          String   @default("draft")
+  useBusinessBranding Boolean @default(true)
+  subtotal        Float    @default(0)
+  tax             Float    @default(0)
+  discount        Float    @default(0)
+  total           Float    @default(0)
+  items           Json
+  notes           String?
+  convertedSaleId String?
+  createdById     String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([tenantId, quoteNumber], map: "sales_quotations_tenant_quote_number_key")
+  @@index([tenantId, branchId, status])
+  @@index([tenantId, customerId])
+  @@map("sales_quotations")
 }
 
 enum PaymentStatus {
@@ -3296,6 +3340,7 @@ model CashAccount {
   propertySalePayments         PropertySalePayment[]
   propertyLandPurchasePayments PropertyLandPurchasePayment[]
   propertyOwnerPayouts         PropertyOwnerPayout[]
+  farmExpenses                 FarmExpense[]
 
   @@index([tenantId, branchId])
   @@map("cash_accounts")
@@ -6227,11 +6272,14 @@ model FarmExpense {
   field       FarmField? @relation(fields: [fieldId], references: [id], onDelete: SetNull)
   livestockId String?
   livestock   Livestock? @relation(fields: [livestockId], references: [id], onDelete: SetNull)
-  category    String // seeds, fertilizer, feed, veterinary, labour, fuel, irrigation
-  description String
-  amount      Float
-  date        DateTime   @default(now())
-  createdAt   DateTime   @default(now())
+  category       String // seeds, fertilizer, feed, veterinary, labour, fuel, irrigation
+  description    String
+  amount         Float
+  paymentMethod  String?
+  cashAccountId  String?
+  cashAccount    CashAccount? @relation(fields: [cashAccountId], references: [id], onDelete: SetNull)
+  date           DateTime   @default(now())
+  createdAt      DateTime   @default(now())
 
   @@index([tenantId, branchId])
   @@map("farm_expenses")

@@ -97,6 +97,15 @@ export const permissions: Permission[] = [
   { id: 'canEditSale', name: 'Edit Sales', description: 'Edit existing sales', category: 'sales', accessesBusinessData: true },
   { id: 'canDeleteSale', name: 'Delete Sales', description: 'Delete sales records', category: 'sales', accessesBusinessData: true },
   { id: 'canRefundSale', name: 'Process Refunds', description: 'Process sales refunds', category: 'sales', accessesBusinessData: true },
+  { id: 'canViewQuotation', name: 'View Quotations', description: 'View customer quotations and their status', category: 'sales', accessesBusinessData: true },
+  { id: 'canCreateQuotation', name: 'Create Quotations', description: 'Prepare quotations without affecting stock or accounting', category: 'sales', accessesBusinessData: true },
+  { id: 'canEditQuotation', name: 'Edit Quotations', description: 'Edit draft or sent quotations', category: 'sales', accessesBusinessData: true },
+  { id: 'canDeleteQuotation', name: 'Delete Quotations', description: 'Delete draft quotations before acceptance', category: 'sales', accessesBusinessData: true },
+  { id: 'canSendQuotation', name: 'Send/share Quotations', description: 'Email or share quotations with customers and record them as sent', category: 'sales', accessesBusinessData: true },
+  { id: 'canAcceptQuotation', name: 'Accept Quotations', description: 'Record customer acceptance', category: 'sales', accessesBusinessData: true },
+  { id: 'canDeclineQuotation', name: 'Decline Quotations', description: 'Record customer rejection of a sent quotation', category: 'sales', accessesBusinessData: true },
+  { id: 'canCancelQuotation', name: 'Cancel Quotations', description: 'Cancel a quotation before it is converted', category: 'sales', accessesBusinessData: true },
+  { id: 'canConvertQuotationToSale', name: 'Convert Quotations to Invoices', description: 'Post an accepted quotation as a customer invoice', category: 'sales', accessesBusinessData: true },
   
   // Purchases / Payables
   { id: 'canViewPurchase', name: 'View Purchases', description: 'View purchases list and details', category: 'purchases', accessesBusinessData: true },

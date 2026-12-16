@@ -86,6 +86,7 @@ try {
     'canViewSalonChair', 'canCreateSalonChair', 'canEditSalonChair', 'canDeactivateSalonChair', 'canAssignSalonChair',
     'canViewSalonCommission', 'canConfigureSalonCommission', 'canApproveSalonCommission', 'canIncludeSalonCommissionInPayroll', 'canPaySalonCommission',
     'canViewSalonStylist', 'canCreateSalonStylist', 'canEditSalonStylist', 'canDeactivateSalonStylist', 'canAssignSalonStylist',
+    'canViewSalonAssistant', 'canCreateSalonAssistant', 'canEditSalonAssistant', 'canDeactivateSalonAssistant', 'canAssignSalonAssistant',
     'canViewBarQueue', 'canUpdateBarQueue',
   ];
   for (const column of permissionColumns) {

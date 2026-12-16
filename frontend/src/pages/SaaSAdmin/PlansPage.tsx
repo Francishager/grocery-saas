@@ -327,6 +327,7 @@ const MODULES = [
   },
 ]
 
+const slugifyPlanName = (value: string) => value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 const emptyForm = { name: '', slug: '', price: 0, currency: 'UGX', billingCycle: 'monthly', features: '', maxUsers: 5, maxProducts: 100, maxBranches: 3, maxCustomers: 100, maxSuppliers: 50, maxTransactionAccounts: 10, isDefault: false, installmentsEnabled: true, minInstallmentAmount: 0 }
 
 export const PlansPage: React.FC = () => {
@@ -337,6 +338,7 @@ export const PlansPage: React.FC = () => {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [form, setForm] = useState(emptyForm)
+  const [slugTouched, setSlugTouched] = useState(false)
   const [features, setFeatures] = useState<Feature[]>([])
   const [featuresLoading, setFeaturesLoading] = useState(false)
   const [featuresError, setFeaturesError] = useState('')
@@ -363,9 +365,10 @@ export const PlansPage: React.FC = () => {
 
   useEffect(() => { fetchPlans(); fetchFeatures() }, [])
 
-  const openCreate = () => { setEditingId(null); setForm(emptyForm); setShowForm(true) }
+  const openCreate = () => { setEditingId(null); setForm(emptyForm); setSlugTouched(false); setShowForm(true) }
   const openEdit = (p: Plan) => {
     setEditingId(p.id)
+    setSlugTouched(true)
     const enabledFeatureNames = (p.planFeatures || [])
       .filter(pf => pf.enabled)
       .map(pf => pf.feature?.name)
@@ -377,7 +380,8 @@ export const PlansPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!form.name.trim()) { appNotify('Plan name is required'); return }
-    if (!form.slug.trim()) { appNotify('Plan slug is required'); return }
+    const resolvedSlug = form.slug.trim() || slugifyPlanName(form.name)
+    if (!resolvedSlug) { appNotify('Plan slug is required'); return }
     if (form.price < 0) { appNotify('Price cannot be negative'); return }
     if (!form.currency.trim()) { appNotify('Currency is required'); return }
     if (!form.billingCycle.trim()) { appNotify('Billing cycle is required'); return }
@@ -387,7 +391,7 @@ export const PlansPage: React.FC = () => {
     if (form.maxTransactionAccounts < 0) { appNotify('Max transaction accounts cannot be negative'); return }
     setSaving(true)
     try {
-      const payload = { ...form, features: form.features.split(',').map((f: string) => f.trim()).filter(Boolean), installmentOptions: { enabled: form.installmentsEnabled, minInstallmentAmount: Math.max(0, Number(form.minInstallmentAmount) || 0) } }
+      const payload = { ...form, slug: resolvedSlug, features: form.features.split(',').map((f: string) => f.trim()).filter(Boolean), installmentOptions: { enabled: form.installmentsEnabled, minInstallmentAmount: Math.max(0, Number(form.minInstallmentAmount) || 0) } }
       delete (payload as any).installmentsEnabled
       delete (payload as any).minInstallmentAmount
       const url = editingId ? `/api/platform/plans/${editingId}` : '/api/platform/plans'
@@ -550,8 +554,8 @@ export const PlansPage: React.FC = () => {
             <div className="flex items-center justify-between mb-4"><h2 className="text-lg font-semibold">{editingId ? 'Edit Plan' : 'New Plan'}</h2><button onClick={() => setShowForm(false)} className="p-1 hover:bg-gray-100 rounded"><X size={20} /></button></div>
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div><label className="block text-sm font-medium mb-1">Name *</label><input required value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} className="w-full px-3 py-2 border rounded-lg" /></div>
-                <div><label className="block text-sm font-medium mb-1">Slug *</label><input required value={form.slug} onChange={e => setForm(p => ({ ...p, slug: e.target.value }))} className="w-full px-3 py-2 border rounded-lg" /></div>
+                <div><label className="block text-sm font-medium mb-1">Name *</label><input required value={form.name} onChange={e => { const name = e.target.value; setForm(p => ({ ...p, name, ...(!slugTouched ? { slug: slugifyPlanName(name) } : {}) })) }} className="w-full px-3 py-2 border rounded-lg" /></div>
+                <div><label className="block text-sm font-medium mb-1">Slug {slugTouched ? '*' : <span className="font-normal text-gray-400">(auto from name)</span>}</label><input required={slugTouched} value={form.slug} onChange={e => { setSlugTouched(true); setForm(p => ({ ...p, slug: e.target.value })) }} placeholder={slugifyPlanName(form.name) || 'auto-generated'} className="w-full px-3 py-2 border rounded-lg" /></div>
                 <div><label className="block text-sm font-medium mb-1">Price *</label><input required type="number" step="0.01" value={form.price} onChange={e => setForm(p => ({ ...p, price: Number(e.target.value) }))} className="w-full px-3 py-2 border rounded-lg" /></div>
                 <div><label className="block text-sm font-medium mb-1">Currency</label><select value={form.currency} onChange={e => setForm(p => ({ ...p, currency: e.target.value }))} className="w-full px-3 py-2 border rounded-lg"><option value="UGX">UGX</option><option value="USD">USD</option><option value="KES">KES</option></select></div>
                 <div><label className="block text-sm font-medium mb-1">Billing Cycle</label><select value={form.billingCycle} onChange={e => setForm(p => ({ ...p, billingCycle: e.target.value }))} className="w-full px-3 py-2 border rounded-lg"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></div>

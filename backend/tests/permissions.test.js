@@ -13,6 +13,23 @@ test('returns explicit permissions from a user permission record', () => {
   assert.deepEqual(result, ['canViewDashboard', 'canViewSale']);
 });
 
+test('quotation actions have independent permission grants and sales feature scope', () => {
+  const keys = ['canViewQuotation', 'canCreateQuotation', 'canEditQuotation', 'canDeleteQuotation', 'canSendQuotation', 'canAcceptQuotation', 'canDeclineQuotation', 'canCancelQuotation', 'canConvertQuotationToSale'];
+  for (const key of keys) {
+    assert.ok(ALL_PERMISSION_KEYS.includes(key), `${key} should be independently assignable`);
+    assert.equal(PERMISSION_METADATA[key]?.category, 'sales');
+  }
+  const permissions = resolveEffectivePermissions({ role: 'attendant' }, { canCreateQuotation: true, canViewQuotation: false }, [], new Set(['sales']));
+  assert.deepEqual(permissions.filter((key) => key.endsWith('Quotation')), ['canCreateQuotation']);
+});
+
+test('quotation and quotation permission fields are additive in the Prisma schema', () => {
+  const schema = readFileSync(path.resolve(process.cwd(), 'prisma/schema.prisma'), 'utf8');
+  assert.match(schema, /model SalesQuotation \{/);
+  assert.match(schema, /@@map\("sales_quotations"\)/);
+  assert.match(schema, /canConvertQuotationToSale\s+Boolean\s+@default\(false\)/);
+});
+
 test('authenticated requests retain the assigned cash account for own-till payment checks', () => {
   const authSource = readFileSync(new URL('../middleware/auth.js', import.meta.url), 'utf8');
   const authenticateStart = authSource.indexOf('export const authenticateToken');

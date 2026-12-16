@@ -1,11 +1,16 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
+import multer from 'multer';
 import PDFDocument from 'pdfkit';
 import { Prisma } from '@prisma/client';
 import prisma from '../src/db.js';
 import { sendMail } from '../mailer.js';
 import { authenticateToken, requireAnyPermission, requirePermission, requireTenant } from '../middleware/auth.js';
 import { requireFeature } from '../middleware/featureCheck.js';
+import { safeCloudinaryId, uploadBufferToCloudinary } from '../src/utils/cloudinaryUpload.js';
+import { getReceivablesAccountingConfig, postReceivablesJournal } from '../src/services/receivablesAccountingService.js';
+import { ensurePropertyCashLedgerAccount } from '../src/services/propertyAccountingService.js';
+import { syncLinkedTransactionAccountBalance } from '../src/utils/accountingSync.js';
 
 const router = Router();
 const tenantId = req => req.user.tenantId || req.user.tenant_id || req.user.business_id;
@@ -44,7 +49,67 @@ const findSchoolEmployee = (tenant, employeeId) => {
   });
 };
 
+// ---------------------------------------------------------------- fee accounting
+// School fees post through the tenant's receivables accounting config: billing
+// debits the receivable control account and credits fee revenue; collections
+// debit the deposit account and credit receivables (or revenue when the
+// original billing was never posted, e.g. accounting enabled later).
+const schoolFeeBillingJournal = async (tx, { tenant, userId, feeId, amount, description }) => {
+  const config = await getReceivablesAccountingConfig(tx, tenant);
+  if (!config?.isEnabled || !config.receivableAccountId || !config.salesRevenueAccountId) return { posted: false, disabled: true };
+  return postReceivablesJournal(tx, {
+    tenantId: tenant,
+    userId,
+    sourceType: 'SCHOOL_FEE',
+    sourceId: feeId,
+    reference: feeId,
+    description,
+    lines: [
+      { accountId: config.receivableAccountId, debit: amount, credit: 0, description: 'Student fee receivable' },
+      { accountId: config.salesRevenueAccountId, debit: 0, credit: amount, description: 'Fee revenue billed' },
+    ],
+  });
+};
+
+const schoolFeeWaiverJournal = async (tx, { tenant, userId, feeId, amount, description }) => {
+  const config = await getReceivablesAccountingConfig(tx, tenant);
+  if (!config?.isEnabled || !config.receivableAccountId || !config.salesRevenueAccountId) return { posted: false, disabled: true };
+  const billingPosted = await tx.journalEntry.findFirst({
+    where: { tenantId: tenant, sourceType: 'SCHOOL_FEE', sourceId: feeId, status: 'posted' },
+    select: { id: true },
+  });
+  if (!billingPosted) return { posted: false, noBilling: true };
+  return postReceivablesJournal(tx, {
+    tenantId: tenant,
+    userId,
+    sourceType: 'SCHOOL_FEE_WAIVER',
+    sourceId: feeId,
+    reference: feeId,
+    description,
+    lines: [
+      { accountId: config.salesRevenueAccountId, debit: amount, credit: 0, description: 'Fee revenue waived' },
+      { accountId: config.receivableAccountId, debit: 0, credit: amount, description: 'Student fee receivable waived' },
+    ],
+  });
+};
+
 router.use(authenticateToken, requireTenant, requireFeature('education_management'));
+
+// ---------------------------------------------------------------- image uploads (student/guardian photos)
+const imageUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
+router.post('/uploads/image', requirePermission('canCreateSchoolStudents'), imageUpload.single('file'), async (req, res) => {
+  try {
+    if (!req.file || !String(req.file.mimetype || '').startsWith('image/')) {
+      return res.status(400).json({ error: 'Choose an image file (JPEG, PNG or WebP).' });
+    }
+    const result = await uploadBufferToCloudinary(req.file.buffer, {
+      folder: `jibusales/school/${tenantId(req)}/admissions`,
+      publicId: `${Date.now()}-${safeCloudinaryId(req.file.originalname)}`,
+      resourceType: 'image',
+    });
+    res.status(201).json({ url: result.secure_url });
+  } catch (error) { fail(res, error, 'Could not upload the image.'); }
+});
 
 // ---------------------------------------------------------------- dashboard
 router.get('/dashboard', requirePermission('canViewSchool'), async (req, res) => {
@@ -64,6 +129,104 @@ router.get('/dashboard', requirePermission('canViewSchool'), async (req, res) =>
       fees: { outstanding: Number(fees[0]?.outstanding || 0), collected: Number(fees[0]?.collected || 0) },
     });
   } catch (error) { fail(res, error, 'Could not load school summary.'); }
+});
+
+// ---------------------------------------------------------------- reports
+router.get('/reports', requireAnyPermission(['canViewSchoolReports', 'canViewSchoolFees', 'canViewSchoolAttendance', 'canViewSchoolAcademics', 'canViewSchoolAssessments']), async (req, res) => {
+  try {
+    const tenant = tenantId(req);
+    const from = dateOrNull(req.query.from);
+    const to = dateOrNull(req.query.to);
+    const fromDate = from || null;
+    const toDate = to ? new Date(to.getTime() + 24 * 60 * 60 * 1000 - 1) : null;
+
+    const [students, fees, feesByClass, collectionsByMonth, attendance, attendanceByClass, defaulters] = await Promise.all([
+      prisma.$queryRaw`SELECT COUNT(*) FILTER (WHERE status = 'active')::int AS active,
+        COUNT(*) FILTER (WHERE status = 'active' AND LOWER(gender) = 'male')::int AS male,
+        COUNT(*) FILTER (WHERE status = 'active' AND LOWER(gender) = 'female')::int AS female,
+        COUNT(*) FILTER (WHERE "enrollmentDate" >= date_trunc('year', CURRENT_DATE))::int AS "newThisYear"
+        FROM school_students WHERE "tenantId" = ${tenant}`,
+      prisma.$queryRaw`SELECT COUNT(*)::int AS invoices,
+        COALESCE(SUM(amount), 0)::float AS billed,
+        COALESCE(SUM("paidAmount"), 0)::float AS collected,
+        COALESCE(SUM(amount - "paidAmount"), 0) FILTER (WHERE status IN ('pending', 'partial'))::float AS outstanding,
+        COUNT(*) FILTER (WHERE status = 'paid')::int AS "paidCount",
+        COUNT(*) FILTER (WHERE status = 'partial')::int AS "partialCount",
+        COUNT(*) FILTER (WHERE status = 'pending')::int AS "pendingCount",
+        COUNT(*) FILTER (WHERE status = 'waived')::int AS "waivedCount",
+        COUNT(*) FILTER (WHERE status IN ('pending', 'partial') AND "dueDate" < CURRENT_DATE)::int AS "overdueCount"
+        FROM school_fees WHERE "tenantId" = ${tenant}`,
+      prisma.$queryRaw`SELECT c.name AS "className", COUNT(DISTINCT f."studentId")::int AS students,
+        COALESCE(SUM(f.amount), 0)::float AS billed, COALESCE(SUM(f."paidAmount"), 0)::float AS collected,
+        COALESCE(SUM(f.amount - f."paidAmount"), 0) FILTER (WHERE f.status IN ('pending', 'partial'))::float AS outstanding
+        FROM school_fees f JOIN school_students s ON s.id = f."studentId" LEFT JOIN school_classes c ON c.id = s."classId"
+        WHERE f."tenantId" = ${tenant} GROUP BY c.name ORDER BY c.name`,
+      prisma.$queryRaw`SELECT to_char(p."createdAt", 'YYYY-MM') AS month, COUNT(*)::int AS payments,
+        COALESCE(SUM(p.amount), 0)::float AS collected
+        FROM school_fee_payments p WHERE p."tenantId" = ${tenant}
+        AND (${fromDate}::timestamp IS NULL OR p."createdAt" >= ${fromDate})
+        AND (${toDate}::timestamp IS NULL OR p."createdAt" <= ${toDate})
+        GROUP BY 1 ORDER BY 1 DESC LIMIT 24`,
+      prisma.$queryRaw`SELECT status, COUNT(*)::int AS count FROM school_attendance
+        WHERE "tenantId" = ${tenant}
+        AND (${fromDate}::date IS NULL OR "sessionDate" >= ${fromDate}::date)
+        AND (${toDate}::date IS NULL OR "sessionDate" <= ${toDate}::date)
+        GROUP BY status`,
+      prisma.$queryRaw`SELECT c.name AS "className",
+        COUNT(*) FILTER (WHERE a.status = 'present')::int AS present,
+        COUNT(*) FILTER (WHERE a.status = 'absent')::int AS absent,
+        COUNT(*) FILTER (WHERE a.status = 'late')::int AS late,
+        COUNT(*)::int AS marked
+        FROM school_attendance a JOIN school_classes c ON c.id = a."classId"
+        WHERE a."tenantId" = ${tenant}
+        AND (${fromDate}::date IS NULL OR a."sessionDate" >= ${fromDate}::date)
+        AND (${toDate}::date IS NULL OR a."sessionDate" <= ${toDate}::date)
+        GROUP BY c.name ORDER BY c.name`,
+      prisma.$queryRaw`SELECT s."firstName" || ' ' || s."lastName" AS "studentName", s."admissionNo",
+        c.name AS "className", COALESCE(SUM(f.amount - f."paidAmount"), 0)::float AS balance,
+        MIN(f."dueDate") AS "oldestDue"
+        FROM school_fees f JOIN school_students s ON s.id = f."studentId" LEFT JOIN school_classes c ON c.id = s."classId"
+        WHERE f."tenantId" = ${tenant} AND f.status IN ('pending', 'partial')
+        GROUP BY s.id, s."firstName", s."lastName", s."admissionNo", c.name
+        HAVING SUM(f.amount - f."paidAmount") > 0 ORDER BY balance DESC LIMIT 10`,
+    ]);
+
+    const s = students[0] || {};
+    const f = fees[0] || {};
+    const att = attendance.reduce((acc, r) => ({ ...acc, [r.status]: r.count, marked: (acc.marked || 0) + r.count }), {});
+    const billed = Number(f.billed || 0);
+    const collected = Number(f.collected || 0);
+    const marked = att.marked || 0;
+    const present = att.present || 0;
+
+    res.json({
+      summary: {
+        activeStudents: s.active || 0,
+        maleStudents: s.male || 0,
+        femaleStudents: s.female || 0,
+        newStudents: s.newThisYear || 0,
+        feeInvoices: f.invoices || 0,
+        feesBilled: billed,
+        feesCollected: collected,
+        feesOutstanding: Number(f.outstanding || 0),
+        collectionRate: billed > 0 ? Math.round((collected / billed) * 1000) / 10 : 0,
+        paidFees: f.paidCount || 0,
+        partialFees: f.partialCount || 0,
+        pendingFees: f.pendingCount || 0,
+        waivedFees: f.waivedCount || 0,
+        overdueFees: f.overdueCount || 0,
+        attendanceMarked: marked,
+        attendancePresent: present,
+        attendanceAbsent: att.absent || 0,
+        attendanceLate: att.late || 0,
+        attendanceRate: marked > 0 ? Math.round((present / marked) * 1000) / 10 : 0,
+      },
+      feesByClass,
+      collectionsByMonth,
+      attendanceByClass,
+      defaulters,
+    });
+  } catch (error) { fail(res, error, 'Could not load school reports.'); }
 });
 
 // ---------------------------------------------------------------- academics
@@ -238,17 +401,43 @@ router.post('/students', requirePermission('canCreateSchoolStudents'), async (re
     const klass = await prisma.$queryRaw`SELECT id FROM school_classes WHERE id = ${classId} AND "tenantId" = ${tenantId(req)}`;
     if (!klass.length) return res.status(400).json({ error: 'Choose a class belonging to this school.' });
   }
+  const fullName = parts => parts.map(text).filter(Boolean).join(' ').trim();
+  const entranceScores = Array.isArray(req.body.entranceScores)
+    ? JSON.stringify(req.body.entranceScores.filter(s => text(s?.subject) && s?.score !== undefined && s?.score !== '').map(s => ({ subject: text(s.subject), score: text(s.score), maxScore: text(s.maxScore) || null })).slice(0, 50))
+    : (text(req.body.entranceScores) || null);
+  const guardianRows = [];
+  if (Array.isArray(req.body.guardians)) {
+    for (const g of req.body.guardians.slice(0, 5)) {
+      if (g && typeof g === 'object' && (text(g.firstName) || text(g.lastName) || text(g.name) || text(g.phone) || text(g.email))) guardianRows.push(g);
+    }
+  }
+  const legacyGuardian = req.body.guardian && typeof req.body.guardian === 'object' ? req.body.guardian : null;
+  if (legacyGuardian && (text(legacyGuardian.name) || text(legacyGuardian.phone)) && !guardianRows.length) {
+    guardianRows.push({ ...legacyGuardian, isPrimary: true });
+  }
   try {
     const studentId = id();
+    const tenant = tenantId(req);
     await prisma.$transaction(async tx => {
-      await tx.$executeRaw`INSERT INTO school_students (id, "tenantId", "admissionNo", "firstName", "lastName", gender, "dateOfBirth", "nationalId", "classId", "enrollmentDate", "studentEmail", address, notes)
-        VALUES (${studentId}, ${tenantId(req)}, ${admissionNo}, ${firstName}, ${lastName}, ${text(req.body.gender) || null}, ${dateOrNull(req.body.dateOfBirth) ?? null}, ${text(req.body.nationalId) || null}, ${classId}, ${dateOrNull(req.body.enrollmentDate) ?? null}, ${text(req.body.studentEmail) || null}, ${text(req.body.address) || null}, ${text(req.body.notes) || null})`;
-      const guardian = req.body.guardian && typeof req.body.guardian === 'object' ? req.body.guardian : null;
-      if (guardian && (text(guardian.name) || text(guardian.phone))) {
+      await tx.$executeRaw`INSERT INTO school_students (id, "tenantId", "admissionNo", "firstName", "middleName", "lastName", gender, "dateOfBirth", "nationalId", "classId", "enrollmentDate", "studentEmail", address, "previousSchool", "entranceScores", "backgroundInfo", "photoUrl", notes)
+        VALUES (${studentId}, ${tenant}, ${admissionNo}, ${firstName}, ${text(req.body.middleName) || null}, ${lastName}, ${text(req.body.gender) || null}, ${dateOrNull(req.body.dateOfBirth) ?? null}, ${text(req.body.nationalId) || null}, ${classId}, ${dateOrNull(req.body.enrollmentDate) ?? null}, ${text(req.body.studentEmail) || null}, ${text(req.body.address) || null}, ${text(req.body.previousSchool) || null}, ${entranceScores}, ${text(req.body.backgroundInfo) || null}, ${text(req.body.photoUrl) || null}, ${text(req.body.notes) || null})`;
+      let primaryAssigned = false;
+      for (const [index, guardian] of guardianRows.entries()) {
+        const guardianName = text(guardian.name) || fullName([guardian.firstName, guardian.middleName, guardian.lastName]) || `${firstName} ${lastName} guardian`;
         const guardianId = id();
-        await tx.$executeRaw`INSERT INTO school_guardians (id, "tenantId", name, relationship, phone, email, "receivesSms", "receivesEmail")
-          VALUES (${guardianId}, ${tenantId(req)}, ${text(guardian.name) || `${firstName} ${lastName} guardian`}, ${text(guardian.relationship) || 'guardian'}, ${text(guardian.phone) || null}, ${text(guardian.email) || null}, ${guardian.receivesSms !== false}, ${guardian.receivesEmail !== false})`;
-        await tx.$executeRaw`INSERT INTO school_student_guardians (id, "tenantId", "studentId", "guardianId", "isPrimary", "canPayFees") VALUES (${id()}, ${tenantId(req)}, ${studentId}, ${guardianId}, TRUE, TRUE)`;
+        const isPrimary = guardian.isPrimary === true || (!primaryAssigned && (index === 0 || guardianRows.length === 1));
+        if (isPrimary) primaryAssigned = true;
+        await tx.$executeRaw`INSERT INTO school_guardians (id, "tenantId", name, relationship, phone, email, "nationalId", "photoUrl", "receivesSms", "receivesEmail")
+          VALUES (${guardianId}, ${tenant}, ${guardianName}, ${text(guardian.relationship) || 'parent'}, ${text(guardian.phone) || null}, ${text(guardian.email) || null}, ${text(guardian.nationalId) || null}, ${text(guardian.photoUrl) || null}, ${guardian.receivesSms !== false}, ${guardian.receivesEmail !== false})`;
+        await tx.$executeRaw`INSERT INTO school_student_guardians (id, "tenantId", "studentId", "guardianId", "isPrimary", "canPayFees") VALUES (${id()}, ${tenant}, ${studentId}, ${guardianId}, ${isPrimary}, TRUE)`;
+        // Link the guardian's other children already enrolled in this school.
+        const linkedIds = Array.isArray(guardian.studentIds) ? guardian.studentIds.map(text).filter(Boolean).slice(0, 50) : [];
+        if (linkedIds.length) {
+          const valid = await tx.$queryRaw`SELECT id FROM school_students WHERE "tenantId" = ${tenant} AND id IN (${Prisma.join(linkedIds)})`;
+          for (const row of valid) {
+            await tx.$executeRaw`INSERT INTO school_student_guardians (id, "tenantId", "studentId", "guardianId", "isPrimary", "canPayFees") VALUES (${id()}, ${tenant}, ${row.id}, ${guardianId}, FALSE, TRUE) ON CONFLICT ("studentId", "guardianId") DO NOTHING`;
+          }
+        }
       }
     });
     res.status(201).json({ id: studentId, message: 'Student registered.' });
@@ -282,6 +471,7 @@ router.patch('/students/:id', requirePermission('canEditSchoolStudents'), async 
     }
     const result = await prisma.$executeRaw`UPDATE school_students SET
       "firstName" = COALESCE(${firstName ?? null}, "firstName"),
+      "middleName" = COALESCE(${req.body.middleName === undefined ? null : text(req.body.middleName) || null}, "middleName"),
       "lastName" = COALESCE(${lastName ?? null}, "lastName"),
       gender = COALESCE(${req.body.gender === undefined ? null : text(req.body.gender) || null}, gender),
       "dateOfBirth" = COALESCE(${req.body.dateOfBirth === undefined ? null : (dateOrNull(req.body.dateOfBirth) ?? null)}, "dateOfBirth"),
@@ -290,6 +480,10 @@ router.patch('/students/:id', requirePermission('canEditSchoolStudents'), async 
       "enrollmentDate" = COALESCE(${req.body.enrollmentDate === undefined ? null : (dateOrNull(req.body.enrollmentDate) ?? null)}, "enrollmentDate"),
       "studentEmail" = COALESCE(${req.body.studentEmail === undefined ? null : text(req.body.studentEmail) || null}, "studentEmail"),
       address = COALESCE(${req.body.address === undefined ? null : text(req.body.address) || null}, address),
+      "previousSchool" = COALESCE(${req.body.previousSchool === undefined ? null : text(req.body.previousSchool) || null}, "previousSchool"),
+      "entranceScores" = COALESCE(${req.body.entranceScores === undefined ? null : (Array.isArray(req.body.entranceScores) ? JSON.stringify(req.body.entranceScores.filter(s => text(s?.subject) && s?.score !== undefined && s?.score !== '').map(s => ({ subject: text(s.subject), score: text(s.score), maxScore: text(s.maxScore) || null })).slice(0, 50)) : text(req.body.entranceScores) || null)}, "entranceScores"),
+      "backgroundInfo" = COALESCE(${req.body.backgroundInfo === undefined ? null : text(req.body.backgroundInfo) || null}, "backgroundInfo"),
+      "photoUrl" = COALESCE(${req.body.photoUrl === undefined ? null : text(req.body.photoUrl) || null}, "photoUrl"),
       notes = COALESCE(${req.body.notes === undefined ? null : text(req.body.notes) || null}, notes),
       "updatedAt" = NOW()
       WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
@@ -556,7 +750,9 @@ router.post('/fees/generate', requireAnyPermission(['canCreateSchoolFees']), asy
           if (item.classId && item.classId !== student.classId) continue;
           const existing = await tx.$queryRaw`SELECT id FROM school_fees WHERE "studentId" = ${student.id} AND "termId" = ${termId} AND "feeItemId" = ${item.id} LIMIT 1`;
           if (existing.length) continue;
-          await tx.$executeRaw`INSERT INTO school_fees (id, "tenantId", "studentId", "termId", "feeItemId", description, amount, "dueDate", "createdByUserId") VALUES (${id()}, ${tenant}, ${student.id}, ${termId}, ${item.id}, ${item.name}, ${item.amount}, ${term[0].endDate}, ${req.user.id})`;
+          const feeId = id();
+          await tx.$executeRaw`INSERT INTO school_fees (id, "tenantId", "studentId", "termId", "feeItemId", description, amount, "dueDate", "createdByUserId") VALUES (${feeId}, ${tenant}, ${student.id}, ${termId}, ${item.id}, ${item.name}, ${item.amount}, ${term[0].endDate}, ${req.user.id})`;
+          await schoolFeeBillingJournal(tx, { tenant, userId: req.user.id, feeId, amount: Number(item.amount), description: `School fee billed: ${item.name}` });
           created += 1;
         }
       }
@@ -586,7 +782,11 @@ router.post('/fees', requireAnyPermission(['canCreateSchoolFees']), async (req, 
     const student = await prisma.$queryRaw`SELECT id FROM school_students WHERE id = ${studentId} AND "tenantId" = ${tenantId(req)}`;
     if (!student.length) return res.status(404).json({ error: 'Student not found.' });
     const feeId = id();
-    await prisma.$executeRaw`INSERT INTO school_fees (id, "tenantId", "studentId", "termId", description, amount, "dueDate", "createdByUserId") VALUES (${feeId}, ${tenantId(req)}, ${studentId}, ${text(req.body.termId) || null}, ${description}, ${amount}, ${dateOrNull(req.body.dueDate) ?? null}, ${req.user.id})`;
+    const tenant = tenantId(req);
+    await prisma.$transaction(async tx => {
+      await tx.$executeRaw`INSERT INTO school_fees (id, "tenantId", "studentId", "termId", description, amount, "dueDate", "createdByUserId") VALUES (${feeId}, ${tenant}, ${studentId}, ${text(req.body.termId) || null}, ${description}, ${amount}, ${dateOrNull(req.body.dueDate) ?? null}, ${req.user.id})`;
+      await schoolFeeBillingJournal(tx, { tenant, userId: req.user.id, feeId, amount, description: `School fee billed: ${description}` });
+    });
     res.status(201).json({ id: feeId, message: 'Fee charge created.' });
   } catch (error) { fail(res, error, 'Could not create fee charge.'); }
 });
@@ -596,17 +796,63 @@ router.post('/fees/:id/payments', requireAnyPermission(['canCreateSchoolFees']),
   if (amount === null || amount <= 0) return res.status(400).json({ error: 'A positive payment amount is required.' });
   try {
     const tenant = tenantId(req);
+    let cashAccountId = text(req.body.cashAccountId) || null;
+    if (!cashAccountId) {
+      const userRec = await prisma.user.findUnique({ where: { id: req.user.id }, select: { cashAccountId: true } });
+      cashAccountId = userRec?.cashAccountId || null;
+    }
     const [fee] = await prisma.$queryRaw`SELECT * FROM school_fees WHERE id = ${req.params.id} AND "tenantId" = ${tenant}`;
     if (!fee) return res.status(404).json({ error: 'Fee charge not found.' });
     if (fee.status === 'waived') return res.status(400).json({ error: 'This charge was waived.' });
     const balance = Number(fee.amount) - Number(fee.paidAmount);
     if (amount > balance + 0.001) return res.status(400).json({ error: `Payment exceeds the outstanding balance of ${balance.toFixed(2)}.` });
     const paymentId = id();
+    const paymentReference = text(req.body.reference) || paymentId;
     await prisma.$transaction(async tx => {
-      await tx.$executeRaw`INSERT INTO school_fee_payments (id, "tenantId", "feeId", amount, method, reference, note, "receivedByUserId") VALUES (${paymentId}, ${tenant}, ${fee.id}, ${amount}, ${text(req.body.method) || null}, ${text(req.body.reference) || null}, ${text(req.body.note) || null}, ${req.user.id})`;
+      await tx.$executeRaw`INSERT INTO school_fee_payments (id, "tenantId", "feeId", amount, method, reference, note, "cashAccountId", "receivedByUserId") VALUES (${paymentId}, ${tenant}, ${fee.id}, ${amount}, ${text(req.body.method) || null}, ${paymentReference}, ${text(req.body.note) || null}, ${cashAccountId}, ${req.user.id})`;
       const newPaid = Number(fee.paidAmount) + amount;
       const newStatus = newPaid >= Number(fee.amount) - 0.001 ? 'paid' : 'partial';
       await tx.$executeRaw`UPDATE school_fees SET "paidAmount" = ${newPaid}, status = ${newStatus}, "updatedAt" = NOW() WHERE id = ${fee.id}`;
+
+      if (!cashAccountId) return;
+      const cashAccount = await tx.cashAccount.findFirst({ where: { id: cashAccountId, tenantId: tenant, isActive: true } });
+      if (!cashAccount) throw Object.assign(new Error('Select an active transaction account belonging to this business.'), { statusCode: 400 });
+      const updatedAccount = await tx.cashAccount.update({ where: { id: cashAccount.id }, data: { balance: { increment: amount } } });
+      await tx.cashTransaction.create({
+        data: {
+          tenantId: tenant,
+          accountId: updatedAccount.id,
+          type: 'income',
+          amount,
+          balanceAfter: updatedAccount.balance,
+          reference: paymentReference,
+          description: `School fee payment - ${fee.description || fee.id}`,
+          userId: req.user.id,
+        },
+      });
+      const ledgerAccount = await ensurePropertyCashLedgerAccount(tx, tenant, updatedAccount);
+      await syncLinkedTransactionAccountBalance(tx, tenant, updatedAccount.id);
+
+      const config = await getReceivablesAccountingConfig(tx, tenant);
+      if (!config?.isEnabled) return;
+      const billingPosted = await tx.journalEntry.findFirst({
+        where: { tenantId: tenant, sourceType: 'SCHOOL_FEE', sourceId: fee.id, status: 'posted' },
+        select: { id: true },
+      });
+      const creditAccountId = billingPosted ? config.receivableAccountId : config.salesRevenueAccountId;
+      if (!creditAccountId) return;
+      await postReceivablesJournal(tx, {
+        tenantId: tenant,
+        userId: req.user.id,
+        sourceType: 'SCHOOL_FEE_PAYMENT',
+        sourceId: paymentId,
+        reference: paymentReference,
+        description: `School fee payment received ${paymentReference}`,
+        lines: [
+          { accountId: ledgerAccount.id, debit: amount, credit: 0, description: `Fee payment into ${updatedAccount.name}` },
+          { accountId: creditAccountId, debit: 0, credit: amount, description: billingPosted ? 'Receipt applied to fee receivable' : 'Fee revenue received' },
+        ],
+      });
     });
     res.status(201).json({ id: paymentId, message: 'Payment recorded.' });
   } catch (error) { fail(res, error, 'Could not record fee payment.'); }
@@ -615,8 +861,18 @@ router.post('/fees/:id/payments', requireAnyPermission(['canCreateSchoolFees']),
 router.post('/fees/:id/waive', requireAnyPermission(['canEditSchoolFees']), async (req, res) => {
   const reason = text(req.body.reason);
   try {
-    const result = await prisma.$executeRaw`UPDATE school_fees SET status = 'waived', "waivedReason" = ${reason || null}, "updatedAt" = NOW() WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)} AND status <> 'paid'`;
-    if (!result) return res.status(404).json({ error: 'Fee charge not found or already paid.' });
+    const tenant = tenantId(req);
+    const [fee] = await prisma.$queryRaw`SELECT id, amount, "paidAmount", status, description FROM school_fees WHERE id = ${req.params.id} AND "tenantId" = ${tenant}`;
+    if (!fee) return res.status(404).json({ error: 'Fee charge not found.' });
+    if (fee.status === 'paid' || fee.status === 'waived') return res.status(404).json({ error: 'Fee charge not found or already paid.' });
+    const outstanding = Math.max(0, Number(fee.amount) - Number(fee.paidAmount));
+    await prisma.$transaction(async tx => {
+      const result = await tx.$executeRaw`UPDATE school_fees SET status = 'waived', "waivedReason" = ${reason || null}, "updatedAt" = NOW() WHERE id = ${fee.id} AND "tenantId" = ${tenant} AND status NOT IN ('paid', 'waived')`;
+      if (!result) throw Object.assign(new Error('Fee charge not found or already paid.'), { statusCode: 404 });
+      if (outstanding > 0.001) {
+        await schoolFeeWaiverJournal(tx, { tenant, userId: req.user.id, feeId: fee.id, amount: outstanding, description: `School fee waived: ${fee.description || fee.id}${reason ? ` - ${reason}` : ''}` });
+      }
+    });
     res.json({ message: 'Fee charge waived.' });
   } catch (error) { fail(res, error, 'Could not waive fee charge.'); }
 });

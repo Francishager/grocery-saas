@@ -442,6 +442,8 @@ router.get("/kpis", authenticateToken, async (req, res) => {
     const canViewPropertyReports = propertyManagementEnabled && hasPermission(req, 'canViewPropertyReports');
     const canViewPropertyCollections = propertyManagementEnabled && hasPermission(req, 'canViewPropertyCollections');
     const canViewPropertyPayables = canViewPropertyReports && hasPermission(req, 'canViewPayable');
+    const educationEnabled = hasFeatureAccess(tenantFeatures, 'education_management');
+    const canViewSchoolFeesDashboard = educationEnabled && (hasPermission(req, 'canViewSchoolFees') || hasPermission(req, 'canViewSchoolReports'));
     const inventoryEnabled = hasFeatureAccess(tenantFeatures, 'inventory');
     const customersEnabled = hasFeatureAccess(tenantFeatures, 'customers');
     const customerWalletEnabled = hasFeatureAccess(tenantFeatures, 'customers.wallet');
@@ -522,6 +524,14 @@ router.get("/kpis", authenticateToken, async (req, res) => {
         { gte: startOfMonth, lt: startOfNextMonth },
         (await prisma.tenant.findUnique({ where: { id: scope.tenantId }, select: { currency: true } }))?.currency || 'UGX',
       )
+      : null;
+    const schoolFees = canViewSchoolFeesDashboard
+      ? (await prisma.$queryRaw`
+        SELECT
+          (SELECT COALESCE(SUM(amount), 0) FROM school_fee_payments WHERE "tenantId" = ${scope.tenantId} AND "createdAt" >= ${startOfMonth})::float AS "collectedThisMonth",
+          (SELECT COALESCE(SUM(amount - "paidAmount"), 0) FROM school_fees WHERE "tenantId" = ${scope.tenantId} AND status IN ('pending', 'partial'))::float AS outstanding,
+          (SELECT COUNT(*) FROM school_students WHERE "tenantId" = ${scope.tenantId} AND status = 'active')::int AS "activeStudents"
+      `)[0] || null
       : null;
     const legacySalesTotals = (rows, journal, fallbackAggregate) => {
       if (!rows.some(row => row.id && row.total !== undefined && row.total !== null)) {
@@ -611,6 +621,9 @@ router.get("/kpis", authenticateToken, async (req, res) => {
       propertyRentTenantCount: canViewPropertyReceivables ? Number(propertyRent?.tenantCount || 0) : null,
       propertyRentCollected: canViewPropertyReports || canViewPropertyCollections ? Math.round(Number(propertyRent?.collected || 0) * 100) / 100 : null,
       propertyRentIncome: canViewPropertyReports ? Math.round(Number(propertyRent?.income || 0) * 100) / 100 : null,
+      schoolFeesCollected: canViewSchoolFeesDashboard ? Math.round(Number(schoolFees?.collectedThisMonth || 0) * 100) / 100 : null,
+      schoolFeesOutstanding: canViewSchoolFeesDashboard ? Math.round(Number(schoolFees?.outstanding || 0) * 100) / 100 : null,
+      schoolActiveStudents: canViewSchoolFeesDashboard ? Number(schoolFees?.activeStudents || 0) : null,
     });
   } catch (err) {
     console.error("Dashboard KPIs error:", err);

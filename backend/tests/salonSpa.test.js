@@ -133,6 +133,28 @@ test('Salon appointments can credit a shampoo assistant independently of the sty
   assert.match(salonPage, /Salon assistant/);
 });
 
+test('Salon assistants have a dedicated create, view, edit, deactivate, and assignment permission path', async () => {
+  const permissions = await read('../src/utils/servicePermissions.js');
+  const schema = await read('../prisma/schema.prisma');
+  const migration = await read('../src/scripts/ensure-salon-spa-schema.js');
+  const salonRoutes = await read('../routes/salon.js');
+  const serviceRoutes = await read('../routes/service.js');
+  const teamPage = await read('../../frontend/src/pages/SalonStylistsPage.tsx');
+  const permissionKeys = ['canViewSalonAssistant', 'canCreateSalonAssistant', 'canEditSalonAssistant', 'canDeactivateSalonAssistant', 'canAssignSalonAssistant'];
+
+  for (const key of permissionKeys) {
+    assert.match(permissions, new RegExp(`id: "${key}"`));
+    assert.match(schema, new RegExp(`${key}\\s+Boolean\\s+@default\\(false\\)`));
+    assert.match(migration, new RegExp(`'${key}'`));
+  }
+  assert.match(teamPage, /Salon Assistant/);
+  assert.match(salonRoutes, /salonRolePermission\(role, 'Create'\)/);
+  assert.match(salonRoutes, /salonRolePermission\(technician\.role, 'Edit'\)/);
+  assert.match(salonRoutes, /salonRolePermission\(person\.role, 'Deactivate'\)/);
+  assert.match(salonRoutes, /visibleTechnicianIds/);
+  assert.match(serviceRoutes, /canAssignSalonAssistant/);
+});
+
 test('Salon appointment booking links existing customers for authorized users and preserves walk-in entry', async () => {
   const serviceRoutes = await read('../routes/service.js');
   const servicePage = await read('../../frontend/src/pages/ServiceBusinessPage.tsx');

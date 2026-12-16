@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   BookOpen, CalendarDays, ChevronDown, ChevronRight, ClipboardList,
-  GraduationCap, Loader2, Mail, Plus, Receipt, RefreshCw, Search, Trash2, Users, Wallet,
+  GraduationCap, Loader2, Mail, Plus, Receipt, Search, Trash2, Users, Wallet,
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
@@ -83,13 +83,13 @@ export default function SchoolManagementPage({ section }: { section: SchoolSecti
   const [subjectForm, setSubjectForm] = useState({ name: '', code: '' })
   const [classSubjectForm, setClassSubjectForm] = useState({ classId: '', subjectId: '', teacherName: '', teacherEmployeeId: '' })
   const [schoolStaff, setSchoolStaff] = useState<Row[]>([])
-  const [studentForm, setStudentForm] = useState({ admissionNo: '', firstName: '', lastName: '', gender: '', dateOfBirth: '', classId: '', enrollmentDate: '', studentEmail: '', nationalId: '', address: '', notes: '', guardianName: '', guardianPhone: '', guardianRelationship: '', guardianEmail: '' })
   const [guardianForm, setGuardianForm] = useState({ name: '', relationship: 'parent', phone: '', email: '', isPrimary: true })
   const [assessmentForm, setAssessmentForm] = useState({ classId: '', subjectId: '', termId: '', name: '', type: 'exam', maxScore: '100', date: '' })
   const [gradeDraft, setGradeDraft] = useState<Record<string, { score: string; remark: string }>>({})
   const [feeItemForm, setFeeItemForm] = useState({ classId: '', termId: '', name: '', amount: '' })
   const [feeForm, setFeeForm] = useState({ studentId: '', description: '', amount: '', dueDate: '', termId: '' })
-  const [paymentForm, setPaymentForm] = useState<Record<string, { amount: string; method: string; reference: string }>>({})
+  const [paymentForm, setPaymentForm] = useState<Record<string, { amount: string; method: string; reference: string; cashAccountId: string }>>({})
+  const [cashAccounts, setCashAccounts] = useState<Row[]>([])
   const [generateForm, setGenerateForm] = useState({ termId: '', classId: '' })
   const [reminderClassId, setReminderClassId] = useState('')
   const [reminderTermId, setReminderTermId] = useState('')
@@ -156,6 +156,8 @@ export default function SchoolManagementPage({ section }: { section: SchoolSecti
     setFees(data.fees || [])
     const items = await request<any>('/api/school/fee-items')
     setFeeItems(items.feeItems || [])
+    const accounts = await request<any>('/api/expenses/cash-accounts').catch(() => null)
+    setCashAccounts(accounts?.accounts || accounts || [])
   }, [canViewFees, canManageFees, feeStatusFilter, classFilter, termFilter])
 
   const load = useCallback(async () => {
@@ -193,7 +195,7 @@ export default function SchoolManagementPage({ section }: { section: SchoolSecti
   if (section === 'overview') {
     return (
       <div className="space-y-5">
-        <Header title="School Overview" subtitle="Students, attendance, academics and fee collection at a glance" onRefresh={load} loading={loading} />
+        <Header title="School Overview" subtitle="Students, attendance, academics and fee collection at a glance" />
         {error && <Alert msg={error} />}{notice && <Notice msg={notice} />}
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <Stat icon={<GraduationCap className="h-5 w-5" />} label="Active Students" value={dashboard?.activeStudents ?? '—'} />
@@ -233,53 +235,17 @@ export default function SchoolManagementPage({ section }: { section: SchoolSecti
     }
     return (
       <div className="space-y-5">
-        <Header title="Students & Guardians" subtitle="Register students, link parents/guardians, track class and fee balance" onRefresh={load} loading={loading} />
+        <Header title="Students & Guardians" subtitle="Register students, link parents/guardians, track class and fee balance" />
         {error && <Alert msg={error} />}{notice && <Notice msg={notice} />}
         <div className="grid gap-4 lg:grid-cols-3">
           <div className="space-y-4 lg:col-span-1">
-            <div className={cardClass}>
-              <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold"><Users className="h-4 w-4" /> Register student</h3>
-              <form className="space-y-3" onSubmit={async e => {
-                e.preventDefault()
-                const res = await run(() => request('/api/school/students', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-                  ...studentForm,
-                  guardian: studentForm.guardianName || studentForm.guardianPhone ? { name: studentForm.guardianName, phone: studentForm.guardianPhone, relationship: studentForm.guardianRelationship, email: studentForm.guardianEmail } : undefined,
-                }) }), 'Student registered.')
-                if (res) setStudentForm({ admissionNo: '', firstName: '', lastName: '', gender: '', dateOfBirth: '', classId: '', enrollmentDate: today(), studentEmail: '', nationalId: '', address: '', notes: '', guardianName: '', guardianPhone: '', guardianRelationship: '', guardianEmail: '' })
-              }}>
-                <div className="grid grid-cols-2 gap-2">
-                  <Field label="Admission No *"><Input required className={inputClass} value={studentForm.admissionNo} onChange={e => setStudentForm({ ...studentForm, admissionNo: e.target.value })} /></Field>
-                  <Field label="Class"><ClassSelect classes={classes} value={studentForm.classId} onChange={v => setStudentForm({ ...studentForm, classId: v })} /></Field>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <Field label="First name *"><Input required className={inputClass} value={studentForm.firstName} onChange={e => setStudentForm({ ...studentForm, firstName: e.target.value })} /></Field>
-                  <Field label="Last name *"><Input required className={inputClass} value={studentForm.lastName} onChange={e => setStudentForm({ ...studentForm, lastName: e.target.value })} /></Field>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <Field label="Gender"><Select value={studentForm.gender} onChange={v => setStudentForm({ ...studentForm, gender: v })}><option value="">—</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option></Select></Field>
-                  <Field label="Date of birth"><Input type="date" className={inputClass} value={studentForm.dateOfBirth} onChange={e => setStudentForm({ ...studentForm, dateOfBirth: e.target.value })} /></Field>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <Field label="National ID"><Input className={inputClass} value={studentForm.nationalId} onChange={e => setStudentForm({ ...studentForm, nationalId: e.target.value })} /></Field>
-                  <Field label="Enrollment date"><Input type="date" className={inputClass} value={studentForm.enrollmentDate} onChange={e => setStudentForm({ ...studentForm, enrollmentDate: e.target.value })} /></Field>
-                </div>
-                <Field label="Email"><Input type="email" className={inputClass} value={studentForm.studentEmail} onChange={e => setStudentForm({ ...studentForm, studentEmail: e.target.value })} /></Field>
-                <Field label="Address"><Input className={inputClass} value={studentForm.address} onChange={e => setStudentForm({ ...studentForm, address: e.target.value })} /></Field>
-                <Field label="Notes"><Textarea rows={2} className="text-sm" value={studentForm.notes} onChange={e => setStudentForm({ ...studentForm, notes: e.target.value })} /></Field>
-                <div className="rounded-lg border border-dashed border-border p-3">
-                  <div className="mb-2 text-xs font-semibold text-muted-foreground">Primary guardian (optional)</div>
-                  <div className="space-y-2">
-                    <Input placeholder="Guardian name" className={inputClass} value={studentForm.guardianName} onChange={e => setStudentForm({ ...studentForm, guardianName: e.target.value })} />
-                    <div className="grid grid-cols-2 gap-2">
-                      <Input placeholder="Phone (MoMo)" className={inputClass} value={studentForm.guardianPhone} onChange={e => setStudentForm({ ...studentForm, guardianPhone: e.target.value })} />
-                      <Select value={studentForm.guardianRelationship} onChange={v => setStudentForm({ ...studentForm, guardianRelationship: v })}><option value="parent">Parent</option><option value="guardian">Guardian</option><option value="sponsor">Sponsor</option></Select>
-                    </div>
-                    <Input type="email" placeholder="Guardian email" className={inputClass} value={studentForm.guardianEmail} onChange={e => setStudentForm({ ...studentForm, guardianEmail: e.target.value })} />
-                  </div>
-                </div>
-                <Button type="submit" size="sm" disabled={saving || !hasPermission('canCreateSchoolStudents')}><Plus className="mr-1 h-4 w-4" />{saving ? 'Saving…' : 'Register'}</Button>
-              </form>
-            </div>
+            {hasPermission('canCreateSchoolStudents') && (
+              <div className={cardClass}>
+                <h3 className="mb-1 flex items-center gap-2 text-sm font-semibold"><Users className="h-4 w-4" /> Register student</h3>
+                <p className="mb-3 text-xs text-muted-foreground">Admissions are captured in a guided 3-step wizard — student details, previous-school background and parent/guardian records with portal login email.</p>
+                <Button size="sm" onClick={() => { window.location.href = '/tenant/school/students/new' }}><Plus className="mr-1 h-4 w-4" />Start admission</Button>
+              </div>
+            )}
             {hasPermission(['canCreateSchoolStudents', 'canEditSchoolStudents']) && (
               <div className={cardClass}>
                 <h3 className="mb-1 text-sm font-semibold">Promotion & bulk actions</h3>
@@ -337,7 +303,7 @@ export default function SchoolManagementPage({ section }: { section: SchoolSecti
   if (section === 'attendance') {
     return (
       <div className="space-y-5">
-        <Header title="Attendance Registers" subtitle="Daily class registers — present, absent, late, excused" onRefresh={() => { loadAttendance() }} loading={loading} />
+        <Header title="Attendance Registers" subtitle="Daily class registers — present, absent, late, excused" />
         {error && <Alert msg={error} />}{notice && <Notice msg={notice} />}
         <div className={cardClass}>
           <div className="mb-4 flex flex-wrap items-end gap-3">
@@ -399,7 +365,7 @@ export default function SchoolManagementPage({ section }: { section: SchoolSecti
   if (section === 'academics') {
     return (
       <div className="space-y-5">
-        <Header title="Academic Structure" subtitle="Years, terms, classes, subjects and class-teacher assignments" onRefresh={load} loading={loading} />
+        <Header title="Academic Structure" subtitle="Years, terms, classes, subjects and class-teacher assignments" />
         {error && <Alert msg={error} />}{notice && <Notice msg={notice} />}
         <div className="grid gap-4 lg:grid-cols-2">
           <div className={cardClass}>
@@ -547,7 +513,7 @@ export default function SchoolManagementPage({ section }: { section: SchoolSecti
   if (section === 'assessments') {
     return (
       <div className="space-y-5">
-        <Header title="Assessments & Grades" subtitle="Exams, quizzes and assignments with automatic grading" onRefresh={load} loading={loading} />
+        <Header title="Assessments & Grades" subtitle="Exams, quizzes and assignments with automatic grading" />
         {error && <Alert msg={error} />}{notice && <Notice msg={notice} />}
         <div className="grid gap-4 lg:grid-cols-3">
           <div className="space-y-4 lg:col-span-1">
@@ -652,7 +618,7 @@ export default function SchoolManagementPage({ section }: { section: SchoolSecti
   if (section === 'fees') {
     return (
       <div className="space-y-5">
-        <Header title="School Fees" subtitle="Fee structures, charges, payments, statements and guardian reminders" onRefresh={load} loading={loading} />
+        <Header title="School Fees" subtitle="Fee structures, charges, payments, statements and guardian reminders" />
         {error && <Alert msg={error} />}{notice && <Notice msg={notice} />}
         <div className="grid gap-4 xl:grid-cols-3">
           <div className="space-y-4 xl:col-span-1">
@@ -746,10 +712,10 @@ export default function SchoolManagementPage({ section }: { section: SchoolSecti
                   <tbody>
                     {fees.map(f => {
                       const balance = Number(f.amount) - Number(f.paidAmount)
-                      const pay = paymentForm[f.id] || { amount: '', method: 'cash', reference: '' }
+                      const pay = paymentForm[f.id] || { amount: '', method: 'cash', reference: '', cashAccountId: '' }
                       return (
-                        <FeeRow key={f.id} fee={f} balance={balance} expanded={expandedFeeId === f.id} onToggle={() => setExpandedFeeId(expandedFeeId === f.id ? '' : f.id)} canManage={canManageFees} saving={saving} pay={pay} setPay={v => setPaymentForm({ ...paymentForm, [f.id]: v })}
-                          onPay={async () => { await run(() => request(`/api/school/fees/${f.id}/payments`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amount: Number(pay.amount), method: pay.method, reference: pay.reference }) }), 'Payment recorded.'); setExpandedFeeId('') }}
+                        <FeeRow key={f.id} fee={f} balance={balance} expanded={expandedFeeId === f.id} onToggle={() => setExpandedFeeId(expandedFeeId === f.id ? '' : f.id)} canManage={canManageFees} saving={saving} pay={pay} cashAccounts={cashAccounts} setPay={v => setPaymentForm({ ...paymentForm, [f.id]: v })}
+                          onPay={async () => { await run(() => request(`/api/school/fees/${f.id}/payments`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ amount: Number(pay.amount), method: pay.method, reference: pay.reference, cashAccountId: pay.cashAccountId || undefined }) }), 'Payment recorded.'); setExpandedFeeId('') }}
                           waiving={waiveState?.feeId === f.id}
                           waiveReason={waiveState?.reason || ''}
                           setWaiveReason={(v: string) => setWaiveState(s => s ? { ...s, reason: v } : s)}
@@ -776,14 +742,13 @@ export default function SchoolManagementPage({ section }: { section: SchoolSecti
 
 /* ================= sub-components ================= */
 
-function Header({ title, subtitle, onRefresh, loading }: { title: string; subtitle: string; onRefresh: () => void; loading: boolean }) {
+function Header({ title, subtitle }: { title: string; subtitle: string }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 className="text-xl font-semibold">{title}</h1>
         <p className="text-sm text-muted-foreground">{subtitle}</p>
       </div>
-      <Button size="sm" variant="outline" onClick={onRefresh} disabled={loading}><RefreshCw className={`mr-1 h-4 w-4 ${loading ? 'animate-spin' : ''}`} />Refresh</Button>
     </div>
   )
 }
@@ -856,7 +821,7 @@ function StatusBadge({ status }: { status: string }) {
   return <span className={`rounded-full px-2 py-0.5 text-xs font-medium capitalize ${map[status] || 'bg-muted text-muted-foreground'}`}>{status}</span>
 }
 
-function FeeRow({ fee: f, balance, expanded, onToggle, canManage, saving, pay, setPay, onPay, waiving, waiveReason, setWaiveReason, onWaive, onCancelWaive, onConfirmWaive, onStatement }: any) {
+function FeeRow({ fee: f, balance, expanded, onToggle, canManage, saving, pay, cashAccounts = [], setPay, onPay, waiving, waiveReason, setWaiveReason, onWaive, onCancelWaive, onConfirmWaive, onStatement }: any) {
   return (
     <>
       <tr className="border-b last:border-0">
@@ -879,6 +844,12 @@ function FeeRow({ fee: f, balance, expanded, onToggle, canManage, saving, pay, s
                 <Input type="number" min="0.01" step="0.01" placeholder={`Amount (max ${balance.toFixed(2)})`} className="h-9 w-36 text-sm" value={pay.amount} onChange={e => setPay({ ...pay, amount: e.target.value })} />
                 <Select value={pay.method} onChange={v => setPay({ ...pay, method: v })} className="w-36"><option value="cash">Cash</option><option value="mobile_money">Mobile Money</option><option value="bank">Bank</option><option value="card">Card</option><option value="other">Other</option></Select>
                 <Input placeholder="Reference" className="h-9 w-36 text-sm" value={pay.reference} onChange={e => setPay({ ...pay, reference: e.target.value })} />
+                {cashAccounts.length > 0 && (
+                  <Select value={pay.cashAccountId || ''} onChange={v => setPay({ ...pay, cashAccountId: v })} className="w-44">
+                    <option value="">Deposit into… (optional)</option>
+                    {cashAccounts.map((a: Row) => <option key={a.id} value={a.id}>{a.name}{a.type ? ` (${a.type})` : ''}</option>)}
+                  </Select>
+                )}
                 <Button size="sm" disabled={saving || !pay.amount} onClick={onPay}>{saving ? 'Saving…' : 'Record payment'}</Button>
                 {waiving ? (
                   <>

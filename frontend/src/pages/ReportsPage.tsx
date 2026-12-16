@@ -5,7 +5,8 @@ import {
   ShoppingCart, Package, DollarSign, Users, Building2,
   CreditCard, BarChart3, Calendar, Loader2,
   FileText, Printer, Download, FileSpreadsheet, ChevronDown, Wrench, Clock, WifiOff, Fuel, Factory, X,
-  TrendingUp, TrendingDown, AlertTriangle, Info, Lightbulb, Award, ArrowUpRight, ArrowDownRight, DollarSign as DollarIcon, SlidersHorizontal
+  TrendingUp, TrendingDown, AlertTriangle, Info, Lightbulb, Award, ArrowUpRight, ArrowDownRight, DollarSign as DollarIcon, SlidersHorizontal,
+  GraduationCap, UtensilsCrossed, Wheat
 } from 'lucide-react'
 import { ResponsiveContainer, AreaChart, Area, CartesianGrid, XAxis, YAxis, Tooltip, BarChart, Bar, PieChart, Pie, Cell, LineChart, Line } from 'recharts'
 import { chartAxisLine, chartAxisTick, chartGrid, chartTooltip } from '@/lib/chartTheme'
@@ -38,7 +39,7 @@ type IconType = React.ComponentType<{ className?: string }>
 
 interface ReportItem {
   feature?: string
-  permission?: string
+  permission?: string | string[]
   capability?: keyof BusinessProfile
   dataKey?: string
   id: string
@@ -56,7 +57,7 @@ interface ReportCategory {
   id: string
   label: string
   icon: IconType
-  permission: string
+  permission: string | string[]
   feature?: string
   capability?: keyof BusinessProfile
   items: ReportItem[]
@@ -657,6 +658,99 @@ const CATEGORIES: ReportCategory[] = [
           { key: 'fulfillmentEvents', label: 'Prescription Fulfillments', format: 'number' },
         ]
       },
+    ]
+  },
+  {
+    id: 'education', label: 'Education & School Reports', icon: GraduationCap,
+    permission: ['canViewSchoolReports', 'canViewSchoolFees', 'canViewSchoolAttendance', 'canViewSchoolAcademics', 'canViewSchoolAssessments'],
+    feature: 'education_management', capability: 'education',
+    items: [
+      { id: 'schoolOverview', label: 'School Overview Summary', renderType: 'summary',
+        apiFn: async (params) => (await reportsApiV2.schoolReports(params))?.summary || {},
+        summaryKeys: [
+          { key: 'activeStudents', label: 'Active Students', format: 'number' },
+          { key: 'newStudents', label: 'New This Year', format: 'number' },
+          { key: 'feesBilled', label: 'Fees Billed', format: 'currency' },
+          { key: 'feesCollected', label: 'Fees Collected', format: 'currency' },
+          { key: 'feesOutstanding', label: 'Fees Outstanding', format: 'currency' },
+          { key: 'collectionRate', label: 'Collection Rate %', format: 'number' },
+          { key: 'overdueFees', label: 'Overdue Invoices', format: 'number' },
+          { key: 'attendanceRate', label: 'Attendance Rate %', format: 'number' },
+        ]
+      },
+      { id: 'schoolFeesByClass', label: 'Fee Collection by Class', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.schoolReports(params))?.feesByClass || [],
+        columns: [textCol('className', 'Class'), numberCol('students', 'Students'), currencyCol('billed', 'Billed'), currencyCol('collected', 'Collected'), currencyCol('outstanding', 'Outstanding')] },
+      { id: 'schoolCollections', label: 'Fee Collections by Month', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.schoolReports(params))?.collectionsByMonth || [],
+        columns: [textCol('month', 'Month'), numberCol('payments', 'Payments'), currencyCol('collected', 'Collected')] },
+      { id: 'schoolAttendanceByClass', label: 'Attendance by Class', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.schoolReports(params))?.attendanceByClass || [],
+        columns: [textCol('className', 'Class'), numberCol('marked', 'Marked'), numberCol('present', 'Present'), numberCol('absent', 'Absent'), numberCol('late', 'Late')] },
+      { id: 'schoolDefaulters', label: 'Fee Defaulters (Top 10)', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.schoolReports(params))?.defaulters || [],
+        columns: [textCol('studentName', 'Student'), textCol('admissionNo', 'Admission No'), textCol('className', 'Class'), currencyCol('balance', 'Balance'), dateCol('oldestDue', 'Oldest Due')] },
+    ]
+  },
+  {
+    id: 'hospitality', label: 'Restaurant & Bar Reports', icon: UtensilsCrossed,
+    permission: ['canViewRestaurant', 'canViewBarOrders'], capability: 'hospitality',
+    items: [
+      { id: 'hospitalitySalesSummary', label: 'Hospitality Sales Summary', renderType: 'summary',
+        apiFn: async (params) => (await reportsApiV2.restaurantReports(params))?.summary || {},
+        summaryKeys: [
+          { key: 'completedOrders', label: 'Completed Orders', format: 'number' },
+          { key: 'revenue', label: 'Revenue', format: 'currency' },
+          { key: 'averageBill', label: 'Average Bill', format: 'currency' },
+          { key: 'covers', label: 'Covers (Guests)', format: 'number' },
+          { key: 'tips', label: 'Tips', format: 'currency' },
+          { key: 'cancelledOrders', label: 'Cancelled Orders', format: 'number' },
+        ]
+      },
+      { id: 'hospitalitySalesByDay', label: 'Daily Sales', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.restaurantReports(params))?.byDay || [],
+        columns: [textCol('day', 'Date'), numberCol('orders', 'Orders'), currencyCol('revenue', 'Revenue'), numberCol('covers', 'Covers')] },
+      { id: 'hospitalityByOrderType', label: 'Sales by Order Type', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.restaurantReports(params))?.byOrderType || [],
+        columns: [textCol('orderType', 'Order Type'), numberCol('orders', 'Orders'), currencyCol('revenue', 'Revenue'), numberCol('covers', 'Covers')] },
+      { id: 'hospitalityPaymentMethods', label: 'Sales by Payment Method', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.restaurantReports(params))?.byPaymentMethod || [],
+        columns: [textCol('method', 'Method'), numberCol('orders', 'Orders'), currencyCol('revenue', 'Revenue')] },
+      { id: 'hospitalityTopItems', label: 'Top Selling Menu Items', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.restaurantReports(params))?.topItems || [],
+        columns: [textCol('product', 'Menu Item'), numberCol('quantity', 'Qty Sold'), numberCol('orders', 'Orders'), currencyCol('revenue', 'Revenue')] },
+    ]
+  },
+  {
+    id: 'agriculture', label: 'Agriculture Reports', icon: Wheat,
+    permission: 'canViewAgriculture', capability: 'agriculture',
+    items: [
+      { id: 'agricultureOverview', label: 'Farm Overview Summary', renderType: 'summary',
+        apiFn: async (params) => (await reportsApiV2.agricultureReports(params))?.summary || {},
+        summaryKeys: [
+          { key: 'activeFields', label: 'Active Fields', format: 'number' },
+          { key: 'totalFields', label: 'Total Fields', format: 'number' },
+          { key: 'livestockHeads', label: 'Livestock Heads', format: 'number' },
+          { key: 'harvestCount', label: 'Harvest Records', format: 'number' },
+          { key: 'totalExpenses', label: 'Farm Expenses', format: 'currency' },
+          { key: 'expenseCount', label: 'Expense Entries', format: 'number' },
+        ]
+      },
+      { id: 'agricultureHarvestsByType', label: 'Production by Type', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.agricultureReports(params))?.harvestsByType || [],
+        columns: [textCol('key', 'Type'), numberCol('count', 'Records'), numberCol('quantity', 'Quantity')] },
+      { id: 'agricultureHarvestsByMonth', label: 'Production by Month', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.agricultureReports(params))?.harvestsByMonth || [],
+        columns: [textCol('key', 'Month'), numberCol('count', 'Records'), numberCol('quantity', 'Quantity')] },
+      { id: 'agricultureLivestock', label: 'Livestock by Type', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.agricultureReports(params))?.livestockByType || [],
+        columns: [textCol('key', 'Type'), numberCol('count', 'Groups'), numberCol('quantity', 'Heads')] },
+      { id: 'agricultureExpensesByCategory', label: 'Expenses by Category', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.agricultureReports(params))?.expensesByCategory || [],
+        columns: [textCol('key', 'Category'), numberCol('count', 'Entries'), currencyCol('amount', 'Total')] },
+      { id: 'agricultureRecentHarvests', label: 'Recent Harvests', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.agricultureReports(params))?.recentHarvests || [],
+        columns: [dateCol('date', 'Date'), textCol('product', 'Product'), textCol('type', 'Type'), numberCol('quantity', 'Qty'), textCol('unit', 'Unit'), textCol('quality', 'Quality')] },
     ]
   },
   {
@@ -2441,7 +2535,7 @@ export default function ReportsPage() {
       acc[key].count += 1
       return acc
     }, {})
-    Object.entries(expenseCategoryTotals).forEach(([category, value]) => rows.push({ section: 'Expense Breakdown', item: category, details: `${value.count} transaction${value.count === 1 ? '' : 's'}`, amount: value.total, cashAmount: null, creditAmount: null, balance: null }))
+    ;(Object.entries(expenseCategoryTotals) as [string, { total: number; count: number }][]).forEach(([category, value]) => rows.push({ section: 'Expense Breakdown', item: category, details: `${value.count} transaction${value.count === 1 ? '' : 's'}`, amount: value.total, cashAmount: null, creditAmount: null, balance: null }))
     expenseRows.forEach((row: any) => rows.push({ section: 'Recognized Expenses', item: row.description || row.category || displayReference(row.reference, row.id, 'EXP'), details: `${row.category || 'Uncategorized'} - ${String(row.paymentMethod || 'cash').replace(/_/g, ' ')} - ${row.account || 'No account'} - ${row.staff || 'Unknown'}`, amount: row.amount || 0, cashAmount: 0, creditAmount: row.amount || 0, balance: null }))
     ;(data?.customerActivity || []).forEach((row: any) => rows.push({ section: 'Customer Activity', item: row.name, details: row.phone || '', amount: Number(row.cashSales || 0) + Number(row.creditSales || 0), cashAmount: row.cashSales || 0, creditAmount: row.creditSales || 0, balance: row.currentBalance || 0 }))
     ;(data?.staffActivity || []).forEach((row: any) => rows.push({ section: 'Staff Activity', item: row.name, details: `Collections ${formatCurrency(row.collections || 0)}`, amount: row.sales || 0, cashAmount: row.cashSales || 0, creditAmount: row.creditSales || 0, balance: row.cashHeld || 0 }))

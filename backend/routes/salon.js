@@ -8,24 +8,32 @@ import { cashAccountMarker, linkedCashAccountId } from '../src/utils/accountingS
 
 const router = Router();
 const tenantId = req => req.user.tenantId || req.user.tenant_id || req.user.business_id;
+const isSalonAssistantRole = role => /(assistant|shampoo|wash|washer|massage)/i.test(String(role || ''));
+const hasSalonPermission = (req, permission) => req.user?.isPlatformUser || ['saas_admin', 'platform_admin', 'super_admin', 'owner'].includes(req.user?.role) || req.user?.permissions?.includes('*') || req.user?.permissions?.includes(permission) || req.userPermissions?.[permission] === true;
+const salonRolePermission = (role, action) => `can${action}Salon${isSalonAssistantRole(role) ? 'Assistant' : 'Stylist'}`;
 
 router.use(authenticateToken, requireTenant, requireFeature('salon_spa'));
 
-router.get('/stylists', requireAnyPermission(['canViewSalonStylist', 'canAssignSalonStylist']), async (req, res) => {
+router.get('/stylists', requireAnyPermission(['canViewSalonStylist', 'canAssignSalonStylist', 'canEditSalonStylist', 'canDeactivateSalonStylist', 'canViewSalonAssistant', 'canAssignSalonAssistant', 'canEditSalonAssistant', 'canDeactivateSalonAssistant', 'canCreateSalonStylist', 'canCreateSalonAssistant']), async (req, res) => {
   try {
+    const showStylists = ['View', 'Assign', 'Edit', 'Deactivate'].some(action => hasSalonPermission(req, `can${action}SalonStylist`));
+    const showAssistants = ['View', 'Assign', 'Edit', 'Deactivate'].some(action => hasSalonPermission(req, `can${action}SalonAssistant`));
+    if (!showStylists && !showAssistants) return res.json([]);
     const stylists = await prisma.serviceTechnician.findMany({
       where: { tenantId: tenantId(req) },
       select: { id: true, name: true, employeeId: true, userId: true, email: true, phone: true, role: true, skills: true, specializations: true, branchId: true, isActive: true, commissionType: true, commissionValue: true },
       orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
     });
-    res.json(stylists);
+    res.json(stylists.filter(person => showAssistants || !isSalonAssistantRole(person.role)).filter(person => showStylists || isSalonAssistantRole(person.role)));
   } catch { res.status(500).json({ error: 'Could not load salon stylists.' }); }
 });
 
-router.post('/stylists', requirePermission('canCreateSalonStylist'), async (req, res) => {
+router.post('/stylists', requireAnyPermission(['canCreateSalonStylist', 'canCreateSalonAssistant']), async (req, res) => {
   try {
     const name = String(req.body.name || '').trim();
     if (!name) return res.status(400).json({ error: 'Stylist name is required.' });
+    const role = String(req.body.role || 'stylist').trim();
+    if (!hasSalonPermission(req, salonRolePermission(role, 'Create'))) return res.status(403).json({ error: `You do not have permission to create this Salon ${isSalonAssistantRole(role) ? 'Assistant' : 'team role'}.` });
     const employeeId = String(req.body.employeeId || '').trim() || null;
     const userId = String(req.body.userId || '').trim() || null;
     const employee = employeeId ? await prisma.employee.findFirst({ where: { id: employeeId, tenantId: tenantId(req), status: { not: 'terminated' } } }) : null;
@@ -40,7 +48,7 @@ router.post('/stylists', requirePermission('canCreateSalonStylist'), async (req,
       name: employee ? [employee.firstName, employee.middleName, employee.lastName].filter(Boolean).join(' ') : name,
       email: String(req.body.email || employee?.email || '').trim() || null,
       phone: String(req.body.phone || employee?.phone || '').trim() || null,
-      role: String(req.body.role || 'stylist').trim(),
+      role,
       skills: Array.isArray(req.body.skills) ? req.body.skills : [],
       specializations: Array.isArray(req.body.specializations) ? req.body.specializations : [],
       hireDate: employee?.hireDate || undefined,
@@ -49,10 +57,12 @@ router.post('/stylists', requirePermission('canCreateSalonStylist'), async (req,
   } catch { res.status(500).json({ error: 'Could not create stylist.' }); }
 });
 
-router.put('/stylists/:id', requirePermission('canEditSalonStylist'), async (req, res) => {
+router.put('/stylists/:id', requireAnyPermission(['canEditSalonStylist', 'canEditSalonAssistant']), async (req, res) => {
   try {
     const existing = await prisma.serviceTechnician.findFirst({ where: { id: req.params.id, tenantId: tenantId(req) } });
     if (!existing) return res.status(404).json({ error: 'Stylist not found.' });
+    const nextRole = req.body.role === undefined ? existing.role : String(req.body.role || 'stylist').trim();
+    if (!hasSalonPermission(req, salonRolePermission(existing.role, 'Edit')) || !hasSalonPermission(req, salonRolePermission(nextRole, 'Edit'))) return res.status(403).json({ error: 'You do not have permission to edit this Salon team role.' });
     const employeeId = req.body.employeeId === undefined ? existing.employeeId : String(req.body.employeeId || '').trim() || null;
     const userId = req.body.userId === undefined ? existing.userId : String(req.body.userId || '').trim() || null;
     const employee = employeeId ? await prisma.employee.findFirst({ where: { id: employeeId, tenantId: tenantId(req), status: { not: 'terminated' } } }) : null;
@@ -66,7 +76,7 @@ router.put('/stylists/:id', requirePermission('canEditSalonStylist'), async (req
       ...(req.body.name !== undefined && { name: String(req.body.name).trim() }),
       ...(req.body.email !== undefined && { email: String(req.body.email || '').trim() || null }),
       ...(req.body.phone !== undefined && { phone: String(req.body.phone || '').trim() || null }),
-      ...(req.body.role !== undefined && { role: String(req.body.role || 'stylist').trim() }),
+      ...(req.body.role !== undefined && { role: nextRole }),
       ...(req.body.skills !== undefined && { skills: Array.isArray(req.body.skills) ? req.body.skills : [] }),
       ...(req.body.specializations !== undefined && { specializations: Array.isArray(req.body.specializations) ? req.body.specializations : [] }),
       employeeId, userId, branchId,
@@ -75,8 +85,11 @@ router.put('/stylists/:id', requirePermission('canEditSalonStylist'), async (req
   } catch { res.status(500).json({ error: 'Could not update stylist.' }); }
 });
 
-router.post('/stylists/:id/deactivate', requirePermission('canDeactivateSalonStylist'), async (req, res) => {
+router.post('/stylists/:id/deactivate', requireAnyPermission(['canDeactivateSalonStylist', 'canDeactivateSalonAssistant']), async (req, res) => {
   try {
+    const person = await prisma.serviceTechnician.findFirst({ where: { id: req.params.id, tenantId: tenantId(req) }, select: { id: true, role: true } });
+    if (!person) return res.status(404).json({ error: 'Salon team member not found.' });
+    if (!hasSalonPermission(req, salonRolePermission(person.role, 'Deactivate'))) return res.status(403).json({ error: 'You do not have permission to deactivate this Salon team role.' });
     const result = await prisma.serviceTechnician.updateMany({ where: { id: req.params.id, tenantId: tenantId(req) }, data: { isActive: false } });
     if (!result.count) return res.status(404).json({ error: 'Stylist not found.' });
     res.json({ message: 'Stylist deactivated. Appointment history is preserved.' });
@@ -297,7 +310,7 @@ router.post('/commissions/:id/pay', loadUserPermissions, requirePermission('canP
 // =====================================================
 const BOOKING_DEFAULTS = { onlineBookingEnabled: false, bookingWindowDays: 30, slotIntervalMinutes: 30, minAdvanceMinutes: 120, allowStylistChoice: true, autoAssignChair: false, bookingInstructions: null };
 
-router.get('/booking-settings', requireAnyPermission(['canViewSalonStylist', 'canAssignSalonStylist']), requireFeature('salon.online_booking'), async (req, res) => {
+router.get('/booking-settings', requireAnyPermission(['canViewSalonStylist', 'canAssignSalonStylist', 'canViewSalonAssistant', 'canAssignSalonAssistant']), requireFeature('salon.online_booking'), async (req, res) => {
   try {
     const [settings, tenant] = await Promise.all([
       prisma.salonBookingSettings.findUnique({ where: { tenantId: tenantId(req) } }),
@@ -345,13 +358,14 @@ router.put('/booking-settings', requirePermission('canEditSalonStylist'), requir
 const TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
 async function findTenantTechnician(req, id) {
-  return prisma.serviceTechnician.findFirst({ where: { id, tenantId: tenantId(req), isActive: true }, select: { id: true, name: true } });
+  return prisma.serviceTechnician.findFirst({ where: { id, tenantId: tenantId(req), isActive: true }, select: { id: true, name: true, role: true } });
 }
 
-router.get('/technicians/:id/schedule', requireAnyPermission(['canViewSalonStylist', 'canAssignSalonStylist']), async (req, res) => {
+router.get('/technicians/:id/schedule', requireAnyPermission(['canViewSalonStylist', 'canAssignSalonStylist', 'canViewSalonAssistant', 'canAssignSalonAssistant']), async (req, res) => {
   try {
     const technician = await findTenantTechnician(req, req.params.id);
     if (!technician) return res.status(404).json({ error: 'Team member not found.' });
+    if (!hasSalonPermission(req, salonRolePermission(technician.role, 'View')) && !hasSalonPermission(req, salonRolePermission(technician.role, 'Assign'))) return res.status(403).json({ error: 'You do not have permission to view this team schedule.' });
     const [workingHours, timeOffs] = await Promise.all([
       prisma.salonWorkingHours.findMany({ where: { tenantId: tenantId(req), technicianId: technician.id }, orderBy: { dayOfWeek: 'asc' } }),
       prisma.salonTimeOff.findMany({ where: { tenantId: tenantId(req), technicianId: technician.id, isActive: true, endDate: { gte: new Date() } }, orderBy: { startDate: 'asc' } }),
@@ -360,10 +374,11 @@ router.get('/technicians/:id/schedule', requireAnyPermission(['canViewSalonStyli
   } catch { res.status(500).json({ error: 'Could not load team schedule.' }); }
 });
 
-router.put('/technicians/:id/working-hours', requirePermission('canEditSalonStylist'), async (req, res) => {
+router.put('/technicians/:id/working-hours', requireAnyPermission(['canEditSalonStylist', 'canEditSalonAssistant']), async (req, res) => {
   try {
     const technician = await findTenantTechnician(req, req.params.id);
     if (!technician) return res.status(404).json({ error: 'Team member not found.' });
+    if (!hasSalonPermission(req, salonRolePermission(technician.role, 'Edit'))) return res.status(403).json({ error: 'You do not have permission to edit this team schedule.' });
     const days = Array.isArray(req.body?.days) ? req.body.days : null;
     if (!days) return res.status(400).json({ error: 'Send a days array with startTime and endTime per weekday.' });
     const cleaned = [];
@@ -391,11 +406,22 @@ router.put('/technicians/:id/working-hours', requirePermission('canEditSalonStyl
   } catch { res.status(500).json({ error: 'Could not save working hours.' }); }
 });
 
-router.get('/time-off', requireAnyPermission(['canViewSalonStylist', 'canAssignSalonStylist']), async (req, res) => {
+router.get('/time-off', requireAnyPermission(['canViewSalonStylist', 'canAssignSalonStylist', 'canViewSalonAssistant', 'canAssignSalonAssistant']), async (req, res) => {
   try {
     const technicianId = String(req.query.technicianId || '').trim() || undefined;
+    const showStylists = ['View', 'Assign', 'Edit', 'Deactivate'].some(action => hasSalonPermission(req, `can${action}SalonStylist`));
+    const showAssistants = ['View', 'Assign', 'Edit', 'Deactivate'].some(action => hasSalonPermission(req, `can${action}SalonAssistant`));
+    const team = await prisma.serviceTechnician.findMany({
+      where: { tenantId: tenantId(req), ...(technicianId ? { id: technicianId } : {}) },
+      select: { id: true, role: true },
+    });
+    const visibleTechnicianIds = team
+      .filter(person => (showAssistants && isSalonAssistantRole(person.role)) || (showStylists && !isSalonAssistantRole(person.role)))
+      .map(person => person.id);
+    if (technicianId && !visibleTechnicianIds.includes(technicianId)) return res.status(403).json({ error: 'You do not have permission to view this team member’s time off.' });
+    if (!visibleTechnicianIds.length) return res.json([]);
     const timeOffs = await prisma.salonTimeOff.findMany({
-      where: { tenantId: tenantId(req), isActive: true, ...(technicianId ? { technicianId } : {}) },
+      where: { tenantId: tenantId(req), isActive: true, technicianId: { in: visibleTechnicianIds } },
       include: { technician: { select: { id: true, name: true } } },
       orderBy: { startDate: 'asc' },
       take: 200,
@@ -404,10 +430,11 @@ router.get('/time-off', requireAnyPermission(['canViewSalonStylist', 'canAssignS
   } catch { res.status(500).json({ error: 'Could not load time off records.' }); }
 });
 
-router.post('/time-off', requirePermission('canEditSalonStylist'), async (req, res) => {
+router.post('/time-off', requireAnyPermission(['canEditSalonStylist', 'canEditSalonAssistant']), async (req, res) => {
   try {
     const technician = await findTenantTechnician(req, req.body?.technicianId);
     if (!technician) return res.status(400).json({ error: 'Choose an active team member belonging to this business.' });
+    if (!hasSalonPermission(req, salonRolePermission(technician.role, 'Edit'))) return res.status(403).json({ error: 'You do not have permission to edit this team member’s time off.' });
     const startDate = new Date(req.body?.startDate);
     const endDate = new Date(req.body?.endDate || req.body?.startDate);
     if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) return res.status(400).json({ error: 'Enter valid start and end dates.' });
@@ -421,8 +448,11 @@ router.post('/time-off', requirePermission('canEditSalonStylist'), async (req, r
   } catch { res.status(500).json({ error: 'Could not save time off.' }); }
 });
 
-router.delete('/time-off/:id', requirePermission('canEditSalonStylist'), async (req, res) => {
+router.delete('/time-off/:id', requireAnyPermission(['canEditSalonStylist', 'canEditSalonAssistant']), async (req, res) => {
   try {
+    const timeOff = await prisma.salonTimeOff.findFirst({ where: { id: req.params.id, tenantId: tenantId(req) }, include: { technician: { select: { role: true } } } });
+    if (!timeOff) return res.status(404).json({ error: 'Time off record not found.' });
+    if (!hasSalonPermission(req, salonRolePermission(timeOff.technician.role, 'Edit'))) return res.status(403).json({ error: 'You do not have permission to edit this team member’s time off.' });
     const result = await prisma.salonTimeOff.updateMany({ where: { id: req.params.id, tenantId: tenantId(req) }, data: { isActive: false } });
     if (!result.count) return res.status(404).json({ error: 'Time off record not found.' });
     res.json({ message: 'Time off removed.' });

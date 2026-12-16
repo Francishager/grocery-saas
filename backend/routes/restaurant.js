@@ -1,5 +1,6 @@
 import express from 'express'
 import { randomUUID } from 'node:crypto'
+import { Prisma } from '@prisma/client'
 import prisma from '../src/db.js'
 import { authenticateToken, requireAnyPermission, requirePermission, loadUserPermissions, canUseTransactionAccountForPayment } from '../middleware/auth.js'
 import { getTenantFeatures, hasFeatureAccess, requireFeature } from '../middleware/featureCheck.js'
@@ -1695,6 +1696,85 @@ router.get('/dashboard', authenticateToken, requireAnyPermission(['canViewRestau
     res.json({
       ordersToday, openTables, occupiedTables, kitchenOrders, barOrders,
       todaySales, avgBill, completedCount: canViewSales ? completedToday.length : null
+    })
+  } catch (error) { handleBranchError(res, error) }
+})
+
+// ---------------------------------------------------------------- reports
+router.get('/reports/sales', authenticateToken, requireAnyPermission(['canViewRestaurant', 'canViewBarOrders']), requireModuleFeature('restaurant', 'bar'), async (req, res) => {
+  try {
+    const scope = await resolveBranchScope(prisma, req)
+    const baseWhere = scopedWhere(scope)
+    const from = req.query.from ? new Date(req.query.from) : null
+    const to = req.query.to ? new Date(req.query.to) : null
+    if (to && !Number.isNaN(to.getTime())) to.setHours(23, 59, 59, 999)
+    const validFrom = from && !Number.isNaN(from.getTime()) ? from : null
+    const validTo = to && !Number.isNaN(to.getTime()) ? to : null
+    const dateFilter = (validFrom || validTo) ? { createdAt: { ...(validFrom ? { gte: validFrom } : {}), ...(validTo ? { lte: validTo } : {}) } } : {}
+    const completedWhere = { ...baseWhere, status: 'completed', ...dateFilter }
+    const cancelledWhere = { ...baseWhere, status: 'cancelled', ...dateFilter }
+
+    const canViewSales = req.user.permissions?.includes('*') || req.user.permissions?.includes('canViewSale') || req.user.permissions?.includes('canViewReportSalesSummary')
+    const money = (value) => (canViewSales ? value : null)
+
+    const [totals, cancelled, byOrderType, byPaymentStatus, byPaymentMethod, byDay, topItems] = await Promise.all([
+      prisma.restaurantOrder.aggregate({
+        where: completedWhere,
+        _count: { _all: true },
+        _sum: { total: true, tax: true, tipAmount: true, guestCount: true, subtotal: true, discount: true },
+        _avg: { total: true },
+      }),
+      prisma.restaurantOrder.aggregate({ where: cancelledWhere, _count: { _all: true }, _sum: { total: true } }),
+      prisma.restaurantOrder.groupBy({ by: ['orderType'], where: completedWhere, _count: { _all: true }, _sum: { total: true, guestCount: true } }),
+      prisma.restaurantOrder.groupBy({ by: ['paymentStatus'], where: { ...baseWhere, ...dateFilter }, _count: { _all: true }, _sum: { total: true } }),
+      prisma.$queryRaw`
+        SELECT COALESCE(NULLIF("paymentMethod", ''), ' unspecified') AS method, COUNT(*)::int AS orders,
+          COALESCE(SUM(total), 0)::float AS revenue
+        FROM restaurant_orders
+        WHERE "tenantId" = ${scope.tenantId} ${scope.branchId ? Prisma.sql`AND "branchId" = ${scope.branchId}` : Prisma.empty}
+          AND status = 'completed' ${validFrom ? Prisma.sql`AND "createdAt" >= ${validFrom}` : Prisma.empty}
+          ${validTo ? Prisma.sql`AND "createdAt" <= ${validTo}` : Prisma.empty}
+        GROUP BY 1 ORDER BY revenue DESC`,
+      prisma.$queryRaw`
+        SELECT to_char("createdAt", 'YYYY-MM-DD') AS day, COUNT(*)::int AS orders,
+          COALESCE(SUM(total), 0)::float AS revenue, COALESCE(SUM("guestCount"), 0)::int AS covers
+        FROM restaurant_orders
+        WHERE "tenantId" = ${scope.tenantId} ${scope.branchId ? Prisma.sql`AND "branchId" = ${scope.branchId}` : Prisma.empty}
+          AND status = 'completed' ${validFrom ? Prisma.sql`AND "createdAt" >= ${validFrom}` : Prisma.empty}
+          ${validTo ? Prisma.sql`AND "createdAt" <= ${validTo}` : Prisma.empty}
+        GROUP BY 1 ORDER BY 1 DESC LIMIT 62`,
+      prisma.$queryRaw`
+        SELECT p.name AS product, SUM(i.quantity)::int AS quantity, COALESCE(SUM(i.total), 0)::float AS revenue,
+          COUNT(DISTINCT o.id)::int AS orders
+        FROM restaurant_order_items i
+        JOIN restaurant_orders o ON o.id = i."orderId"
+        JOIN products p ON p.id = i."productId"
+        WHERE o."tenantId" = ${scope.tenantId} ${scope.branchId ? Prisma.sql`AND o."branchId" = ${scope.branchId}` : Prisma.empty}
+          AND o.status = 'completed' ${validFrom ? Prisma.sql`AND o."createdAt" >= ${validFrom}` : Prisma.empty}
+          ${validTo ? Prisma.sql`AND o."createdAt" <= ${validTo}` : Prisma.empty}
+        GROUP BY p.name ORDER BY revenue DESC LIMIT 15`,
+    ])
+
+    const orderCount = totals._count?._all || 0
+    const revenue = Number(totals._sum?.total || 0)
+    res.json({
+      summary: {
+        completedOrders: orderCount,
+        revenue: money(revenue),
+        averageBill: money(orderCount > 0 ? revenue / orderCount : 0),
+        covers: totals._sum?.guestCount || 0,
+        subtotal: money(Number(totals._sum?.subtotal || 0)),
+        tax: money(Number(totals._sum?.tax || 0)),
+        tips: money(Number(totals._sum?.tipAmount || 0)),
+        discounts: money(Number(totals._sum?.discount || 0)),
+        cancelledOrders: cancelled._count?._all || 0,
+        cancelledValue: money(Number(cancelled._sum?.total || 0)),
+      },
+      byDay: byDay.map(r => ({ ...r, revenue: money(Number(r.revenue)) })),
+      byOrderType: byOrderType.map(r => ({ orderType: r.orderType, orders: r._count?._all || 0, revenue: money(Number(r._sum?.total || 0)), covers: r._sum?.guestCount || 0 })),
+      byPaymentStatus: byPaymentStatus.map(r => ({ paymentStatus: r.paymentStatus, orders: r._count?._all || 0, revenue: money(Number(r._sum?.total || 0)) })),
+      byPaymentMethod: byPaymentMethod.map(r => ({ ...r, revenue: money(Number(r.revenue)) })),
+      topItems: topItems.map(r => ({ ...r, revenue: money(Number(r.revenue)) })),
     })
   } catch (error) { handleBranchError(res, error) }
 })

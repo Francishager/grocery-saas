@@ -456,6 +456,11 @@ export const SERVICE_PERMISSION_DEFINITIONS = [
   { id: "canCreateSalonStylist", name: "Create salon stylists", description: "Add stylist profiles for salon appointments and commissions.", category: "salon_stylists", tab: "stylists", action: "Create", feature: "salon_spa" },
   { id: "canEditSalonStylist", name: "Edit salon stylists", description: "Update stylist details and employee links.", category: "salon_stylists", tab: "stylists", action: "Edit", feature: "salon_spa" },
   { id: "canDeactivateSalonStylist", name: "Deactivate salon stylists", description: "Deactivate a stylist while preserving their appointment and commission history.", category: "salon_stylists", tab: "stylists", action: "Deactivate", feature: "salon_spa" },
+  { id: "canViewSalonAssistant", name: "View salon assistants", description: "View assistant profiles used for salon appointments and commissions.", category: "salon_assistants", tab: "stylists", action: "View", feature: "salon_spa" },
+  { id: "canCreateSalonAssistant", name: "Create salon assistants", description: "Add salon assistant profiles for shampooing, washing, massage and support services.", category: "salon_assistants", tab: "stylists", action: "Create", feature: "salon_spa" },
+  { id: "canEditSalonAssistant", name: "Edit salon assistants", description: "Update assistant details and employee links.", category: "salon_assistants", tab: "stylists", action: "Edit", feature: "salon_spa" },
+  { id: "canDeactivateSalonAssistant", name: "Deactivate salon assistants", description: "Deactivate an assistant while preserving appointment and commission history.", category: "salon_assistants", tab: "stylists", action: "Deactivate", feature: "salon_spa" },
+  { id: "canAssignSalonAssistant", name: "Assign assistants to appointments", description: "Assign or change a Salon assistant without granting stylist-assignment permission.", category: "salon_assistants", tab: "appointments", action: "Assign assistant", feature: "salon_spa" },
   { id: "canViewSalonPackages", name: "View salon packages", description: "View service packages and customer package purchases.", category: "salon_packages", tab: "salon-packages", action: "View", feature: "salon.packages" },
   { id: "canCreateSalonPackages", name: "Create salon packages", description: "Define service packages.", category: "salon_packages", tab: "salon-packages", action: "Create", feature: "salon.packages" },
   { id: "canEditSalonPackages", name: "Edit salon packages", description: "Edit service packages and deactivate them.", category: "salon_packages", tab: "salon-packages", action: "Edit", feature: "salon.packages" },
@@ -507,6 +512,10 @@ export const SERVICE_PERMISSION_CATEGORIES = [
   {
     "id": "salon_stylists",
     "name": "Salon & Spa - Stylists"
+  },
+  {
+    "id": "salon_assistants",
+    "name": "Salon & Spa - Assistants"
   },
   {
     "id": "salon_packages",

@@ -71,6 +71,15 @@ const PERMISSION_TO_FEATURES = {
   canViewSale: ['sales', 'sales.pos', 'sales.orders'],
   canEditSale: ['sales', 'sales.pos', 'sales.orders'],
   canDeleteSale: ['sales', 'sales.pos', 'sales.orders'],
+  canViewQuotation: ['sales'],
+  canCreateQuotation: ['sales'],
+  canEditQuotation: ['sales'],
+  canDeleteQuotation: ['sales'],
+  canSendQuotation: ['sales'],
+  canAcceptQuotation: ['sales'],
+  canDeclineQuotation: ['sales'],
+  canCancelQuotation: ['sales'],
+  canConvertQuotationToSale: ['sales'],
   canRefundSale: ['sales.returns', 'sales'],
   canGiveDiscount: ['sales.discounts', 'sales'],
   canViewReceipt: ['receipts', 'sales.receipts', 'sales.pos', 'sales'],
@@ -531,6 +540,7 @@ export const ALL_PERMISSION_KEYS = [
   "canUseBusinessAI",
   // Sales
   "canCreateSale", "canViewSale", "canEditSale", "canDeleteSale", "canRefundSale",
+  "canViewQuotation", "canCreateQuotation", "canEditQuotation", "canDeleteQuotation", "canSendQuotation", "canAcceptQuotation", "canDeclineQuotation", "canCancelQuotation", "canConvertQuotationToSale",
   // Inventory
   "canCreateProduct", "canViewProduct", "canViewPriceHistory", "canEditProduct", "canDeleteProduct", "canAdjustStock", "canRecordStockIn", "canTransferStock", "canViewStorehouse", "canManageStorehouses", "canCreateStorehouse", "canEditStorehouse", "canDeleteStorehouse", "canTransferStorehouseStock",
   // Purchases / Payables
@@ -758,6 +768,15 @@ const PERMISSION_DETAIL_OVERRIDES = {
     name: 'Process returns and refunds',
     description: 'Record returned goods and customer refunds.',
   },
+  canViewQuotation: { name: 'View quotations', description: 'View customer quotations and their statuses.' },
+  canCreateQuotation: { name: 'Create quotations', description: 'Prepare a customer quotation without changing inventory or accounting.' },
+  canEditQuotation: { name: 'Edit quotations', description: 'Edit draft or sent quotations before customer acceptance.' },
+  canDeleteQuotation: { name: 'Delete quotations', description: 'Delete draft quotations that have not been accepted or converted.' },
+  canSendQuotation: { name: 'Send/share quotations', description: 'Email or share quotations with customers and record them as sent.' },
+  canAcceptQuotation: { name: 'Accept quotations', description: 'Record customer acceptance of a sent quotation.' },
+  canDeclineQuotation: { name: 'Decline quotations', description: 'Record that a customer declined a sent quotation.' },
+  canCancelQuotation: { name: 'Cancel quotations', description: 'Cancel a quotation that has not been converted to a sale.' },
+  canConvertQuotationToSale: { name: 'Convert quotations to invoices', description: 'Post an accepted quotation as a customer invoice through the sales and accounting workflow.' },
   canGiveDiscount: {
     name: 'Apply discounts',
     description: 'Give item or invoice discounts during sales.',
@@ -1691,7 +1710,7 @@ function permissionCategoryForKey(key) {
   if (key.includes('Property') || key.includes('Properties') || key.includes('Tenanc') || key.includes('TenantPersonalDetails') || key.includes('TenantNotes') || key.includes('TenantNote') || key.includes('RentPayment') || key.includes('RentPromise') || key.includes('RentPeriod') || key.includes('TenantDeposit') || key.includes('OwnerPayout')) return 'property_management';
   if (key.includes('Report') || key === 'canExportReport') return 'reports';
   if (key.includes('Receipt')) return 'receipts';
-  if (key.includes('Sale') || key === 'canGiveDiscount') return 'sales';
+  if (key.includes('Sale') || key.includes('Quotation') || key === 'canGiveDiscount') return 'sales';
   if (key.includes('Product') || key.includes('Stock') || key.includes('Storehouse') || key.includes('PriceHistory') || key === 'canImportInventory') return 'inventory';
   if (key.includes('Purchase')) return 'purchases';
   if (key.includes('Payable')) return 'payables';
