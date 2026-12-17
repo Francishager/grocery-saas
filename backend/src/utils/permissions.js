@@ -388,6 +388,7 @@ const PERMISSION_TO_FEATURES = {
   canCreateRestaurant: ['restaurant', 'restaurant.orders'],
   canEditRestaurant: ['restaurant', 'restaurant.orders'],
   canDeleteRestaurant: ['restaurant', 'restaurant.orders'],
+  canCancelRestaurantOrders: ['restaurant', 'restaurant.orders'],
   canViewBarQueue: ['bar', 'restaurant.bar'],
   canUpdateBarQueue: ['bar', 'restaurant.bar'],
   canViewManufacturing: ['manufacturing', 'manufacturing.production_orders'],
@@ -638,7 +639,7 @@ export const ALL_PERMISSION_KEYS = [
   "canRecordPropertySalePayment", "canVoidPropertySalePayment", "canCancelPropertySale", "canManagePropertyLandInventory", "canCreatePropertyLandInventory", "canEditPropertyLandInventory",
   "canViewPropertyLandPurchases", "canCreatePropertyLandPurchase", "canRecordPropertyLandPurchasePayment",
   // Restaurant & Bar
-  "canViewRestaurant", "canCreateRestaurant", "canEditRestaurant", "canDeleteRestaurant", "canViewBarMenu", "canCreateBarMenu", "canEditBarMenu", "canDeleteBarMenu", "canViewBarOrders", "canCreateBarOrders", "canEditBarOrders", "canCancelBarOrders", "canCollectBarPayments", "canViewBarQueue", "canUpdateBarQueue",
+  "canViewRestaurant", "canCreateRestaurant", "canEditRestaurant", "canDeleteRestaurant", "canCancelRestaurantOrders", "canViewBarMenu", "canCreateBarMenu", "canEditBarMenu", "canDeleteBarMenu", "canViewBarOrders", "canCreateBarOrders", "canEditBarOrders", "canCancelBarOrders", "canCollectBarPayments", "canViewBarQueue", "canUpdateBarQueue",
   "canViewBarTables", "canCreateBarTables", "canEditBarTables", "canDeleteBarTables", "canMergeBarTables",
   "canViewBarServers", "canCreateBarServers", "canEditBarServers", "canDeleteBarServers",
   "canViewBarReservations", "canCreateBarReservations", "canEditBarReservations", "canCancelBarReservations", "canDeleteBarReservations",
@@ -1471,6 +1472,10 @@ const PERMISSION_DETAIL_OVERRIDES = {
   canDeleteRestaurant: {
     name: 'Cancel restaurant or bar orders',
     description: 'Cancel orders in enabled restaurant or standalone bar workflows.',
+  },
+  canCancelRestaurantOrders: {
+    name: 'Cancel restaurant orders',
+    description: 'Cancel open restaurant orders without permission to edit orders or delete other restaurant records. Does not allow serving orders.',
   },
   canViewFuelStation: {
     name: 'View fuel station operations',

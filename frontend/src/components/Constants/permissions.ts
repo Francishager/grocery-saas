@@ -366,6 +366,7 @@ export const permissions: Permission[] = [
   { id: 'canCreateRestaurant', name: 'Create Restaurant Records', description: 'Create restaurant orders and restaurant-specific records. Bar actions use separate Bar permissions.', category: 'restaurant', accessesBusinessData: true },
   { id: 'canEditRestaurant', name: 'Edit Restaurant or Bar Orders', description: 'Edit orders in enabled restaurant or standalone bar workflows.', category: 'restaurant', accessesBusinessData: true },
   { id: 'canDeleteRestaurant', name: 'Cancel Restaurant or Bar Orders', description: 'Cancel orders in enabled restaurant or standalone bar workflows.', category: 'restaurant', accessesBusinessData: true },
+  { id: 'canCancelRestaurantOrders', name: 'Cancel Restaurant Orders', description: 'Cancel open restaurant orders without permission to edit orders or delete other restaurant records. Does not allow serving orders.', category: 'restaurant', accessesBusinessData: true },
   { id: 'canViewBarQueue', name: 'View Bar Queue and Orders', description: 'View and print bar tickets and orders without Restaurant access.', category: 'bar_operations', accessesBusinessData: true },
   { id: 'canUpdateBarQueue', name: 'Update Bar Ticket Status', description: 'Advance bar-station ticket items through preparation and serving.', category: 'bar_operations', accessesBusinessData: true },
   { id: 'canViewBarMenu', name: 'View Bar Menu', description: 'View bar menu items.', category: 'bar_menu', accessesBusinessData: true },

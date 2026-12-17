@@ -7,7 +7,7 @@ const routes = await readFile(new URL('../routes/restaurant.js', import.meta.url
 test('Bar queue query is tenant/branch scoped and returns active bar tickets only', () => {
   const route = routes.match(/router\.get\('\/bar\/orders'[\s\S]*?\n\}\)/)?.[0]
   assert.ok(route)
-  assert.match(route, /scopedWhere\(scope\)/)
+  assert.match(route, /orderScopeWhere\(scope\)/)
   assert.match(route, /status: \{ in: \['pending', 'preparing', 'ready'\] \}/)
   assert.match(route, /station: 'bar'/)
   assert.match(route, /res\.json\(orders\.filter\(o => o\.items\.length > 0\)\)/)

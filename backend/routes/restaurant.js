@@ -28,6 +28,17 @@ const menuEntryScopeWhere = (scope, extra = {}) => ({
   ...(scope.branchId ? { OR: [{ branchId: scope.branchId }, { branchId: null }] } : {}),
 })
 
+// Orders taken by business-wide waiters or while "All branches" is selected keep
+// branchId NULL — they are unattributed and must stay visible to every branch,
+// matching how ensureSameBranch already treats NULL-branch records.
+const orderScopeWhere = (scope, extra = {}) => {
+  const { OR: extraOr, ...rest } = extra
+  const conditions = []
+  if (scope.branchId) conditions.push({ OR: [{ branchId: scope.branchId }, { branchId: null }] })
+  if (extraOr) conditions.push({ OR: extraOr })
+  return { ...rest, tenantId: scope.tenantId, ...(conditions.length ? { AND: conditions } : {}) }
+}
+
 function seatedGuestCount(orders = []) {
   return orders.reduce((total, order) => total + Math.max(0, Number(order.guestCount) || 0), 0)
 }
@@ -73,7 +84,7 @@ async function updateTableAfterOrderChange(tx, tableId, tenantId, branchId, empt
   const mergedTables = await tx.restaurantTable.findMany({ where: { tenantId, branchId, mergedWith: primary.id, isActive: true }, select: { id: true, capacity: true } })
   const groupIds = [primary.id, ...mergedTables.map(mergedTable => mergedTable.id)]
   const orders = await tx.restaurantOrder.findMany({
-    where: { tableId: { in: groupIds }, tenantId, branchId, status: { in: ACTIVE_TABLE_ORDER_STATUSES } },
+    where: { tableId: { in: groupIds }, tenantId, ...(branchId ? { OR: [{ branchId }, { branchId: null }] } : {}), status: { in: ACTIVE_TABLE_ORDER_STATUSES } },
     select: { guestCount: true },
   })
   const groupCapacity = primary.capacity + mergedTables.reduce((sum, mergedTable) => sum + mergedTable.capacity, 0)
@@ -396,7 +407,7 @@ router.put('/tables/:id/status', authenticateToken, requireRestaurantOrBarPermis
       if (current.mergedWith) throw Object.assign(new Error('Update the primary table for this joined seating group.'), { statusCode: 409 })
       if (current.status !== 'cleaning') throw Object.assign(new Error('This table is no longer marked for cleaning. Refresh the table list.'), { statusCode: 409 })
       const groupIds = [current.id, ...(await tx.restaurantTable.findMany({ where: { tenantId: scope.tenantId, branchId: scope.branchId, mergedWith: current.id, isActive: true }, select: { id: true } })).map(row => row.id)]
-      const activeOrders = await tx.restaurantOrder.count({ where: scopedWhere(scope, { tableId: { in: groupIds }, status: { in: ACTIVE_TABLE_ORDER_STATUSES } }) })
+      const activeOrders = await tx.restaurantOrder.count({ where: orderScopeWhere(scope, { tableId: { in: groupIds }, status: { in: ACTIVE_TABLE_ORDER_STATUSES } }) })
       if (activeOrders) throw Object.assign(new Error('Complete or move the active table orders before marking it clean.'), { statusCode: 409 })
       return tx.restaurantTable.update({ where: { id: current.id }, data: { status: 'available' } })
     }, { isolationLevel: 'Serializable' })
@@ -411,7 +422,7 @@ router.delete('/tables/:id', authenticateToken, requireRestaurantOrBarPermission
     if (!table) return res.status(404).json({ error: 'Table not found in the selected business or branch.' })
     const [children, activeOrders] = await Promise.all([
       prisma.restaurantTable.count({ where: scopedWhere(scope, { mergedWith: table.id }) }),
-      prisma.restaurantOrder.count({ where: scopedWhere(scope, { tableId: table.id, status: { in: ACTIVE_TABLE_ORDER_STATUSES } }) }),
+      prisma.restaurantOrder.count({ where: orderScopeWhere(scope, { tableId: table.id, status: { in: ACTIVE_TABLE_ORDER_STATUSES } }) }),
     ])
     if (table.mergedWith || children || activeOrders) return res.status(409).json({ error: 'Unmerge this table and clear its active orders before deleting it.' })
     await prisma.restaurantTable.delete({ where: { id: table.id } })
@@ -432,7 +443,7 @@ router.post('/tables/merge', authenticateToken, requireRestaurantOrBarPermission
       if (selected.length !== tableIds.length) throw Object.assign(new Error('One or more tables are outside the selected business or branch.'), { statusCode: 404 })
       if (selected.some(table => !table.isActive || table.mergedWith || ['reserved', 'cleaning'].includes(table.status))) throw Object.assign(new Error('Only active, unmerged tables that are not reserved or being cleaned can be joined.'), { statusCode: 409 })
       if (await tx.restaurantTable.count({ where: scopedWhere(scope, { mergedWith: { in: tableIds } }) })) throw Object.assign(new Error('Separate existing table groups before joining another group.'), { statusCode: 409 })
-      const activeOrders = await tx.restaurantOrder.count({ where: scopedWhere(scope, { tableId: { in: tableIds }, status: { in: ACTIVE_TABLE_ORDER_STATUSES } }) })
+      const activeOrders = await tx.restaurantOrder.count({ where: orderScopeWhere(scope, { tableId: { in: tableIds }, status: { in: ACTIVE_TABLE_ORDER_STATUSES } }) })
       if (activeOrders) throw Object.assign(new Error('Complete or move the active table orders before joining these tables.'), { statusCode: 409 })
       await tx.restaurantTable.updateMany({ where: scopedWhere(scope, { id: { in: tableIds.filter(id => id !== primaryTableId) } }), data: { mergedWith: primaryTableId, status: 'occupied' } })
       await tx.restaurantTable.updateMany({ where: scopedWhere(scope, { id: primaryTableId }), data: { status: 'available' } })
@@ -450,7 +461,7 @@ router.post('/tables/:id/unmerge', authenticateToken, requireRestaurantOrBarPerm
       if (!table.mergedWith) throw Object.assign(new Error('This table is not joined to another table.'), { statusCode: 409 })
       const group = await tx.restaurantTable.findMany({ where: scopedWhere(scope, { OR: [{ id: table.mergedWith }, { mergedWith: table.mergedWith }] }), select: { id: true } })
       for (const row of group.sort((a, b) => a.id.localeCompare(b.id))) await tx.$queryRaw`SELECT id FROM restaurant_tables WHERE id = ${row.id} AND "tenantId" = ${scope.tenantId} FOR UPDATE`
-      const activeOrders = await tx.restaurantOrder.count({ where: scopedWhere(scope, { tableId: { in: group.map(row => row.id) }, status: { in: ACTIVE_TABLE_ORDER_STATUSES } }) })
+      const activeOrders = await tx.restaurantOrder.count({ where: orderScopeWhere(scope, { tableId: { in: group.map(row => row.id) }, status: { in: ACTIVE_TABLE_ORDER_STATUSES } }) })
       if (activeOrders) throw Object.assign(new Error('Complete or move the group’s active orders before separating this table.'), { statusCode: 409 })
       await tx.restaurantTable.updateMany({ where: scopedWhere(scope, { id: table.id }), data: { mergedWith: null, status: 'available' } })
       await tx.restaurantTable.updateMany({ where: scopedWhere(scope, { id: table.mergedWith }), data: { status: 'available' } })
@@ -557,7 +568,7 @@ router.post('/waiter-session/tables/merge', waiterSessionRequired, waiterTableMa
       if (selected.length !== tableIds.length) throw Object.assign(new Error('One or more tables are outside this server’s business or branch.'), { statusCode: 404 })
       if (selected.some(table => !table.isActive || table.mergedWith || ['reserved', 'cleaning'].includes(table.status))) throw Object.assign(new Error('Only active, unmerged tables that are not reserved or being cleaned can be joined.'), { statusCode: 409 })
       if (await tx.restaurantTable.count({ where: scopedWhere(scope, { mergedWith: { in: tableIds } }) })) throw Object.assign(new Error('Separate existing table groups before joining another group.'), { statusCode: 409 })
-      const activeOrders = await tx.restaurantOrder.count({ where: scopedWhere(scope, { tableId: { in: tableIds }, status: { in: ACTIVE_TABLE_ORDER_STATUSES } }) })
+      const activeOrders = await tx.restaurantOrder.count({ where: orderScopeWhere(scope, { tableId: { in: tableIds }, status: { in: ACTIVE_TABLE_ORDER_STATUSES } }) })
       if (activeOrders) throw Object.assign(new Error('Complete or move the active table orders before joining these tables.'), { statusCode: 409 })
       await tx.restaurantTable.updateMany({ where: scopedWhere(scope, { id: { in: tableIds.filter(id => id !== primaryTableId) } }), data: { mergedWith: primaryTableId, status: 'occupied' } })
       await tx.restaurantTable.updateMany({ where: scopedWhere(scope, { id: primaryTableId }), data: { status: 'available' } })
@@ -578,7 +589,7 @@ router.post('/waiter-session/tables/:id/unmerge', waiterSessionRequired, waiterT
       if (!table.mergedWith) throw Object.assign(new Error('This table is not joined to another table.'), { statusCode: 409 })
       const group = await tx.restaurantTable.findMany({ where: scopedWhere(scope, { OR: [{ id: table.mergedWith }, { mergedWith: table.mergedWith }] }), select: { id: true } })
       for (const row of group.sort((a, b) => a.id.localeCompare(b.id))) await tx.$queryRaw`SELECT id FROM restaurant_tables WHERE id = ${row.id} AND "tenantId" = ${tenant.id} FOR UPDATE`
-      const activeOrders = await tx.restaurantOrder.count({ where: scopedWhere(scope, { tableId: { in: group.map(row => row.id) }, status: { in: ACTIVE_TABLE_ORDER_STATUSES } }) })
+      const activeOrders = await tx.restaurantOrder.count({ where: orderScopeWhere(scope, { tableId: { in: group.map(row => row.id) }, status: { in: ACTIVE_TABLE_ORDER_STATUSES } }) })
       if (activeOrders) throw Object.assign(new Error('Complete or move the group’s active orders before separating this table.'), { statusCode: 409 })
       await tx.restaurantTable.updateMany({ where: scopedWhere(scope, { id: table.id }), data: { mergedWith: null, status: 'available' } })
       await tx.restaurantTable.updateMany({ where: scopedWhere(scope, { id: table.mergedWith }), data: { status: 'available' } })
@@ -591,7 +602,7 @@ router.get('/waiter-session/orders', waiterSessionRequired, async (req, res) => 
   try {
     const { tenant, waiter } = req.waiterSession
     const orders = await prisma.restaurantOrder.findMany({
-      where: { tenantId: tenant.id, branchId: waiter.branchId, waiterId: waiter.id },
+      where: orderScopeWhere({ tenantId: tenant.id, branchId: waiter.branchId }, { waiterId: waiter.id }),
       select: { id: true, orderNo: true, orderType: true, status: true, guestCount: true, subtotal: true, discount: true, total: true, tipAmount: true, specialInstructions: true, paymentStatus: true, paymentMethod: true, saleId: true, createdAt: true, table: { select: { name: true } }, items: { select: { id: true, quantity: true, price: true, discount: true, total: true, promotionName: true, station: true, specialInstructions: true, product: { select: { name: true } } } } },
       orderBy: { createdAt: 'desc' }, take: 100,
     })
@@ -665,7 +676,7 @@ router.post('/waiter-session/orders', waiterSessionRequired, async (req, res) =>
 router.post('/waiter-session/orders/:id/served', waiterSessionRequired, async (req, res) => {
   try {
     const { tenant, waiter, features } = req.waiterSession
-    const order = await prisma.restaurantOrder.findFirst({ where: { id: req.params.id, tenantId: tenant.id, branchId: waiter.branchId, waiterId: waiter.id }, select: { id: true, status: true, orderType: true, items: { select: { station: true, status: true } } } })
+    const order = await prisma.restaurantOrder.findFirst({ where: orderScopeWhere({ tenantId: tenant.id, branchId: waiter.branchId }, { id: req.params.id, waiterId: waiter.id }), select: { id: true, status: true, orderType: true, items: { select: { station: true, status: true } } } })
     if (!order) return res.status(404).json({ error: 'Order not found in this waiter account.' })
     const barOrder = order.items.length > 0 && order.items.every(item => item.station === 'bar')
     const barServerSession = barOrder && (hasFeatureAccess(features, 'bar') || hasFeatureAccess(features, 'restaurant.bar'))
@@ -952,7 +963,7 @@ router.get('/orders', authenticateToken, requireRestaurantOrBarPermission(['canV
     const scope = await resolveBranchScope(prisma, req)
     const { status, tableId } = req.query
     const collectorOnly = hasBarPaymentCollectionOnlyAccess(req)
-    const where = scopedWhere(scope, {
+    const where = orderScopeWhere(scope, {
       ...(status ? { status } : {}),
       ...(tableId ? { tableId } : {}),
       ...(collectorOnly ? { status: { notIn: ['completed', 'cancelled'] }, paymentStatus: 'unpaid', items: { some: { station: 'bar' }, every: { station: 'bar' } } } : {}),
@@ -981,7 +992,7 @@ router.get('/orders/:id', authenticateToken, requireRestaurantOrBarPermission(['
     const scope = await resolveBranchScope(prisma, req)
     const collectorOnly = hasBarPaymentCollectionOnlyAccess(req)
     const order = await prisma.restaurantOrder.findFirst({
-      where: scopedWhere(scope, { id: req.params.id, ...(collectorOnly ? { status: { notIn: ['completed', 'cancelled'] }, paymentStatus: 'unpaid', items: { some: { station: 'bar' }, every: { station: 'bar' } } } : {}) }),
+      where: orderScopeWhere(scope, { id: req.params.id, ...(collectorOnly ? { status: { notIn: ['completed', 'cancelled'] }, paymentStatus: 'unpaid', items: { some: { station: 'bar' }, every: { station: 'bar' } } } : {}) }),
       include: { items: { include: { product: true } }, table: true, waiter: { select: { id: true, name: true, phone: true, code: true, isActive: true } }, user: { select: { fname: true, lname: true } }, tips: true, delivery: true, customer: true }
     })
     if (!order) return res.status(404).json({ message: 'Order not found' })
@@ -1099,17 +1110,17 @@ router.post('/orders', authenticateToken, requireRestaurantOrBarPermission(['can
 })
 
 // Update order status
-router.put('/orders/:id/status', authenticateToken, requireRestaurantOrBarPermission(['canEditRestaurant', 'canDeleteRestaurant'], ['canEditBarOrders', 'canCancelBarOrders', 'canUpdateBarQueue']), requireModuleFeature('restaurant.orders', 'bar'), async (req, res) => {
+router.put('/orders/:id/status', authenticateToken, requireRestaurantOrBarPermission(['canEditRestaurant', 'canDeleteRestaurant', 'canCancelRestaurantOrders'], ['canEditBarOrders', 'canCancelBarOrders', 'canUpdateBarQueue']), requireModuleFeature('restaurant.orders', 'bar'), async (req, res) => {
   try {
     const { status } = req.body
     if (!['preparing', 'ready', 'served', 'completed', 'cancelled'].includes(status)) return res.status(400).json({ error: 'Invalid order status.' })
     const granted = Array.isArray(req.user?.permissions) ? req.user.permissions : []
-    const canCancelInModule = standaloneBar ? granted.includes('canCancelBarOrders') : granted.includes('canDeleteRestaurant')
-    if (status === 'cancelled' && !granted.includes('*') && !canCancelInModule) return res.status(403).json({ error: 'You do not have permission to cancel orders.' })
-    if (!granted.includes('*') && !(standaloneBar ? granted.includes('canEditBarOrders') : granted.includes('canEditRestaurant')) && !(status === 'cancelled' && (standaloneBar ? granted.includes('canCancelBarOrders') : granted.includes('canDeleteRestaurant'))) && !['preparing', 'ready', 'served'].includes(status)) return res.status(403).json({ error: 'Bar queue permission only allows serving bar orders.' })
     const scope = await resolveBranchScope(prisma, req)
     const standaloneBar = hasBarOnlyAccess(req)
-    const existingOrder = await prisma.restaurantOrder.findFirst({ where: scopedWhere(scope, { id: req.params.id }), include: { items: true } })
+    const canCancelOrder = granted.includes('*') || granted.includes('canDeleteRestaurant') || granted.includes('canCancelRestaurantOrders') || granted.includes('canCancelBarOrders')
+    if (status === 'cancelled' && !canCancelOrder) return res.status(403).json({ error: 'You do not have permission to cancel orders.' })
+    if (!granted.includes('*') && !(standaloneBar ? granted.includes('canEditBarOrders') : granted.includes('canEditRestaurant')) && !(status === 'cancelled' && canCancelOrder) && !['preparing', 'ready', 'served'].includes(status)) return res.status(403).json({ error: 'Bar queue permission only allows serving bar orders.' })
+    const existingOrder = await prisma.restaurantOrder.findFirst({ where: orderScopeWhere(scope, { id: req.params.id }), include: { items: true } })
     if (!existingOrder || (standaloneBar && existingOrder.items.some(item => item.station !== 'bar'))) return res.status(404).json({ message: 'Order not found' })
     if (existingOrder.status === 'completed' && status !== 'completed') return res.status(409).json({ error: 'Completed orders are retained for reporting and audit. They cannot be changed or cancelled.' })
     const isBarOrder = existingOrder.items.length > 0 && existingOrder.items.every(item => item.station === 'bar')
@@ -1122,7 +1133,7 @@ router.put('/orders/:id/status', authenticateToken, requireRestaurantOrBarPermis
     if (status === 'served' && existingOrder.status !== 'ready' && !(isBarOrder && ['pending', 'preparing'].includes(existingOrder.status))) {
       return res.status(409).json({ error: isBarOrder ? 'This bar order cannot be served from its current status.' : 'The kitchen must mark this restaurant order ready before it can be served.' })
     }
-    if (standaloneBar && !granted.includes('*') && !granted.includes('canEditBarOrders') && !granted.includes('canUpdateBarQueue')) return res.status(403).json({ error: 'You do not have permission to update bar orders.' })
+    if (standaloneBar && !granted.includes('*') && !granted.includes('canEditBarOrders') && !granted.includes('canUpdateBarQueue') && !(status === 'cancelled' && canCancelOrder)) return res.status(403).json({ error: 'You do not have permission to update bar orders.' })
     const order = await prisma.restaurantOrder.update({
       where: { id: existingOrder.id },
       data: { status },
@@ -1184,7 +1195,7 @@ router.put('/orders/:id/move', authenticateToken, requireRestaurantOrBarPermissi
     const scope = await resolveBranchScope(prisma, req)
     const order = await prisma.$transaction(async tx => {
       const existing = await tx.restaurantOrder.findFirst({
-        where: scopedWhere(scope, { id: req.params.id }),
+        where: orderScopeWhere(scope, { id: req.params.id }),
         include: { items: { select: { station: true } } },
       })
       if (!existing) throw Object.assign(new Error('Order not found'), { statusCode: 404 })
@@ -1221,7 +1232,7 @@ router.post('/orders/:id/complete', authenticateToken, requireRestaurantOrBarPer
     const result = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM restaurant_orders WHERE id = ${req.params.id} AND "tenantId" = ${scope.tenantId} FOR UPDATE`
       const order = await tx.restaurantOrder.findFirst({
-        where: scopedWhere(scope, { id: req.params.id }),
+        where: orderScopeWhere(scope, { id: req.params.id }),
         include: { items: { include: { product: true } }, table: true, waiter: { select: { id: true, name: true, phone: true, code: true, isActive: true, cashAccountId: true } }, customer: true }
       })
       if (!order) throw Object.assign(new Error('Order not found'), { statusCode: 404 })
@@ -1312,7 +1323,7 @@ router.post('/orders/:id/split', authenticateToken, requireRestaurantOrBarPermis
     const sales = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM restaurant_orders WHERE id = ${req.params.id} AND "tenantId" = ${scope.tenantId} FOR UPDATE`
       const order = await tx.restaurantOrder.findFirst({
-        where: scopedWhere(scope, { id: req.params.id }),
+        where: orderScopeWhere(scope, { id: req.params.id }),
         include: { items: { include: { product: true } }, waiter: { select: { id: true, name: true, phone: true, code: true, isActive: true, cashAccountId: true } }, customer: true }
       })
       if (!order) throw Object.assign(new Error('Order not found'), { statusCode: 404 })
@@ -1377,7 +1388,7 @@ router.get('/kitchen/orders', authenticateToken, requirePermission('canViewResta
   try {
     const scope = await resolveBranchScope(prisma, req)
     const orders = await prisma.restaurantOrder.findMany({
-      where: { ...scopedWhere(scope), status: { in: ['pending', 'preparing', 'ready'] } },
+      where: { ...orderScopeWhere(scope), status: { in: ['pending', 'preparing', 'ready'] } },
       include: { items: { where: { station: 'kitchen', status: { in: ['pending', 'preparing', 'ready'] } }, include: { product: true } }, table: true, waiter: { select: { id: true, name: true, phone: true, code: true, isActive: true } }, user: { select: { fname: true, lname: true } } },
       orderBy: { createdAt: 'asc' }
     })
@@ -1389,7 +1400,7 @@ router.get('/bar/orders', authenticateToken, requireRestaurantOrBarPermission(['
   try {
     const scope = await resolveBranchScope(prisma, req)
     const orders = await prisma.restaurantOrder.findMany({
-      where: { ...scopedWhere(scope), status: { in: ['pending', 'preparing', 'ready'] } },
+      where: { ...orderScopeWhere(scope), status: { in: ['pending', 'preparing', 'ready'] } },
       include: { items: { where: { station: 'bar', status: { in: ['pending', 'preparing', 'ready'] } }, include: { product: true } }, table: true, waiter: { select: { id: true, name: true, phone: true, code: true, isActive: true } }, user: { select: { fname: true, lname: true } } },
       orderBy: { createdAt: 'asc' }
     })
@@ -1700,14 +1711,15 @@ router.get('/dashboard', authenticateToken, requireRestaurantOrBarPermission(['c
     const scope = await resolveBranchScope(prisma, req)
     const today = new Date(); today.setHours(0, 0, 0, 0)
     const where = scopedWhere(scope)
+    const orderWhere = orderScopeWhere(scope)
     const barWorkspace = String(req.headers['x-jibusales-module'] || '').toLowerCase() === 'bar'
-    const ordersWhere = barWorkspace ? { ...where, items: { some: { station: 'bar' } } } : where
+    const ordersWhere = barWorkspace ? { ...orderWhere, items: { some: { station: 'bar' } } } : orderWhere
 
     const [ordersToday, floorTables, kitchenOrders, barOrders, completedToday] = await Promise.all([
       prisma.restaurantOrder.count({ where: { ...ordersWhere, createdAt: { gte: today } } }),
       prisma.restaurantTable.findMany({ where: { ...where, isActive: true }, select: { id: true, capacity: true, status: true, orders: { where: { status: { in: ACTIVE_TABLE_ORDER_STATUSES } }, select: { guestCount: true } } } }),
-      prisma.restaurantOrder.count({ where: { ...where, status: { in: ['pending', 'preparing'] }, items: { some: { status: { in: ['pending', 'preparing'] }, OR: [{ station: 'kitchen' }, { station: null }] } } } }),
-      prisma.restaurantOrder.count({ where: { ...where, status: { in: ['pending', 'preparing'] }, items: { some: { station: 'bar', status: { in: ['pending', 'preparing'] } } } } }),
+      prisma.restaurantOrder.count({ where: { ...orderWhere, status: { in: ['pending', 'preparing'] }, items: { some: { status: { in: ['pending', 'preparing'] }, OR: [{ station: 'kitchen' }, { station: null }] } } } }),
+      prisma.restaurantOrder.count({ where: { ...orderWhere, status: { in: ['pending', 'preparing'] }, items: { some: { station: 'bar', status: { in: ['pending', 'preparing'] } } } } }),
       prisma.restaurantOrder.findMany({ where: { ...ordersWhere, status: 'completed', createdAt: { gte: today } }, include: { items: true } })
     ])
     const openTables = floorTables.filter(table => !['reserved', 'cleaning'].includes(table.status) && seatedGuestCount(table.orders) < table.capacity).length
