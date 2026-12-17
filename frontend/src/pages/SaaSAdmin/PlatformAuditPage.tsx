@@ -7,6 +7,8 @@ import { Activity, Search, Loader2, RefreshCw, ChevronLeft, ChevronRight, Clock3
 interface AuditLog {
   id: string
   tenantId: string | null
+  targetTenantId?: string | null
+  businessId?: string | null
   tenantName: string
   actor?: string
   userEmail?: string
@@ -19,6 +21,7 @@ interface AuditLog {
   model: string
   statusCode: number
   severity: string
+  changes?: { source?: string; route?: string; summary?: string; stack?: string; method?: string; requestId?: string } | null
   createdAt: string
 }
 
@@ -218,6 +221,7 @@ export const PlatformAuditPage: React.FC = () => {
     create: 'Created', update: 'Updated', delete: 'Deleted', view: 'Opened page', engagement: 'Active use', staff_account_created: 'Staff account created', user_account_created: 'User account created',
     create_sensitive: 'Created (sensitive)', update_sensitive: 'Updated (sensitive)', delete_sensitive: 'Deleted (sensitive)',
     login: 'Signed in', login_failed: 'Sign-in failed', login_requires_reset: 'Password reset required', login_blocked_subscription: 'Sign-in blocked · subscription', login_blocked_schedule: 'Sign-in blocked · schedule',
+    client_error: 'Client-side error', server_error: 'API server error',
   }[action] || action.replace(/_/g, ' '))
   const mostUsed = insights?.byFeature?.[0]
   const hourValue = (item: AuditInsights['byHour'][number]) => item.pageViews
@@ -527,9 +531,18 @@ export const PlatformAuditPage: React.FC = () => {
               </thead>
               <tbody className="divide-y">
                 {!logs.length ? <tr><td colSpan={9} className="py-8 text-center text-sm text-gray-500">No activity found for these filters</td></tr> : logs.map(log => <tr key={log.id} className="hover:bg-gray-50">
-                  <td className="px-4 py-3">{log.tenantId ? <button onClick={() => navigate(`/saas/businesses/${log.tenantId}`)} className="text-left text-sm text-blue-700 hover:underline">{log.tenantName}</button> : <span className="text-sm">{log.tenantName}</span>}</td>
+                  <td className="px-4 py-3">{(log.businessId || log.targetTenantId || log.tenantId) && (log.businessId || log.targetTenantId || log.tenantId) !== 'platform' ? <button onClick={() => navigate(`/saas/businesses/${log.businessId || log.targetTenantId || log.tenantId}`)} className="text-left text-sm text-blue-700 hover:underline">{log.tenantName}</button> : <span className="text-sm">{log.tenantName}</span>}</td>
                   <td className="px-4 py-3"><span className="rounded bg-blue-50 px-2 py-1 text-xs text-blue-800">{actionLabel(log.action)}</span></td>
-                  <td className="px-4 py-3 text-sm text-gray-700">{log.model || 'Other'}</td>
+                  <td className="px-4 py-3 text-sm text-gray-700">
+                    {log.model || 'Other'}
+                    {(log.changes?.summary || log.changes?.route || log.changes?.requestId || log.changes?.stack) && <details className="mt-1 max-w-sm text-xs text-gray-600">
+                      <summary className="cursor-pointer text-blue-700">Error details</summary>
+                      {log.changes.summary && <p className="mt-1 break-words">{log.changes.summary}</p>}
+                      {log.changes.route && <p className="mt-1 font-mono">{log.changes.method ? `${log.changes.method} ` : ''}{log.changes.route}</p>}
+                      {log.changes.requestId && <p className="mt-1">Request ID: <span className="font-mono">{log.changes.requestId}</span></p>}
+                      {log.changes.stack && <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-gray-50 p-2 font-mono">{log.changes.stack}</pre>}
+                    </details>}
+                  </td>
                   <td className="max-w-[220px] break-all px-4 py-3 text-sm text-gray-700">{log.userEmail || log.actor || (log.action === 'login_failed' ? 'Unidentified sign-in attempt' : 'Email not captured')}</td>
                   <td className="max-w-[240px] break-all px-4 py-3 text-sm text-gray-700">{log.subjectEmail || log.branchName || log.branchId ? <><div>{log.subjectEmail || '—'}</div>{(log.branchName || log.branchId) && <div className="mt-0.5 text-xs text-gray-500">{log.branchName || 'Branch'}{log.branchId ? ` · ${log.branchId}` : ''}</div>}</> : '—'}</td>
                   <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-gray-700">{log.ip || 'IP not captured'}</td>

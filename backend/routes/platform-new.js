@@ -8,9 +8,61 @@ import { ensureTenantAccountingSetup } from '../src/services/tenantAccountingSet
 import { attributeAuditBranches, normalizeHRAuditEvent } from '../src/utils/platformAuditInsights.js'
 import { getTenantUsageStats } from '../src/utils/usageLimits.js'
 import { BUSINESS_CAPABILITIES, resolveBusinessProfile } from '../src/utils/businessProfile.js'
+import { auditLog } from '../src/utils/audit.js'
 
 const router = express.Router()
 const VALID_TENANT_STATUSES = new Set(['active', 'suspended', 'cancelled', 'trial'])
+
+router.post('/client-errors', authenticateToken, async (req, res) => {
+  const tenantId = req.user?.tenantId || null
+  const userId = req.user?.id
+  if (!userId) return res.sendStatus(204)
+
+  try {
+    const recentCount = await prisma.auditLog.count({
+      where: {
+        tenantId: 'platform',
+        model: 'ClientRuntimeError',
+        userId,
+        createdAt: { gte: new Date(Date.now() - 60_000) },
+      },
+    })
+    if (recentCount >= 10) return res.sendStatus(204)
+
+    const text = (value, max) => typeof value === 'string' ? value.slice(0, max) : ''
+    const source = ['react-boundary', 'window-error', 'unhandled-rejection', 'console-error'].includes(req.body?.source)
+      ? req.body.source
+      : 'window-error'
+    const scrub = (value, max) => text(value, max)
+      .replace(/Bearer\s+[A-Za-z0-9._~-]+/gi, '[redacted]')
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[email]')
+      .replace(/\b(?:\+?\d[\d ()-]{7,}\d)\b/g, '[number]')
+      .replace(/(?:password|token|secret|authorization)\s*[:=]\s*[^\s,;]+/gi, '[redacted]')
+
+    await auditLog({
+      tenantId: 'platform',
+      targetTenantId: tenantId,
+      userId,
+      userEmail: req.user?.email || '',
+      action: 'client_error',
+      model: 'ClientRuntimeError',
+      statusCode: 500,
+      severity: 'critical',
+      ip: req.ip || req.socket?.remoteAddress,
+      changes: {
+        source,
+        route: scrub(req.body?.route, 160),
+        summary: scrub(req.body?.summary, 600),
+        stack: scrub(req.body?.stack, 4000),
+        fingerprint: scrub(req.body?.fingerprint, 220),
+      },
+    })
+    return res.sendStatus(204)
+  } catch (error) {
+    console.error('Client error report could not be stored:', error?.code || error?.message)
+    return res.sendStatus(204)
+  }
+})
 
 function sanitizeInstallmentOptions(value) {
   if (value === undefined) return undefined
@@ -1179,6 +1231,7 @@ router.get('/audit', authenticateToken, requirePlatformAdmin, async (req, res) =
     res.json({
       logs: attributed.map(log => ({
         ...log,
+        businessId: log.tenantId === 'platform' ? log.targetTenantId : log.tenantId,
         userEmail: log.userEmail || actorEmail.get(log.userId) || '',
         tenantName: tenantMap.get(log.tenantId === 'platform' ? log.targetTenantId : log.tenantId) || (log.tenantId === 'platform' ? 'Platform' : 'Business unavailable'),
         branchName: log.branchName || branchName.get(log.branchId) || null,

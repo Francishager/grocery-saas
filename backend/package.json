@@ -21,6 +21,7 @@
     "test:provisioning": "node --test tests/tenantProvisioning.test.js",
     "test:permissions": "node --test tests/permissions.test.js tests/manualJournalPolicy.test.js tests/financialYearClosing.test.js",
     "test:platform-observability": "node --test tests/platformRuntimeMetrics.test.js",
+    "test:error-telemetry": "node --test tests/platformErrorTelemetry.test.js",
     "test:scaling-safety": "node --test tests/postgresAdvisoryLock.test.js tests/runtimeSchemaBootstrap.test.js tests/branchLock.test.js",
     "test:railway-status": "node --test tests/railwayStatusService.test.js",
     "test:cloudflare-status": "node --test tests/cloudflareStatusService.test.js",

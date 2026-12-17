@@ -146,6 +146,10 @@ test('Cloudflare Worker serves app navigations from the app shell and leaves ass
     ASSETS: { fetch: async () => new Response('<!doctype html><div id="root"></div>', { headers: { 'Content-Type': 'text/html; charset=utf-8' } }) },
   });
   assert.match(shell.headers.get('cache-control'), /no-store/);
+  const csp = shell.headers.get('content-security-policy');
+  assert.match(csp, /sha256-IoC6asgA3cvBcu1gY3S2sVeFxNs2JyE241AMcZawjaY=/);
+  assert.match(csp, /https:\/\/static\.cloudflareinsights\.com/);
+  assert.match(csp, /media-src 'self' data: blob: https:/);
 
   const legacyLogin = await worker.fetch(new Request('https://app.jibusales.app/login?from=legacy'), env);
   assert.equal(legacyLogin.status, 302);

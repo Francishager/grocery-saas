@@ -122,6 +122,8 @@ export function auditMiddleware() {
     if (req.originalUrl.split('?')[0].startsWith('/api/ai/')) return next();
     // Feature view events are emitted explicitly with a validated, non-sensitive module name.
     if (req.originalUrl.split('?')[0] === '/api/audit/feature-view') return next();
+    // Client error reports are diagnostic events, not tenant business activity.
+    if (req.originalUrl.split('?')[0] === '/api/platform/client-errors') return next();
     // Only audit mutating methods
     if (!["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) return next();
 

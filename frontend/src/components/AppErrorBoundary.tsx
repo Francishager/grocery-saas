@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { reportClientError } from '../lib/clientErrorReporter'
 
 type AppErrorBoundaryProps = { children: ReactNode; resetKey?: string }
 type AppErrorBoundaryState = { hasError: boolean }
@@ -11,7 +12,7 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error('Application render failed:', { path: this.props.resetKey || window.location.pathname, error, componentStack: info.componentStack })
+    reportClientError(error, 'react-boundary', info.componentStack)
   }
 
   componentDidUpdate(previousProps: AppErrorBoundaryProps) {

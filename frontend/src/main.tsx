@@ -8,12 +8,14 @@ import { JWTAuthProvider } from './contexts/JWTAuthContext'
 import { ThemeProvider } from './contexts/ThemeContext'
 import { LanguageProvider } from './contexts/LanguageContext'
 import { getApiBaseUrl } from './lib/apiConfig'
+import { installClientErrorReporting } from './lib/clientErrorReporter'
 import { notifyPwaUpdateAvailable, setPwaUpdateServiceWorker } from './lib/pwaUpdateState'
 import './lib/utils'
 import './index.css'
 
 const API_URL = getApiBaseUrl()
 const isAppRoute = ['core.jibusales.app', 'app.jibusales.app'].includes(window.location.hostname) || window.location.pathname.startsWith('/tenant/')
+if (isAppRoute && import.meta.env.PROD) installClientErrorReporting()
 if (isAppRoute) {
   window.addEventListener('vite:preloadError', (event) => {
     event.preventDefault()

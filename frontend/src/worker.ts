@@ -8,11 +8,11 @@ interface Env {
 // Enforced CSP for the SPA document. Hash covers the inline manifest script in index.html.
 const APP_CSP = [
   "default-src 'self'",
-  "script-src 'self' 'sha256-kxLb56iN4IzK+FGkBQjiK91MfhmLYekMHLpP273mMNA=' https://apis.google.com",
+  "script-src 'self' 'sha256-kxLb56iN4IzK+FGkBQjiK91MfhmLYekMHLpP273mMNA=' 'sha256-IoC6asgA3cvBcu1gY3S2sVeFxNs2JyE241AMcZawjaY=' https://apis.google.com https://static.cloudflareinsights.com",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  "media-src 'self' blob: https:",
+  "media-src 'self' data: blob: https:",
   "connect-src 'self' https://core.jibusales.app https://grocery-saas-production-e339.up.railway.app https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://api.cloudinary.com",
   "worker-src 'self' blob:",
   "child-src 'self' blob:",
