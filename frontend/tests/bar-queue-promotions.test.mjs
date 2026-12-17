@@ -19,3 +19,13 @@ test('creating or editing a promotion refreshes the menu, and open Bar menus pol
   const waiterPage = await read('../src/pages/auth/WaiterPortalPage.tsx')
   assert.match(waiterPage, /portal\?\.happyHourEnabled[\s\S]*?setInterval\([\s\S]*?10000\)/)
 })
+
+test('Bar order cart stays below the app header and moves to a sticky right rail on wide screens', async () => {
+  const page = await read('../src/pages/RestaurantPage.tsx')
+  assert.match(page, /barWorkspace && canCreateOrder && orderItems\.length > 0 \? 'grid gap-5 xl:grid-cols-\[minmax\(0,1fr\)_20rem\]/)
+  assert.match(page, /<aside className="sticky top-16 z-20 order-first[^\"]*xl:col-start-2 xl:row-start-1/)
+  assert.ok(page.indexOf('Current order ·') < page.indexOf('{visibleMenuEntries.length === 0'))
+  assert.match(page, /xl:grid-cols-2 2xl:grid-cols-3/)
+  assert.match(page, /onClick=\{\(\) => \{ setOrderForm\(\{ tableId: '', waiterId: activeWaiterId, orderType: 'bar'/)
+  assert.match(page, /!barWorkspace && canCreateRestaurant && orderItems\.length > 0/)
+})

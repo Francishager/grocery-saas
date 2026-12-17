@@ -1218,8 +1218,14 @@ export default function RestaurantPage() {
             <div className="relative min-w-0 flex-1"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input value={menuSearchQuery} onChange={event => setMenuSearchQuery(event.target.value)} placeholder="Search menu items" className="pl-9" /></div>
             <Select value={menuCategoryFilter} onValueChange={setMenuCategoryFilter}><SelectTrigger className="sm:w-52"><SelectValue placeholder="All categories" /></SelectTrigger><SelectContent><SelectItem value="all">All categories</SelectItem>{menuCategories.map(category => <SelectItem key={category} value={category}>{category}</SelectItem>)}</SelectContent></Select>
           </div>
-          {visibleMenuEntries.length === 0 ? <div className="rounded-md border border-dashed py-10 text-center text-sm text-muted-foreground">{menuEntries.length ? 'No available menu items match this search.' : 'Your restaurant menu is empty. Add items from tracked inventory to start taking orders.'}</div> :
-            <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${barWorkspace ? 'xl:grid-cols-3 2xl:grid-cols-4' : 'lg:grid-cols-3 xl:grid-cols-4'}`}>
+          <div className={barWorkspace && canCreateOrder && orderItems.length > 0 ? 'grid gap-5 xl:grid-cols-[minmax(0,1fr)_20rem] xl:items-start' : ''}>
+            {barWorkspace && canCreateOrder && orderItems.length > 0 && <aside className="sticky top-16 z-20 order-first mb-4 min-w-0 rounded-md border bg-background/95 p-3 shadow-md backdrop-blur xl:order-none xl:col-start-2 xl:row-start-1 xl:mb-0">
+              <div className="min-w-0"><p className="font-medium">Current order · {orderItems.reduce((count, item) => count + item.quantity, 0)} items</p><p className="text-sm text-muted-foreground">Estimated total: {estimateOrderTotal().toLocaleString()}</p></div>
+              <div className="mt-3 flex gap-2 xl:flex-col"><Button className="flex-1" variant="outline" onClick={() => setOrderItems([])}>Clear</Button><Button className="flex-1" disabled={!canStartOrder} title={!canStartOrder ? 'Confirm Serving as before continuing' : undefined} onClick={() => { setOrderForm({ tableId: '', waiterId: activeWaiterId, orderType: 'bar', guestCount: 1, specialInstructions: '' }); setShowOrderModal(true) }}>Send order</Button></div>
+            </aside>}
+            <div className={barWorkspace && canCreateOrder && orderItems.length > 0 ? 'min-w-0 xl:col-start-1 xl:row-start-1' : ''}>
+              {visibleMenuEntries.length === 0 ? <div className="rounded-md border border-dashed py-10 text-center text-sm text-muted-foreground">{menuEntries.length ? 'No available menu items match this search.' : 'Your restaurant menu is empty. Add items from tracked inventory to start taking orders.'}</div> :
+                <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${barWorkspace ? 'xl:grid-cols-2 2xl:grid-cols-3' : 'lg:grid-cols-3 xl:grid-cols-4'}`}>
               {visibleMenuEntries.map(entry => <Card key={entry.id} className={`overflow-visible ${entry.isAvailable ? '' : 'opacity-60'}`}>
                 <div className={`${barWorkspace ? 'aspect-square' : 'aspect-[4/3]'} overflow-hidden rounded-t-md bg-muted`}>
                   {entry.product.image ? <img src={entry.product.image} alt={entry.product.name} className="h-full w-full object-contain p-2" loading="lazy" /> : <div className="flex h-full items-center justify-center text-muted-foreground"><ImagePlus className="h-8 w-8" /></div>}
@@ -1245,8 +1251,10 @@ export default function RestaurantPage() {
                   </div>
                 </CardContent>
               </Card>)}
-            </div>}
-          {canCreateRestaurant && orderItems.length > 0 && <div className="sticky bottom-3 z-10 mt-5 flex flex-wrap items-center justify-between gap-3 rounded-md border bg-background p-3 shadow-lg">
+                </div>}
+            </div>
+          </div>
+          {!barWorkspace && canCreateRestaurant && orderItems.length > 0 && <div className="sticky bottom-3 z-10 mt-5 flex flex-wrap items-center justify-between gap-3 rounded-md border bg-background p-3 shadow-lg">
             <div><p className="font-medium">Order cart · {orderItems.reduce((count, item) => count + item.quantity, 0)} items</p><p className="text-sm text-muted-foreground">Estimated total: {estimateOrderTotal().toLocaleString()}</p></div>
             <div className="flex gap-2"><Button variant="outline" onClick={() => setOrderItems([])}>Clear cart</Button><Button disabled={!canStartOrder} title={!canStartOrder ? 'Confirm Serving as before continuing' : undefined} onClick={() => { setOrderForm({ tableId: '', waiterId: activeWaiterId, orderType: barOrderFlow ? 'bar' : 'takeaway', guestCount: 1, specialInstructions: '' }); setShowOrderModal(true) }}>Continue to order</Button></div>
           </div>}

@@ -31,7 +31,8 @@ test('waiter collection is blocked without the assigned waiter account and never
   assert.ok(collection.includes('COLLECTION_ACCOUNT_REQUIRED'));
   assert.ok(completion.includes('order.waiter ? order.waiter.cashAccountId'));
   assert.ok(split.includes('order.waiter ? order.waiter.cashAccountId'));
-  assert.ok(completion.includes('waiterId: order.waiter?.id'));
+  assert.ok(completion.includes('waiterId: collectorOnly ? null : (order.waiter?.id || null)'));
+  assert.ok(completion.includes('allowAssignedPaymentCollection: collectorOnly'));
   assert.ok(split.includes('waiterId: order.waiter?.id'));
   assert.ok(split.includes('recordRestaurantSaleCollection(tx, req'));
 });
