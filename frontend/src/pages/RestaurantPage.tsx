@@ -1219,13 +1219,22 @@ export default function RestaurantPage() {
             <Select value={menuCategoryFilter} onValueChange={setMenuCategoryFilter}><SelectTrigger className="sm:w-52"><SelectValue placeholder="All categories" /></SelectTrigger><SelectContent><SelectItem value="all">All categories</SelectItem>{menuCategories.map(category => <SelectItem key={category} value={category}>{category}</SelectItem>)}</SelectContent></Select>
           </div>
           {visibleMenuEntries.length === 0 ? <div className="rounded-md border border-dashed py-10 text-center text-sm text-muted-foreground">{menuEntries.length ? 'No available menu items match this search.' : 'Your restaurant menu is empty. Add items from tracked inventory to start taking orders.'}</div> :
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${barWorkspace ? 'xl:grid-cols-3 2xl:grid-cols-4' : 'lg:grid-cols-3 xl:grid-cols-4'}`}>
               {visibleMenuEntries.map(entry => <Card key={entry.id} className={`overflow-visible ${entry.isAvailable ? '' : 'opacity-60'}`}>
-                <div className="aspect-[4/3] overflow-hidden rounded-t-md bg-muted">
+                <div className={`${barWorkspace ? 'aspect-square' : 'aspect-[4/3]'} overflow-hidden rounded-t-md bg-muted`}>
                   {entry.product.image ? <img src={entry.product.image} alt={entry.product.name} className="h-full w-full object-contain p-2" loading="lazy" /> : <div className="flex h-full items-center justify-center text-muted-foreground"><ImagePlus className="h-8 w-8" /></div>}
                 </div>
                 <CardContent className="space-y-3 p-3">
-                  <div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="truncate font-medium" title={entry.product.name}>{entry.product.name}</p><p className="text-sm text-muted-foreground">{entry.category} · {entry.station === 'bar' ? 'Bar' : 'Kitchen'}</p>{(entry.activePromotions || (entry.activePromotion ? [entry.activePromotion] : [])).map((promotion, index) => <div key={`${promotion.name}-${index}`} className="mt-1"><Badge className="bg-emerald-700 text-white">{promotion.name} · {barPromotionLabel(promotion)}</Badge>{barPromotionThresholdNote(promotion) && <p className="mt-1 text-xs text-muted-foreground">{barPromotionThresholdNote(promotion)}</p>}</div>)}{entry.description && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{entry.description}</p>}</div><div className="flex flex-col items-end gap-1"><Badge variant="outline">{entry.product.quantity} in stock</Badge>{!entry.isAvailable && <Badge variant="secondary">Paused</Badge>}</div></div>
+                  <div className="min-w-0">
+                    <p className={barWorkspace ? 'break-words whitespace-normal text-base font-semibold leading-snug' : 'truncate font-medium'} title={entry.product.name}>{entry.product.name}</p>
+                    <p className="mt-1 text-sm text-muted-foreground">{entry.category} · {entry.station === 'bar' ? 'Bar' : 'Kitchen'}</p>
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <Badge variant="outline">{entry.product.quantity} in stock</Badge>
+                      {!entry.isAvailable && <Badge variant="secondary">Paused</Badge>}
+                    </div>
+                    {(entry.activePromotions || (entry.activePromotion ? [entry.activePromotion] : [])).map((promotion, index) => <div key={`${promotion.name}-${index}`} className="mt-2 min-w-0"><Badge className="max-w-full whitespace-normal break-words bg-emerald-700 text-white">{promotion.name} · {barPromotionLabel(promotion)}</Badge>{barPromotionThresholdNote(promotion) && <p className="mt-1 break-words text-xs text-muted-foreground">{barPromotionThresholdNote(promotion)}</p>}</div>)}
+                    {entry.description && <p className="mt-2 line-clamp-2 break-words text-xs text-muted-foreground">{entry.description}</p>}
+                  </div>
                     <div className="flex items-center justify-between gap-2"><span className="font-semibold">{Number(entry.effectivePrice) < Number(entry.price) ? <><span className="mr-2 text-sm font-normal text-muted-foreground line-through">{entry.price.toLocaleString()}</span>{Number(entry.effectivePrice).toLocaleString()}</> : entry.price.toLocaleString()}</span>{canCreateOrder && <Button size="sm" disabled={!entry.isAvailable || !canStartOrder} title={!canStartOrder ? 'Confirm Serving as before adding items to an order' : undefined} onClick={() => addMenuEntryToCart(entry)}><Plus className="mr-1 h-4 w-4" /> Add</Button>}</div>
                   <div className="flex flex-wrap items-center gap-2 border-t pt-2">
                     {canEditMenuItem && !waiterMode && <label className="inline-flex h-8 cursor-pointer items-center justify-center gap-2 rounded-md border px-2 text-xs font-medium hover:bg-accent">

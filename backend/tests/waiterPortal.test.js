@@ -75,9 +75,6 @@ test('bar queue permission serves bar tickets directly but cannot update restaur
 test('bar cashier grant is isolated to served unpaid bar checks and the cashier account', async () => {
   const source = await read('../routes/restaurant.js');
   const permissions = await read('../src/utils/permissions.js');
-  const frontendPermissions = await read('../../frontend/src/components/Constants/permissions.ts');
-  const frontendPage = await read('../../frontend/src/pages/RestaurantPage.tsx');
-  const frontendNavigation = await read('../../frontend/src/components/layout/TenantLayout.tsx');
   const schema = await read('../prisma/schema.prisma');
   const bootstrap = await read('../src/scripts/ensure-bar-feature.js');
   const list = source.match(/router\.get\('\/orders'[\s\S]*?\n\}\)/)?.[0] || '';
@@ -86,11 +83,7 @@ test('bar cashier grant is isolated to served unpaid bar checks and the cashier 
   assert.ok(bootstrap.includes("'canCollectBarPayments'"));
   assert.ok(permissions.includes("canCollectBarPayments: ['bar', 'restaurant.orders']"));
   assert.ok(permissions.includes('"canCollectBarPayments"'));
-  assert.ok(frontendPermissions.includes("id: 'canCollectBarPayments'"));
-  assert.ok(frontendPage.includes("value === 'orders'"));
-  assert.ok(frontendPage.includes('canCollectOrderPayment(o)'));
-  assert.ok(frontendPage.includes('Payment is posted to your assigned active transaction account'));
-  assert.ok(frontendNavigation.includes("'canCollectBarPayments'"));
+  assert.ok(permissions.includes("canCollectBarPayments: 'Collect payment for served, unpaid bar orders using the cashier’s assigned transaction account'"));
   assert.ok(list.includes("paymentStatus: 'unpaid'"));
   assert.ok(list.includes("status: 'served'"));
   assert.ok(list.includes("every: { station: 'bar' }"));

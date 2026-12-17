@@ -9,6 +9,7 @@ import { ThemeProvider } from './contexts/ThemeContext'
 import { LanguageProvider } from './contexts/LanguageContext'
 import { getApiBaseUrl } from './lib/apiConfig'
 import { installClientErrorReporting } from './lib/clientErrorReporter'
+import { installTouchKeyboardAssist } from './lib/touchKeyboard'
 import { notifyPwaUpdateAvailable, setPwaUpdateServiceWorker } from './lib/pwaUpdateState'
 import './lib/utils'
 import './index.css'
@@ -67,6 +68,7 @@ const updateServiceWorker = isAppRoute ? registerSW({
   onRegisterError: (error) => console.warn('JibuSales app update checks could not start:', error),
 }) : async () => undefined
 setPwaUpdateServiceWorker(updateServiceWorker)
+installTouchKeyboardAssist()
 
 if ('serviceWorker' in navigator) {
   if (!isAppRoute) {
