@@ -1227,12 +1227,12 @@ export default function RestaurantPage() {
               {visibleMenuEntries.length === 0 ? <div className="rounded-md border border-dashed py-10 text-center text-sm text-muted-foreground">{menuEntries.length ? 'No available menu items match this search.' : 'Your restaurant menu is empty. Add items from tracked inventory to start taking orders.'}</div> :
                 <div className={`grid grid-cols-1 gap-4 sm:grid-cols-2 ${barWorkspace ? 'xl:grid-cols-2 2xl:grid-cols-3' : 'lg:grid-cols-3 xl:grid-cols-4'}`}>
               {visibleMenuEntries.map(entry => <Card key={entry.id} className={`overflow-visible ${entry.isAvailable ? '' : 'opacity-60'}`}>
-                <div className={`${barWorkspace ? 'aspect-square' : 'aspect-[4/3]'} overflow-hidden rounded-t-md bg-muted`}>
+                <div className={`${barWorkspace ? 'h-32' : 'aspect-[4/3]'} overflow-hidden rounded-t-md bg-muted`}>
                   {entry.product.image ? <img src={entry.product.image} alt={entry.product.name} className="h-full w-full object-contain p-2" loading="lazy" /> : <div className="flex h-full items-center justify-center text-muted-foreground"><ImagePlus className="h-8 w-8" /></div>}
                 </div>
                 <CardContent className="space-y-3 p-3">
                   <div className="min-w-0">
-                    <p className={barWorkspace ? 'break-words whitespace-normal text-base font-semibold leading-snug' : 'truncate font-medium'} title={entry.product.name}>{entry.product.name}</p>
+                    <p className={barWorkspace ? 'break-words whitespace-normal text-lg font-semibold leading-snug' : 'truncate font-medium'} title={entry.product.name}>{entry.product.name}</p>
                     <p className="mt-1 text-sm text-muted-foreground">{entry.category} · {entry.station === 'bar' ? 'Bar' : 'Kitchen'}</p>
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
                       <Badge variant="outline">{entry.product.quantity} in stock</Badge>
