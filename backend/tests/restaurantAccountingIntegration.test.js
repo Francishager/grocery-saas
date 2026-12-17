@@ -22,7 +22,7 @@ test('waiter-only portal still cannot finalize an order or collect a payment', a
   assert.ok(!source.includes("router.post('/waiter-session/orders/:id/complete'"));
 });
 
-test('waiter collection is blocked without the assigned waiter account and never falls back to cashier account', async () => {
+test('waiter checkout uses its assigned server account while Bar cashiers use their assigned staff account', async () => {
   const source = await readFile(new URL('../routes/restaurant.js', import.meta.url), 'utf8');
   const completion = source.match(/router\.post\('\/orders\/:id\/complete'[\s\S]*?\n\}\)/)?.[0] || '';
   const split = source.match(/router\.post\('\/orders\/:id\/split'[\s\S]*?\n\}\)/)?.[0] || '';
@@ -31,8 +31,10 @@ test('waiter collection is blocked without the assigned waiter account and never
   assert.ok(collection.includes('COLLECTION_ACCOUNT_REQUIRED'));
   assert.ok(completion.includes('order.waiter ? order.waiter.cashAccountId'));
   assert.ok(split.includes('order.waiter ? order.waiter.cashAccountId'));
-  assert.ok(completion.includes('waiterId: collectorOnly ? null : (order.waiter?.id || null)'));
-  assert.ok(completion.includes('allowAssignedPaymentCollection: collectorOnly'));
+  assert.ok(completion.includes("const assignedBarCollector = barOnlyOrder && (granted.includes('*') || granted.includes('canCollectBarPayments'))"));
+  assert.ok(completion.includes('cashAccountId: assignedBarCollector ? (req.userCashAccountId || req.user?.cashAccountId)'));
+  assert.ok(completion.includes('waiterId: assignedBarCollector ? null : (order.waiter?.id || null)'));
+  assert.ok(completion.includes('allowAssignedPaymentCollection: assignedBarCollector'));
   assert.ok(split.includes('waiterId: order.waiter?.id'));
   assert.ok(split.includes('recordRestaurantSaleCollection(tx, req'));
 });
