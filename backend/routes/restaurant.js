@@ -1240,6 +1240,7 @@ router.post('/orders/:id/complete', authenticateToken, requireRestaurantOrBarPer
       const granted = Array.isArray(req.user?.permissions) ? req.user.permissions : []
       const collectorOnly = hasBarPaymentCollectionOnlyAccess(req)
       const barOnlyOrder = order.items.length > 0 && order.items.every(item => item.station === 'bar')
+      const assignedBarCollector = barOnlyOrder && (granted.includes('*') || granted.includes('canCollectBarPayments'))
       if (collectorOnly && (!hasBarOnlyAccess(req) || !barOnlyOrder)) throw Object.assign(new Error('Bar payment collection only applies to bar orders.'), { statusCode: 404 })
       if (!granted.includes('*') && !(barOnlyOrder ? granted.includes('canEditBarOrders') : granted.includes('canEditRestaurant')) && !collectorOnly) {
         throw Object.assign(new Error('You do not have permission to complete this order.'), { statusCode: 403 })
@@ -1287,9 +1288,9 @@ router.post('/orders/:id/complete', authenticateToken, requireRestaurantOrBarPer
         tenantId: order.tenantId,
         branchId: order.branchId,
         paymentMethod: method,
-        cashAccountId: collectorOnly ? (req.userCashAccountId || req.user?.cashAccountId) : (order.waiter ? order.waiter.cashAccountId : (req.userCashAccountId || req.user?.cashAccountId)),
-        waiterId: collectorOnly ? null : (order.waiter?.id || null),
-        allowAssignedPaymentCollection: collectorOnly,
+        cashAccountId: assignedBarCollector ? (req.userCashAccountId || req.user?.cashAccountId) : (order.waiter ? order.waiter.cashAccountId : (req.userCashAccountId || req.user?.cashAccountId)),
+        waiterId: assignedBarCollector ? null : (order.waiter?.id || null),
+        allowAssignedPaymentCollection: assignedBarCollector,
         sale: { ...sale, items: order.items.map((item, index) => ({ ...item, cost: saleItems[index]?.cost })) },
       })
 

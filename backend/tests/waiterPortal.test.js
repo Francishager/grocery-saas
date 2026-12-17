@@ -90,8 +90,10 @@ test('bar cashiers can see active unpaid bar checks, but can only collect served
   assert.ok(complete.includes("order.status !== 'served'"));
   assert.ok(complete.includes('canCollectBarPayments'));
   assert.ok(complete.includes("order.paymentStatus !== 'unpaid'"));
-  assert.ok(complete.includes('allowAssignedPaymentCollection: collectorOnly'));
-  assert.ok(complete.includes('collectorOnly ? null : (order.waiter?.id || null)'));
+  assert.ok(complete.includes("const assignedBarCollector = barOnlyOrder && (granted.includes('*') || granted.includes('canCollectBarPayments'))"));
+  assert.ok(complete.includes("cashAccountId: assignedBarCollector ? (req.userCashAccountId || req.user?.cashAccountId)"));
+  assert.ok(complete.includes('allowAssignedPaymentCollection: assignedBarCollector'));
+  assert.ok(complete.includes('waiterId: assignedBarCollector ? null : (order.waiter?.id || null)'));
   assert.ok(complete.includes('Discounts and tips require an authorized bar manager.'));
 });
 
