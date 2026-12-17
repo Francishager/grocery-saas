@@ -93,3 +93,10 @@ test('JibuSales Network reply foreign key check matches PostgreSQL lowercase con
   assert.match(ensureScript, /lower\(conname\) = 'jibu_network_messages_replytomessageid_fkey'/);
   assert.match(ensureScript, /ADD CONSTRAINT jibu_network_messages_replyToMessageId_fkey/);
 });
+
+test('permission-column bootstrap checksum includes the Prisma permission schema', async () => {
+  const bootstrap = await readFile(new URL('../src/scripts/run-locked-schema-bootstrap.js', import.meta.url), 'utf8');
+  assert.match(bootstrap, /script !== 'ensure-user-permission-columns\.js'/);
+  assert.match(bootstrap, /\.\.\/\.\.\/prisma\/schema\.prisma/);
+  assert.match(bootstrap, /Buffer\.concat\(\[contents, schema\]\)/);
+});

@@ -112,7 +112,12 @@ await withPostgresAdvisoryLock({
       scripts,
       optional,
       runScript,
-      readScript: (script) => readFile(new URL(`./${script}`, import.meta.url)),
+      readScript: async (script) => {
+        const contents = await readFile(new URL(`./${script}`, import.meta.url));
+        if (script !== 'ensure-user-permission-columns.js') return contents;
+        const schema = await readFile(new URL('../../prisma/schema.prisma', import.meta.url));
+        return Buffer.concat([contents, schema]);
+      },
     });
     await runGroup(requiredScripts);
     await runGroup(optionalScripts, true);
