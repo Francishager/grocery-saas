@@ -72,7 +72,7 @@ test('bar queue permission serves bar tickets directly but cannot update restaur
   assert.ok(permissions.includes("canUpdateBarQueue: { name: 'Serve bar orders'"));
 });
 
-test('bar cashier grant is isolated to served unpaid bar checks and the cashier account', async () => {
+test('bar cashiers can see active unpaid bar checks, but can only collect served checks', async () => {
   const source = await read('../routes/restaurant.js');
   const permissions = await read('../src/utils/permissions.js');
   const schema = await read('../prisma/schema.prisma');
@@ -85,8 +85,9 @@ test('bar cashier grant is isolated to served unpaid bar checks and the cashier 
   assert.ok(permissions.includes('"canCollectBarPayments"'));
   assert.ok(permissions.includes("canCollectBarPayments: 'Collect payment for served, unpaid bar orders using the cashier’s assigned transaction account'"));
   assert.ok(list.includes("paymentStatus: 'unpaid'"));
-  assert.ok(list.includes("status: 'served'"));
+  assert.ok(list.includes("status: { notIn: ['completed', 'cancelled'] }"));
   assert.ok(list.includes("every: { station: 'bar' }"));
+  assert.ok(complete.includes("order.status !== 'served'"));
   assert.ok(complete.includes('canCollectBarPayments'));
   assert.ok(complete.includes("order.paymentStatus !== 'unpaid'"));
   assert.ok(complete.includes('allowAssignedPaymentCollection: collectorOnly'));

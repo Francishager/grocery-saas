@@ -23,3 +23,13 @@ test('staff who can view Bar orders or queue can read Bar menus and promotions',
     assert.ok(promotionRoute.includes(permission), `promotion access should include ${permission}`)
   }
 })
+
+test('Bar payment collectors see active unpaid tickets across servers, while payment remains served-only', () => {
+  const list = routes.match(/router\.get\('\/orders'[\s\S]*?\n\}\)/)?.[0]
+  const complete = routes.match(/router\.post\('\/orders\/:id\/complete'[\s\S]*?\n\}\)/)?.[0]
+  assert.ok(list)
+  assert.ok(complete)
+  assert.match(list, /status: \{ notIn: \['completed', 'cancelled'\] \}, paymentStatus: 'unpaid'/)
+  assert.match(list, /items: \{ some: \{ station: 'bar' \}, every: \{ station: 'bar' \} \}/)
+  assert.match(complete, /collectorOnly && \(order\.status !== 'served' \|\| order\.paymentStatus !== 'unpaid'\)/)
+})

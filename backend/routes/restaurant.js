@@ -955,7 +955,7 @@ router.get('/orders', authenticateToken, requireRestaurantOrBarPermission(['canV
     const where = scopedWhere(scope, {
       ...(status ? { status } : {}),
       ...(tableId ? { tableId } : {}),
-      ...(collectorOnly ? { status: 'served', paymentStatus: 'unpaid', items: { some: { station: 'bar' }, every: { station: 'bar' } } } : {}),
+      ...(collectorOnly ? { status: { notIn: ['completed', 'cancelled'] }, paymentStatus: 'unpaid', items: { some: { station: 'bar' }, every: { station: 'bar' } } } : {}),
     })
     const standaloneBar = hasBarOnlyAccess(req)
     const orders = await prisma.restaurantOrder.findMany({
@@ -981,7 +981,7 @@ router.get('/orders/:id', authenticateToken, requireRestaurantOrBarPermission(['
     const scope = await resolveBranchScope(prisma, req)
     const collectorOnly = hasBarPaymentCollectionOnlyAccess(req)
     const order = await prisma.restaurantOrder.findFirst({
-      where: scopedWhere(scope, { id: req.params.id, ...(collectorOnly ? { status: 'served', paymentStatus: 'unpaid', items: { some: { station: 'bar' }, every: { station: 'bar' } } } : {}) }),
+      where: scopedWhere(scope, { id: req.params.id, ...(collectorOnly ? { status: { notIn: ['completed', 'cancelled'] }, paymentStatus: 'unpaid', items: { some: { station: 'bar' }, every: { station: 'bar' } } } : {}) }),
       include: { items: { include: { product: true } }, table: true, waiter: { select: { id: true, name: true, phone: true, code: true, isActive: true } }, user: { select: { fname: true, lname: true } }, tips: true, delivery: true, customer: true }
     })
     if (!order) return res.status(404).json({ message: 'Order not found' })
