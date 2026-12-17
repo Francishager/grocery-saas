@@ -23,18 +23,20 @@ test('Salon & Spa is opt-in and server routes enforce module, subfeature, and ac
   assert.doesNotMatch(schemaSetup, /tenantFeature\.create|planFeature\.create/);
 });
 
-test('Bar menu, orders, and queue have independent action permissions', async () => {
+test('Bar menu, orders, and queue use Bar-specific action permissions', async () => {
   const restaurant = await read('../routes/restaurant.js');
   const permissions = await read('../src/utils/permissions.js');
   const schema = await read('../prisma/schema.prisma');
-  assert.match(restaurant, /router\.get\('\/bar\/orders'.*canViewRestaurant', 'canViewBarOrders', 'canViewBarQueue/);
+  assert.match(restaurant, /router\.get\('\/bar\/orders'.*canViewBarQueue/);
   assert.match(restaurant, /canUpdateBarQueue/);
   for (const key of ['canViewBarMenu', 'canCreateBarMenu', 'canEditBarMenu', 'canDeleteBarMenu', 'canViewBarOrders', 'canCreateBarOrders', 'canEditBarOrders', 'canCancelBarOrders', 'canViewBarQueue', 'canUpdateBarQueue']) {
     assert.match(permissions, new RegExp(`"${key}"`));
     assert.match(schema, new RegExp(`${key}\\s+Boolean\\s+@default\\(false\\)`));
   }
-  assert.match(restaurant, /requireAnyPermission\(\['canCreateRestaurant', 'canCreateBarOrders'\]\)/);
-  assert.match(restaurant, /requireAnyPermission\(\['canCreateRestaurant', 'canCreateBarMenu'\]\)/);
+  assert.match(restaurant, /router\.post\('\/orders'.*requireRestaurantOrBarPermission\(\['canCreateRestaurant'\], \['canCreateBarOrders'\]\)/);
+  assert.match(restaurant, /router\.post\('\/menu'.*requireRestaurantOrBarPermission\(\['canCreateRestaurant', 'canCreateBarMenu'\], \['canCreateBarMenu'\]\)/);
+  assert.match(restaurant, /router\.post\('\/tables'.*requireRestaurantOrBarPermission\(\['canCreateRestaurant'\], \['canCreateBarTables'\]\)/);
+  assert.match(restaurant, /router\.post\('\/happy-hour'.*requireRestaurantOrBarPermission\(\['canCreateRestaurant', 'canCreateBarMenu'\], \['canCreateBarPromotions'\]\)/);
 });
 
 test('Bar add-on features are seeded, selectable in SaaS plans, routed in Bar, and enforced by module context', async () => {

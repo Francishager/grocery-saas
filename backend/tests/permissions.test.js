@@ -294,17 +294,37 @@ test('clinic, pharmacy, and bar permissions expose independent supported actions
   assert.ok(ALL_PERMISSION_KEYS.includes('canApproveSalonCommission'));
 });
 
-test('legacy clinic, pharmacy, and restaurant grants retain their old effective access', () => {
+test('legacy clinic and pharmacy grants retain access without promoting Restaurant grants into Bar access', () => {
   const granted = resolveEffectivePermissions(
     { role: 'attendant' },
     { canManageClinicPatients: true, canManagePharmacyCatalogue: true, canCreateRestaurant: true },
     [],
     new Set(['clinic_management', 'pharmacy_management', 'bar']),
   );
-  for (const key of ['canCreateClinicPatients', 'canEditClinicPatients', 'canCreatePharmacyCatalogue', 'canEditPharmacyCatalogue', 'canCreateBarMenu', 'canCreateBarOrders']) {
+  for (const key of ['canCreateClinicPatients', 'canEditClinicPatients', 'canCreatePharmacyCatalogue', 'canEditPharmacyCatalogue']) {
     assert.ok(granted.includes(key), `${key} remains granted for a legacy assignment`);
   }
-  assert.ok(!granted.includes('canEditBarOrders'), 'legacy create-order access does not grant order editing');
+  for (const key of ['canViewBarMenu', 'canCreateBarMenu', 'canEditBarMenu', 'canDeleteBarMenu', 'canViewBarOrders', 'canCreateBarOrders', 'canEditBarOrders', 'canCancelBarOrders']) {
+    assert.ok(!granted.includes(key), `Restaurant permission must not grant ${key}`);
+  }
+});
+
+test('each explicit Bar action permission remains isolated from other Bar actions', () => {
+  const barFeature = new Set(['bar', 'bar.tables', 'bar.waiters', 'bar.reservations', 'bar.happy_hour', 'bar.recipes', 'bar.combos', 'bar.split_bills', 'bar.delivery', 'bar.tips']);
+  const isolatedCases = [
+    ['canCreateBarTables', ['canEditBarTables', 'canDeleteBarTables', 'canMergeBarTables', 'canCreateBarOrders']],
+    ['canCreateBarServers', ['canEditBarServers', 'canDeleteBarServers', 'canCreateBarOrders']],
+    ['canCreateBarReservations', ['canEditBarReservations', 'canCancelBarReservations', 'canDeleteBarReservations']],
+    ['canCreateBarPromotions', ['canEditBarPromotions', 'canDeleteBarPromotions', 'canCreateBarMenu']],
+    ['canCreateBarRecipes', ['canEditBarRecipes', 'canDeleteBarRecipes']],
+    ['canCreateBarCombos', ['canEditBarCombos', 'canDeleteBarCombos', 'canSplitBarBills']],
+    ['canCreateBarDeliveries', ['canEditBarDeliveries', 'canViewBarTips']],
+  ];
+  for (const [permission, forbidden] of isolatedCases) {
+    const granted = resolveEffectivePermissions({ role: 'attendant' }, { [permission]: true }, [], barFeature);
+    assert.ok(granted.includes(permission), `${permission} is granted`);
+    for (const denied of forbidden) assert.ok(!granted.includes(denied), `${permission} must not grant ${denied}`);
+  }
 });
 
 test('recording receivables stays unavailable when the SaaS tenant lacks the receivables feature', () => {

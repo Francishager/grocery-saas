@@ -72,6 +72,35 @@ test('bar queue permission serves bar tickets directly but cannot update restaur
   assert.ok(permissions.includes("canUpdateBarQueue: { name: 'Serve bar orders'"));
 });
 
+test('bar cashier grant is isolated to served unpaid bar checks and the cashier account', async () => {
+  const source = await read('../routes/restaurant.js');
+  const permissions = await read('../src/utils/permissions.js');
+  const frontendPermissions = await read('../../frontend/src/components/Constants/permissions.ts');
+  const frontendPage = await read('../../frontend/src/pages/RestaurantPage.tsx');
+  const frontendNavigation = await read('../../frontend/src/components/layout/TenantLayout.tsx');
+  const schema = await read('../prisma/schema.prisma');
+  const bootstrap = await read('../src/scripts/ensure-bar-feature.js');
+  const list = source.match(/router\.get\('\/orders'[\s\S]*?\n\}\)/)?.[0] || '';
+  const complete = source.match(/router\.post\('\/orders\/:id\/complete'[\s\S]*?\n\}\)/)?.[0] || '';
+  assert.match(schema, /canCollectBarPayments\s+Boolean\s+@default\(false\)/);
+  assert.ok(bootstrap.includes("'canCollectBarPayments'"));
+  assert.ok(permissions.includes("canCollectBarPayments: ['bar', 'restaurant.orders']"));
+  assert.ok(permissions.includes('"canCollectBarPayments"'));
+  assert.ok(frontendPermissions.includes("id: 'canCollectBarPayments'"));
+  assert.ok(frontendPage.includes("value === 'orders'"));
+  assert.ok(frontendPage.includes('canCollectOrderPayment(o)'));
+  assert.ok(frontendPage.includes('Payment is posted to your assigned active transaction account'));
+  assert.ok(frontendNavigation.includes("'canCollectBarPayments'"));
+  assert.ok(list.includes("paymentStatus: 'unpaid'"));
+  assert.ok(list.includes("status: 'served'"));
+  assert.ok(list.includes("every: { station: 'bar' }"));
+  assert.ok(complete.includes('canCollectBarPayments'));
+  assert.ok(complete.includes("order.paymentStatus !== 'unpaid'"));
+  assert.ok(complete.includes('allowAssignedPaymentCollection: collectorOnly'));
+  assert.ok(complete.includes('collectorOnly ? null : (order.waiter?.id || null)'));
+  assert.ok(complete.includes('Discounts and tips require an authorized bar manager.'));
+});
+
 test('waiter-only order attribution remains additive and schema bootstrap is registered', async () => {
   const schema = await read('../prisma/schema.prisma');
   const bootstrap = await read('../src/scripts/run-locked-schema-bootstrap.js');

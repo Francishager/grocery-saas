@@ -3,7 +3,14 @@ import prisma from '../db.js'
 try {
   for (const permission of [
     'canViewBarMenu', 'canCreateBarMenu', 'canEditBarMenu', 'canDeleteBarMenu',
-    'canViewBarOrders', 'canCreateBarOrders', 'canEditBarOrders', 'canCancelBarOrders',
+    'canViewBarOrders', 'canCreateBarOrders', 'canEditBarOrders', 'canCancelBarOrders', 'canCollectBarPayments',
+    'canViewBarTables', 'canCreateBarTables', 'canEditBarTables', 'canDeleteBarTables', 'canMergeBarTables',
+    'canViewBarServers', 'canCreateBarServers', 'canEditBarServers', 'canDeleteBarServers',
+    'canViewBarReservations', 'canCreateBarReservations', 'canEditBarReservations', 'canCancelBarReservations', 'canDeleteBarReservations',
+    'canViewBarPromotions', 'canCreateBarPromotions', 'canEditBarPromotions', 'canDeleteBarPromotions',
+    'canViewBarRecipes', 'canCreateBarRecipes', 'canEditBarRecipes', 'canDeleteBarRecipes',
+    'canViewBarCombos', 'canCreateBarCombos', 'canEditBarCombos', 'canDeleteBarCombos', 'canSplitBarBills',
+    'canViewBarDeliveries', 'canCreateBarDeliveries', 'canEditBarDeliveries', 'canViewBarTips',
   ]) {
     await prisma.$executeRawUnsafe(`ALTER TABLE user_permissions ADD COLUMN IF NOT EXISTS "${permission}" BOOLEAN NOT NULL DEFAULT FALSE`)
   }
