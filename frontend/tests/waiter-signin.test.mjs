@@ -10,3 +10,10 @@ test('waiter sign-in requests only the waiter code and PIN', async () => {
   assert.ok(page.includes('JSON.stringify({ code: code.trim(), pin })'))
   assert.ok(!page.includes('Business URL / slug'))
 })
+
+test('waiter menu and order item names wrap instead of being truncated', async () => {
+  const page = await read('../src/pages/auth/WaiterPortalPage.tsx')
+  assert.match(page, /break-words whitespace-normal text-sm font-medium leading-snug">\{entry\.product\.name\}/)
+  assert.match(page, /className="min-w-0 break-words">\{item\.quantity\} × \{item\.product\.name\}/)
+  assert.doesNotMatch(page, /className="truncate font-medium">\{entry\.product\.name\}/)
+})
