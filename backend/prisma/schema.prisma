@@ -5633,6 +5633,7 @@ model HappyHourRule {
   branchId        String?
   name            String // "Happy Hour", "Early Bird"
   productId       String? // null = applies to all, specific product = single item
+  eligibleProductIds String[] @default([])
   startTime       String // "16:00"
   endTime         String // "19:00"
   daysOfWeek      String? // "1,2,3,4,5" (Mon-Fri), null = every day

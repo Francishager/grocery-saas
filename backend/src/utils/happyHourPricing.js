@@ -68,6 +68,16 @@ function normalizedRule(rule) {
   }
 }
 
+function ruleProductIds(rule) {
+  const ids = Array.isArray(rule?.eligibleProductIds) ? rule.eligibleProductIds.filter(Boolean) : []
+  return ids.length ? ids : rule?.productId ? [rule.productId] : []
+}
+
+function ruleMatchesProduct(rule, productId) {
+  const ids = ruleProductIds(rule)
+  return !ids.length || ids.includes(productId)
+}
+
 function promotionSaving(item, rule, product) {
   const price = Number(item.price || 0)
   const quantity = Number(item.quantity || 0)
@@ -107,8 +117,8 @@ function bestHappyHourForItem(item, rules, product) {
   let best = null
   for (const source of rules) {
     const rule = normalizedRule(source)
-    if (!rule.productId && rule.promoType === 'bulk_price') continue
-    if (rule.productId && rule.productId !== item.productId) continue
+    if (rule.promoType === 'bulk_price' && (!rule.productId || (rule.eligibleProductIds || []).length > 1)) continue
+    if (!ruleMatchesProduct(rule, item.productId)) continue
     if (selectedId && rule.id !== selectedId) continue
     const saving = promotionSaving(item, rule, product)
     if (saving > (best?.saving || 0)) best = { rule, saving }
@@ -127,12 +137,12 @@ function allProductBundleAllocations(items, rules) {
 
   return rules
     .map(normalizedRule)
-    .filter(rule => !rule.productId && rule.promoType === 'bulk_price' && Number(rule.bundleSize) >= 1 && Number(rule.bundlePrice) >= 0)
+    .filter(rule => rule.promoType === 'bulk_price' && (!rule.productId || ruleProductIds(rule).length > 1) && Number(rule.bundleSize) >= 1 && Number(rule.bundlePrice) >= 0)
     .map(rule => {
       const bundleSize = Number(rule.bundleSize)
       const eligibleLines = barLines.filter(({ item }) => {
         const selectedId = item.promotionId && item.promotionId !== 'none' ? item.promotionId : null
-        return !selectedId || selectedId === rule.id
+        return (!selectedId || selectedId === rule.id) && ruleMatchesProduct(rule, item.productId)
       })
       const totalQuantity = eligibleLines.reduce((sum, { item }) => sum + Number(item.quantity), 0)
       if (totalQuantity < Number(rule.minQuantity || 1)) return { rule, allocations: new Map(), savingTotal: 0 }
@@ -229,7 +239,7 @@ export function annotateHappyHourEntries(entries, rules) {
   return entries.map(entry => {
     if (entry.station !== 'bar') return entry
     const applicable = (rules || [])
-      .filter(rule => !rule.productId || rule.productId === entry.productId)
+      .filter(rule => ruleMatchesProduct(rule, entry.productId))
       .map(source => {
         const rule = normalizedRule(source)
         return { rule, saving: promotionSaving({ productId: entry.productId, price: entry.price, quantity: 1 }, rule, entry.product) }
@@ -239,6 +249,7 @@ export function annotateHappyHourEntries(entries, rules) {
     const summary = ({ rule }) => ({
       id: rule.id,
       productId: rule.productId || null,
+      eligibleProductIds: ruleProductIds(rule),
       name: rule.name,
       promoType: rule.promoType,
       discountType: rule.discountType,

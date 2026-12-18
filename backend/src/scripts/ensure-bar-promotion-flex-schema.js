@@ -8,6 +8,7 @@ try {
     'ALTER TABLE happy_hour_rules ADD COLUMN IF NOT EXISTS "promoPrice" DOUBLE PRECISION',
     'ALTER TABLE happy_hour_rules ADD COLUMN IF NOT EXISTS "bundleSize" DOUBLE PRECISION',
     'ALTER TABLE happy_hour_rules ADD COLUMN IF NOT EXISTS "bundlePrice" DOUBLE PRECISION',
+    'ALTER TABLE happy_hour_rules ADD COLUMN IF NOT EXISTS "eligibleProductIds" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[]',
     'ALTER TABLE happy_hour_rules ADD COLUMN IF NOT EXISTS "minQuantity" DOUBLE PRECISION NOT NULL DEFAULT 1',
     'ALTER TABLE happy_hour_rules ADD COLUMN IF NOT EXISTS "startDate" TIMESTAMP(3)',
     'ALTER TABLE happy_hour_rules ADD COLUMN IF NOT EXISTS "endDate" TIMESTAMP(3)',

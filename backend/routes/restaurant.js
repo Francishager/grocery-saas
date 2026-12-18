@@ -101,6 +101,7 @@ function validHappyHourRule(rule) {
   const promoType = rule.promoType || (rule.discountType === 'percentage' ? 'percent_off' : 'fixed_off')
   const value = Number(promoType === 'percent_off' ? (rule.discountPercent ?? rule.discountValue) : rule.discountValue)
   const minQuantity = Number(rule.minQuantity ?? 1)
+  const eligibleProductIds = Array.isArray(rule.eligibleProductIds) ? [...new Set(rule.eligibleProductIds.filter(id => typeof id === 'string' && id.trim()))] : []
   const days = String(rule.daysOfWeek || '').trim()
   const validDays = !days || days.split(',').every(day => /^[0-6]$/.test(day.trim()))
   const validValue = promoType === 'percent_off'
@@ -110,7 +111,7 @@ function validHappyHourRule(rule) {
       : promoType === 'price_override'
         ? Number.isFinite(Number(rule.promoPrice)) && Number(rule.promoPrice) >= 0
         : promoType === 'bulk_price'
-          ? Number.isFinite(Number(rule.bundleSize)) && Number(rule.bundleSize) > 0 && (rule.productId || Number.isInteger(Number(rule.bundleSize))) && Number.isFinite(Number(rule.bundlePrice)) && Number(rule.bundlePrice) >= 0
+          ? Number.isFinite(Number(rule.bundleSize)) && Number(rule.bundleSize) > 0 && (rule.productId || eligibleProductIds.length || Number.isInteger(Number(rule.bundleSize))) && Number.isFinite(Number(rule.bundlePrice)) && Number(rule.bundlePrice) >= 0
           : false
   const validDate = value => !value || Number.isFinite(new Date(value).getTime())
   const datesInOrder = !rule.startDate || !rule.endDate || new Date(rule.startDate) <= new Date(rule.endDate)
@@ -1532,7 +1533,7 @@ router.get('/happy-hour', authenticateToken, requireRestaurantOrBarPermission(['
   try {
     const scope = await resolveBranchScope(prisma, req)
     const rules = await prisma.happyHourRule.findMany({ where: { tenantId: scope.tenantId } })
-    const productIds = [...new Set(rules.map(rule => rule.productId).filter(Boolean))]
+    const productIds = [...new Set(rules.flatMap(rule => [rule.productId, ...(rule.eligibleProductIds || [])].filter(Boolean)))]
     const products = productIds.length ? await prisma.product.findMany({
       where: { tenantId: scope.tenantId, id: { in: productIds } },
       select: { id: true, name: true, baseUnit: true, contentsUnit: true, units: { select: { unitName: true } } },
@@ -1543,6 +1544,7 @@ router.get('/happy-hour', authenticateToken, requireRestaurantOrBarPermission(['
       product: rule.productId && productsById.has(rule.productId)
         ? { id: rule.productId, name: productsById.get(rule.productId).name }
         : null,
+      eligibleProducts: (rule.eligibleProductIds || []).map(id => productsById.get(id)).filter(Boolean).map(product => ({ id: product.id, name: product.name })),
     })))
   } catch (error) { handleBranchError(res, error) }
 })
@@ -1551,17 +1553,23 @@ router.post('/happy-hour', authenticateToken, requireRestaurantOrBarPermission([
   try {
     const scope = await resolveBranchScope(prisma, req)
     const { name, productId, promoUnit, startTime, endTime, daysOfWeek, promoType, discountPercent, discountValue, promoPrice, bundleSize, bundlePrice, minQuantity, startDate, endDate } = req.body
-    const draft = { name, productId, promoUnit, startTime, endTime, daysOfWeek, promoType, discountPercent, discountValue: Number(discountValue), promoPrice, bundleSize, bundlePrice, minQuantity, startDate, endDate }
+    const eligibleProductIds = Array.isArray(req.body.eligibleProductIds) ? [...new Set(req.body.eligibleProductIds.map(id => String(id || '').trim()).filter(Boolean))] : []
+    const draft = { name, productId, eligibleProductIds, promoUnit, startTime, endTime, daysOfWeek, promoType, discountPercent, discountValue: Number(discountValue), promoPrice, bundleSize, bundlePrice, minQuantity, startDate, endDate }
     if (!validHappyHourRule(draft)) return res.status(400).json({ error: 'Enter a valid promotion name, schedule, minimum quantity, and deal values.' })
+    if (eligibleProductIds.length > 1 && (draft.promoType || 'percent_off') === 'bulk_price' && (!Number.isInteger(Number(bundleSize)) || Number(bundleSize) < 1 || promoUnit)) return res.status(400).json({ error: 'Mixed-product bundles count whole Bar menu items. Choose a whole-item bundle size and leave the single-product deal unit empty.' })
     const product = productId ? await prisma.product.findFirst({ where: scopedWhere(scope, { id: productId, isActive: true }), select: { id: true, baseUnit: true, contentsUnit: true, units: { select: { unitName: true } } } }) : null
     const menuItem = product ? await prisma.restaurantMenuEntry.findFirst({ where: menuEntryScopeWhere(scope, { productId, station: 'bar', isAvailable: true }), select: { id: true } }) : null
     if (productId && (!product || !menuItem)) return res.status(404).json({ error: 'Choose an active product on the Bar menu, or select all bar products.' })
+    if (eligibleProductIds.length) {
+      const eligibleMenuItems = await prisma.restaurantMenuEntry.findMany({ where: menuEntryScopeWhere(scope, { productId: { in: eligibleProductIds }, station: 'bar', isAvailable: true, product: { isActive: true } }), select: { productId: true } })
+      if (eligibleMenuItems.length !== eligibleProductIds.length) return res.status(400).json({ error: 'Every selected promotion item must be an active item on this branch’s Bar menu.' })
+    }
     const validUnits = new Set([product?.baseUnit, product?.contentsUnit, ...(product?.units || []).map(unit => unit.unitName)].filter(Boolean).map(unit => unit.toLowerCase()))
     if (promoUnit && (!productId || !validUnits.has(String(promoUnit).toLowerCase()))) return res.status(400).json({ error: 'Choose a selling unit configured for the selected product.' })
     const effectiveType = promoType || (req.body.discountType === 'percentage' ? 'percent_off' : 'fixed_off')
     const legacyDiscount = effectiveType === 'percent_off' ? Number(discountPercent ?? discountValue) : Number(discountValue || 0)
     const rule = await prisma.happyHourRule.create({
-      data: { tenantId: scope.tenantId, branchId: scope.branchId, name: name.trim(), productId: productId || null, startTime, endTime, daysOfWeek: daysOfWeek || null, discountType: effectiveType === 'percent_off' ? 'percentage' : 'fixed', discountValue: legacyDiscount, promoUnit: promoUnit || null, promoType: effectiveType, discountPercent: effectiveType === 'percent_off' ? Number(discountPercent ?? discountValue) : null, promoPrice: effectiveType === 'price_override' ? Number(promoPrice) : null, bundleSize: effectiveType === 'bulk_price' ? Number(bundleSize) : null, bundlePrice: effectiveType === 'bulk_price' ? Number(bundlePrice) : null, minQuantity: Number(minQuantity) || 1, startDate: startDate ? new Date(startDate) : null, endDate: endDate ? new Date(endDate) : null }
+      data: { tenantId: scope.tenantId, branchId: scope.branchId, name: name.trim(), productId: productId || null, eligibleProductIds, startTime, endTime, daysOfWeek: daysOfWeek || null, discountType: effectiveType === 'percent_off' ? 'percentage' : 'fixed', discountValue: legacyDiscount, promoUnit: promoUnit || null, promoType: effectiveType, discountPercent: effectiveType === 'percent_off' ? Number(discountPercent ?? discountValue) : null, promoPrice: effectiveType === 'price_override' ? Number(promoPrice) : null, bundleSize: effectiveType === 'bulk_price' ? Number(bundleSize) : null, bundlePrice: effectiveType === 'bulk_price' ? Number(bundlePrice) : null, minQuantity: Number(minQuantity) || 1, startDate: startDate ? new Date(startDate) : null, endDate: endDate ? new Date(endDate) : null }
     })
     res.status(201).json(rule)
   } catch (error) { handleBranchError(res, error) }
@@ -1573,17 +1581,23 @@ router.put('/happy-hour/:id', authenticateToken, requireRestaurantOrBarPermissio
     const current = await prisma.happyHourRule.findFirst({ where: scopedWhere(scope, { id: req.params.id }) })
     if (!current) return res.status(404).json({ error: 'Happy Hour rule not found in this business and branch.' })
     const draft = { ...current, ...req.body, discountValue: Number(req.body.discountValue ?? current.discountValue) }
+    draft.eligibleProductIds = Array.isArray(req.body.eligibleProductIds) ? [...new Set(req.body.eligibleProductIds.map(id => String(id || '').trim()).filter(Boolean))] : (current.eligibleProductIds || [])
     if (!validHappyHourRule(draft)) return res.status(400).json({ error: 'Enter a valid promotion name, schedule, minimum quantity, and deal values.' })
+    if (draft.eligibleProductIds.length > 1 && (draft.promoType || 'percent_off') === 'bulk_price' && (!Number.isInteger(Number(draft.bundleSize)) || Number(draft.bundleSize) < 1 || draft.promoUnit)) return res.status(400).json({ error: 'Mixed-product bundles count whole Bar menu items. Choose a whole-item bundle size and leave the single-product deal unit empty.' })
     const product = draft.productId ? await prisma.product.findFirst({ where: scopedWhere(scope, { id: draft.productId, isActive: true }), select: { id: true, baseUnit: true, contentsUnit: true, units: { select: { unitName: true } } } }) : null
     const menuItem = product ? await prisma.restaurantMenuEntry.findFirst({ where: menuEntryScopeWhere(scope, { productId: draft.productId, station: 'bar', isAvailable: true }), select: { id: true } }) : null
     if (draft.productId && (!product || !menuItem)) return res.status(404).json({ error: 'Choose an active product on the Bar menu, or select all bar products.' })
+    if (draft.eligibleProductIds.length) {
+      const eligibleMenuItems = await prisma.restaurantMenuEntry.findMany({ where: menuEntryScopeWhere(scope, { productId: { in: draft.eligibleProductIds }, station: 'bar', isAvailable: true, product: { isActive: true } }), select: { productId: true } })
+      if (eligibleMenuItems.length !== draft.eligibleProductIds.length) return res.status(400).json({ error: 'Every selected promotion item must be an active item on this branch’s Bar menu.' })
+    }
     const validUnits = new Set([product?.baseUnit, product?.contentsUnit, ...(product?.units || []).map(unit => unit.unitName)].filter(Boolean).map(unit => unit.toLowerCase()))
     if (draft.promoUnit && (!draft.productId || !validUnits.has(String(draft.promoUnit).toLowerCase()))) return res.status(400).json({ error: 'Choose a selling unit configured for the selected product.' })
     const { name, productId, promoUnit, startTime, endTime, daysOfWeek, isActive } = draft
     const effectiveType = draft.promoType || (draft.discountType === 'percentage' ? 'percent_off' : 'fixed_off')
     const legacyDiscount = effectiveType === 'percent_off' ? Number(draft.discountPercent ?? draft.discountValue) : Number(draft.discountValue || 0)
     const rule = await prisma.happyHourRule.update({
-      where: { id: current.id }, data: { name: name.trim(), productId: productId || null, promoUnit: promoUnit || null, startTime, endTime, daysOfWeek: daysOfWeek || null, discountType: effectiveType === 'percent_off' ? 'percentage' : 'fixed', discountValue: legacyDiscount, promoType: effectiveType, discountPercent: effectiveType === 'percent_off' ? Number(draft.discountPercent ?? draft.discountValue) : null, promoPrice: effectiveType === 'price_override' ? Number(draft.promoPrice) : null, bundleSize: effectiveType === 'bulk_price' ? Number(draft.bundleSize) : null, bundlePrice: effectiveType === 'bulk_price' ? Number(draft.bundlePrice) : null, minQuantity: Number(draft.minQuantity) || 1, startDate: draft.startDate ? new Date(draft.startDate) : null, endDate: draft.endDate ? new Date(draft.endDate) : null, ...(typeof isActive === 'boolean' ? { isActive } : {}) }
+      where: { id: current.id }, data: { name: name.trim(), productId: productId || null, eligibleProductIds: draft.eligibleProductIds, promoUnit: promoUnit || null, startTime, endTime, daysOfWeek: daysOfWeek || null, discountType: effectiveType === 'percent_off' ? 'percentage' : 'fixed', discountValue: legacyDiscount, promoType: effectiveType, discountPercent: effectiveType === 'percent_off' ? Number(draft.discountPercent ?? draft.discountValue) : null, promoPrice: effectiveType === 'price_override' ? Number(draft.promoPrice) : null, bundleSize: effectiveType === 'bulk_price' ? Number(draft.bundleSize) : null, bundlePrice: effectiveType === 'bulk_price' ? Number(draft.bundlePrice) : null, minQuantity: Number(draft.minQuantity) || 1, startDate: draft.startDate ? new Date(draft.startDate) : null, endDate: draft.endDate ? new Date(draft.endDate) : null, ...(typeof isActive === 'boolean' ? { isActive } : {}) }
     })
     res.json(rule)
   } catch (error) { handleBranchError(res, error) }

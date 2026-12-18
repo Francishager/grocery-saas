@@ -38,7 +38,7 @@ interface Delivery { id: string; customerName: string; customerPhone: string; ad
 interface Product { id: string; name: string; price: number; quantity: number; image?: string | null; itemType?: string; minStock?: number; baseUnit?: string; contentsUnit?: string | null; contentsPerBaseUnit?: number | null; units?: Array<{ unitName: string; conversionFactor?: number }>; expiryDate?: string | null; branchId?: string | null; cost?: number | null }
 interface RestaurantMenuEntry { id: string; productId: string; category: string; description: string | null; station: string; price: number; effectivePrice?: number; activePromotion?: BarPromotion; activePromotions?: BarPromotion[]; isAvailable: boolean; sortOrder: number; product: Product & { category?: { id: string; name: string } | null } }
 interface DashboardStats { ordersToday: number; openTables: number; occupiedTables: number; kitchenOrders: number; barOrders: number; todaySales: number | null; avgBill: number | null; completedCount: number | null }
-interface HappyHourRule { id: string; name: string; productId: string | null; product: { id: string; name: string } | null; promoUnit?: string | null; promoType?: string | null; discountPercent?: number | null; promoPrice?: number | null; bundleSize?: number | null; bundlePrice?: number | null; minQuantity?: number; startTime: string; endTime: string; daysOfWeek: string | null; discountType: string; discountValue: number; startDate?: string | null; endDate?: string | null; isActive: boolean }
+interface HappyHourRule { id: string; name: string; productId: string | null; product: { id: string; name: string } | null; eligibleProductIds?: string[]; eligibleProducts?: Array<{ id: string; name: string }>; promoUnit?: string | null; promoType?: string | null; discountPercent?: number | null; promoPrice?: number | null; bundleSize?: number | null; bundlePrice?: number | null; minQuantity?: number; startTime: string; endTime: string; daysOfWeek: string | null; discountType: string; discountValue: number; startDate?: string | null; endDate?: string | null; isActive: boolean }
 interface ComboMeal { id: string; name: string; description: string | null; price: number; isActive: boolean; items: { id: string; productId: string; product: { id: string; name: string }; quantity: number }[] }
 interface Tip { id: string; amount: number; createdAt: string; waiter: { id: string; name: string }; order: { id: string; orderNo: string } | null }
 
@@ -52,6 +52,7 @@ const BAR_STARTER_MENU_CATEGORIES = [
   'Water & Mixers',
   'Wine',
 ]
+const EMPTY_HAPPY_HOUR_FORM = { name: '', targetMode: 'all', productId: '', eligibleProductIds: [] as string[], promoUnit: '', startTime: '16:00', endTime: '18:00', daysOfWeek: '', promoType: 'percent_off', discountPercent: '20', discountValue: '', promoPrice: '', bundleSize: '', bundlePrice: '', minQuantity: '1', startDate: '', endDate: '' }
 
 const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 function happyHourDaysLabel(days: string | null | undefined) {
@@ -244,7 +245,7 @@ export default function RestaurantPage() {
   const [orderItems, setOrderItems] = useState<{ productId: string; quantity: number; station: string; promotionId?: string | null }[]>([])
   const [bulkPromotionId, setBulkPromotionId] = useState('')
   const [recipeForm, setRecipeForm] = useState({ productId: '', name: '', yield: '', ingredients: [{ productId: '', quantity: 0, unit: 'Piece' }] })
-  const [happyHourForm, setHappyHourForm] = useState({ name: '', productId: '', promoUnit: '', startTime: '16:00', endTime: '18:00', daysOfWeek: '', promoType: 'percent_off', discountPercent: '20', discountValue: '', promoPrice: '', bundleSize: '', bundlePrice: '', minQuantity: '1', startDate: '', endDate: '' })
+  const [happyHourForm, setHappyHourForm] = useState(EMPTY_HAPPY_HOUR_FORM)
   const [comboForm, setComboForm] = useState({ name: '', description: '', price: 0, items: [{ productId: '', quantity: 1 }] })
   const [completeForm, setCompleteForm] = useState({ paymentMethod: 'cash', discount: 0, tipAmount: 0, tipWaiterId: '' })
   const [splitForm, setSplitForm] = useState<{ itemIds: string[]; paymentMethod: string; tipAmount: number }[]>([])
@@ -819,19 +820,23 @@ export default function RestaurantPage() {
           ? !(Number(happyHourForm.bundleSize) > 0 && Number(happyHourForm.bundlePrice) >= 0)
           : !(Number(happyHourForm.discountValue) > 0)
     if (amountInvalid) { toast({ variant: 'destructive', title: 'Enter valid promotion values' }); return }
+    if (happyHourForm.promoType === 'bulk_price' && happyHourForm.eligibleProductIds.length > 1 && (!Number.isInteger(Number(happyHourForm.bundleSize)) || Number(happyHourForm.bundleSize) < 1)) { toast({ variant: 'destructive', title: 'Mixed-item bundles need a whole-item target' }); return }
     try {
-      const payload = { ...happyHourForm, discountPercent: happyHourForm.discountPercent === '' ? null : Number(happyHourForm.discountPercent), discountValue: Number(happyHourForm.discountValue || 0), promoPrice: happyHourForm.promoPrice === '' ? null : Number(happyHourForm.promoPrice), bundleSize: happyHourForm.bundleSize === '' ? null : Number(happyHourForm.bundleSize), bundlePrice: happyHourForm.bundlePrice === '' ? null : Number(happyHourForm.bundlePrice), minQuantity: Number(happyHourForm.minQuantity || 1), productId: happyHourForm.productId || null, promoUnit: happyHourForm.promoUnit || null }
+      if (happyHourForm.targetMode === 'selected' && !happyHourForm.eligibleProductIds.length) { toast({ variant: 'destructive', title: 'Select at least one Bar menu item' }); return }
+      const payload = { ...happyHourForm, discountPercent: happyHourForm.discountPercent === '' ? null : Number(happyHourForm.discountPercent), discountValue: Number(happyHourForm.discountValue || 0), promoPrice: happyHourForm.promoPrice === '' ? null : Number(happyHourForm.promoPrice), bundleSize: happyHourForm.bundleSize === '' ? null : Number(happyHourForm.bundleSize), bundlePrice: happyHourForm.bundlePrice === '' ? null : Number(happyHourForm.bundlePrice), minQuantity: Number(happyHourForm.minQuantity || 1), productId: happyHourForm.targetMode === 'all' ? null : (happyHourForm.productId || null), eligibleProductIds: happyHourForm.targetMode === 'all' ? [] : happyHourForm.eligibleProductIds, promoUnit: happyHourForm.promoUnit || null }
       const res = await apiFetch(editingHappyHourId ? `/api/restaurant/happy-hour/${editingHappyHourId}` : '/api/restaurant/happy-hour', { method: editingHappyHourId ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || (editingHappyHourId ? 'Could not update promotion.' : 'Could not create promotion.'))
-      editingHappyHourId ? toast({ title: 'Promotion updated' }) : toast({ title: 'Bar promotion created' }); setShowHappyHourModal(false); setEditingHappyHourId(null); setHappyHourForm({ name: '', productId: '', promoUnit: '', startTime: '16:00', endTime: '18:00', daysOfWeek: '', promoType: 'percent_off', discountPercent: '20', discountValue: '', promoPrice: '', bundleSize: '', bundlePrice: '', minQuantity: '1', startDate: '', endDate: '' }); void fetchHappyHours(); void refreshMenuOffers()
+      editingHappyHourId ? toast({ title: 'Promotion updated' }) : toast({ title: 'Bar promotion created' }); setShowHappyHourModal(false); setEditingHappyHourId(null); setHappyHourForm(EMPTY_HAPPY_HOUR_FORM); void fetchHappyHours(); void refreshMenuOffers()
     } catch (e: any) { toast({ variant: 'destructive', title: editingHappyHourId ? 'Promotion could not be updated' : 'Promotion could not be saved', description: e?.message || 'Try again.' }) }
   }
   const startEditHappyHour = (h: HappyHourRule) => {
     const promoType = h.promoType || (h.discountType === 'percentage' ? 'percent_off' : 'fixed_off')
     setHappyHourForm({
       name: h.name,
+      targetMode: h.eligibleProductIds?.length || h.productId ? 'selected' : 'all',
       productId: h.productId || '',
+      eligibleProductIds: h.eligibleProductIds?.length ? h.eligibleProductIds : (h.productId ? [h.productId] : []),
       promoUnit: h.promoUnit || '',
       startTime: h.startTime,
       endTime: h.endTime,
@@ -851,7 +856,7 @@ export default function RestaurantPage() {
   }
   const closeHappyHourModal = (open: boolean) => {
     setShowHappyHourModal(open)
-    if (!open) { setEditingHappyHourId(null); setHappyHourForm({ name: '', productId: '', promoUnit: '', startTime: '16:00', endTime: '18:00', daysOfWeek: '', promoType: 'percent_off', discountPercent: '20', discountValue: '', promoPrice: '', bundleSize: '', bundlePrice: '', minQuantity: '1', startDate: '', endDate: '' }) }
+    if (!open) { setEditingHappyHourId(null); setHappyHourForm(EMPTY_HAPPY_HOUR_FORM) }
   }
   const updateHappyHour = async (id: string, data: Partial<HappyHourRule>) => {
     try { const res = await apiFetch(`/api/restaurant/happy-hour/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }); if (res.ok) { toast({ title: 'Happy hour rule updated' }); void fetchHappyHours(); void refreshMenuOffers() } } catch (e) { console.error(e) }
@@ -927,6 +932,7 @@ export default function RestaurantPage() {
   const estimateOrderTotal = () => calculateBarOrderTotal(orderItems.map(item => {
     const entry = menuEntries.find(candidate => candidate.productId === item.productId)
     return {
+      productId: item.productId,
       price: Number(entry?.price) || 0,
       quantity: item.quantity,
       product: entry?.product,
@@ -940,6 +946,9 @@ export default function RestaurantPage() {
     ...menuEntries.filter(entry => entry.station === 'bar').map(entry => entry.category),
     menuForm.category,
   ].map(category => category.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [menuEntries, menuForm.category, productCategories])
+  const barPromotionProducts = useMemo(() => products
+    .filter(product => menuEntries.some(entry => entry.productId === product.id && entry.station === 'bar' && entry.isAvailable))
+    .slice().sort((a, b) => a.name.localeCompare(b.name)), [products, menuEntries])
   const stockroomRows = useMemo(() => {
     const menuByProductId = new Map(menuEntries.map(entry => [entry.productId, entry]))
     const recipesByIngredientId = new Map<string, Recipe[]>()
@@ -1488,7 +1497,7 @@ export default function RestaurantPage() {
                 <CardHeader className="pb-2"><CardTitle className="flex items-center justify-between text-sm"><span className="flex items-center gap-2"><Timer className="h-4 w-4" /> {h.name} <Badge variant="outline">{h.product?.name || (h.productId ? 'Unavailable item' : 'All bar products')}</Badge></span><Badge className={h.isActive ? 'bg-green-100 text-green-700' : 'bg-gray-100'}>{h.isActive ? 'Active' : 'Inactive'}</Badge></CardTitle></CardHeader>
                 <CardContent>
                   <div className="text-sm text-muted-foreground">{h.startTime} - {h.endTime} · {happyHourDaysLabel(h.daysOfWeek)} · {happyHourOfferLabel(h)}{(h.startDate || h.endDate) && ` · ${h.startDate ? new Date(h.startDate).toLocaleDateString() : '…'} to ${h.endDate ? new Date(h.endDate).toLocaleDateString() : '…'}`}</div>
-                  {barWorkspace && !h.productId && h.promoType === 'bulk_price' && <p className="mt-2 text-xs text-muted-foreground">Customers can mix eligible Bar items to complete each bundle; extra items are regular price.</p>}
+                  {barWorkspace && !h.productId && h.promoType === 'bulk_price' && <p className="mt-2 text-xs text-muted-foreground">{(h.eligibleProducts?.length || 0) > 1 ? `Customers can mix the selected items (${h.eligibleProducts?.map(product => product.name).join(', ')}) to complete each bundle; other items are excluded.` : 'Customers can mix eligible Bar items to complete each bundle; extra items are regular price.'}</p>}
                   {(canEditPromotions || canDeletePromotions) && <div className="mt-3 flex justify-end"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for happy hour ${h.name}`} title="Promotion actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canEditPromotions && <DropdownMenuItem onClick={() => startEditHappyHour(h)}>Edit promotion</DropdownMenuItem>}{canEditPromotions && <DropdownMenuItem onClick={() => updateHappyHour(h.id, { isActive: !h.isActive })}>{h.isActive ? 'Disable rule' : 'Enable rule'}</DropdownMenuItem>}{canDeletePromotions && <DropdownMenuItem onClick={() => deleteHappyHour(h.id)}>Delete rule</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></div>}
                 </CardContent>
               </Card>
@@ -1851,12 +1860,13 @@ export default function RestaurantPage() {
 
       {/* Happy Hour Modal */}
       <Dialog open={showHappyHourModal} onOpenChange={closeHappyHourModal}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto"><DialogHeader><DialogTitle>{editingHappyHourId ? (barWorkspace ? 'Edit bar promotion' : 'Edit Happy Hour Rule') : (barWorkspace ? 'Create bar promotion' : 'Add Happy Hour Rule')}</DialogTitle><DialogDescription>Offers apply automatically to eligible orders. For an all-products bundle, customers may mix Bar items to reach the bundle size; the menu’s standard prices remain unchanged.</DialogDescription></DialogHeader>
+        <DialogContent className="max-h-[90vh] overflow-y-auto"><DialogHeader><DialogTitle>{editingHappyHourId ? (barWorkspace ? 'Edit bar promotion' : 'Edit Happy Hour Rule') : (barWorkspace ? 'Create bar promotion' : 'Add Happy Hour Rule')}</DialogTitle><DialogDescription>Promotions apply automatically at checkout. Bundle deals can combine selected Bar items or all Bar items, and the menu’s standard prices remain unchanged.</DialogDescription></DialogHeader>
           <div className="space-y-4">
             <div className="space-y-2"><Label>Promotion name *</Label><Input value={happyHourForm.name} onChange={e => setHappyHourForm({ ...happyHourForm, name: e.target.value })} placeholder="Weekend bottle offer" /></div>
             <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-2 sm:col-span-2"><Label>Applies to</Label><Select value={happyHourForm.productId || '__all_bar__'} onValueChange={v => { const productId = v === '__all_bar__' ? '' : v; const product = products.find(item => item.id === productId); const units = [...new Set([product?.contentsUnit, product?.baseUnit, ...(product?.units || []).map(unit => unit.unitName)].filter(Boolean))]; setHappyHourForm({ ...happyHourForm, productId, promoUnit: productId ? (units[0] || '') : '' }) }}><SelectTrigger><SelectValue placeholder="Choose a Bar product" /></SelectTrigger><SelectContent><SelectItem value="__all_bar__">All Bar products</SelectItem>{products.filter(p => menuEntries.some(entry => entry.productId === p.id && entry.station === 'bar')).slice().sort((a, b) => a.name.localeCompare(b.name)).map(p => { const units = [...new Set([p.baseUnit, ...(p.units || []).map(unit => unit.unitName)].filter(Boolean))]; return <SelectItem key={p.id} value={p.id}>{p.name}{units.length ? ` · ${units.join('/')}` : ''}</SelectItem> })}</SelectContent></Select></div>
-              {!happyHourForm.productId && <p className="text-xs text-muted-foreground sm:col-span-2">For an all-products bundle, each eligible Bar order item counts as one toward the shared bundle size, so customers can mix products.</p>}
+              <div className="space-y-2 sm:col-span-2"><Label>Promotion applies to</Label><div className="flex flex-wrap gap-2"><Button type="button" size="sm" variant={happyHourForm.targetMode === 'all' ? 'default' : 'outline'} aria-pressed={happyHourForm.targetMode === 'all'} onClick={() => setHappyHourForm({ ...happyHourForm, targetMode: 'all', productId: '', eligibleProductIds: [], promoUnit: '' })}>All Bar items</Button><Button type="button" size="sm" variant={happyHourForm.targetMode === 'selected' ? 'default' : 'outline'} aria-pressed={happyHourForm.targetMode === 'selected'} onClick={() => setHappyHourForm({ ...happyHourForm, targetMode: 'selected', productId: '', eligibleProductIds: [], promoUnit: '' })}>Selected Bar items</Button></div></div>
+              {happyHourForm.targetMode === 'selected' && <div className="space-y-2 sm:col-span-2"><Label>Eligible menu items</Label><div className="grid max-h-48 gap-2 overflow-y-auto rounded-md border p-3 sm:grid-cols-2">{barPromotionProducts.map(product => { const checked = happyHourForm.eligibleProductIds.includes(product.id); return <label key={product.id} className="flex min-w-0 items-center gap-2 rounded-sm px-1 py-1 text-sm"><input type="checkbox" checked={checked} onChange={event => { const ids = new Set(happyHourForm.eligibleProductIds); event.target.checked ? ids.add(product.id) : ids.delete(product.id); const selected = [...ids]; const single = selected.length === 1; const singleProduct = single ? products.find(item => item.id === selected[0]) : null; const units = [...new Set([singleProduct?.contentsUnit, singleProduct?.baseUnit, ...(singleProduct?.units || []).map(unit => unit.unitName)].filter(Boolean))]; setHappyHourForm({ ...happyHourForm, eligibleProductIds: selected, productId: single ? selected[0] : '', promoUnit: single ? (happyHourForm.promoUnit || units[0] || '') : '' }) }} /><span className="break-words">{product.name}</span></label> })}</div><p className="text-xs text-muted-foreground">Only selected, active Bar menu items can qualify. For mixed bundles, each item counts toward the shared whole-item target.</p></div>}
+              {happyHourForm.targetMode === 'all' && <p className="text-xs text-muted-foreground sm:col-span-2">Every active Bar menu item is eligible. Mixed bundles count each menu item toward one shared target.</p>}
               {happyHourForm.productId && (() => { const product = products.find(item => item.id === happyHourForm.productId); const units = [...new Set([product?.contentsUnit, product?.baseUnit, ...(product?.units || []).map(unit => unit.unitName)].filter(Boolean))]; return units.length > 0 ? <div className="space-y-2 sm:col-span-2"><Label>Deal counted per</Label><Select value={happyHourForm.promoUnit || units[0]} onValueChange={promoUnit => setHappyHourForm({ ...happyHourForm, promoUnit })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{units.map(unit => <SelectItem key={unit} value={unit}>{unit}{unit === product?.contentsUnit ? ' (contents)' : unit === product?.baseUnit ? ' (package)' : ''}</SelectItem>)}</SelectContent></Select><p className="text-xs text-muted-foreground">Deal quantity is converted from the product’s base stock unit. The Bar menu price remains the per-order-item selling price.</p></div> : null })()}
               <div className="space-y-2"><Label>Deal type *</Label><Select value={happyHourForm.promoType} onValueChange={promoType => setHappyHourForm({ ...happyHourForm, promoType })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="bulk_price">Bundle price</SelectItem><SelectItem value="price_override">Deal unit price</SelectItem><SelectItem value="percent_off">Percentage off</SelectItem><SelectItem value="fixed_off">Amount off per deal unit</SelectItem></SelectContent></Select></div>
               <div className="space-y-2"><Label>Minimum quantity{happyHourForm.promoUnit ? ` (${happyHourForm.promoUnit})` : ''}</Label><Input type="number" step="any" min="0.001" value={happyHourForm.minQuantity} onChange={e => setHappyHourForm({ ...happyHourForm, minQuantity: e.target.value })} /></div>

@@ -107,6 +107,29 @@ test('mixed Bar bundle applies only to explicitly selected lines when no line is
   assert.equal(items.some(item => item.promotionName === bundle.name), false)
 })
 
+test('selected-item Bar bundle mixes only its selected promotional menu items', () => {
+  const bundle = rule({ id: 'selected-mix', productId: null, eligibleProductIds: ['drink-a', 'drink-b'], promoType: 'bulk_price', bundleSize: 2, bundlePrice: 1500, minQuantity: 1 })
+  const items = applyHappyHourToItems([
+    { productId: 'drink-a', station: 'bar', price: 1200, quantity: 1, discount: 0, total: 1200 },
+    { productId: 'drink-b', station: 'bar', price: 1000, quantity: 1, discount: 0, total: 1000 },
+    { productId: 'drink-c', station: 'bar', price: 800, quantity: 1, discount: 0, total: 800 },
+  ], [bundle])
+
+  assert.equal(items.reduce((sum, item) => sum + item.total, 0), 2300)
+  assert.deepEqual(items.map(item => item.promotionName || null), [bundle.name, bundle.name, null])
+})
+
+test('unselected Bar products cannot complete a selected-item promotion target', () => {
+  const bundle = rule({ id: 'selected-mix', productId: null, eligibleProductIds: ['drink-a', 'drink-b'], promoType: 'bulk_price', bundleSize: 2, bundlePrice: 1500, minQuantity: 1 })
+  const items = applyHappyHourToItems([
+    { productId: 'drink-a', station: 'bar', price: 1200, quantity: 1, discount: 0, total: 1200 },
+    { productId: 'drink-c', station: 'bar', price: 800, quantity: 1, discount: 0, total: 800 },
+  ], [bundle])
+
+  assert.equal(items.reduce((sum, item) => sum + item.total, 0), 2000)
+  assert.ok(items.every(item => !item.promotionName))
+})
+
 test('all-product Bar bundles do not discount a mixed basket below the configured bundle size', () => {
   const bundle = rule({ productId: null, promoType: 'bulk_price', bundleSize: 3, bundlePrice: 2500, minQuantity: 1 })
   const items = applyHappyHourToItems([

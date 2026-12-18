@@ -33,6 +33,17 @@ test('all-products bundle estimate pools mixed menu items and charges leftover i
   assert.equal(pricing.calculateBarOrderTotal(lines.slice(0, 2)), 2200)
 })
 
+test('selected-item bundle estimate mixes only the chosen promotional Bar items', () => {
+  const promotion = { id: 'selected-mix', name: 'Selected mix 2 for 1,500', productId: null, eligibleProductIds: ['drink-a', 'drink-b'], promoType: 'bulk_price', bundleSize: 2, bundlePrice: 1500, minQuantity: 1 }
+  const lines = [
+    { productId: 'drink-a', price: 1200, quantity: 1, promotions: [promotion] },
+    { productId: 'drink-b', price: 1000, quantity: 1, promotions: [promotion] },
+    { productId: 'drink-c', price: 800, quantity: 1, promotions: [] },
+  ]
+  assert.equal(pricing.calculateBarOrderTotal(lines), 2300)
+  assert.equal(pricing.calculateBarOrderTotal([lines[0], lines[2]]), 2000)
+})
+
 test('threshold wording explains both the minimum and regular-price remainder', () => {
   const note = pricing.barPromotionThresholdNote({ productId: 'drink-1', promoType: 'bulk_price', bundleSize: 6, promoUnit: 'Bottle' })
   assert.match(note, /complete bundle of 6 Bottle/)
