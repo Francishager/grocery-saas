@@ -641,7 +641,7 @@ router.post('/waiter-session/orders', waiterSessionRequired, async (req, res) =>
       const entry = menu.get(String(item.productId))
       const quantity = Number(item.quantity)
       const total = Number(entry.price) * quantity
-      return { productId: entry.productId, quantity, price: Number(entry.price), discount: 0, total, station: entry.station, specialInstructions: String(item.specialInstructions || '').trim().slice(0, 250) || null }
+      return { productId: entry.productId, quantity, price: Number(entry.price), discount: 0, total, station: entry.station, specialInstructions: String(item.specialInstructions || '').trim().slice(0, 250) || null, promotionId: typeof item.promotionId === 'string' && item.promotionId.trim() ? item.promotionId.trim().slice(0, 64) : null }
     })
     const happyHourFeature = barOnly ? 'bar.happy_hour' : 'restaurant.happy_hour'
     const happyHourRules = hasFeatureAccess(features, happyHourFeature)
@@ -1067,6 +1067,7 @@ router.post('/orders', authenticateToken, requireRestaurantOrBarPermission(['can
         total,
         station: menuEntry.station,
         specialInstructions: item.specialInstructions,
+        promotionId: typeof item.promotionId === 'string' && item.promotionId.trim() ? item.promotionId.trim().slice(0, 64) : null,
       }
     })
     const features = req.tenantFeatures || await getTenantFeatures(scope.tenantId)

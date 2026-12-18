@@ -78,17 +78,24 @@ export function calculateBarLineTotal(price: number, quantity: number, product: 
   return roundMoney(Math.max(0, gross - bestSaving))
 }
 
-export function calculateBarOrderTotal(lines: Array<{ price: number; quantity: number; product?: BarPromotionProduct; promotions?: BarPromotion[] }>) {
+export function calculateBarOrderTotal(lines: Array<{ price: number; quantity: number; product?: BarPromotionProduct; promotions?: BarPromotion[]; promotionId?: string | null }>) {
+  const effectivePromotions = (line: { promotions?: BarPromotion[]; promotionId?: string | null }) => {
+    const promos = line.promotions || []
+    if (line.promotionId === 'none') return []
+    if (line.promotionId) return promos.filter(promotion => promotion.id === line.promotionId)
+    return promos
+  }
   const gross = roundMoney(lines.reduce((sum, line) => sum + Math.max(0, Number(line.price) || 0) * Math.max(0, Number(line.quantity) || 0), 0))
   const lineSavings = roundMoney(lines.reduce((sum, line) => {
-    const nonBasketBundles = (line.promotions || []).filter(promotion => !(promotion.promoType === 'bulk_price' && !promotion.productId))
+    const promotions = effectivePromotions(line)
+    const nonBasketBundles = promotions.filter(promotion => !(promotion.promoType === 'bulk_price' && !promotion.productId))
     const lineGross = roundMoney(Math.max(0, Number(line.price) || 0) * Math.max(0, Number(line.quantity) || 0))
     return sum + Math.max(0, lineGross - calculateBarLineTotal(line.price, line.quantity, line.product, nonBasketBundles))
   }, 0))
 
   const rules = new Map<string, BarPromotion>()
   for (const line of lines) {
-    for (const promotion of line.promotions || []) {
+    for (const promotion of effectivePromotions(line)) {
       if (promotion.promoType !== 'bulk_price' || promotion.productId) continue
       const key = promotion.id || JSON.stringify([promotion.name, promotion.bundleSize, promotion.bundlePrice, promotion.startTime, promotion.endTime])
       rules.set(key, promotion)
@@ -100,9 +107,10 @@ export function calculateBarOrderTotal(lines: Array<{ price: number; quantity: n
     const size = Number(promotion.bundleSize)
     const bundlePrice = Number(promotion.bundlePrice)
     if (!Number.isFinite(size) || size < 1 || !Number.isFinite(bundlePrice) || bundlePrice < 0) continue
-    const eligible = lines.map(line => ({ quantity: Math.max(0, Number(line.quantity) || 0), price: Math.max(0, Number(line.price) || 0) }))
-      .map((line, index) => {
-        const matches = (lines[index].promotions || []).some(candidate => candidate.id && promotion.id
+    const eligible = lines
+      .map(line => ({ quantity: Math.max(0, Number(line.quantity) || 0), price: Math.max(0, Number(line.price) || 0), promotions: effectivePromotions(line) }))
+      .map(line => {
+        const matches = line.promotions.some(candidate => candidate.id && promotion.id
           ? candidate.id === promotion.id
           : candidate.name === promotion.name && candidate.promoType === 'bulk_price' && !candidate.productId)
         return matches ? line : { ...line, quantity: 0 }

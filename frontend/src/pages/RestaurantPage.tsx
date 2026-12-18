@@ -240,7 +240,7 @@ export default function RestaurantPage() {
   const [reservationForm, setReservationForm] = useState({ customerName: '', customerPhone: '', date: '', time: '', guests: 1, tableId: '', specialRequests: '' })
   const [deliveryForm, setDeliveryForm] = useState({ orderId: '', customerName: '', customerPhone: '', address: '', riderName: '', riderPhone: '', deliveryFee: 0, notes: '' })
   const [orderForm, setOrderForm] = useState({ tableId: '', waiterId: '', orderType: 'dine_in', guestCount: 1, specialInstructions: '' })
-  const [orderItems, setOrderItems] = useState<{ productId: string; quantity: number; station: string }[]>([])
+  const [orderItems, setOrderItems] = useState<{ productId: string; quantity: number; station: string; promotionId?: string | null }[]>([])
   const [recipeForm, setRecipeForm] = useState({ productId: '', name: '', yield: '', ingredients: [{ productId: '', quantity: 0, unit: 'Piece' }] })
   const [happyHourForm, setHappyHourForm] = useState({ name: '', productId: '', promoUnit: '', startTime: '16:00', endTime: '18:00', daysOfWeek: '', promoType: 'percent_off', discountPercent: '20', discountValue: '', promoPrice: '', bundleSize: '', bundlePrice: '', minQuantity: '1', startDate: '', endDate: '' })
   const [comboForm, setComboForm] = useState({ name: '', description: '', price: 0, items: [{ productId: '', quantity: 1 }] })
@@ -579,7 +579,7 @@ export default function RestaurantPage() {
     try {
       const items = orderItems.map(i => {
         const menuEntry = menuEntries.find(entry => entry.productId === i.productId)
-        return { productId: i.productId, quantity: i.quantity, price: menuEntry?.price || 0, station: menuEntry?.station || i.station }
+        return { productId: i.productId, quantity: i.quantity, price: menuEntry?.price || 0, station: menuEntry?.station || i.station, promotionId: i.promotionId || null }
       })
       const res = await apiFetch('/api/restaurant/orders', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(waiterSessionToken ? { 'X-Restaurant-Waiter-Session': waiterSessionToken } : {}) }, body: JSON.stringify({ ...orderForm, orderType: barOrderFlow ? 'bar' : orderForm.orderType, waiterId: activeWaiterId || null, items }) })
       if (res.ok) {
@@ -879,6 +879,7 @@ export default function RestaurantPage() {
       quantity: item.quantity,
       product: entry?.product,
       promotions: entry?.station === 'bar' ? entry.activePromotions || (entry.activePromotion ? [entry.activePromotion] : []) : [],
+      promotionId: item.promotionId ?? null,
     }
   }))
   const barMenuCategoryOptions = useMemo(() => [...new Set([
@@ -1044,7 +1045,7 @@ export default function RestaurantPage() {
   }
 
   const addOrderItem = () => setOrderItems([...orderItems, { productId: '', quantity: 1, station: barOrderFlow ? 'bar' : 'kitchen' }])
-  const updateOrderItem = (idx: number, field: string, value: string) => setOrderItems(orderItems.map((i, x) => x === idx ? { ...i, [field]: value } : i))
+  const updateOrderItem = (idx: number, field: string, value: string) => setOrderItems(orderItems.map((i, x) => x === idx ? { ...i, [field]: value, ...(field === 'productId' ? { promotionId: null } : {}) } : i))
   const removeOrderItem = (idx: number) => setOrderItems(orderItems.filter((_, x) => x !== idx))
   const addRecipeIngredient = () => setRecipeForm({ ...recipeForm, ingredients: [...recipeForm.ingredients, { productId: '', quantity: 0, unit: 'Piece' }] })
   const updateRecipeIngredient = (idx: number, field: string, value: string) => setRecipeForm({ ...recipeForm, ingredients: recipeForm.ingredients.map((i, x) => x === idx ? { ...i, [field]: field === 'quantity' ? Number(value) : value } : i) })
@@ -1569,14 +1570,21 @@ export default function RestaurantPage() {
             {orderForm.tableId && <div><Label htmlFor="restaurant-party-size">Guests at this table</Label><Input id="restaurant-party-size" type="number" min={1} max={100} step={1} value={orderForm.guestCount} onChange={event => setOrderForm({ ...orderForm, guestCount: Math.max(1, Number(event.target.value) || 1) })} /><p className="mt-1 text-xs text-muted-foreground">Seats available now: {tables.find(table => table.id === orderForm.tableId)?.remainingSeats ?? '—'}. The server verifies capacity when you save.</p></div>}
             <div><Label>Items</Label>
               <Input value={menuSearchQuery} onChange={event => setMenuSearchQuery(event.target.value)} placeholder="Search food and drinks" className="mb-2" />
-              <div className="space-y-2">{orderItems.map((item, idx) => (
-                <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+              <div className="space-y-2">{orderItems.map((item, idx) => {
+                const itemEntry = menuEntries.find(entry => entry.productId === item.productId)
+                const itemPromotions = itemEntry?.station === 'bar' ? (itemEntry.activePromotions || (itemEntry.activePromotion ? [itemEntry.activePromotion] : [])) : []
+                return (
+                <div key={idx} className="space-y-1">
+                <div className="grid grid-cols-12 gap-2 items-center">
                   <div className={barOrderFlow ? 'col-span-9' : 'col-span-6'}><Select value={item.productId} onValueChange={v => updateOrderItem(idx, 'productId', v)}><SelectTrigger><SelectValue placeholder="Select menu item" /></SelectTrigger><SelectContent>{menuEntries.filter(entry => entry.isAvailable && entry.product.name.toLowerCase().includes(menuSearchQuery.toLowerCase()) && (!barOrderFlow || entry.station === 'bar')).map(entry => <SelectItem key={entry.productId} value={entry.productId}>{entry.product.name} · {entry.price.toLocaleString()}{entry.activePromotion ? ` · ${entry.activePromotion.name} (${barPromotionLabel(entry.activePromotion)})` : ''}</SelectItem>)}</SelectContent></Select></div>
                   <div className="col-span-2"><Input type="number" min={1} value={item.quantity} onChange={e => updateOrderItem(idx, 'quantity', e.target.value)} /></div>
                   {!barOrderFlow && <div className="col-span-3"><Select value={item.station} onValueChange={v => updateOrderItem(idx, 'station', v)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="kitchen">Kitchen</SelectItem><SelectItem value="bar">Bar</SelectItem></SelectContent></Select></div>}
                   <div className="col-span-1"><Button size="sm" variant="ghost" onClick={() => removeOrderItem(idx)}>✕</Button></div>
                 </div>
-              ))}</div>
+                {barOrderFlow && itemPromotions.length > 0 && <div className="pl-1"><Select value={item.promotionId || 'auto'} onValueChange={v => updateOrderItem(idx, 'promotionId', v === 'auto' ? '' : v)}><SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="auto">Promotion: auto (best offer)</SelectItem><SelectItem value="none">Promotion: none</SelectItem>{itemPromotions.map(promotion => <SelectItem key={promotion.id || promotion.name} value={promotion.id || promotion.name}>{promotion.name} · {barPromotionLabel(promotion)}</SelectItem>)}</SelectContent></Select></div>}
+                </div>
+                )
+              })}</div>
               <Button size="sm" variant="outline" onClick={addOrderItem} className="mt-2"><Plus className="h-3 w-3 mr-1" /> Add Item</Button>
             </div>
             {barWorkspace && hasFeature('bar.happy_hour') && <div className="space-y-2 rounded-md border border-emerald-700/25 bg-emerald-700/5 px-3 py-2 text-sm text-emerald-900 dark:text-emerald-100"><p>Eligible offers apply automatically. For an all-products bundle, mix eligible Bar items to reach the bundle size; any leftover items stay at regular price.</p>{orderItems.length > 0 && <p className="flex justify-between border-t border-emerald-700/20 pt-2"><span>Estimated total</span><strong>{estimateOrderTotal().toLocaleString()}</strong></p>}</div>}

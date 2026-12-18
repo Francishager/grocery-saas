@@ -103,11 +103,13 @@ function promotionSaving(item, rule, product) {
 }
 
 function bestHappyHourForItem(item, rules, product) {
+  const selectedId = item.promotionId && item.promotionId !== 'none' ? item.promotionId : null
   let best = null
   for (const source of rules) {
     const rule = normalizedRule(source)
     if (!rule.productId && rule.promoType === 'bulk_price') continue
     if (rule.productId && rule.productId !== item.productId) continue
+    if (selectedId && rule.id !== selectedId) continue
     const saving = promotionSaving(item, rule, product)
     if (saving > (best?.saving || 0)) best = { rule, saving }
   }
@@ -117,7 +119,9 @@ function bestHappyHourForItem(item, rules, product) {
 function allProductBundleAllocations(items, rules) {
   const barLines = items
     .map((item, index) => ({ item, index }))
-    .filter(({ item }) => item.station === 'bar' && Number(item.quantity) > 0 && Number(item.price) >= 0)
+    // Lines with an explicit promotion choice ('none' or a specific rule) are
+    // priced by that choice only — the automatic all-product bundle skips them.
+    .filter(({ item }) => item.station === 'bar' && !item.promotionId && Number(item.quantity) > 0 && Number(item.price) >= 0)
   if (!barLines.length) return []
 
   return rules
@@ -167,7 +171,7 @@ export function happyHourSaving(unitPrice, quantity, rule, product = null) {
 
 export function applyHappyHourToItems(items, rules, productById = new Map()) {
   const priced = items.map(item => {
-    if (item.station !== 'bar') return item
+    if (item.station !== 'bar' || item.promotionId === 'none') return item
     const product = productById.get(item.productId)
     const match = bestHappyHourForItem(item, rules, product)
     if (!match) return item
@@ -193,6 +197,8 @@ export function applyHappyHourToItems(items, rules, productById = new Map()) {
   if (bestBundle.savingTotal <= currentPromotionSavings) return priced
 
   return items.map((item, index) => {
+    // Items with an explicit promotion choice keep the discount chosen for them.
+    if (item.station === 'bar' && item.promotionId) return priced[index]
     const base = money(Number(item.price) * Number(item.quantity))
     const originalDiscount = Math.max(0, Number(item.discount) || 0)
     const saving = Math.min(bestBundle.allocations.get(index) || 0, Math.max(0, base - originalDiscount))
