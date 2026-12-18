@@ -644,7 +644,8 @@ router.post('/waiter-session/orders', waiterSessionRequired, async (req, res) =>
       const total = Number(entry.price) * quantity
       return { productId: entry.productId, quantity, price: Number(entry.price), discount: 0, total, station: entry.station, specialInstructions: String(item.specialInstructions || '').trim().slice(0, 250) || null, promotionId: typeof item.promotionId === 'string' && item.promotionId.trim() ? item.promotionId.trim().slice(0, 64) : null }
     })
-    const happyHourFeature = barOnly ? 'bar.happy_hour' : 'restaurant.happy_hour'
+    const hasBarItems = menuEntries.some(entry => entry.station === 'bar')
+    const happyHourFeature = hasBarItems && hasFeatureAccess(features, 'bar.happy_hour') ? 'bar.happy_hour' : 'restaurant.happy_hour'
     const happyHourRules = hasFeatureAccess(features, happyHourFeature)
       ? await loadActiveHappyHourRules(prisma, { tenantId: tenant.id, branchId: waiter.branchId, timezone: tenant.timezone })
       : []

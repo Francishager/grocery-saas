@@ -60,6 +60,14 @@ test('waiter data endpoints are restricted to the waiter and cannot finalize pay
   assert.ok(!source.includes("router.post('/waiter-session/orders/:id/complete'"));
 });
 
+test('waiter order submission honors Bar promotions when Restaurant and Bar are both enabled', async () => {
+  const source = await read('../routes/restaurant.js');
+  const create = source.match(/router\.post\('\/waiter-session\/orders'[\s\S]*?\n\}\)/)?.[0] || '';
+  assert.ok(create.includes("const hasBarItems = menuEntries.some(entry => entry.station === 'bar')"));
+  assert.ok(create.includes("hasBarItems && hasFeatureAccess(features, 'bar.happy_hour') ? 'bar.happy_hour' : 'restaurant.happy_hour'"));
+  assert.ok(create.includes('applyHappyHourToItems(baseOrderItems, happyHourRules'));
+});
+
 test('bar queue permission serves bar tickets directly but cannot update restaurant kitchen stages', async () => {
   const source = await read('../routes/restaurant.js');
   const orderStatus = source.match(/router\.put\('\/orders\/:id\/status'[\s\S]*?\n\}\)/)?.[0] || '';
