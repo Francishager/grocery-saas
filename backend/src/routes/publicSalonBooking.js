@@ -12,6 +12,12 @@ const limitBookingReads = createRateLimiter({ windowMs: 60 * 1000, max: 120, pol
 const limitBookingWrites = createRateLimiter({ windowMs: 10 * 60 * 1000, max: 20, policyName: 'public-salon-booking-writes' })
 
 const BOOKING_DEFAULTS = { onlineBookingEnabled: false, bookingWindowDays: 30, slotIntervalMinutes: 30, minAdvanceMinutes: 120, allowStylistChoice: true, autoAssignChair: false, bookingInstructions: null }
+const isSalonAssistantRole = role => /(assistant|shampoo|wash|washer|massage)/i.test(String(role || ''))
+const isValidDateOnly = value => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const date = new Date(`${value}T00:00:00.000Z`)
+  return !Number.isNaN(date.getTime()) && dateKeyFor(date) === value
+}
 
 async function loadBookingTenant(slug) {
   const tenant = await prisma.tenant.findUnique({
@@ -34,11 +40,12 @@ async function loadServices(tenantId) {
 }
 
 async function loadStylists(tenantId) {
-  return prisma.serviceTechnician.findMany({
+  const team = await prisma.serviceTechnician.findMany({
     where: { tenantId, isActive: true },
     select: { id: true, name: true, role: true, skills: true, specializations: true },
     orderBy: { name: 'asc' },
   })
+  return team.filter(person => !isSalonAssistantRole(person.role))
 }
 
 function durationMinutesFor(product) {
@@ -89,7 +96,7 @@ router.get('/:slug/availability', limitBookingReads, async (req, res) => {
     const { tenant, settings } = loaded
     const date = String(req.query.date || '').slice(0, 10)
     const day = new Date(`${date}T00:00:00.000Z`)
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(day.getTime())) return res.status(400).json({ error: 'Enter a valid date.' })
+    if (!isValidDateOnly(date)) return res.status(400).json({ error: 'Enter a valid date.' })
     const windowError = bookingWindowError(settings, day)
     if (windowError) return res.status(400).json({ error: windowError })
 
@@ -124,7 +131,7 @@ router.get('/:slug/availability', limitBookingReads, async (req, res) => {
         byTime.get(slot).push({ id: tech.id, name: tech.name })
       }
     }
-    const slots = [...byTime.entries()].sort((a, b) => a[0] - b[0]).map(([minutes, techs]) => ({ time: minutesToTime(minutes), technicians: techs }))
+    const slots = [...byTime.entries()].sort((a, b) => a[0] - b[0]).map(([minutes, techs]) => ({ time: minutesToTime(minutes), technicians: settings.allowStylistChoice ? techs : [] }))
     res.json({ date, service: { id: product.id, name: product.name, price: product.price, durationMinutes }, slots })
   } catch { res.status(500).json({ error: 'Could not load availability.' }) }
 })
@@ -150,7 +157,7 @@ router.post('/:slug/bookings', limitBookingWrites, async (req, res) => {
     if (customerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) return res.status(400).json({ error: 'Enter a valid email address.' })
 
     const day = new Date(`${date}T00:00:00.000Z`)
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(day.getTime())) return res.status(400).json({ error: 'Enter a valid date.' })
+    if (!isValidDateOnly(date)) return res.status(400).json({ error: 'Enter a valid date.' })
     const windowError = bookingWindowError(settings, day)
     if (windowError) return res.status(400).json({ error: windowError })
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return res.status(400).json({ error: 'Choose a valid time.' })
@@ -165,12 +172,14 @@ router.post('/:slug/bookings', limitBookingWrites, async (req, res) => {
     if (startMinute % Math.max(5, settings.slotIntervalMinutes) !== 0) return res.status(400).json({ error: 'That time is not an available slot.' })
 
     const workingHours = await prisma.salonWorkingHours.findMany({ where: { tenantId: tenant.id } })
-    const candidates = technicianId
-      ? await prisma.serviceTechnician.findMany({ where: { id: technicianId, tenantId: tenant.id, isActive: true }, select: { id: true, name: true } })
-      : await prisma.serviceTechnician.findMany({ where: { tenantId: tenant.id, isActive: true }, select: { id: true, name: true }, orderBy: { name: 'asc' } })
+    if (!settings.allowStylistChoice) technicianId = null
+    const candidates = await prisma.serviceTechnician.findMany({
+      where: { tenantId: tenant.id, isActive: true, ...(technicianId ? { id: technicianId } : {}) },
+      select: { id: true, name: true, role: true },
+      orderBy: { name: 'asc' },
+    }).then(team => team.filter(person => !isSalonAssistantRole(person.role)))
     if (technicianId && !candidates.length) return res.status(404).json({ error: 'Team member not found.' })
     if (!candidates.length) return res.status(400).json({ error: 'This business has no bookable team members right now.' })
-    if (!settings.allowStylistChoice) technicianId = null
 
     // Pick the requested stylist, or the first stylist free at this slot.
     let assigned = null
@@ -261,8 +270,9 @@ router.post('/:slug/waitlist', limitBookingWrites, async (req, res) => {
     if (!customerPhone && !customerEmail) return res.status(400).json({ error: 'A phone number or email is required.' })
     const productId = String(req.body?.productId || '').trim() || null
     if (productId && !await prisma.product.findFirst({ where: { id: productId, tenantId: tenant.id, isActive: true }, select: { id: true } })) return res.status(400).json({ error: 'Service not found.' })
-    const preferredDate = req.body?.preferredDate ? new Date(`${String(req.body.preferredDate).slice(0, 10)}T00:00:00.000Z`) : null
-    if (preferredDate && Number.isNaN(preferredDate.getTime())) return res.status(400).json({ error: 'Enter a valid preferred date.' })
+    const preferredDateValue = req.body?.preferredDate ? String(req.body.preferredDate).slice(0, 10) : ''
+    const preferredDate = preferredDateValue ? new Date(`${preferredDateValue}T00:00:00.000Z`) : null
+    if (preferredDate && !isValidDateOnly(preferredDateValue)) return res.status(400).json({ error: 'Enter a valid preferred date.' })
     const entry = await prisma.salonWaitlistEntry.create({ data: {
       tenantId: tenant.id,
       customerName,

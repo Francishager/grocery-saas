@@ -867,6 +867,11 @@ export default function RestaurantPage() {
     return !query || entry.product.name.toLowerCase().includes(query) || entry.category.toLowerCase().includes(query) || (entry.description || '').toLowerCase().includes(query)
   }), [menuEntries, menuCategoryFilter, menuSearchQuery])
   const menuCategories = useMemo(() => [...new Set(menuEntries.map(entry => entry.category).filter(Boolean))].sort(), [menuEntries])
+  const menuItemSizeLabel = (entry: RestaurantMenuEntry) => {
+    const quantity = Number(entry.product?.contentsPerBaseUnit || 0)
+    const unit = String(entry.product?.contentsUnit || '').trim()
+    return quantity > 0 && unit ? `${quantity.toLocaleString()} ${unit}` : ''
+  }
   const estimateOrderTotal = () => calculateBarOrderTotal(orderItems.map(item => {
     const entry = menuEntries.find(candidate => candidate.productId === item.productId)
     return {
@@ -1232,7 +1237,10 @@ export default function RestaurantPage() {
                 </div>
                 <CardContent className="space-y-3 p-3">
                   <div className="min-w-0">
-                    <p className={barWorkspace ? 'break-words whitespace-normal text-lg font-semibold leading-snug' : 'truncate font-medium'} title={entry.product.name}>{entry.product.name}</p>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <p className={`${barWorkspace ? 'min-w-0 break-words whitespace-normal text-lg font-semibold' : 'min-w-0 truncate font-medium'} leading-snug`} title={entry.product.name}>{entry.product.name}</p>
+                      {menuItemSizeLabel(entry) && <span className="shrink-0 text-sm font-normal text-muted-foreground">{menuItemSizeLabel(entry)}</span>}
+                    </div>
                     <p className="mt-1 text-sm text-muted-foreground">{entry.category} · {entry.station === 'bar' ? 'Bar' : 'Kitchen'}</p>
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
                       <Badge variant="outline">{entry.product.quantity} in stock</Badge>

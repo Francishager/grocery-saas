@@ -282,8 +282,8 @@ router.put('/appointments/:id/salon-assignment', authenticateToken, requireAnyPe
     const stylistId = assignsStylist ? String(req.body.salonStylistId || '').trim() || null : appointment.salonStylistId;
     const assistantId = assignsAssistant ? String(req.body.salonAssistantId || '').trim() || null : appointment.salonAssistantId;
     const chairId = assignsChair ? String(req.body.salonChairId || '').trim() || null : appointment.salonChairId;
-    const stylist = stylistId ? await prisma.serviceTechnician.findFirst({ where: { id: stylistId, tenantId: tenant, isActive: true }, select: { id: true, branchId: true } }) : null;
-    if (stylistId && !stylist) return res.status(400).json({ error: 'Choose an active team member belonging to this business.' });
+    const stylist = stylistId ? await prisma.serviceTechnician.findFirst({ where: { id: stylistId, tenantId: tenant, isActive: true }, select: { id: true, branchId: true, role: true } }) : null;
+    if (stylistId && (!stylist || isSalonAssistantRole(stylist.role))) return res.status(400).json({ error: 'Choose an active stylist or barber belonging to this business.' });
     const assistant = assistantId ? await prisma.serviceTechnician.findFirst({ where: { id: assistantId, tenantId: tenant, isActive: true }, select: { id: true, branchId: true, role: true } }) : null;
     if (assistantId && (!assistant || !isSalonAssistantRole(assistant.role))) return res.status(400).json({ error: 'Choose an active team member with a Salon Assistant role.' });
     if (assistantId && assistantId === stylistId) return res.status(400).json({ error: 'Assign one person as either the stylist or assistant, not both.' });

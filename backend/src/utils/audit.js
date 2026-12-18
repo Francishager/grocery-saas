@@ -1,4 +1,5 @@
 import prisma from "../db.js";
+import { createTenantNotification } from "./notifications.js";
 
 /**
  * Log an audit event (SaaS admin operations or system events)
@@ -111,6 +112,40 @@ function changedFieldNames(body) {
   return Object.keys(body).filter(key => /^[a-zA-Z][a-zA-Z0-9_]{0,39}$/.test(key)).slice(0, 20);
 }
 
+const SENSITIVE_KEY = /pass|secret|token|pin|otp|cvv|card|authorization|credential|signature|salt|hash/i;
+const MAX_AUDIT_PAYLOAD_CHARS = 4000;
+
+function sanitizeAuditValue(value, depth = 0) {
+  if (value === null || value === undefined) return value;
+  if (typeof value === 'string') {
+    if (value.startsWith('data:') || value.length > 500) return `[${value.length} chars]`;
+    return value.length > 200 ? `${value.slice(0, 200)}…` : value;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') return value;
+  if (depth >= 4) return '[nested]';
+  if (Array.isArray(value)) return value.slice(0, 25).map(item => sanitizeAuditValue(item, depth + 1));
+  if (typeof value === 'object') {
+    const out = {};
+    for (const [key, item] of Object.entries(value)) {
+      if (SENSITIVE_KEY.test(key)) { out[key] = '[redacted]'; continue; }
+      out[key] = sanitizeAuditValue(item, depth + 1);
+    }
+    return out;
+  }
+  return String(value);
+}
+
+function sanitizeAuditPayload(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  const sanitized = sanitizeAuditValue(body);
+  try {
+    const json = JSON.stringify(sanitized);
+    return json.length > MAX_AUDIT_PAYLOAD_CHARS ? { _truncated: true, preview: json.slice(0, MAX_AUDIT_PAYLOAD_CHARS) } : sanitized;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Express middleware to auto-audit all mutating requests
  * Captures POST/PUT/PATCH/DELETE and logs all responses (success and failure)
@@ -140,50 +175,83 @@ export function auditMiddleware() {
     res.end = function (chunk, ...args) {
       if (typeof chunk === "string") responseBody += chunk;
 
-      // Audit all mutating requests (both success and failure) if user is authenticated.
-      if (req.user) {
+      // Audit all mutating requests (both success and failure) if an actor is authenticated.
+      // Waiter-portal sessions authenticate via req.waiterSession instead of req.user.
+      const waiterActor = !req.user && req.waiterSession?.waiter ? {
+        id: `waiter:${req.waiterSession.waiter.id}`,
+        email: `${req.waiterSession.waiter.name || 'Waiter'} (Waiter)`,
+        tenantId: req.waiterSession.tenant?.id || null,
+        role: 'waiter',
+      } : null;
+      const actor = req.user || waiterActor;
+      if (actor) {
         const action = req.method === "POST" ? "create"
           : req.method === "PUT" || req.method === "PATCH" ? "update"
           : req.method === "DELETE" ? "delete" : "update";
 
         const model = extractModel(req.originalUrl);
         const recordId = extractRecordId(req);
-        const isSaaSAdmin = req.user?.role === "saas_admin";
+        const isSaaSAdmin = actor.role === "saas_admin";
         const isPlatformRoute = req.originalUrl.includes("/api/admin") || req.originalUrl.includes("/api/platform");
         const isSensitiveOperation = isSensitive(req.originalUrl, action, model);
         const severity = res.statusCode >= 500 ? "critical" : (res.statusCode >= 400 || isSensitiveOperation ? "warning" : "info");
+        const payload = sanitizeAuditPayload(req.body);
+        const requestPath = (req.originalUrl || "").split("?")[0];
 
         // Log with high priority for SaaS admin, failed operations, or sensitive operations
         void (async () => {
-          const branch = isSaaSAdmin || isPlatformRoute ? null : await resolveAuditBranch(req);
+          const branch = isSaaSAdmin || isPlatformRoute || waiterActor ? null : await resolveAuditBranch(req);
           await auditLog({
-            tenantId: isSaaSAdmin || isPlatformRoute ? "platform" : (req.user?.tenantId || "unknown"),
+            tenantId: isSaaSAdmin || isPlatformRoute ? "platform" : (actor.tenantId || "unknown"),
             targetTenantId: isPlatformRoute
               ? (req.params?.tenantId || req.body?.tenantId || (req.originalUrl.includes("/subscriptions/") ? req.params?.id : null))
               : null,
-            userId: req.user?.id || "unknown",
-            userEmail: req.user?.email || "",
+            userId: actor.id || "unknown",
+            userEmail: actor.email || "",
             branchId: branch?.branchId || null,
             branchName: branch?.branchName || null,
             action: isSensitiveOperation ? action + "_sensitive" : action,
             model,
             recordId,
-            changes: { statusCode: res.statusCode, changedFields: changedFieldNames(req.body) },
+            changes: { statusCode: res.statusCode, path: requestPath, changedFields: changedFieldNames(req.body), ...(payload ? { data: payload } : {}) },
             ip: req.ip || req.connection?.remoteAddress,
             statusCode: res.statusCode,
             severity: isSensitiveOperation || isSaaSAdmin ? "critical" : severity,
           });
 
-          if (res.statusCode < 400 && !isSaaSAdmin && !isPlatformRoute && req.user?.tenantId) {
+          if (res.statusCode < 400 && !isSaaSAdmin && !isPlatformRoute && actor.tenantId && !waiterActor) {
             await logTenantActivity({
-              tenantId: req.user.tenantId,
-              userId: req.user.id,
-              userEmail: req.user.email,
+              tenantId: actor.tenantId,
+              userId: actor.id,
+              userEmail: actor.email,
               action,
               model,
               recordId,
               details: { source: 'api', statusCode: res.statusCode, branchId: branch?.branchId || null, changedFields: changedFieldNames(req.body) },
             });
+          }
+
+          // Let the business owner know when staff perform deletions, sensitive
+          // operations, or hit server errors — their business, their oversight.
+          const ownerNotice = actor.tenantId && !isSaaSAdmin && !isPlatformRoute && actor.role !== 'owner'
+            && (action === 'delete' || isSensitiveOperation || res.statusCode >= 500);
+          if (ownerNotice) {
+            const owners = await prisma.user.findMany({
+              where: { tenantId: actor.tenantId, role: 'owner', isActive: true },
+              select: { id: true },
+            });
+            const who = actor.email || actor.id || 'A staff member';
+            const what = `${action} on ${model}${recordId ? ` (${String(recordId).slice(0, 8)})` : ''}`;
+            const title = res.statusCode >= 500 ? 'Staff action failed' : action === 'delete' ? 'Staff deleted a record' : 'Sensitive staff action';
+            const message = `${who} ${what} via ${requestPath}${res.statusCode >= 400 ? ` (status ${res.statusCode})` : ''}.`;
+            await Promise.all(owners.map(owner => createTenantNotification({
+              tenantId: actor.tenantId,
+              userId: owner.id,
+              title,
+              message,
+              type: res.statusCode >= 500 ? 'error' : 'warning',
+              metadata: { link: '/tenant/audit', auditAction: action, model, recordId },
+            }).catch(err => console.error('Owner audit notification failed:', err.message))));
           }
         })().catch(() => {});
       }
@@ -263,8 +331,19 @@ function extractModel(url) {
 }
 
 function extractRecordId(req) {
-  // Try to get ID from params or body
-  return req.params?.id || req.body?.id || req.body?.tenantId || req.body?.planId || req.body?.featureId || req.body?.userId || null;
+  // Try to get ID from params or body first
+  const direct = req.params?.id || req.body?.id || req.body?.tenantId || req.body?.planId || req.body?.featureId || req.body?.userId || null;
+  if (direct) return direct;
+  // req.params is empty at the /api mount level, so recover the record id from
+  // the URL path: cuid-style ids (cm…), uuids, or trailing numeric ids.
+  const segments = String(req.originalUrl || "").split("?")[0].split("/").filter(Boolean);
+  for (let i = segments.length - 1; i >= 0; i -= 1) {
+    const segment = segments[i];
+    if (/^c[a-z0-9]{20,}$/i.test(segment) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(segment) || /^\d{1,20}$/.test(segment)) {
+      return segment;
+    }
+  }
+  return null;
 }
 
 /**
