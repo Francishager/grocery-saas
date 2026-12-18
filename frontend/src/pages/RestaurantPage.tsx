@@ -824,7 +824,7 @@ export default function RestaurantPage() {
       const res = await apiFetch(editingHappyHourId ? `/api/restaurant/happy-hour/${editingHappyHourId}` : '/api/restaurant/happy-hour', { method: editingHappyHourId ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || (editingHappyHourId ? 'Could not update promotion.' : 'Could not create promotion.'))
-      toast({ title: editingHappyHourId ? 'Promotion updated' : 'Bar promotion created' }); setShowHappyHourModal(false); setEditingHappyHourId(null); setHappyHourForm({ name: '', productId: '', promoUnit: '', startTime: '16:00', endTime: '18:00', daysOfWeek: '', promoType: 'percent_off', discountPercent: '20', discountValue: '', promoPrice: '', bundleSize: '', bundlePrice: '', minQuantity: '1', startDate: '', endDate: '' }); void fetchHappyHours(); void refreshMenuOffers()
+      if (editingHappyHourId) toast({ title: 'Promotion updated' }) else toast({ title: 'Bar promotion created' }); setShowHappyHourModal(false); setEditingHappyHourId(null); setHappyHourForm({ name: '', productId: '', promoUnit: '', startTime: '16:00', endTime: '18:00', daysOfWeek: '', promoType: 'percent_off', discountPercent: '20', discountValue: '', promoPrice: '', bundleSize: '', bundlePrice: '', minQuantity: '1', startDate: '', endDate: '' }); void fetchHappyHours(); void refreshMenuOffers()
     } catch (e: any) { toast({ variant: 'destructive', title: editingHappyHourId ? 'Promotion could not be updated' : 'Promotion could not be saved', description: e?.message || 'Try again.' }) }
   }
   const startEditHappyHour = (h: HappyHourRule) => {
