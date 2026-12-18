@@ -661,7 +661,7 @@ router.post('/waiter-session/orders', waiterSessionRequired, async (req, res) =>
         if (tableState.groupIds.length > 1) await tx.restaurantTable.updateMany({ where: { id: { in: tableState.groupIds.slice(1) }, tenantId: tenant.id }, data: { status: 'occupied' } })
       }
       return tx.restaurantOrder.create({
-        data: { orderNo, tenantId: tenant.id, branchId: waiter.branchId, tableId: tableId || null, guestCount, waiterId: waiter.id, userId: null, orderType: effectiveOrderType, status: 'pending', subtotal, discount, total, specialInstructions: String(specialInstructions || '').trim().slice(0, 500) || null, items: { create: orderItems } },
+        data: { orderNo, tenantId: tenant.id, branchId: waiter.branchId, tableId: tableId || null, guestCount, waiterId: waiter.id, userId: null, orderType: effectiveOrderType, status: 'pending', subtotal, discount, total, specialInstructions: String(specialInstructions || '').trim().slice(0, 500) || null, items: { create: orderItems.map(({ promotionId, ...item }) => item) } },
         select: {
           id: true, orderNo: true, orderType: true, status: true, guestCount: true, subtotal: true, total: true, specialInstructions: true, createdAt: true,
           table: { select: { name: true } },
@@ -1095,7 +1095,7 @@ router.post('/orders', authenticateToken, requireRestaurantOrBarPermission(['can
           discount,
           total,
           specialInstructions,
-          items: { create: pricedItems }
+          items: { create: pricedItems.map(({ promotionId, ...item }) => item) }
         },
         include: { items: { include: { product: true } }, table: true, waiter: { select: { id: true, name: true, phone: true, code: true, isActive: true } }, customer: true, user: { select: { fname: true, lname: true } } }
       })
