@@ -198,6 +198,7 @@ export default function RestaurantPage() {
   const [showRecipeModal, setShowRecipeModal] = useState(false)
   const [showDeliveryModal, setShowDeliveryModal] = useState(false)
   const [showHappyHourModal, setShowHappyHourModal] = useState(false)
+  const [editingHappyHourId, setEditingHappyHourId] = useState<string | null>(null)
   const [showComboModal, setShowComboModal] = useState(false)
   const [showSplitModal, setShowSplitModal] = useState(false)
   const [showMoveModal, setShowMoveModal] = useState(false)
@@ -819,11 +820,38 @@ export default function RestaurantPage() {
           : !(Number(happyHourForm.discountValue) > 0)
     if (amountInvalid) { toast({ variant: 'destructive', title: 'Enter valid promotion values' }); return }
     try {
-      const res = await apiFetch('/api/restaurant/happy-hour', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...happyHourForm, discountPercent: happyHourForm.discountPercent === '' ? null : Number(happyHourForm.discountPercent), discountValue: Number(happyHourForm.discountValue || 0), promoPrice: happyHourForm.promoPrice === '' ? null : Number(happyHourForm.promoPrice), bundleSize: happyHourForm.bundleSize === '' ? null : Number(happyHourForm.bundleSize), bundlePrice: happyHourForm.bundlePrice === '' ? null : Number(happyHourForm.bundlePrice), minQuantity: Number(happyHourForm.minQuantity || 1), productId: happyHourForm.productId || null, promoUnit: happyHourForm.promoUnit || null }) })
+      const payload = { ...happyHourForm, discountPercent: happyHourForm.discountPercent === '' ? null : Number(happyHourForm.discountPercent), discountValue: Number(happyHourForm.discountValue || 0), promoPrice: happyHourForm.promoPrice === '' ? null : Number(happyHourForm.promoPrice), bundleSize: happyHourForm.bundleSize === '' ? null : Number(happyHourForm.bundleSize), bundlePrice: happyHourForm.bundlePrice === '' ? null : Number(happyHourForm.bundlePrice), minQuantity: Number(happyHourForm.minQuantity || 1), productId: happyHourForm.productId || null, promoUnit: happyHourForm.promoUnit || null }
+      const res = await apiFetch(editingHappyHourId ? `/api/restaurant/happy-hour/${editingHappyHourId}` : '/api/restaurant/happy-hour', { method: editingHappyHourId ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.error || 'Could not create promotion.')
-      toast({ title: 'Bar promotion created' }); setShowHappyHourModal(false); setHappyHourForm({ name: '', productId: '', promoUnit: '', startTime: '16:00', endTime: '18:00', daysOfWeek: '', promoType: 'percent_off', discountPercent: '20', discountValue: '', promoPrice: '', bundleSize: '', bundlePrice: '', minQuantity: '1', startDate: '', endDate: '' }); void fetchHappyHours(); void refreshMenuOffers()
-    } catch (e: any) { toast({ variant: 'destructive', title: 'Promotion could not be saved', description: e?.message || 'Try again.' }) }
+      if (!res.ok) throw new Error(data.error || (editingHappyHourId ? 'Could not update promotion.' : 'Could not create promotion.'))
+      toast({ title: editingHappyHourId ? 'Promotion updated' : 'Bar promotion created' }); setShowHappyHourModal(false); setEditingHappyHourId(null); setHappyHourForm({ name: '', productId: '', promoUnit: '', startTime: '16:00', endTime: '18:00', daysOfWeek: '', promoType: 'percent_off', discountPercent: '20', discountValue: '', promoPrice: '', bundleSize: '', bundlePrice: '', minQuantity: '1', startDate: '', endDate: '' }); void fetchHappyHours(); void refreshMenuOffers()
+    } catch (e: any) { toast({ variant: 'destructive', title: editingHappyHourId ? 'Promotion could not be updated' : 'Promotion could not be saved', description: e?.message || 'Try again.' }) }
+  }
+  const startEditHappyHour = (h: HappyHourRule) => {
+    const promoType = h.promoType || (h.discountType === 'percentage' ? 'percent_off' : 'fixed_off')
+    setHappyHourForm({
+      name: h.name,
+      productId: h.productId || '',
+      promoUnit: h.promoUnit || '',
+      startTime: h.startTime,
+      endTime: h.endTime,
+      daysOfWeek: h.daysOfWeek || '',
+      promoType,
+      discountPercent: h.discountPercent != null ? String(h.discountPercent) : (promoType === 'percent_off' ? String(h.discountValue ?? '') : ''),
+      discountValue: String(h.discountValue ?? ''),
+      promoPrice: h.promoPrice != null ? String(h.promoPrice) : '',
+      bundleSize: h.bundleSize != null ? String(h.bundleSize) : '',
+      bundlePrice: h.bundlePrice != null ? String(h.bundlePrice) : '',
+      minQuantity: String(h.minQuantity ?? 1),
+      startDate: h.startDate ? String(h.startDate).slice(0, 10) : '',
+      endDate: h.endDate ? String(h.endDate).slice(0, 10) : '',
+    })
+    setEditingHappyHourId(h.id)
+    setShowHappyHourModal(true)
+  }
+  const closeHappyHourModal = (open: boolean) => {
+    setShowHappyHourModal(open)
+    if (!open) { setEditingHappyHourId(null); setHappyHourForm({ name: '', productId: '', promoUnit: '', startTime: '16:00', endTime: '18:00', daysOfWeek: '', promoType: 'percent_off', discountPercent: '20', discountValue: '', promoPrice: '', bundleSize: '', bundlePrice: '', minQuantity: '1', startDate: '', endDate: '' }) }
   }
   const updateHappyHour = async (id: string, data: Partial<HappyHourRule>) => {
     try { const res = await apiFetch(`/api/restaurant/happy-hour/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }); if (res.ok) { toast({ title: 'Happy hour rule updated' }); void fetchHappyHours(); void refreshMenuOffers() } } catch (e) { console.error(e) }
@@ -1461,7 +1489,7 @@ export default function RestaurantPage() {
                 <CardContent>
                   <div className="text-sm text-muted-foreground">{h.startTime} - {h.endTime} · {happyHourDaysLabel(h.daysOfWeek)} · {happyHourOfferLabel(h)}{(h.startDate || h.endDate) && ` · ${h.startDate ? new Date(h.startDate).toLocaleDateString() : '…'} to ${h.endDate ? new Date(h.endDate).toLocaleDateString() : '…'}`}</div>
                   {barWorkspace && !h.productId && h.promoType === 'bulk_price' && <p className="mt-2 text-xs text-muted-foreground">Customers can mix eligible Bar items to complete each bundle; extra items are regular price.</p>}
-                  {(canEditPromotions || canDeletePromotions) && <div className="mt-3 flex justify-end"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for happy hour ${h.name}`} title="Promotion actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canEditPromotions && <DropdownMenuItem onClick={() => updateHappyHour(h.id, { isActive: !h.isActive })}>{h.isActive ? 'Disable rule' : 'Enable rule'}</DropdownMenuItem>}{canDeletePromotions && <DropdownMenuItem onClick={() => deleteHappyHour(h.id)}>Delete rule</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></div>}
+                  {(canEditPromotions || canDeletePromotions) && <div className="mt-3 flex justify-end"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for happy hour ${h.name}`} title="Promotion actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canEditPromotions && <DropdownMenuItem onClick={() => startEditHappyHour(h)}>Edit promotion</DropdownMenuItem>}{canEditPromotions && <DropdownMenuItem onClick={() => updateHappyHour(h.id, { isActive: !h.isActive })}>{h.isActive ? 'Disable rule' : 'Enable rule'}</DropdownMenuItem>}{canDeletePromotions && <DropdownMenuItem onClick={() => deleteHappyHour(h.id)}>Delete rule</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></div>}
                 </CardContent>
               </Card>
             ))}
@@ -1822,8 +1850,8 @@ export default function RestaurantPage() {
       </Dialog>
 
       {/* Happy Hour Modal */}
-      <Dialog open={showHappyHourModal} onOpenChange={setShowHappyHourModal}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto"><DialogHeader><DialogTitle>{barWorkspace ? 'Create bar promotion' : 'Add Happy Hour Rule'}</DialogTitle><DialogDescription>Offers apply automatically to eligible orders. For an all-products bundle, customers may mix Bar items to reach the bundle size; the menu’s standard prices remain unchanged.</DialogDescription></DialogHeader>
+      <Dialog open={showHappyHourModal} onOpenChange={closeHappyHourModal}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto"><DialogHeader><DialogTitle>{editingHappyHourId ? (barWorkspace ? 'Edit bar promotion' : 'Edit Happy Hour Rule') : (barWorkspace ? 'Create bar promotion' : 'Add Happy Hour Rule')}</DialogTitle><DialogDescription>Offers apply automatically to eligible orders. For an all-products bundle, customers may mix Bar items to reach the bundle size; the menu’s standard prices remain unchanged.</DialogDescription></DialogHeader>
           <div className="space-y-4">
             <div className="space-y-2"><Label>Promotion name *</Label><Input value={happyHourForm.name} onChange={e => setHappyHourForm({ ...happyHourForm, name: e.target.value })} placeholder="Weekend bottle offer" /></div>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -1842,7 +1870,7 @@ export default function RestaurantPage() {
               <div className="grid gap-3 sm:grid-cols-2"><div className="space-y-2"><Label>From</Label><Input type="time" value={happyHourForm.startTime} onChange={e => setHappyHourForm({ ...happyHourForm, startTime: e.target.value })} /></div><div className="space-y-2"><Label>To</Label><Input type="time" value={happyHourForm.endTime} onChange={e => setHappyHourForm({ ...happyHourForm, endTime: e.target.value })} /></div><div className="space-y-2"><Label>Start date (optional)</Label><Input type="date" value={happyHourForm.startDate} onChange={e => setHappyHourForm({ ...happyHourForm, startDate: e.target.value })} /></div><div className="space-y-2"><Label>End date (optional)</Label><Input type="date" value={happyHourForm.endDate} onChange={e => setHappyHourForm({ ...happyHourForm, endDate: e.target.value })} /></div></div>
             </div>
           </div>
-          <DialogFooter><Button variant="outline" onClick={() => setShowHappyHourModal(false)}>Cancel</Button><Button onClick={createHappyHour}>Create Rule</Button></DialogFooter>
+          <DialogFooter><Button variant="outline" onClick={() => closeHappyHourModal(false)}>Cancel</Button><Button onClick={createHappyHour}>{editingHappyHourId ? 'Save Changes' : 'Create Rule'}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 
