@@ -119,6 +119,21 @@ test('selected-item Bar bundle mixes only its selected promotional menu items', 
   assert.deepEqual(items.map(item => item.promotionName || null), [bundle.name, bundle.name, null])
 })
 
+test('selected-item Bar bundle replaces overlapping item discounts on bundled units instead of stacking', () => {
+  const bundle = rule({ id: 'selected-mix', productId: null, eligibleProductIds: ['drink-a', 'drink-b'], promoType: 'bulk_price', bundleSize: 2, bundlePrice: 1500, minQuantity: 1 })
+  const itemOffers = [
+    rule({ id: 'offer-a', productId: 'drink-a', promoType: 'percent_off', discountPercent: 10 }),
+    rule({ id: 'offer-b', productId: 'drink-b', promoType: 'percent_off', discountPercent: 10 }),
+  ]
+  const items = applyHappyHourToItems([
+    { productId: 'drink-a', station: 'bar', price: 1200, quantity: 1, discount: 0, total: 1200 },
+    { productId: 'drink-b', station: 'bar', price: 1000, quantity: 1, discount: 0, total: 1000 },
+  ], [bundle, ...itemOffers])
+
+  assert.equal(items.reduce((sum, item) => sum + item.total, 0), 1500)
+  assert.deepEqual(items.map(item => item.promotionName), [bundle.name, bundle.name])
+})
+
 test('unselected Bar products cannot complete a selected-item promotion target', () => {
   const bundle = rule({ id: 'selected-mix', productId: null, eligibleProductIds: ['drink-a', 'drink-b'], promoType: 'bulk_price', bundleSize: 2, bundlePrice: 1500, minQuantity: 1 })
   const items = applyHappyHourToItems([
