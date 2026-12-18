@@ -20,6 +20,12 @@ test('creating or editing a promotion refreshes the menu, and open Bar menus pol
   assert.match(waiterPage, /portal\?\.happyHourEnabled[\s\S]*?setInterval\([\s\S]*?10000\)/)
 })
 
+test('waiter cart estimate passes product IDs so selected-item bundles can mix eligible menu items', async () => {
+  const waiterPage = await read('../src/pages/auth/WaiterPortalPage.tsx')
+  assert.match(waiterPage, /calculateBarOrderTotal\(portal\.entries\.map\(entry => \(\{ productId: entry\.productId,[\s\S]*?promotions: entry\.activePromotions/)
+  assert.match(waiterPage, /mix items listed under the same offer[\s\S]*?Only that offer’s eligible items count/)
+})
+
 test('Bar order cart stays below the app header and moves to a sticky right rail on wide screens', async () => {
   const page = await read('../src/pages/RestaurantPage.tsx')
   assert.match(page, /barWorkspace && canCreateOrder && orderItems\.length > 0 \? 'grid gap-5 xl:grid-cols-\[minmax\(0,1fr\)_20rem\]/)
