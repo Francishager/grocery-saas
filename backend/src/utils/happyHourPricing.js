@@ -119,9 +119,10 @@ function bestHappyHourForItem(item, rules, product) {
 function allProductBundleAllocations(items, rules) {
   const barLines = items
     .map((item, index) => ({ item, index }))
-    // Lines with an explicit promotion choice ('none' or a specific rule) are
-    // priced by that choice only — the automatic all-product bundle skips them.
-    .filter(({ item }) => item.station === 'bar' && !item.promotionId && Number(item.quantity) > 0 && Number(item.price) >= 0)
+    // Lines explicitly set to "no promotion" stay out of the bundle; every other
+    // bar line — auto or with a chosen offer — can mix into the bundle while
+    // keeping its own promotion discount.
+    .filter(({ item }) => item.station === 'bar' && item.promotionId !== 'none' && Number(item.quantity) > 0 && Number(item.price) >= 0)
   if (!barLines.length) return []
 
   return rules
@@ -190,19 +191,27 @@ export function applyHappyHourToItems(items, rules, productById = new Map()) {
   const bundleOffers = allProductBundleAllocations(items, rules)
   const bestBundle = bundleOffers[0]
   if (!bestBundle) return priced
-  const currentPromotionSavings = priced.reduce((sum, item, index) => {
-    const original = Math.max(0, Number(items[index].discount) || 0)
-    return sum + Math.max(0, Number(item.discount || 0) - original)
-  }, 0)
-  if (bestBundle.savingTotal <= currentPromotionSavings) return priced
 
-  return items.map((item, index) => {
-    // Items with an explicit promotion choice keep the discount chosen for them.
-    if (item.station === 'bar' && item.promotionId) return priced[index]
+  // The bundle is itself the promotion for the pooled lines, so its deal price
+  // must be respected: when it saves more than the lines' own offers it replaces
+  // them; otherwise the per-line promotions stand. Lines set to "no promotion"
+  // and leftovers beyond the bundle size keep their own pricing.
+  const pooledSaving = priced.reduce((sum, item, index) => {
+    const source = items[index]
+    if (source.station !== 'bar' || source.promotionId === 'none') return sum
+    return sum + Math.max(0, money(Number(item.discount || 0)) - money(Number(source.discount || 0)))
+  }, 0)
+  if (bestBundle.savingTotal <= pooledSaving) return priced
+
+  return priced.map((item, index) => {
+    const source = items[index]
+    if (source.station !== 'bar' || source.promotionId === 'none') return item
+    const share = bestBundle.allocations.get(index) || 0
+    if (share <= 0) return item
     const base = money(Number(item.price) * Number(item.quantity))
-    const originalDiscount = Math.max(0, Number(item.discount) || 0)
-    const saving = Math.min(bestBundle.allocations.get(index) || 0, Math.max(0, base - originalDiscount))
-    if (item.station !== 'bar' || saving <= 0) return { ...item, discount: originalDiscount, total: money(Math.max(0, base - originalDiscount)), ...(item.promotionName ? { promotionName: item.promotionName } : {}) }
+    const originalDiscount = Math.max(0, Number(source.discount) || 0)
+    const saving = Math.min(share, Math.max(0, base - originalDiscount))
+    if (saving <= 0) return item
     return {
       ...item,
       discount: money(originalDiscount + saving),

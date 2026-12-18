@@ -95,7 +95,8 @@ export function calculateBarOrderTotal(lines: Array<{ price: number; quantity: n
 
   const rules = new Map<string, BarPromotion>()
   for (const line of lines) {
-    for (const promotion of effectivePromotions(line)) {
+    if (line.promotionId === 'none') continue
+    for (const promotion of line.promotions || []) {
       if (promotion.promoType !== 'bulk_price' || promotion.productId) continue
       const key = promotion.id || JSON.stringify([promotion.name, promotion.bundleSize, promotion.bundlePrice, promotion.startTime, promotion.endTime])
       rules.set(key, promotion)
@@ -108,9 +109,9 @@ export function calculateBarOrderTotal(lines: Array<{ price: number; quantity: n
     const bundlePrice = Number(promotion.bundlePrice)
     if (!Number.isFinite(size) || size < 1 || !Number.isFinite(bundlePrice) || bundlePrice < 0) continue
     const eligible = lines
-      .map(line => ({ quantity: Math.max(0, Number(line.quantity) || 0), price: Math.max(0, Number(line.price) || 0), promotions: effectivePromotions(line) }))
+      .map(line => ({ quantity: Math.max(0, Number(line.quantity) || 0), price: Math.max(0, Number(line.price) || 0), promotions: line.promotions || [], promotionId: line.promotionId ?? null }))
       .map(line => {
-        const matches = line.promotions.some(candidate => candidate.id && promotion.id
+        const matches = line.promotionId !== 'none' && line.promotions.some(candidate => candidate.id && promotion.id
           ? candidate.id === promotion.id
           : candidate.name === promotion.name && candidate.promoType === 'bulk_price' && !candidate.productId)
         return matches ? line : { ...line, quantity: 0 }
