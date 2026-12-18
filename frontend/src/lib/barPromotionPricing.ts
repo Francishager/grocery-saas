@@ -114,7 +114,8 @@ export function calculateBarOrderTotal(lines: Array<{ price: number; quantity: n
         const matches = line.promotionId !== 'none' && line.promotions.some(candidate => candidate.id && promotion.id
           ? candidate.id === promotion.id
           : candidate.name === promotion.name && candidate.promoType === 'bulk_price' && !candidate.productId)
-        return matches ? line : { ...line, quantity: 0 }
+        const selectedOfferMatches = !line.promotionId || line.promotionId === promotion.id
+        return matches && selectedOfferMatches ? line : { ...line, quantity: 0 }
       })
     if (eligible.reduce((sum, line) => sum + line.quantity, 0) < (Number(promotion.minQuantity) || 1)) continue
     const bundleCount = Math.floor(eligible.reduce((sum, line) => sum + line.quantity, 0) / size)

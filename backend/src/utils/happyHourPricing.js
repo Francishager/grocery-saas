@@ -130,11 +130,15 @@ function allProductBundleAllocations(items, rules) {
     .filter(rule => !rule.productId && rule.promoType === 'bulk_price' && Number(rule.bundleSize) >= 1 && Number(rule.bundlePrice) >= 0)
     .map(rule => {
       const bundleSize = Number(rule.bundleSize)
-      const totalQuantity = barLines.reduce((sum, { item }) => sum + Number(item.quantity), 0)
+      const eligibleLines = barLines.filter(({ item }) => {
+        const selectedId = item.promotionId && item.promotionId !== 'none' ? item.promotionId : null
+        return !selectedId || selectedId === rule.id
+      })
+      const totalQuantity = eligibleLines.reduce((sum, { item }) => sum + Number(item.quantity), 0)
       if (totalQuantity < Number(rule.minQuantity || 1)) return { rule, allocations: new Map(), savingTotal: 0 }
       const bundleCount = Math.floor(totalQuantity / bundleSize)
       const allocations = new Map()
-      let remaining = barLines.map(({ item, index }) => ({ index, quantity: Number(item.quantity), price: Number(item.price) }))
+      let remaining = eligibleLines.map(({ item, index }) => ({ index, quantity: Number(item.quantity), price: Number(item.price) }))
       let savingTotal = 0
 
       for (let bundle = 0; bundle < bundleCount; bundle += 1) {

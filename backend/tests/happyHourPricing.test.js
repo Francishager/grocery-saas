@@ -81,6 +81,32 @@ test('all-product Bar bundles combine different products and leave extras at reg
   assert.deepEqual(items.map(item => item.promotionName || null), [bundle.name, bundle.name, bundle.name, null])
 })
 
+test('mixed Bar bundle honors each line offer choice and only counts eligible quantities toward its target', () => {
+  const bundle = rule({ id: 'mix-three', productId: null, promoType: 'bulk_price', bundleSize: 2, bundlePrice: 1500, minQuantity: 1 })
+  const items = applyHappyHourToItems([
+    { productId: 'drink-a', station: 'bar', price: 1200, quantity: 1, discount: 0, total: 1200, promotionId: bundle.id },
+    { productId: 'drink-b', station: 'bar', price: 1000, quantity: 1, discount: 0, total: 1000 },
+    { productId: 'drink-c', station: 'bar', price: 800, quantity: 1, discount: 0, total: 800, promotionId: 'another-offer' },
+  ], [bundle])
+
+  assert.equal(items.reduce((sum, item) => sum + item.total, 0), 2300)
+  assert.equal(items[0].promotionName, bundle.name)
+  assert.equal(items[1].promotionName, bundle.name)
+  assert.equal(items[2].promotionName, undefined)
+})
+
+test('mixed Bar bundle applies only to explicitly selected lines when no line is in automatic mode', () => {
+  const bundle = rule({ id: 'mix-three', productId: null, promoType: 'bulk_price', bundleSize: 2, bundlePrice: 1500, minQuantity: 1 })
+  const items = applyHappyHourToItems([
+    { productId: 'drink-a', station: 'bar', price: 1200, quantity: 1, discount: 0, total: 1200, promotionId: bundle.id },
+    { productId: 'drink-b', station: 'bar', price: 1000, quantity: 1, discount: 0, total: 1000, promotionId: 'another-offer' },
+  ], [bundle])
+
+  assert.equal(items[0].total, 1200)
+  assert.equal(items[1].total, 1000)
+  assert.equal(items.some(item => item.promotionName === bundle.name), false)
+})
+
 test('all-product Bar bundles do not discount a mixed basket below the configured bundle size', () => {
   const bundle = rule({ productId: null, promoType: 'bulk_price', bundleSize: 3, bundlePrice: 2500, minQuantity: 1 })
   const items = applyHappyHourToItems([
