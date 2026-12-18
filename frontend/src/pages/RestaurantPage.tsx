@@ -241,6 +241,7 @@ export default function RestaurantPage() {
   const [deliveryForm, setDeliveryForm] = useState({ orderId: '', customerName: '', customerPhone: '', address: '', riderName: '', riderPhone: '', deliveryFee: 0, notes: '' })
   const [orderForm, setOrderForm] = useState({ tableId: '', waiterId: '', orderType: 'dine_in', guestCount: 1, specialInstructions: '' })
   const [orderItems, setOrderItems] = useState<{ productId: string; quantity: number; station: string; promotionId?: string | null }[]>([])
+  const [bulkPromotionId, setBulkPromotionId] = useState('')
   const [recipeForm, setRecipeForm] = useState({ productId: '', name: '', yield: '', ingredients: [{ productId: '', quantity: 0, unit: 'Piece' }] })
   const [happyHourForm, setHappyHourForm] = useState({ name: '', productId: '', promoUnit: '', startTime: '16:00', endTime: '18:00', daysOfWeek: '', promoType: 'percent_off', discountPercent: '20', discountValue: '', promoPrice: '', bundleSize: '', bundlePrice: '', minQuantity: '1', startDate: '', endDate: '' })
   const [comboForm, setComboForm] = useState({ name: '', description: '', price: 0, items: [{ productId: '', quantity: 1 }] })
@@ -871,6 +872,29 @@ export default function RestaurantPage() {
     const quantity = Number(entry.product?.contentsPerBaseUnit || 0)
     const unit = String(entry.product?.contentsUnit || '').trim()
     return quantity > 0 && unit ? `${quantity.toLocaleString()} ${unit}` : ''
+  }
+  const cartBarPromotions = useMemo(() => {
+    const seen = new Map<string, BarPromotion>()
+    orderItems.forEach(item => {
+      const entry = menuEntries.find(candidate => candidate.productId === item.productId)
+      if (entry?.station !== 'bar') return
+      ;(entry.activePromotions || (entry.activePromotion ? [entry.activePromotion] : [])).forEach(promotion => {
+        const key = promotion.id || promotion.name
+        if (!seen.has(key)) seen.set(key, promotion)
+      })
+    })
+    return [...seen.values()]
+  }, [orderItems, menuEntries])
+  const applyPromotionToCart = (value: string) => {
+    setBulkPromotionId(value)
+    setOrderItems(orderItems.map(item => {
+      const entry = menuEntries.find(candidate => candidate.productId === item.productId)
+      if (entry?.station !== 'bar') return item
+      if (value === 'auto' || value === 'none') return { ...item, promotionId: value === 'none' ? 'none' : null }
+      const promos = entry.activePromotions || (entry.activePromotion ? [entry.activePromotion] : [])
+      const eligible = promos.some(promotion => (promotion.id || promotion.name) === value)
+      return eligible ? { ...item, promotionId: value } : item
+    }))
   }
   const estimateOrderTotal = () => calculateBarOrderTotal(orderItems.map(item => {
     const entry = menuEntries.find(candidate => candidate.productId === item.productId)
@@ -1570,6 +1594,7 @@ export default function RestaurantPage() {
             {orderForm.tableId && <div><Label htmlFor="restaurant-party-size">Guests at this table</Label><Input id="restaurant-party-size" type="number" min={1} max={100} step={1} value={orderForm.guestCount} onChange={event => setOrderForm({ ...orderForm, guestCount: Math.max(1, Number(event.target.value) || 1) })} /><p className="mt-1 text-xs text-muted-foreground">Seats available now: {tables.find(table => table.id === orderForm.tableId)?.remainingSeats ?? '—'}. The server verifies capacity when you save.</p></div>}
             <div><Label>Items</Label>
               <Input value={menuSearchQuery} onChange={event => setMenuSearchQuery(event.target.value)} placeholder="Search food and drinks" className="mb-2" />
+              {barOrderFlow && orderItems.some(item => menuEntries.find(entry => entry.productId === item.productId)?.station === 'bar') && <div className="mb-2 flex items-center gap-2"><Label className="shrink-0 text-xs text-muted-foreground">Apply offer to all eligible items</Label><Select value={bulkPromotionId} onValueChange={applyPromotionToCart}><SelectTrigger className="h-8 flex-1 text-xs"><SelectValue placeholder="Choose an offer…" /></SelectTrigger><SelectContent><SelectItem value="auto">Auto — best offer on every item</SelectItem><SelectItem value="none">No promotion on any item</SelectItem>{cartBarPromotions.map(promotion => <SelectItem key={promotion.id || promotion.name} value={promotion.id || promotion.name}>{promotion.name} · {barPromotionLabel(promotion)}</SelectItem>)}</SelectContent></Select></div>}
               <div className="space-y-2">{orderItems.map((item, idx) => {
                 const itemEntry = menuEntries.find(entry => entry.productId === item.productId)
                 const itemPromotions = itemEntry?.station === 'bar' ? (itemEntry.activePromotions || (itemEntry.activePromotion ? [itemEntry.activePromotion] : [])) : []
