@@ -1694,6 +1694,8 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
       salesBreakdown[method] += cashAmount || creditAmount;
       cogs += saleCogsForItems(sale.items);
       addStaff(sale.user, { sales: sale.total, ...staffSalesValues(method, cashAmount || creditAmount) });
+      const servedByName = String(sale.servedBy || "").trim();
+      const distinctServer = servedByName && servedByName !== "Server not recorded" && servedByName !== userLabel(sale.user) ? servedByName : null;
       const matchedCustomer = sale.customerName ? customersByName.get(String(sale.customerName).trim().toLowerCase()) : null;
       const customer = addCustomer(matchedCustomer || (sale.customerName ? { name: sale.customerName } : null));
       customer[method === "credit" ? "creditSales" : "cashSales"] += cashAmount || creditAmount;
@@ -1708,6 +1710,7 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
         customerCreditLimit: customer.creditLimit,
         staff: userLabel(sale.user),
         staffId: sale.user?.id,
+        servedBy: distinctServer,
         branch: sale.branch?.name || "",
         amount: sale.total,
         revenue: saleNetRevenue(sale),

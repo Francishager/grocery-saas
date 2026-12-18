@@ -1345,7 +1345,7 @@ export default function RestaurantPage() {
           <div className="space-y-3">
             {paginatedOrders.map(o => (
               <Card key={o.id}>
-                <CardHeader className="pb-2"><CardTitle className="flex items-center justify-between"><span className="flex items-center gap-2">{o.orderNo} {o.table && <Badge variant="outline">{o.table.name}</Badge>} {o.table && <Badge variant="secondary">{o.guestCount || 1} guests</Badge>} {o.waiter && <Badge variant="secondary">{o.waiter.name}</Badge>}</span><div className="flex items-center gap-2"><Badge className={statusColors[o.status]}>{o.status}</Badge><Badge variant="outline">{o.orderType}</Badge></div></CardTitle></CardHeader>
+                <CardHeader className="pb-2"><CardTitle className="flex items-center justify-between"><span className="flex items-center gap-2">{o.orderNo} {o.table && <Badge variant="outline">{o.table.name}</Badge>} {o.table && <Badge variant="secondary">{o.guestCount || 1} guests</Badge>} {o.waiter && <Badge variant="secondary">{o.waiter.name}</Badge>}<span className="text-xs font-normal text-muted-foreground" title={new Date(o.createdAt).toLocaleString()}>{new Date(o.createdAt).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span></span><div className="flex items-center gap-2"><Badge className={statusColors[o.status]}>{o.status}</Badge><Badge variant="outline">{o.orderType}</Badge></div></CardTitle></CardHeader>
                 <CardContent>
                   <div className="space-y-1 mb-3">{o.items.map(i => <div key={i.id} className="flex justify-between gap-3 text-sm"><span>{i.quantity}× {i.product.name} {i.station && <Badge variant="outline" className="text-xs ml-1">{i.station}</Badge>}{i.promotionName && <Badge className="ml-1 bg-emerald-700 text-white">{i.promotionName}</Badge>}</span><span className="shrink-0">{i.total.toLocaleString()}</span></div>)}</div>
                   <div className="flex justify-between font-medium border-t pt-2"><span>Subtotal</span><span>{o.subtotal.toLocaleString()}</span></div>
@@ -1376,7 +1376,7 @@ export default function RestaurantPage() {
               <div className="space-y-3">
                 {kitchenOrders.map(o => (
                   <Card key={o.id} className="border-l-4 border-l-orange-400">
-                    <CardHeader className="pb-2"><CardTitle className="text-sm flex justify-between">{o.orderNo} <span className="flex gap-2">{o.table && <Badge variant="outline">{o.table.name}</Badge>}<Badge variant="secondary">{o.waiter?.name || [o.user?.fname, o.user?.lname].filter(Boolean).join(' ') || 'Unassigned'}</Badge></span></CardTitle></CardHeader>
+                    <CardHeader className="pb-2"><CardTitle className="text-sm flex justify-between">{o.orderNo} <span className="flex gap-2">{o.table && <Badge variant="outline">{o.table.name}</Badge>}<Badge variant="secondary">{o.waiter?.name || [o.user?.fname, o.user?.lname].filter(Boolean).join(' ') || 'Unassigned'}</Badge><span className="self-center text-xs font-normal text-muted-foreground" title={new Date(o.createdAt).toLocaleString()}>{new Date(o.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></span></CardTitle></CardHeader>
                     <CardContent><div className="space-y-2">{o.items.map(i => (
                       <div key={i.id} className="flex items-center justify-between text-sm">
                         <span>{i.quantity}× {i.product.name} {i.specialInstructions && <span className="text-orange-600">⚠ {i.specialInstructions}</span>}</span>
@@ -1393,7 +1393,7 @@ export default function RestaurantPage() {
               <div className="space-y-3">
                 {barOrders.map(o => (
                   <Card key={o.id} className="border-l-4 border-l-purple-400">
-                    <CardHeader className="pb-2"><CardTitle className="text-sm flex justify-between">{o.orderNo} <span className="flex gap-2">{o.table && <Badge variant="outline">{o.table.name}</Badge>}<Badge variant="secondary">{o.waiter?.name || [o.user?.fname, o.user?.lname].filter(Boolean).join(' ') || 'Unassigned'}</Badge></span></CardTitle></CardHeader>
+                    <CardHeader className="pb-2"><CardTitle className="text-sm flex justify-between">{o.orderNo} <span className="flex gap-2">{o.table && <Badge variant="outline">{o.table.name}</Badge>}<Badge variant="secondary">{o.waiter?.name || [o.user?.fname, o.user?.lname].filter(Boolean).join(' ') || 'Unassigned'}</Badge><span className="self-center text-xs font-normal text-muted-foreground" title={new Date(o.createdAt).toLocaleString()}>{new Date(o.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></span></CardTitle></CardHeader>
                     <CardContent><div className="space-y-2">{o.items.map(i => (
                       <div key={i.id} className="flex items-center justify-between text-sm">
                         <span>{i.quantity}× {i.product.name}</span>

@@ -283,7 +283,7 @@ function DetailModal({ drilldown, onClose, onTransaction }: { drilldown: Drilldo
                       <td className="whitespace-nowrap px-3 py-2">{row.date ? new Date(row.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '-'}</td>
                       <td className="px-3 py-2"><button className="font-mono text-primary underline-offset-2 hover:underline" onClick={() => onTransaction(row)}>{displayReference(row.reference, row.id, row.type || row.kind || 'TRX')}</button></td>
                       <td className="px-3 py-2">{row.customer || '-'}</td>
-                      <td className="px-3 py-2">{row.staff || '-'}</td>
+                      <td className="px-3 py-2">{row.staff || '-'}{row.servedBy ? <span className="block text-xs text-muted-foreground">Server: {row.servedBy}</span> : null}</td>
                       <td className="px-3 py-2">{row.branch || '-'}</td>
                       <td className="px-3 py-2 capitalize">{text(row.paymentMethod)}</td>
                       <td className="px-3 py-2 text-right">{money(row.debit)}</td>
@@ -313,6 +313,7 @@ function TransactionModal({ row, onClose }: { row: any; onClose: () => void }) {
     ['Customer', row.customer || '-'],
     ['Customer Balance', money(row.customerBalance)],
     ['Staff', row.staff || '-'],
+    ['Server', row.servedBy || '-'],
     ['Branch', row.branch || '-'],
     ['Payment Method', text(row.paymentMethod)],
     ['Amount', money(row.amount)],
