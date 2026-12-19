@@ -19,6 +19,7 @@ test('creating or editing a promotion refreshes the menu, and open Bar menus pol
   const waiterPage = await read('../src/pages/auth/WaiterPortalPage.tsx')
   assert.match(waiterPage, /portal\?\.happyHourEnabled[\s\S]*?setInterval\([\s\S]*?10000\)/)
   assert.match(waiterPage, /calculateBarLineTotal\(Number\(entry\.price\), quantity, entry\.product, itemPromotions\)/)
+  assert.match(waiterPage, /displayedUnitPrice = quantity > 0 && !sharedBundle \? lineTotal \/ quantity/)
   assert.match(waiterPage, /Selected \{quantity\} · \{lineTotal\.toLocaleString\(\)\} UGX/)
 })
 

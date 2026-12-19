@@ -32,12 +32,13 @@ function WaiterMenuCard({ entry, quantity, onQuantityChange }: { entry: MenuEntr
   const itemPromotions = promotions.filter(promotion => !(promotion.promoType === 'bulk_price' && (!promotion.productId || (promotion.eligibleProductIds?.length || 0) > 1)))
   const lineTotal = calculateBarLineTotal(Number(entry.price), quantity, entry.product, itemPromotions)
   const regularLineTotal = Number(entry.price) * quantity
+  const displayedUnitPrice = quantity > 0 && !sharedBundle ? lineTotal / quantity : Number(entry.effectivePrice ?? entry.price)
 
   return <Card><CardContent className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-3 p-3">
     <p className="col-span-2 min-w-0 break-words whitespace-normal text-base font-semibold leading-snug">{entry.product.name}</p>
     {entry.product.image ? <img src={entry.product.image} alt="" className="h-[4.5rem] w-[4.5rem] rounded-lg object-cover" /> : <div className="grid h-[4.5rem] w-[4.5rem] place-items-center rounded-lg bg-muted"><UtensilsCrossed className="h-8 w-8 text-muted-foreground" /></div>}
     <div className="min-w-0">{promotions.map((promotion, index) => <div key={`${promotion.name}-${index}`}><Badge className="my-1 max-w-full whitespace-normal break-words bg-emerald-700 text-white">{promotion.name} · {barPromotionLabel(promotion)}</Badge>{barPromotionThresholdNote(promotion) && <p className="break-words text-xs text-muted-foreground">{barPromotionThresholdNote(promotion)}</p>}</div>)}
-      <p className="text-sm text-muted-foreground">{Number(entry.effectivePrice) < Number(entry.price) && <span className="mr-1 line-through">{Number(entry.price).toLocaleString()}</span>}{Number(entry.effectivePrice ?? entry.price).toLocaleString()} UGX</p>
+      <p className="text-sm text-muted-foreground">{displayedUnitPrice < Number(entry.price) && <span className="mr-1 line-through">{Number(entry.price).toLocaleString()}</span>}{displayedUnitPrice.toLocaleString()} UGX{quantity > 0 && !sharedBundle ? ' per item at selected quantity' : ''}</p>
       {quantity > 0 && <p className="mt-1 text-xs font-medium text-foreground">Selected {quantity} · {lineTotal.toLocaleString()} UGX{lineTotal < regularLineTotal ? ` (save ${(regularLineTotal - lineTotal).toLocaleString()})` : ''}</p>}
       {quantity > 0 && sharedBundle && <p className="mt-1 text-xs text-muted-foreground">Shared bundle savings are reflected in the estimated order total when the offer target is met.</p>}
     </div>
