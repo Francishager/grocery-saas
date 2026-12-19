@@ -16,6 +16,7 @@ import { ensureTransactionAccounts, syncLinkedTransactionAccountBalance, linkedC
 import { cashSaleRecognitionLines, getReceivablesAccountingConfig, postReceivablesJournal } from '../src/services/receivablesAccountingService.js'
 import { deductRestaurantOrderInventory } from '../src/services/restaurantOrderInventoryService.js'
 import { annotateHappyHourEntries, applyHappyHourToItems, loadActiveHappyHourRules } from '../src/utils/happyHourPricing.js'
+import { businessDateRange } from '../src/utils/businessDateRange.js'
 
 const router = express.Router()
 const ACTIVE_TABLE_ORDER_STATUSES = ['pending', 'preparing', 'ready', 'served']
@@ -1778,12 +1779,12 @@ router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission
   try {
     const scope = await resolveBranchScope(prisma, req)
     const baseWhere = scopedWhere(scope)
-    const from = req.query.from ? new Date(req.query.from) : null
-    const to = req.query.to ? new Date(req.query.to) : null
-    if (to && !Number.isNaN(to.getTime())) to.setHours(23, 59, 59, 999)
-    const validFrom = from && !Number.isNaN(from.getTime()) ? from : null
-    const validTo = to && !Number.isNaN(to.getTime()) ? to : null
-    const dateFilter = (validFrom || validTo) ? { createdAt: { ...(validFrom ? { gte: validFrom } : {}), ...(validTo ? { lte: validTo } : {}) } } : {}
+    const tenant = await prisma.tenant.findFirst({ where: { id: scope.tenantId }, select: { timezone: true } })
+    const range = businessDateRange(req.query.from, req.query.to, tenant?.timezone)
+    if ((req.query.from && !range.from) || (req.query.to && !range.toExclusive)) return res.status(400).json({ message: 'Select valid report dates.' })
+    const validFrom = range.from
+    const validToExclusive = range.toExclusive
+    const dateFilter = (validFrom || validToExclusive) ? { createdAt: { ...(validFrom ? { gte: validFrom } : {}), ...(validToExclusive ? { lt: validToExclusive } : {}) } } : {}
     const barOnly = isBarModuleRequest(req) || req.query.barOnly === 'true' || req.query.barOnly === '1'
     const barOrderFilter = barOnly ? { items: { some: { station: 'bar' } } } : {}
     const completedWhere = { ...baseWhere, ...barOrderFilter, status: 'completed', ...dateFilter }
@@ -1814,15 +1815,15 @@ router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission
         FROM restaurant_orders
         WHERE "tenantId" = ${scope.tenantId} ${scope.branchId ? Prisma.sql`AND "branchId" = ${scope.branchId}` : Prisma.empty}
           AND status = 'completed' ${validFrom ? Prisma.sql`AND "createdAt" >= ${validFrom}` : Prisma.empty}
-          ${validTo ? Prisma.sql`AND "createdAt" <= ${validTo}` : Prisma.empty} ${barItemExistsSql}
+          ${validToExclusive ? Prisma.sql`AND "createdAt" < ${validToExclusive}` : Prisma.empty} ${barItemExistsSql}
         GROUP BY 1 ORDER BY revenue DESC`,
       prisma.$queryRaw`
-        SELECT to_char("createdAt", 'YYYY-MM-DD') AS day, COUNT(*)::int AS orders,
+        SELECT to_char(("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE ${range.timeZone}, 'YYYY-MM-DD') AS day, COUNT(*)::int AS orders,
           COALESCE(SUM(total), 0)::float AS revenue, COALESCE(SUM("guestCount"), 0)::int AS covers
         FROM restaurant_orders
         WHERE "tenantId" = ${scope.tenantId} ${scope.branchId ? Prisma.sql`AND "branchId" = ${scope.branchId}` : Prisma.empty}
           AND status = 'completed' ${validFrom ? Prisma.sql`AND "createdAt" >= ${validFrom}` : Prisma.empty}
-          ${validTo ? Prisma.sql`AND "createdAt" <= ${validTo}` : Prisma.empty} ${barItemExistsSql}
+          ${validToExclusive ? Prisma.sql`AND "createdAt" < ${validToExclusive}` : Prisma.empty} ${barItemExistsSql}
         GROUP BY 1 ORDER BY 1 DESC LIMIT 62`,
       prisma.$queryRaw`
         SELECT p.name AS product, SUM(i.quantity)::int AS quantity, COALESCE(SUM(i.total), 0)::float AS revenue,
@@ -1832,7 +1833,7 @@ router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission
         JOIN products p ON p.id = i."productId"
         WHERE o."tenantId" = ${scope.tenantId} ${scope.branchId ? Prisma.sql`AND o."branchId" = ${scope.branchId}` : Prisma.empty}
           AND o.status = 'completed' ${validFrom ? Prisma.sql`AND o."createdAt" >= ${validFrom}` : Prisma.empty}
-          ${validTo ? Prisma.sql`AND o."createdAt" <= ${validTo}` : Prisma.empty} ${barLineFilterSql}
+          ${validToExclusive ? Prisma.sql`AND o."createdAt" < ${validToExclusive}` : Prisma.empty} ${barLineFilterSql}
         GROUP BY p.name ORDER BY revenue DESC LIMIT 15`,
     ])
 
@@ -1866,12 +1867,12 @@ router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermissio
   try {
     const scope = await resolveBranchScope(prisma, req)
     const baseWhere = scopedWhere(scope)
-    const from = req.query.from ? new Date(req.query.from) : null
-    const to = req.query.to ? new Date(req.query.to) : null
-    if (to && !Number.isNaN(to.getTime())) to.setHours(23, 59, 59, 999)
-    const validFrom = from && !Number.isNaN(from.getTime()) ? from : null
-    const validTo = to && !Number.isNaN(to.getTime()) ? to : null
-    const dateFilter = (validFrom || validTo) ? { createdAt: { ...(validFrom ? { gte: validFrom } : {}), ...(validTo ? { lte: validTo } : {}) } } : {}
+    const tenant = await prisma.tenant.findFirst({ where: { id: scope.tenantId }, select: { timezone: true } })
+    const range = businessDateRange(req.query.from, req.query.to, tenant?.timezone)
+    if ((req.query.from && !range.from) || (req.query.to && !range.toExclusive)) return res.status(400).json({ message: 'Select valid report dates.' })
+    const validFrom = range.from
+    const validToExclusive = range.toExclusive
+    const dateFilter = (validFrom || validToExclusive) ? { createdAt: { ...(validFrom ? { gte: validFrom } : {}), ...(validToExclusive ? { lt: validToExclusive } : {}) } } : {}
 
     const waiterId = typeof req.query.waiterId === 'string' && req.query.waiterId.trim() ? req.query.waiterId.trim() : null
     const status = ['pending', 'preparing', 'ready', 'served', 'completed', 'cancelled'].includes(req.query.status) ? req.query.status : null
