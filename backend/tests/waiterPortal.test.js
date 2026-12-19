@@ -52,7 +52,8 @@ test('waiter data endpoints are restricted to the waiter and cannot finalize pay
   assert.ok(orders.includes('waiterSessionRequired'));
   assert.ok(orders.includes('waiterId: waiter.id'));
   assert.ok(create.includes('waiterId: waiter.id, userId: null'));
-  assert.ok(create.includes('price: Number(entry.price)'));
+  assert.ok(create.includes('buildWaiterOrderQuote'));
+  assert.ok(source.includes('price: Number(entry.price)'));
   assert.ok(served.includes("order.status !== 'ready'"));
   assert.ok(served.includes("['pending', 'preparing'].includes(order.status)"));
   assert.ok(served.includes("order.items.every(item => item.station === 'bar')"));
@@ -84,9 +85,11 @@ test('Bar promotions persist validated recurring and calendar-date schedules wit
 test('waiter order submission honors Bar promotions when Restaurant and Bar are both enabled', async () => {
   const source = await read('../routes/restaurant.js');
   const create = source.match(/router\.post\('\/waiter-session\/orders'[\s\S]*?\n\}\)/)?.[0] || '';
-  assert.ok(create.includes("const hasBarItems = menuEntries.some(entry => entry.station === 'bar')"));
-  assert.ok(create.includes("hasBarItems && hasFeatureAccess(features, 'bar.happy_hour') ? 'bar.happy_hour' : 'restaurant.happy_hour'"));
-  assert.ok(create.includes('applyHappyHourToItems(baseOrderItems, happyHourRules'));
+  const quote = source.match(/async function buildWaiterOrderQuote[\s\S]*?\n\}/)?.[0] || '';
+  assert.ok(create.includes('buildWaiterOrderQuote'));
+  assert.ok(quote.includes("const hasBarItems = menuEntries.some(entry => entry.station === 'bar')"));
+  assert.ok(quote.includes("hasBarItems && hasFeatureAccess(features, 'bar.happy_hour') ? 'bar.happy_hour' : 'restaurant.happy_hour'"));
+  assert.ok(quote.includes('applyHappyHourToItems(baseOrderItems, happyHourRules'));
 });
 
 test('bar queue permission serves bar tickets directly but cannot update restaurant kitchen stages', async () => {

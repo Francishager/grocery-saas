@@ -51,12 +51,14 @@ test('waiter collection accounts can only be assigned from active permitted bran
 test('scheduled Happy Hour is recalculated by the server and retained as order-line discount data', async () => {
   const source = await readFile(new URL('../routes/restaurant.js', import.meta.url), 'utf8');
   const orderCreate = source.match(/router\.post\('\/orders'[\s\S]*?\n\}\)/)?.[0] || '';
+  const waiterPricing = source.match(/async function buildWaiterOrderQuote[\s\S]*?\n\}/)?.[0] || '';
   const waiterOrderCreate = source.match(/router\.post\('\/waiter-session\/orders'[\s\S]*?\n\}\)/)?.[0] || '';
   const completion = source.match(/router\.post\('\/orders\/:id\/complete'[\s\S]*?\n\}\)/)?.[0] || '';
 
   assert.ok(orderCreate.includes('loadActiveHappyHourRules'));
   assert.ok(orderCreate.includes('applyHappyHourToItems'));
-  assert.ok(waiterOrderCreate.includes('loadActiveHappyHourRules'));
-  assert.ok(waiterOrderCreate.includes('applyHappyHourToItems'));
+  assert.ok(waiterOrderCreate.includes('buildWaiterOrderQuote'));
+  assert.ok(waiterPricing.includes('loadActiveHappyHourRules'));
+  assert.ok(waiterPricing.includes('applyHappyHourToItems'));
   assert.ok(completion.includes('promotionDiscount'));
 });

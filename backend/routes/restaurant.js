@@ -155,6 +155,43 @@ function requireModuleFeature(restaurantFeature, barFeature = restaurantFeature)
     }
   }
 }
+
+async function buildWaiterOrderQuote({ tenant, waiter, features, items, barOnly, orderType }) {
+  const productIds = [...new Set(items.map(item => String(item.productId)))]
+  const menuBranchFilter = waiter.branchId
+    ? { OR: [{ branchId: waiter.branchId }, { branchId: null }] }
+    : {}
+  const menuEntries = await prisma.restaurantMenuEntry.findMany({
+    where: { tenantId: tenant.id, ...menuBranchFilter, productId: { in: productIds }, isAvailable: true, product: { isActive: true } },
+    select: { productId: true, price: true, station: true, product: { select: { name: true, baseUnit: true, contentsUnit: true, contentsPerBaseUnit: true, units: { select: { unitName: true, conversionFactor: true } } } } },
+  })
+  const menu = new Map(menuEntries.map(entry => [entry.productId, entry]))
+  if (menu.size !== productIds.length || (barOnly && menuEntries.some(entry => entry.station !== 'bar')) || (orderType === 'bar' && menuEntries.some(entry => entry.station !== 'bar'))) {
+    return { error: 'One or more selected items are unavailable for this service.', status: 400 }
+  }
+  const baseOrderItems = items.map(item => {
+    const entry = menu.get(String(item.productId))
+    const quantity = Number(item.quantity)
+    const total = Number(entry.price) * quantity
+    return { productId: entry.productId, quantity, price: Number(entry.price), discount: 0, total, station: entry.station, specialInstructions: String(item.specialInstructions || '').trim().slice(0, 250) || null, promotionId: typeof item.promotionId === 'string' && item.promotionId.trim() ? item.promotionId.trim().slice(0, 64) : null }
+  })
+  const hasBarItems = menuEntries.some(entry => entry.station === 'bar')
+  const happyHourFeature = hasBarItems && hasFeatureAccess(features, 'bar.happy_hour') ? 'bar.happy_hour' : 'restaurant.happy_hour'
+  const happyHourRules = hasFeatureAccess(features, happyHourFeature)
+    ? await loadActiveHappyHourRules(prisma, { tenantId: tenant.id, branchId: waiter.branchId, timezone: tenant.timezone })
+    : []
+  const orderItems = applyHappyHourToItems(baseOrderItems, happyHourRules, new Map(menuEntries.map(entry => [entry.productId, entry.product])))
+  const subtotal = baseOrderItems.reduce((sum, item) => sum + item.total, 0)
+  const total = orderItems.reduce((sum, item) => sum + item.total, 0)
+  const discount = orderItems.reduce((sum, item) => sum + item.discount, 0)
+  return {
+    subtotal,
+    total,
+    discount,
+    items: orderItems.map(item => ({ ...item, productName: menu.get(item.productId)?.product.name || 'Menu item' })),
+    orderItems,
+  }
+}
 function isBarModuleRequest(req) {
   return String(req.headers['x-jibusales-module'] || req.query?.module || '').toLowerCase() === 'bar'
 }
@@ -672,6 +709,21 @@ router.get('/waiter-session/orders', waiterSessionRequired, async (req, res) => 
   } catch (error) { handleBranchError(res, error) }
 })
 
+router.post('/waiter-session/quote', waiterSessionRequired, async (req, res) => {
+  try {
+    const { tenant, waiter, features } = req.waiterSession
+    const { items, orderType } = req.body || {}
+    const barOnly = hasFeatureAccess(features, 'bar') && !hasFeatureAccess(features, 'restaurant')
+    const effectiveOrderType = barOnly ? 'bar' : orderType
+    if (!['dine_in', 'takeaway', 'delivery', 'bar'].includes(effectiveOrderType)) return res.status(400).json({ error: 'Choose a valid order type.' })
+    if (effectiveOrderType === 'bar' && !hasFeatureAccess(features, 'bar')) return res.status(403).json({ error: 'Bar service is not enabled.' })
+    if (!Array.isArray(items) || items.length < 1 || items.length > 60 || items.some(item => !item.productId || !Number.isInteger(Number(item.quantity)) || Number(item.quantity) < 1 || Number(item.quantity) > 999)) return res.status(400).json({ error: 'Add valid menu items and quantities.' })
+    const quote = await buildWaiterOrderQuote({ tenant, waiter, features, items, barOnly, orderType: effectiveOrderType })
+    if (quote.error) return res.status(quote.status || 400).json({ error: quote.error })
+    res.json({ subtotal: quote.subtotal, discount: quote.discount, total: quote.total, items: quote.items })
+  } catch (error) { handleBranchError(res, error) }
+})
+
 router.post('/waiter-session/orders', waiterSessionRequired, async (req, res) => {
   try {
     const { tenant, waiter, features } = req.waiterSession
@@ -687,28 +739,9 @@ router.post('/waiter-session/orders', waiterSessionRequired, async (req, res) =>
     }
     if (tableId && effectiveOrderType === 'bar' && !hasFeatureAccess(features, 'bar.tables')) return res.status(403).json({ error: 'Bar floor and table service is not enabled.' })
     if (!Array.isArray(items) || items.length < 1 || items.length > 60 || items.some(item => !item.productId || !Number.isInteger(Number(item.quantity)) || Number(item.quantity) < 1 || Number(item.quantity) > 999)) return res.status(400).json({ error: 'Add valid menu items and quantities.' })
-    const productIds = [...new Set(items.map(item => String(item.productId)))]
-    const menuBranchFilter = waiter.branchId
-      ? { OR: [{ branchId: waiter.branchId }, { branchId: null }] }
-      : {}
-    const menuEntries = await prisma.restaurantMenuEntry.findMany({ where: { tenantId: tenant.id, ...menuBranchFilter, productId: { in: productIds }, isAvailable: true, product: { isActive: true } }, select: { productId: true, price: true, station: true, product: { select: { name: true, baseUnit: true, contentsUnit: true, contentsPerBaseUnit: true, units: { select: { unitName: true, conversionFactor: true } } } } } })
-    const menu = new Map(menuEntries.map(entry => [entry.productId, entry]))
-    if (menu.size !== productIds.length || (barOnly && menuEntries.some(entry => entry.station !== 'bar')) || (effectiveOrderType === 'bar' && menuEntries.some(entry => entry.station !== 'bar'))) return res.status(400).json({ error: 'One or more selected items are unavailable for this service.' })
-    const baseOrderItems = items.map(item => {
-      const entry = menu.get(String(item.productId))
-      const quantity = Number(item.quantity)
-      const total = Number(entry.price) * quantity
-      return { productId: entry.productId, quantity, price: Number(entry.price), discount: 0, total, station: entry.station, specialInstructions: String(item.specialInstructions || '').trim().slice(0, 250) || null, promotionId: typeof item.promotionId === 'string' && item.promotionId.trim() ? item.promotionId.trim().slice(0, 64) : null }
-    })
-    const hasBarItems = menuEntries.some(entry => entry.station === 'bar')
-    const happyHourFeature = hasBarItems && hasFeatureAccess(features, 'bar.happy_hour') ? 'bar.happy_hour' : 'restaurant.happy_hour'
-    const happyHourRules = hasFeatureAccess(features, happyHourFeature)
-      ? await loadActiveHappyHourRules(prisma, { tenantId: tenant.id, branchId: waiter.branchId, timezone: tenant.timezone })
-      : []
-    const orderItems = applyHappyHourToItems(baseOrderItems, happyHourRules, new Map(menuEntries.map(entry => [entry.productId, entry.product])))
-    const subtotal = baseOrderItems.reduce((sum, item) => sum + item.total, 0)
-    const total = orderItems.reduce((sum, item) => sum + item.total, 0)
-    const discount = orderItems.reduce((sum, item) => sum + item.discount, 0)
+    const quote = await buildWaiterOrderQuote({ tenant, waiter, features, items, barOnly, orderType: effectiveOrderType })
+    if (quote.error) return res.status(quote.status || 400).json({ error: quote.error })
+    const { subtotal, total, discount, orderItems } = quote
     const orderNo = `ORD-${Date.now()}-${randomUUID().slice(0, 8).toUpperCase()}`
     const order = await prisma.$transaction(async tx => {
       let tableState = null

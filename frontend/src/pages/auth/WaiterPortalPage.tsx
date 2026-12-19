@@ -11,7 +11,7 @@ import { buildApiUrl } from '@/lib/apiConfig'
 import { buildReceiptPreviewFromData } from '@/lib/receiptPreview'
 import { printReceiptInBrowser } from '@/lib/receiptPrint'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
-import { barPromotionLabel, barPromotionThresholdNote, calculateBarLineTotal, calculateBarOrderTotal, type BarPromotion } from '@/lib/barPromotionPricing'
+import { barPromotionLabel, barPromotionThresholdNote, calculateBarLineTotal, type BarPromotion } from '@/lib/barPromotionPricing'
 
 const SESSION_KEY = 'jibusales.waiter.session'
 type MenuEntry = { id: string; productId: string; category: string; station: string; price: number; effectivePrice?: number; activePromotion?: BarPromotion; activePromotions?: BarPromotion[]; product: { id: string; name: string; image?: string | null; baseUnit?: string | null; contentsUnit?: string | null; contentsPerBaseUnit?: number | null; units?: Array<{ unitName: string; conversionFactor?: number | null }> } }
@@ -19,6 +19,7 @@ type WaiterOrder = { id: string; orderNo: string; orderType: string; status: str
 type ReceiptStage = 'ordered' | 'bill' | 'paid'
 type PortalData = { entries: MenuEntry[]; tables: Array<{ id: string; name: string; capacity: number; seatedCount: number; remainingSeats: number }>; tableManagement?: Array<{ id: string; name: string; capacity: number; status: string; hasActiveOrders: boolean; mergedTables: Array<{ id: string; name: string; capacity: number }> }>; barOnly: boolean; happyHourEnabled?: boolean; business: { name: string; address?: string | null; phone?: string | null; email?: string | null; logo?: string | null; currency?: string | null; receiptFooter?: string | null; timezone?: string | null }; waiter: { id: string; name: string; canManageTables: boolean } }
 type WaiterOrdersPage = { orders: WaiterOrder[]; hasMore: boolean }
+type WaiterOrderQuote = { subtotal: number; discount: number; total: number; items: Array<{ productId: string; productName: string; quantity: number; price: number; discount: number; total: number; promotionName?: string | null }> }
 
 function mergeWaiterOrders(current: WaiterOrder[], incoming: WaiterOrder[]) {
   const byId = new Map(current.map(order => [order.id, order]))
@@ -79,6 +80,10 @@ export default function WaiterPortalPage() {
   const [guestCount, setGuestCount] = useState(1)
   const [instructions, setInstructions] = useState('')
   const [quantities, setQuantities] = useState<Record<string, number>>({})
+  const [orderQuote, setOrderQuote] = useState<WaiterOrderQuote | null>(null)
+  const [quoteLoading, setQuoteLoading] = useState(false)
+  const [quoteError, setQuoteError] = useState('')
+  const quoteRequestId = useRef(0)
   const [mergeTableIds, setMergeTableIds] = useState<string[]>([])
   const [primaryMergeId, setPrimaryMergeId] = useState('')
   const [statusMessage, setStatusMessage] = useState('')
@@ -148,6 +153,46 @@ export default function WaiterPortalPage() {
     return groups
   }, {}) || {}, [portal?.entries])
 
+  const selectedItems = useMemo(() => Object.entries(quantities)
+    .filter(([, quantity]) => quantity > 0)
+    .map(([productId, quantity]) => ({ productId, quantity })), [quantities])
+
+  useEffect(() => {
+    const requestId = ++quoteRequestId.current
+    if (!token || !portal || !selectedItems.length) {
+      setOrderQuote(null)
+      setQuoteLoading(false)
+      setQuoteError('')
+      return
+    }
+
+    const controller = new AbortController()
+    setOrderQuote(null)
+    setQuoteLoading(true)
+    setQuoteError('')
+    const timer = window.setTimeout(() => {
+      void waiterRequest('/quote', token, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderType, items: selectedItems }),
+        signal: controller.signal,
+      }).then((quote: WaiterOrderQuote) => {
+        if (quoteRequestId.current === requestId) setOrderQuote(quote)
+      }).catch(cause => {
+        if (!controller.signal.aborted && quoteRequestId.current === requestId) {
+          setQuoteError(cause instanceof Error ? cause.message : 'Could not calculate the current offer price.')
+        }
+      }).finally(() => {
+        if (quoteRequestId.current === requestId) setQuoteLoading(false)
+      })
+    }, 200)
+
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [token, portal, selectedItems, orderType])
+
   const groupedOrders = useMemo(() => {
     const timeZone = portal?.business.timezone || 'Africa/Kampala'
     const dateFormatter = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
@@ -196,13 +241,14 @@ export default function WaiterPortalPage() {
 
   async function createOrder() {
     if (!token) return
-    const items = Object.entries(quantities).filter(([, quantity]) => quantity > 0).map(([productId, quantity]) => ({ productId, quantity }))
+    const items = selectedItems
     if (!items.length) { setError('Choose at least one menu item.'); return }
     setBusy(true)
     setError('')
     try {
       const created = await waiterRequest('/orders', token, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderType, tableId: orderType === 'dine_in' || portal?.barOnly ? tableId || null : null, guestCount, specialInstructions: instructions, items }) })
       setQuantities({})
+      setOrderQuote(null)
       setInstructions('')
       setTableId('')
       setGuestCount(1)
@@ -346,7 +392,9 @@ export default function WaiterPortalPage() {
         {portal.barOnly ? <div className="space-y-2"><Label>Bar table (optional)</Label><Select value={tableId || 'none'} onValueChange={value => setTableId(value === 'none' ? '' : value)}><SelectTrigger><SelectValue placeholder="No table / takeaway" /></SelectTrigger><SelectContent><SelectItem value="none">No table / takeaway</SelectItem>{portal.tables.map(table => <SelectItem key={table.id} value={table.id}>{table.name} · {table.seatedCount}/{table.capacity} seated, {table.remainingSeats} left</SelectItem>)}</SelectContent></Select></div> : <div className="space-y-2"><Label>Order type</Label><Select value={orderType} onValueChange={setOrderType}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{portal.tables.length > 0 && <SelectItem value="dine_in">Dine in</SelectItem>}<SelectItem value="takeaway">Takeaway</SelectItem><SelectItem value="delivery">Delivery</SelectItem></SelectContent></Select> {orderType === 'dine_in' && <Select value={tableId} onValueChange={setTableId}><SelectTrigger><SelectValue placeholder="Choose table" /></SelectTrigger><SelectContent>{portal.tables.map(table => <SelectItem key={table.id} value={table.id}>{table.name} · {table.seatedCount}/{table.capacity} seated, {table.remainingSeats} left</SelectItem>)}</SelectContent></Select>}</div>}
         {(tableId && (orderType === 'dine_in' || portal.barOnly)) && <div className="space-y-2"><Label htmlFor="waiter-guest-count">Guests at this table</Label><Input id="waiter-guest-count" type="number" min={1} max={100} step={1} value={guestCount} onChange={event => setGuestCount(Math.max(1, Number(event.target.value) || 1))} /><p className="text-xs text-muted-foreground">Seats available now: {portal.tables.find(table => table.id === tableId)?.remainingSeats ?? 0}. Capacity is checked when the order is sent.</p></div>}
         <div className="space-y-2"><Label>Order instructions</Label><Input value={instructions} maxLength={500} onChange={event => setInstructions(event.target.value)} placeholder="Optional notes for preparation" /></div>
-        <div className="flex items-center justify-between border-t pt-3"><span className="text-sm text-muted-foreground">Estimated total</span><strong>{calculateBarOrderTotal(portal.entries.map(entry => ({ productId: entry.productId, price: Number(entry.price), quantity: quantities[entry.productId] || 0, product: entry.product, promotions: entry.activePromotions || (entry.activePromotion ? [entry.activePromotion] : []) }))).toLocaleString()} UGX</strong></div>
+        {selectedItems.length > 0 && <div className="space-y-2 border-t pt-3">{orderQuote?.items.map(item => <div key={item.productId} className="flex items-start justify-between gap-3 text-sm"><span className="min-w-0">{item.quantity} × {item.productName}{item.promotionName && <Badge className="ml-2 bg-emerald-700 text-white">{item.promotionName}</Badge>}</span><span className="shrink-0 tabular-nums">{Number(item.total).toLocaleString()} UGX</span></div>)}</div>}
+        <div className="flex items-center justify-between border-t pt-3"><span className="text-sm text-muted-foreground">{quoteLoading ? 'Updating price…' : 'Estimated total'}</span><strong>{quoteLoading || !orderQuote ? '—' : `${Number(orderQuote.total).toLocaleString()} UGX`}</strong></div>
+        {quoteError && <p role="alert" className="text-sm text-destructive">{quoteError}</p>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}<Button className="w-full" disabled={busy || !portal.entries.length || (orderType === 'dine_in' && !tableId)} onClick={() => void createOrder()}>{busy ? 'Saving…' : 'Send order'}</Button>
       </CardContent></Card>
       <Card className="lg:flex lg:min-h-0 lg:flex-1 lg:flex-col"><CardHeader className="flex-row items-center justify-between space-y-0"><CardTitle className="text-base">Recent orders</CardTitle><Badge variant="secondary">{orders.length}{hasMoreOrders ? '+' : ''}</Badge></CardHeader><CardContent className="max-h-[55vh] space-y-3 overflow-y-auto overscroll-contain lg:max-h-none lg:min-h-0 lg:flex-1">{groupedOrders.map((group, groupIndex) => <details key={group.day} open={groupIndex === 0} className="group rounded-md border bg-background"><summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-3 font-medium [&::-webkit-details-marker]:hidden"><span>{group.label}</span><Badge variant="outline">{group.orders.length}</Badge></summary><div className="space-y-3 border-t p-3">{group.orders.map(order => { const isBarOrder = order.items.length > 0 && order.items.every(item => item.station === 'bar'); const canServe = isBarOrder ? ['pending', 'preparing', 'ready'].includes(order.status) : order.status === 'ready'; return <article key={order.id} className="rounded-md border p-3"><div className="flex items-start justify-between gap-2"><div><p className="font-semibold">{order.orderNo}</p><p className="text-xs capitalize text-muted-foreground">{order.orderType.replace('_', ' ')}{order.table?.name ? ` · ${order.table.name} · ${order.guestCount || 1} guests` : ''} · {new Date(order.createdAt).toLocaleString(undefined, { timeZone: portal.business.timezone || 'Africa/Kampala' })}</p></div><Badge variant={order.status === 'ready' ? 'default' : 'outline'}>{order.status}</Badge></div><ul className="my-2 space-y-1 text-sm">{order.items.map(item => <li key={item.id} className="flex justify-between gap-3"><span className="min-w-0 break-words">{item.quantity} × {item.product.name}{item.promotionName && <Badge className="ml-2 bg-emerald-700 text-white">{item.promotionName}</Badge>}</span><span className="shrink-0 tabular-nums">{Number(item.total).toLocaleString()}</span></li>)}</ul>{order.discount > 0 && <p className="text-right text-xs text-emerald-700">Promotion discount: {Number(order.discount).toLocaleString()} UGX</p>}<div className="flex items-center justify-between border-t pt-2"><strong>{Number(order.total).toLocaleString()} UGX</strong><div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => printOrder(order)}><Printer className="mr-1 h-4 w-4" />{orderReceiptStage(order) === 'paid' ? 'Receipt' : orderReceiptStage(order) === 'bill' ? 'Bill' : 'Order'}</Button>{canServe && <Button size="sm" disabled={busy} onClick={() => void markServed(order.id)}>Serve order</Button>}</div></div></article>})}</div></details>)}{!orders.length && <p className="py-5 text-center text-sm text-muted-foreground">No orders yet.</p>}{hasMoreOrders && <Button variant="outline" className="w-full" disabled={loadingOlderOrders} onClick={() => void loadOlderOrders()}>{loadingOlderOrders ? 'Loading receipts…' : 'Load older receipts'}</Button>}</CardContent></Card></section>

@@ -23,10 +23,15 @@ test('creating or editing a promotion refreshes the menu, and open Bar menus pol
   assert.match(waiterPage, /Selected \{quantity\} · \{lineTotal\.toLocaleString\(\)\} UGX/)
 })
 
-test('waiter cart estimate passes product IDs so selected-item bundles can mix eligible menu items', async () => {
+test('waiter cart requests an authoritative promotion quote and displays quoted item totals', async () => {
   const waiterPage = await read('../src/pages/auth/WaiterPortalPage.tsx')
-  assert.match(waiterPage, /calculateBarOrderTotal\(portal\.entries\.map\(entry => \(\{ productId: entry\.productId,[\s\S]*?promotions: entry\.activePromotions/)
+  assert.match(waiterPage, /waiterRequest\('\/quote'/)
+  assert.match(waiterPage, /orderQuote\?\.items\.map/)
+  assert.match(waiterPage, /quoteLoading \? 'Updating price…'/)
   assert.match(waiterPage, /mix items listed under the same offer[\s\S]*?Only that offer’s eligible items count/)
+  const route = await read('../../backend/routes/restaurant.js')
+  assert.match(route, /router\.post\('\/waiter-session\/quote',[\s\S]*?buildWaiterOrderQuote/)
+  assert.match(route, /router\.post\('\/waiter-session\/orders',[\s\S]*?buildWaiterOrderQuote/)
 })
 
 test('waiter receipts and owner reprints preserve the saved Bar order timestamp', async () => {
