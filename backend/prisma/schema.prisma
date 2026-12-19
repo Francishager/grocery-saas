@@ -5648,6 +5648,7 @@ model HappyHourRule {
   minQuantity     Float     @default(1)
   startDate       DateTime?
   endDate         DateTime?
+  scheduleSlots   Json?     @db.JsonB
   isActive        Boolean   @default(true)
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt

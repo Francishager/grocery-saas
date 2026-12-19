@@ -97,8 +97,9 @@ async function updateTableAfterOrderChange(tx, tableId, tenantId, branchId, empt
 
 const HR_WAITER_LINK_PERMISSIONS = ['canViewHR', 'canCreateHREmployee', 'canEditHREmployee']
 function validHappyHourRule(rule) {
-  const start = /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(rule.startTime || ''))
-  const end = /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(rule.endTime || ''))
+  const validTime = value => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(value || ''))
+  const start = validTime(rule.startTime)
+  const end = validTime(rule.endTime)
   const promoType = rule.promoType || (rule.discountType === 'percentage' ? 'percent_off' : 'fixed_off')
   const value = Number(promoType === 'percent_off' ? (rule.discountPercent ?? rule.discountValue) : rule.discountValue)
   const minQuantity = Number(rule.minQuantity ?? 1)
@@ -115,8 +116,22 @@ function validHappyHourRule(rule) {
           ? Number.isFinite(Number(rule.bundleSize)) && Number(rule.bundleSize) > 0 && (rule.productId || eligibleProductIds.length || Number.isInteger(Number(rule.bundleSize))) && Number.isFinite(Number(rule.bundlePrice)) && Number(rule.bundlePrice) >= 0
           : false
   const validDate = value => !value || Number.isFinite(new Date(value).getTime())
+  const validDateInput = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) &&
+    Number.isFinite(new Date(`${value}T00:00:00.000Z`).getTime()) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value
   const datesInOrder = !rule.startDate || !rule.endDate || new Date(rule.startDate) <= new Date(rule.endDate)
-  return Boolean(String(rule.name || '').trim() && start && end && validDays && validValue &&
+  const slots = rule.scheduleSlots
+  const validSlots = Array.isArray(slots) && slots.length > 0 && slots.length <= 24 && slots.every(slot => {
+    if (!validTime(slot?.startTime) || !validTime(slot?.endTime)) return false
+    if (slot.mode === 'date') return validDateInput(slot.date)
+    if (!['daily', 'weekly'].includes(slot.mode)) return false
+    const slotDays = String(slot.daysOfWeek || '').trim()
+    const slotDaysValid = slot.mode !== 'weekly' || (slotDays && slotDays.split(',').every(day => /^[0-6]$/.test(day.trim())))
+    const slotDatesValid = (!slot.startDate || validDateInput(slot.startDate)) && (!slot.endDate || validDateInput(slot.endDate)) &&
+      (!slot.startDate || !slot.endDate || new Date(slot.startDate) <= new Date(slot.endDate))
+    return slotDaysValid && slotDatesValid
+  })
+  const scheduleValid = Array.isArray(slots) ? validSlots : (start && end && validDays && validDate(rule.startDate) && validDate(rule.endDate) && datesInOrder)
+  return Boolean(String(rule.name || '').trim() && scheduleValid && validValue &&
     Number.isFinite(minQuantity) && minQuantity > 0 && validDate(rule.startDate) && validDate(rule.endDate) && datesInOrder)
 }
 function requireModuleFeature(restaurantFeature, barFeature = restaurantFeature) {
@@ -1594,9 +1609,16 @@ router.get('/happy-hour', authenticateToken, requireRestaurantOrBarPermission(['
 router.post('/happy-hour', authenticateToken, requireRestaurantOrBarPermission(['canCreateRestaurant', 'canCreateBarMenu'], ['canCreateBarPromotions']), requireModuleFeature('restaurant.happy_hour', 'bar.happy_hour'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
-    const { name, productId, promoUnit, startTime, endTime, daysOfWeek, promoType, discountPercent, discountValue, promoPrice, bundleSize, bundlePrice, minQuantity, startDate, endDate } = req.body
+    const { name, productId, promoUnit, promoType, discountPercent, discountValue, promoPrice, bundleSize, bundlePrice, minQuantity } = req.body
+    const scheduleSlots = Array.isArray(req.body.scheduleSlots) ? req.body.scheduleSlots : null
+    const firstSchedule = scheduleSlots?.[0]
+    const startTime = firstSchedule?.startTime || req.body.startTime
+    const endTime = firstSchedule?.endTime || req.body.endTime
+    const daysOfWeek = firstSchedule?.mode === 'weekly' ? firstSchedule.daysOfWeek : (scheduleSlots ? null : req.body.daysOfWeek)
+    const startDate = firstSchedule?.mode === 'date' ? firstSchedule.date : (firstSchedule?.startDate || (scheduleSlots ? null : req.body.startDate))
+    const endDate = firstSchedule?.mode === 'date' ? firstSchedule.date : (firstSchedule?.endDate || (scheduleSlots ? null : req.body.endDate))
     const eligibleProductIds = Array.isArray(req.body.eligibleProductIds) ? [...new Set(req.body.eligibleProductIds.map(id => String(id || '').trim()).filter(Boolean))] : []
-    const draft = { name, productId, eligibleProductIds, promoUnit, startTime, endTime, daysOfWeek, promoType, discountPercent, discountValue: Number(discountValue), promoPrice, bundleSize, bundlePrice, minQuantity, startDate, endDate }
+    const draft = { name, productId, eligibleProductIds, promoUnit, startTime, endTime, daysOfWeek, promoType, discountPercent, discountValue: Number(discountValue), promoPrice, bundleSize, bundlePrice, minQuantity, startDate, endDate, scheduleSlots }
     if (!validHappyHourRule(draft)) return res.status(400).json({ error: 'Enter a valid promotion name, schedule, minimum quantity, and deal values.' })
     if (eligibleProductIds.length > 1 && (draft.promoType || 'percent_off') === 'bulk_price' && (!Number.isInteger(Number(bundleSize)) || Number(bundleSize) < 1 || promoUnit)) return res.status(400).json({ error: 'Mixed-product bundles count whole Bar menu items. Choose a whole-item bundle size and leave the single-product deal unit empty.' })
     const product = productId ? await prisma.product.findFirst({ where: scopedWhere(scope, { id: productId, isActive: true }), select: { id: true, baseUnit: true, contentsUnit: true, units: { select: { unitName: true } } } }) : null
@@ -1611,7 +1633,7 @@ router.post('/happy-hour', authenticateToken, requireRestaurantOrBarPermission([
     const effectiveType = promoType || (req.body.discountType === 'percentage' ? 'percent_off' : 'fixed_off')
     const legacyDiscount = effectiveType === 'percent_off' ? Number(discountPercent ?? discountValue) : Number(discountValue || 0)
     const rule = await prisma.happyHourRule.create({
-      data: { tenantId: scope.tenantId, branchId: scope.branchId, name: name.trim(), productId: productId || null, eligibleProductIds, startTime, endTime, daysOfWeek: daysOfWeek || null, discountType: effectiveType === 'percent_off' ? 'percentage' : 'fixed', discountValue: legacyDiscount, promoUnit: promoUnit || null, promoType: effectiveType, discountPercent: effectiveType === 'percent_off' ? Number(discountPercent ?? discountValue) : null, promoPrice: effectiveType === 'price_override' ? Number(promoPrice) : null, bundleSize: effectiveType === 'bulk_price' ? Number(bundleSize) : null, bundlePrice: effectiveType === 'bulk_price' ? Number(bundlePrice) : null, minQuantity: Number(minQuantity) || 1, startDate: startDate ? new Date(startDate) : null, endDate: endDate ? new Date(endDate) : null }
+      data: { tenantId: scope.tenantId, branchId: scope.branchId, name: name.trim(), productId: productId || null, eligibleProductIds, startTime, endTime, daysOfWeek: daysOfWeek || null, discountType: effectiveType === 'percent_off' ? 'percentage' : 'fixed', discountValue: legacyDiscount, promoUnit: promoUnit || null, promoType: effectiveType, discountPercent: effectiveType === 'percent_off' ? Number(discountPercent ?? discountValue) : null, promoPrice: effectiveType === 'price_override' ? Number(promoPrice) : null, bundleSize: effectiveType === 'bulk_price' ? Number(bundleSize) : null, bundlePrice: effectiveType === 'bulk_price' ? Number(bundlePrice) : null, minQuantity: Number(minQuantity) || 1, startDate: startDate ? new Date(startDate) : null, endDate: endDate ? new Date(endDate) : null, ...(scheduleSlots ? { scheduleSlots } : {}) }
     })
     res.status(201).json(rule)
   } catch (error) { handleBranchError(res, error) }
@@ -1623,6 +1645,17 @@ router.put('/happy-hour/:id', authenticateToken, requireRestaurantOrBarPermissio
     const current = await prisma.happyHourRule.findFirst({ where: scopedWhere(scope, { id: req.params.id }) })
     if (!current) return res.status(404).json({ error: 'Happy Hour rule not found in this business and branch.' })
     const draft = { ...current, ...req.body, discountValue: Number(req.body.discountValue ?? current.discountValue) }
+    if (Array.isArray(req.body.scheduleSlots)) {
+      draft.scheduleSlots = req.body.scheduleSlots
+      const firstSchedule = draft.scheduleSlots[0]
+      if (firstSchedule) {
+        draft.startTime = firstSchedule.startTime
+        draft.endTime = firstSchedule.endTime
+        draft.daysOfWeek = firstSchedule.mode === 'weekly' ? firstSchedule.daysOfWeek : null
+        draft.startDate = firstSchedule.mode === 'date' ? firstSchedule.date : (firstSchedule.startDate || null)
+        draft.endDate = firstSchedule.mode === 'date' ? firstSchedule.date : (firstSchedule.endDate || null)
+      }
+    }
     draft.eligibleProductIds = Array.isArray(req.body.eligibleProductIds) ? [...new Set(req.body.eligibleProductIds.map(id => String(id || '').trim()).filter(Boolean))] : (current.eligibleProductIds || [])
     if (!validHappyHourRule(draft)) return res.status(400).json({ error: 'Enter a valid promotion name, schedule, minimum quantity, and deal values.' })
     if (draft.eligibleProductIds.length > 1 && (draft.promoType || 'percent_off') === 'bulk_price' && (!Number.isInteger(Number(draft.bundleSize)) || Number(draft.bundleSize) < 1 || draft.promoUnit)) return res.status(400).json({ error: 'Mixed-product bundles count whole Bar menu items. Choose a whole-item bundle size and leave the single-product deal unit empty.' })
@@ -1639,7 +1672,7 @@ router.put('/happy-hour/:id', authenticateToken, requireRestaurantOrBarPermissio
     const effectiveType = draft.promoType || (draft.discountType === 'percentage' ? 'percent_off' : 'fixed_off')
     const legacyDiscount = effectiveType === 'percent_off' ? Number(draft.discountPercent ?? draft.discountValue) : Number(draft.discountValue || 0)
     const rule = await prisma.happyHourRule.update({
-      where: { id: current.id }, data: { name: name.trim(), productId: productId || null, eligibleProductIds: draft.eligibleProductIds, promoUnit: promoUnit || null, startTime, endTime, daysOfWeek: daysOfWeek || null, discountType: effectiveType === 'percent_off' ? 'percentage' : 'fixed', discountValue: legacyDiscount, promoType: effectiveType, discountPercent: effectiveType === 'percent_off' ? Number(draft.discountPercent ?? draft.discountValue) : null, promoPrice: effectiveType === 'price_override' ? Number(draft.promoPrice) : null, bundleSize: effectiveType === 'bulk_price' ? Number(draft.bundleSize) : null, bundlePrice: effectiveType === 'bulk_price' ? Number(draft.bundlePrice) : null, minQuantity: Number(draft.minQuantity) || 1, startDate: draft.startDate ? new Date(draft.startDate) : null, endDate: draft.endDate ? new Date(draft.endDate) : null, ...(typeof isActive === 'boolean' ? { isActive } : {}) }
+      where: { id: current.id }, data: { name: name.trim(), productId: productId || null, eligibleProductIds: draft.eligibleProductIds, promoUnit: promoUnit || null, startTime, endTime, daysOfWeek: daysOfWeek || null, discountType: effectiveType === 'percent_off' ? 'percentage' : 'fixed', discountValue: legacyDiscount, promoType: effectiveType, discountPercent: effectiveType === 'percent_off' ? Number(draft.discountPercent ?? draft.discountValue) : null, promoPrice: effectiveType === 'price_override' ? Number(draft.promoPrice) : null, bundleSize: effectiveType === 'bulk_price' ? Number(draft.bundleSize) : null, bundlePrice: effectiveType === 'bulk_price' ? Number(draft.bundlePrice) : null, minQuantity: Number(draft.minQuantity) || 1, startDate: draft.startDate ? new Date(draft.startDate) : null, endDate: draft.endDate ? new Date(draft.endDate) : null, ...(Array.isArray(req.body.scheduleSlots) ? { scheduleSlots: req.body.scheduleSlots } : {}), ...(typeof isActive === 'boolean' ? { isActive } : {}) }
     })
     res.json(rule)
   } catch (error) { handleBranchError(res, error) }

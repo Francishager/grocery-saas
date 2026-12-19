@@ -12,6 +12,7 @@ try {
     'ALTER TABLE happy_hour_rules ADD COLUMN IF NOT EXISTS "minQuantity" DOUBLE PRECISION NOT NULL DEFAULT 1',
     'ALTER TABLE happy_hour_rules ADD COLUMN IF NOT EXISTS "startDate" TIMESTAMP(3)',
     'ALTER TABLE happy_hour_rules ADD COLUMN IF NOT EXISTS "endDate" TIMESTAMP(3)',
+    'ALTER TABLE happy_hour_rules ADD COLUMN IF NOT EXISTS "scheduleSlots" JSONB',
   ]
   for (const statement of statements) await prisma.$executeRawUnsafe(statement)
   console.log('Flexible Bar promotion fields are ready.')

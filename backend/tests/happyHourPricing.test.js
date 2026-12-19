@@ -27,6 +27,27 @@ test('weekend days are selectable and an empty day list means every day', () => 
   assert.equal(isHappyHourActive(rule({ daysOfWeek: '' }), new Date('2026-12-13T14:00:00.000Z'), 'Africa/Kampala'), true)
 })
 
+test('one promotion can run separate weekly windows for Friday and Saturday year-round', () => {
+  const scheduled = rule({ scheduleSlots: [
+    { mode: 'weekly', daysOfWeek: '5', startTime: '19:00', endTime: '23:00' },
+    { mode: 'weekly', daysOfWeek: '6', startTime: '20:00', endTime: '23:30' },
+  ] })
+  assert.equal(isHappyHourActive(scheduled, new Date('2026-12-11T16:30:00.000Z'), 'Africa/Kampala'), true)
+  assert.equal(isHappyHourActive(scheduled, new Date('2026-12-12T17:30:00.000Z'), 'Africa/Kampala'), true)
+  assert.equal(isHappyHourActive(scheduled, new Date('2026-12-13T17:30:00.000Z'), 'Africa/Kampala'), false)
+  assert.equal(isHappyHourActive(scheduled, new Date('2027-12-10T16:30:00.000Z'), 'Africa/Kampala'), true)
+})
+
+test('one-off promotion dates and recurrence date windows are enforced independently', () => {
+  const oneOff = rule({ scheduleSlots: [{ mode: 'date', date: '2026-12-13', startTime: '20:00', endTime: '22:00' }] })
+  assert.equal(isHappyHourActive(oneOff, new Date('2026-12-13T17:30:00.000Z'), 'Africa/Kampala'), true)
+  assert.equal(isHappyHourActive(oneOff, new Date('2026-12-20T17:30:00.000Z'), 'Africa/Kampala'), false)
+
+  const limitedWeekly = rule({ scheduleSlots: [{ mode: 'weekly', daysOfWeek: '5', startTime: '19:00', endTime: '23:00', startDate: '2026-12-01', endDate: '2026-12-31' }] })
+  assert.equal(isHappyHourActive(limitedWeekly, new Date('2026-12-11T16:30:00.000Z'), 'Africa/Kampala'), true)
+  assert.equal(isHappyHourActive(limitedWeekly, new Date('2027-01-01T16:30:00.000Z'), 'Africa/Kampala'), false)
+})
+
 test('percentage and fixed discounts are capped at the item line total', () => {
   assert.equal(happyHourSaving(10000, 2, rule()), 4000)
   assert.equal(happyHourSaving(100, 1, rule({ discountType: 'fixed', discountValue: 150 })), 100)

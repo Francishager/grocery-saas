@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import ts from 'typescript'
 
 const source = await readFile(new URL('../src/lib/barPromotionPricing.ts', import.meta.url), 'utf8')
+const promotionPage = await readFile(new URL('../src/pages/RestaurantPage.tsx', import.meta.url), 'utf8')
 const javascript = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText
@@ -42,6 +43,16 @@ test('selected-item bundle estimate mixes only the chosen promotional Bar items'
   ]
   assert.equal(pricing.calculateBarOrderTotal(lines), 2300)
   assert.equal(pricing.calculateBarOrderTotal([lines[0], lines[2]]), 2000)
+})
+
+test('promotion schedules support multiple weekday windows, daily repeats, and one-off dates', () => {
+  assert.match(promotionPage, /scheduleSlots: \[\{ mode: 'daily'/)
+  assert.match(promotionPage, /Add schedule/)
+  assert.match(promotionPage, /<SelectItem value="weekly">Selected days each week<\/SelectItem>/)
+  assert.match(promotionPage, /<SelectItem value="date">One calendar date<\/SelectItem>/)
+  assert.match(promotionPage, /scheduleSlots, discountPercent/)
+  assert.match(promotionPage, /Ends on \(optional\)/)
+  assert.match(promotionPage, /happyHourScheduleLabel\(h\.scheduleSlots, h\)/)
 })
 
 test('selected-item bundle replaces overlapping item offers for its bundled units', () => {

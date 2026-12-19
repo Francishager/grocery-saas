@@ -38,6 +38,36 @@ function timeMinutes(value) {
 
 export function isHappyHourActive(rule, now = new Date(), timezone = 'Africa/Kampala') {
   if (!rule?.isActive) return false
+  if (Array.isArray(rule.scheduleSlots) && rule.scheduleSlots.length) {
+    let local
+    try { local = localScheduleParts(now, timezone) } catch { local = localScheduleParts(now, 'Africa/Kampala') }
+    return rule.scheduleSlots.some(slot => {
+      const start = timeMinutes(slot?.startTime)
+      const end = timeMinutes(slot?.endTime)
+      if (start == null || end == null) return false
+      if (slot.mode === 'date') {
+        const scheduledDate = dateKey(slot.date)
+        if (!scheduledDate) return false
+        if (local.date === scheduledDate) return start <= end ? local.minutes >= start && local.minutes < end : local.minutes >= start
+        if (start > end && local.minutes < end) {
+          const previousDay = new Date(`${local.date}T12:00:00.000Z`)
+          previousDay.setUTCDate(previousDay.getUTCDate() - 1)
+          return previousDay.toISOString().slice(0, 10) === scheduledDate
+        }
+        return false
+      }
+      const slotRule = {
+        ...rule,
+        scheduleSlots: null,
+        startTime: slot.startTime,
+        endTime: slot.endTime,
+        daysOfWeek: slot.mode === 'weekly' ? slot.daysOfWeek : null,
+        startDate: slot.startDate || null,
+        endDate: slot.endDate || null,
+      }
+      return isHappyHourActive(slotRule, now, timezone)
+    })
+  }
   const start = timeMinutes(rule.startTime)
   const end = timeMinutes(rule.endTime)
   if (start == null || end == null) return false

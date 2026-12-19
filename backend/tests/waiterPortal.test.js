@@ -71,6 +71,16 @@ test('waiter receipt history is tenant/waiter scoped, date ordered, and keyset p
   assert.ok(orders.includes('hasMore'));
 });
 
+test('Bar promotions persist validated recurring and calendar-date schedules without removing legacy dates', async () => {
+  const source = await read('../routes/restaurant.js');
+  const schema = await read('../src/scripts/ensure-bar-promotion-flex-schema.js');
+  assert.ok(source.includes('const slots = rule.scheduleSlots'));
+  assert.ok(source.includes("slot.mode === 'date'"));
+  assert.ok(source.includes('scheduleSlots }'));
+  assert.ok(source.includes('scheduleSlots: req.body.scheduleSlots'));
+  assert.ok(schema.includes('"scheduleSlots" JSONB'));
+});
+
 test('waiter order submission honors Bar promotions when Restaurant and Bar are both enabled', async () => {
   const source = await read('../routes/restaurant.js');
   const create = source.match(/router\.post\('\/waiter-session\/orders'[\s\S]*?\n\}\)/)?.[0] || '';
