@@ -344,8 +344,13 @@ export default function ManufacturingPage() {
 
   const deleteOrder = async (id: string) => {
     try {
-      await apiFetch(`/api/manufacturing/orders/${id}`, { method: 'DELETE' })
-    } catch {}
+      const res = await apiFetch(`/api/manufacturing/orders/${id}`, { method: 'DELETE' })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || data.message || 'Failed to delete order')
+      toast({ title: 'Order deleted' })
+    } catch (e: any) {
+      toast({ variant: 'destructive', title: 'Failed to delete order', description: e?.message })
+    }
     await loadData()
   }
 

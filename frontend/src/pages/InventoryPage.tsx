@@ -785,7 +785,8 @@ export default function InventoryPage() {
             duration: formData.duration,
             updatedAt: new Date().toISOString(),
           })
-          await queueMutation('products', 'update', String(editingItem.id), queuedProductData(offlineBarcode, Number(editingItem.quantity ?? 0)))
+          const { quantity: _queuedQty, ...queuedUpdateData } = queuedProductData(offlineBarcode, Number(editingItem.quantity ?? 0))
+          await queueMutation('products', 'update', String(editingItem.id), queuedUpdateData)
         }
         toast({ title: 'Item updated successfully' })
       } else {

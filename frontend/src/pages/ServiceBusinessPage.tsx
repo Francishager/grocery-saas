@@ -342,7 +342,10 @@ export default function ServiceBusinessPage({ initialTab }: { initialTab?: strin
     setShowContractModal(false); setContractForm({ contractNo: '', customerId: '', title: '', description: '', serviceCategory: '', startDate: '', endDate: '', renewalDate: '', autoRenew: false, value: 0, billingCycle: 'monthly', discountPercent: 0, terms: '' }); loadData() } catch { toast({ variant: 'destructive', title: 'Failed to create contract' }) }
   }
   const updateApptStatus = async (id: string, status: string) => {
-    await apiFetch(`/api/service/appointments/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) }); loadData()
+    try {
+      await apiFetch(`/api/service/appointments/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) })
+      await loadData()
+    } catch (error) { toast({ variant: 'destructive', title: error instanceof Error ? error.message : 'Unable to update appointment' }) }
   }
   const openSalonAssignment = (appointment: Appointment) => {
     setAssignmentFor(appointment)
@@ -369,7 +372,10 @@ export default function ServiceBusinessPage({ initialTab }: { initialTab?: strin
     } finally { setSavingAssignment(false) }
   }
   const updateWOStatus = async (id: string, status: string) => {
-    await apiFetch(`/api/service/work-orders/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) }); loadData()
+    try {
+      await apiFetch(`/api/service/work-orders/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) })
+      await loadData()
+    } catch (error) { toast({ variant: 'destructive', title: error instanceof Error ? error.message : 'Unable to update work order' }) }
   }
   const deleteAppt = async (id: string) => { try { await apiFetch(`/api/service/appointments/${id}`, { method: 'DELETE' }); loadData() } catch (error) { toast({ variant: 'destructive', title: error instanceof Error ? error.message : 'Unable to delete appointment' }) } }
   const deleteWO = async (id: string) => { try { await apiFetch(`/api/service/work-orders/${id}`, { method: 'DELETE' }) } catch {} ; loadData() }

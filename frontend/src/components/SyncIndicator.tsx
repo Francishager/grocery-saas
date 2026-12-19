@@ -28,21 +28,27 @@ export function SyncIndicator() {
           className={`flex items-center gap-1.5 rounded-full px-2 py-1 font-medium transition-colors ${
             isSyncing
               ? 'bg-blue-500/10 text-blue-600'
-              : stats.pending > 0
-                ? 'bg-amber-500/10 text-amber-600'
-                : 'bg-slate-500/10 text-slate-600'
+              : stats.failed > 0
+                ? 'bg-red-500/10 text-red-600'
+                : stats.pending > 0
+                  ? 'bg-amber-500/10 text-amber-600'
+                  : 'bg-slate-500/10 text-slate-600'
           } hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50`}
-          title={stats.lastPull ? `Last synced: ${new Date(stats.lastPull).toLocaleString()}` : 'Not yet synced'}
+          title={stats.failed > 0
+            ? `${stats.failed} offline change${stats.failed === 1 ? '' : 's'} failed to sync and will keep retrying. Check your connection or contact support.`
+            : stats.lastPull ? `Last synced: ${new Date(stats.lastPull).toLocaleString()}` : 'Not yet synced'}
         >
           {isSyncing ? (
             <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+          ) : stats.failed > 0 ? (
+            <CloudOff className="h-3.5 w-3.5" />
           ) : stats.pending > 0 ? (
             <CloudOff className="h-3.5 w-3.5" />
           ) : (
             <CheckCircle2 className="h-3.5 w-3.5" />
           )}
           <span className="hidden sm:inline">
-            {isSyncing ? 'Syncing...' : stats.pending > 0 ? `${stats.pending} pending` : 'Synced'}
+            {isSyncing ? 'Syncing...' : stats.failed > 0 ? `${stats.failed} sync failed` : stats.pending > 0 ? `${stats.pending} pending` : 'Synced'}
           </span>
         </button>
       )}

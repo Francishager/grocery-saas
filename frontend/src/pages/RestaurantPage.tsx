@@ -636,7 +636,12 @@ export default function RestaurantPage() {
     } catch (e) { console.error(e) }
   }
   const updateOrderStatus = async (id: string, status: string) => {
-    try { const res = await apiFetch(`/api/restaurant/orders/${id}/status`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) }); if (res.ok) { toast({ title: `Order ${status}` }); fetchOrders(); void refreshTableOccupancy(); if (tab === 'kitchen' || tab === 'bar') fetchKitchen() } } catch (e) { console.error(e) }
+    try {
+      const res = await apiFetch(`/api/restaurant/orders/${id}/status`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || `Could not mark order ${status}`)
+      toast({ title: `Order ${status}` }); fetchOrders(); void refreshTableOccupancy(); if (tab === 'kitchen' || tab === 'bar') fetchKitchen()
+    } catch (e) { toast({ variant: 'destructive', title: e instanceof Error ? e.message : `Could not mark order ${status}` }) }
   }
   const printPaidReceipt = async (saleId: string, barOrderCreatedAt?: string) => {
     try {
@@ -705,7 +710,12 @@ export default function RestaurantPage() {
   const openMoveModal = (o: Order) => { setMoveOrder(o); setOrderForm({ ...orderForm, tableId: '' }); setShowMoveModal(true) }
   const openSplitModal = (o: Order) => { setSplitOrder(o); setSplitForm([{ itemIds: [], paymentMethod: 'cash', tipAmount: 0 }]); setShowSplitModal(true) }
   const updateItemStatus = async (orderId: string, itemId: string, status: string) => {
-    try { await apiFetch(`/api/restaurant/orders/${orderId}/items/${itemId}/status`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) }); fetchKitchen() } catch (e) { console.error(e) }
+    try {
+      const res = await apiFetch(`/api/restaurant/orders/${orderId}/items/${itemId}/status`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || `Could not mark item ${status}`)
+      fetchKitchen()
+    } catch (e) { toast({ variant: 'destructive', title: e instanceof Error ? e.message : `Could not mark item ${status}` }) }
   }
 
   const uploadMenuImage = async (productId: string, file?: File) => {

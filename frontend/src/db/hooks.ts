@@ -73,7 +73,7 @@ export function useSyncStatus(): SyncStatus {
 
 // Sync stats — pending queue count + last pull time
 export function useSyncStats() {
-  const [stats, setStats] = useState({ pending: 0, lastPull: null as string | null })
+  const [stats, setStats] = useState({ pending: 0, failed: 0, lastPull: null as string | null })
 
   useEffect(() => {
     let active = true

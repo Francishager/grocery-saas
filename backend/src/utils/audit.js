@@ -164,16 +164,24 @@ export function auditMiddleware() {
 
     const originalEnd = res.end.bind(res);
     let responseBody = "";
+    const maxResponseCapture = 64 * 1024;
+    const captureResponseChunk = (chunk) => {
+      if (!chunk || responseBody.length >= maxResponseCapture) return;
+      const text = typeof chunk === "string"
+        ? chunk
+        : (Buffer.isBuffer(chunk) || chunk instanceof Uint8Array ? Buffer.from(chunk).toString("utf8") : "");
+      if (text) responseBody += text.slice(0, maxResponseCapture - responseBody.length);
+    };
 
     // Capture response body
     const originalWrite = res.write.bind(res);
     res.write = function (chunk, ...args) {
-      if (typeof chunk === "string") responseBody += chunk;
+      captureResponseChunk(chunk);
       return originalWrite(chunk, ...args);
     };
 
     res.end = function (chunk, ...args) {
-      if (typeof chunk === "string") responseBody += chunk;
+      captureResponseChunk(chunk);
 
       // Audit all mutating requests (both success and failure) if an actor is authenticated.
       // Waiter-portal sessions authenticate via req.waiterSession instead of req.user.
@@ -190,7 +198,7 @@ export function auditMiddleware() {
           : req.method === "DELETE" ? "delete" : "update";
 
         const model = extractModel(req.originalUrl);
-        const recordId = extractRecordId(req);
+        const recordId = extractRecordId(req) || (res.statusCode < 400 ? extractResponseRecordId(responseBody, model) : null);
         const isSaaSAdmin = actor.role === "saas_admin";
         const isPlatformRoute = req.originalUrl.includes("/api/admin") || req.originalUrl.includes("/api/platform");
         const isSensitiveOperation = isSensitive(req.originalUrl, action, model);
@@ -342,6 +350,27 @@ function extractRecordId(req) {
     if (/^c[a-z0-9]{20,}$/i.test(segment) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(segment) || /^\d{1,20}$/.test(segment)) {
       return segment;
     }
+  }
+  return null;
+}
+
+export function extractResponseRecordId(responseBody, model) {
+  if (!responseBody) return null;
+  try {
+    const payload = JSON.parse(responseBody);
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+    if (typeof payload.id === "string" && payload.id) return payload.id;
+
+    const modelKey = String(model || "").replace(/[^a-z0-9]/gi, "").toLowerCase();
+    const candidates = [modelKey, `${modelKey}s`, "record", "data", "result"];
+    for (const key of candidates) {
+      const value = payload[key];
+      if (value && typeof value === "object" && !Array.isArray(value) && typeof value.id === "string" && value.id) {
+        return value.id;
+      }
+    }
+  } catch {
+    return null;
   }
   return null;
 }

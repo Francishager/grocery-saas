@@ -53,27 +53,45 @@ export default function AgriculturePage() {
 
   useEffect(() => { loadData() }, [loadData])
 
+  const submit = async (path: string, body: any, successTitle: string, reset: () => void) => {
+    const res = await apiFetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      throw new Error(data?.error || data?.message || `Server rejected the request (${res.status})`)
+    }
+    reset()
+    loadData()
+    toast({ title: successTitle })
+  }
   const createField = async () => {
     if (!fieldForm.name.trim()) { toast({ variant: 'destructive', title: 'Field name is required' }); return }
-    try { await apiFetch('/api/agriculture/fields', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fieldForm) }); setShowFieldModal(false); setFieldForm({ name: '', areaSize: 0, areaUnit: 'acre', cropType: '', notes: '' }); loadData() } catch { toast({ variant: 'destructive', title: 'Failed to create field' }) }
+    try { await submit('/api/agriculture/fields', fieldForm, 'Field created', () => { setShowFieldModal(false); setFieldForm({ name: '', areaSize: 0, areaUnit: 'acre', cropType: '', notes: '' }) }) } catch (e: any) { toast({ variant: 'destructive', title: 'Failed to create field', description: e?.message }) }
   }
   const createLivestock = async () => {
     if (!livestockForm.name.trim()) { toast({ variant: 'destructive', title: 'Livestock name is required' }); return }
     if (livestockForm.count < 1) { toast({ variant: 'destructive', title: 'Count must be at least 1' }); return }
-    try { await apiFetch('/api/agriculture/livestock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(livestockForm) }); setShowLivestockModal(false); setLivestockForm({ name: '', type: 'cattle', breed: '', count: 0, notes: '' }); loadData() } catch { toast({ variant: 'destructive', title: 'Failed to create livestock' }) }
+    try { await submit('/api/agriculture/livestock', livestockForm, 'Livestock added', () => { setShowLivestockModal(false); setLivestockForm({ name: '', type: 'cattle', breed: '', count: 0, notes: '' }) }) } catch (e: any) { toast({ variant: 'destructive', title: 'Failed to create livestock', description: e?.message }) }
   }
   const createHarvest = async () => {
     if (!harvestForm.productName.trim()) { toast({ variant: 'destructive', title: 'Product name is required' }); return }
     if (harvestForm.quantity < 1) { toast({ variant: 'destructive', title: 'Quantity must be at least 1' }); return }
-    try { await apiFetch('/api/agriculture/harvests', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(harvestForm) }); setShowHarvestModal(false); setHarvestForm({ fieldId: '', livestockId: '', type: 'crop', productName: '', productId: '', quantity: 0, unit: 'kg', quality: '' }); loadData() } catch { toast({ variant: 'destructive', title: 'Failed to record harvest' }) }
+    try { await submit('/api/agriculture/harvests', harvestForm, 'Harvest recorded', () => { setShowHarvestModal(false); setHarvestForm({ fieldId: '', livestockId: '', type: 'crop', productName: '', productId: '', quantity: 0, unit: 'kg', quality: '' }) }) } catch (e: any) { toast({ variant: 'destructive', title: 'Failed to record harvest', description: e?.message }) }
   }
   const createExpense = async () => {
     if (!expenseForm.description.trim()) { toast({ variant: 'destructive', title: 'Description is required' }); return }
     if (expenseForm.amount <= 0) { toast({ variant: 'destructive', title: 'Amount must be greater than 0' }); return }
-    try { await apiFetch('/api/agriculture/expenses', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...expenseForm, cashAccountId: expenseForm.cashAccountId || undefined }) }); setShowExpenseModal(false); setExpenseForm({ fieldId: '', livestockId: '', category: 'seeds', description: '', amount: 0, paymentMethod: 'cash', cashAccountId: '' }); loadData() } catch { toast({ variant: 'destructive', title: 'Failed to add expense' }) }
+    try { await submit('/api/agriculture/expenses', { ...expenseForm, cashAccountId: expenseForm.cashAccountId || undefined }, 'Expense added', () => { setShowExpenseModal(false); setExpenseForm({ fieldId: '', livestockId: '', category: 'seeds', description: '', amount: 0, paymentMethod: 'cash', cashAccountId: '' }) }) } catch (e: any) { toast({ variant: 'destructive', title: 'Failed to add expense', description: e?.message }) }
   }
-  const deleteField = async (id: string) => { try { await apiFetch(`/api/agriculture/fields/${id}`, { method: 'DELETE' }) } catch {} ; loadData() }
-  const deleteLivestock = async (id: string) => { try { await apiFetch(`/api/agriculture/livestock/${id}`, { method: 'DELETE' }) } catch {} ; loadData() }
+  const remove = async (path: string) => {
+    const res = await apiFetch(path, { method: 'DELETE' })
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      throw new Error(data?.error || data?.message || `Server rejected the request (${res.status})`)
+    }
+    loadData()
+  }
+  const deleteField = async (id: string) => { try { await remove(`/api/agriculture/fields/${id}`) } catch (e: any) { toast({ variant: 'destructive', title: 'Failed to delete field', description: e?.message }) } }
+  const deleteLivestock = async (id: string) => { try { await remove(`/api/agriculture/livestock/${id}`) } catch (e: any) { toast({ variant: 'destructive', title: 'Failed to delete livestock', description: e?.message }) } }
 
   const totalExpenses = expenses.reduce((s, e) => s + e.amount, 0)
   const totalHarvestQty = harvests.reduce((s, h) => s + h.quantity, 0)

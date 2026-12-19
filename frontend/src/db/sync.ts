@@ -554,6 +554,20 @@ export function initSync(): void {
     setStatus('offline')
   })
 
+  // Connectivity can recover without an 'online' event (server outage, captive
+  // portal, flaky Wi-Fi). Retry queued pushes periodically so offline saves are
+  // not stranded until the next reload.
+  setInterval(() => {
+    if (businessSwitchSyncPaused) return
+    if (navigator.onLine) void pushQueue().catch(() => {})
+  }, 60000)
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && navigator.onLine && !businessSwitchSyncPaused) {
+      void syncAll().catch(() => {})
+    }
+  })
+
   // Initial sync on app load
   if (navigator.onLine) {
     syncAll()
@@ -564,8 +578,12 @@ export function initSync(): void {
 
 // ─── Stats for UI ───
 
-export async function getSyncStats(): Promise<{ pending: number; lastPull: string | null }> {
-  const pending = await db.syncQueue.count()
+export async function getSyncStats(): Promise<{ pending: number; failed: number; lastPull: string | null }> {
+  const items = await db.syncQueue.toArray()
   const meta = await db.syncMeta.get('lastPull')
-  return { pending, lastPull: meta?.value || null }
+  return {
+    pending: items.length,
+    failed: items.filter(i => (i.attempts || 0) > 0).length,
+    lastPull: meta?.value || null,
+  }
 }
