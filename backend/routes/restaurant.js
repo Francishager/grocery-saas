@@ -549,7 +549,7 @@ router.get('/waiter-session/menu', waiterSessionRequired, async (req, res) => {
       hasActiveOrders: table.orders.length > 0 || tables.some(child => child.mergedWith === table.id && child.orders.length > 0),
       mergedTables: tables.filter(child => child.mergedWith === table.id).map(({ id, name, capacity }) => ({ id, name, capacity })),
     })) : []
-    res.json({ entries: annotateHappyHourEntries(entries, happyHourRules), tables: availableTables, tableManagement, barOnly, happyHourEnabled: hasFeatureAccess(features, 'bar.happy_hour'), business: { name: tenant.name, address: tenant.address, phone: tenant.phone, email: tenant.email, logo: tenant.logo, currency: tenant.currency, receiptFooter: tenant.receiptFooter } })
+    res.json({ entries: annotateHappyHourEntries(entries, happyHourRules), tables: availableTables, tableManagement, barOnly, happyHourEnabled: hasFeatureAccess(features, 'bar.happy_hour') || hasFeatureAccess(features, 'restaurant.happy_hour'), business: { name: tenant.name, address: tenant.address, phone: tenant.phone, email: tenant.email, logo: tenant.logo, currency: tenant.currency, receiptFooter: tenant.receiptFooter } })
   } catch (error) { handleBranchError(res, error) }
 })
 

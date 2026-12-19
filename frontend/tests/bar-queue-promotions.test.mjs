@@ -26,6 +26,16 @@ test('waiter cart estimate passes product IDs so selected-item bundles can mix e
   assert.match(waiterPage, /mix items listed under the same offer[\s\S]*?Only that offer’s eligible items count/)
 })
 
+test('waiter receipts and owner reprints preserve the saved Bar order timestamp', async () => {
+  const waiterPage = await read('../src/pages/auth/WaiterPortalPage.tsx')
+  const ownerPage = await read('../src/pages/RestaurantPage.tsx')
+  assert.match(waiterPage, /createdAt: order\.createdAt/)
+  assert.match(waiterPage, /label: 'Bar order date & time', value: new Date\(order\.createdAt\)\.toLocaleString\(\)/)
+  assert.match(ownerPage, /const printPaidReceipt = async \(saleId: string, barOrderCreatedAt\?: string\)/)
+  assert.match(ownerPage, /label: 'Bar order date & time', value: new Date\(barOrderCreatedAt\)\.toLocaleString\(\)/)
+  assert.match(ownerPage, /printPaidReceipt\(o\.saleId!, o\.items\.some\(item => item\.station === 'bar'\) \? o\.createdAt : undefined\)/)
+})
+
 test('Bar order cart stays below the app header and moves to a sticky right rail on wide screens', async () => {
   const page = await read('../src/pages/RestaurantPage.tsx')
   assert.match(page, /barWorkspace && canCreateOrder && orderItems\.length > 0 \? 'grid gap-5 xl:grid-cols-\[minmax\(0,1fr\)_20rem\]/)

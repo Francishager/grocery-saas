@@ -99,6 +99,15 @@ export default function WaiterPortalPage() {
     return () => window.clearInterval(timer)
   }, [isLogin, token, portal?.happyHourEnabled])
 
+  useEffect(() => {
+    if (isLogin || !token) return
+    const timer = window.setInterval(() => {
+      void waiterRequest('/orders', token).then((orderData: WaiterOrder[]) => setOrders(orderData))
+        .catch(() => {})
+    }, 20000)
+    return () => window.clearInterval(timer)
+  }, [isLogin, token])
+
   const groupedMenu = useMemo(() => portal?.entries.reduce<Record<string, MenuEntry[]>>((groups, entry) => {
     ;(groups[entry.category || 'Menu'] ||= []).push(entry)
     return groups
@@ -209,6 +218,7 @@ export default function WaiterPortalPage() {
     receipt.cashierLabel = 'Waiter'
     receipt.amountLabel = stage === 'ordered' ? 'ORDER TOTAL' : stage === 'bill' ? 'AMOUNT DUE' : 'TOTAL PAID'
     receipt.additionalDetails = [
+      { label: 'Bar order date & time', value: new Date(order.createdAt).toLocaleString() },
       { label: 'Order type', value: order.orderType.replace('_', ' ') },
       ...(order.table?.name ? [{ label: 'Table', value: `${order.table.name}${order.guestCount ? ` · ${order.guestCount} guests` : ''}` }] : []),
       ...(order.specialInstructions ? [{ label: 'Instructions', value: order.specialInstructions }] : []),
