@@ -70,6 +70,7 @@ export default function WaiterPortalPage() {
   const isLogin = location.pathname === '/waiter/login'
   const [sessionReady, setSessionReady] = useState(false)
   const [token, setToken] = useState(() => sessionStorage.getItem(SESSION_KEY) || '')
+  const activeTokenRef = useRef(token)
   const [code, setCode] = useState('')
   const [pin, setPin] = useState('')
   const [busy, setBusy] = useState(false)
@@ -103,7 +104,7 @@ export default function WaiterPortalPage() {
   }, [isAuthenticated, logout])
 
   const loadPortal = useCallback(async (sessionToken = token) => {
-    if (!sessionToken) return
+    if (!sessionToken || activeTokenRef.current !== sessionToken) return
     setBusy(true)
     setError('')
     try {
@@ -111,18 +112,20 @@ export default function WaiterPortalPage() {
         waiterRequest('/menu', sessionToken),
         waiterRequest('/orders?limit=30', sessionToken),
       ])
-      setPortal({ ...menuData, waiter: (await waiterRequest('/me', sessionToken)).waiter })
+      if (activeTokenRef.current !== sessionToken) return
+      setPortal(menuData as PortalData)
       const orderPage = orderData as WaiterOrdersPage
-      setOrders(current => mergeWaiterOrders(current, orderPage.orders || []))
+      setOrders(current => activeTokenRef.current === sessionToken ? mergeWaiterOrders(current, orderPage.orders || []) : current)
       if (!ordersInitialized.current) setHasMoreOrders(Boolean(orderPage.hasMore))
       ordersInitialized.current = true
       if (menuData.barOnly) setOrderType('bar')
       else if (!menuData.tables?.length && orderType === 'dine_in') setOrderType('takeaway')
     } catch (cause) {
+      if (activeTokenRef.current !== sessionToken) return
       const message = cause instanceof Error ? cause.message : 'Waiter session ended.'
       setError(message)
       if (/session expired|sign in again/i.test(message)) signOut()
-    } finally { setBusy(false) }
+    } finally { if (activeTokenRef.current === sessionToken) setBusy(false) }
   }, [token, orderType])
 
   useEffect(() => {
@@ -135,8 +138,9 @@ export default function WaiterPortalPage() {
     if (isLogin || !token || !portal?.happyHourEnabled) return
     const timer = window.setInterval(() => {
       void waiterRequest('/menu', token).then((menuData: PortalData) => {
-        setPortal(current => current ? { ...current, entries: menuData.entries } : current)
-      }).catch(cause => setError(cause instanceof Error ? cause.message : 'Could not refresh active offers.'))
+        if (activeTokenRef.current !== token) return
+        setPortal(current => activeTokenRef.current === token && current ? { ...current, entries: menuData.entries } : current)
+      }).catch(cause => { if (activeTokenRef.current === token) setError(cause instanceof Error ? cause.message : 'Could not refresh active offers.') })
     }, 10000)
     return () => window.clearInterval(timer)
   }, [isLogin, token, portal?.happyHourEnabled])
@@ -145,7 +149,7 @@ export default function WaiterPortalPage() {
     if (isLogin || !token) return
     const timer = window.setInterval(() => {
       void waiterRequest('/orders?limit=30', token).then((orderData: WaiterOrdersPage) => {
-        setOrders(current => mergeWaiterOrders(current, orderData.orders || []))
+        setOrders(current => activeTokenRef.current === token ? mergeWaiterOrders(current, orderData.orders || []) : current)
       })
         .catch(() => {})
     }, 20000)
@@ -214,6 +218,7 @@ export default function WaiterPortalPage() {
   }, [orders, portal?.business.timezone])
 
   function signOut() {
+    activeTokenRef.current = ''
     sessionStorage.removeItem(SESSION_KEY)
     setToken('')
     setPortal(null)
@@ -235,6 +240,20 @@ export default function WaiterPortalPage() {
       })
       const data = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(data.error || 'Could not sign in.')
+      activeTokenRef.current = data.token
+      setPortal(null)
+      setOrders([])
+      setHasMoreOrders(false)
+      setLoadingOlderOrders(false)
+      ordersInitialized.current = false
+      setOrderType('dine_in')
+      setTableId('')
+      setGuestCount(1)
+      setInstructions('')
+      setQuantities({})
+      setOrderQuote(null)
+      setQuoteError('')
+      setStatusMessage('')
       sessionStorage.setItem(SESSION_KEY, data.token)
       setToken(data.token)
       setPin('')
@@ -251,6 +270,7 @@ export default function WaiterPortalPage() {
     setError('')
     try {
       const created = await waiterRequest('/orders', token, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderType, tableId: orderType === 'dine_in' || portal?.barOnly ? tableId || null : null, guestCount, specialInstructions: instructions, items }) })
+      if (activeTokenRef.current !== token) return
       setQuantities({})
       setOrderQuote(null)
       setInstructions('')
@@ -268,11 +288,13 @@ export default function WaiterPortalPage() {
     try {
       const cursor = orders[orders.length - 1].id
       const page = await waiterRequest(`/orders?limit=30&cursor=${encodeURIComponent(cursor)}`, token) as WaiterOrdersPage
-      setOrders(current => mergeWaiterOrders(current, page.orders || []))
-      setHasMoreOrders(Boolean(page.hasMore))
+      if (activeTokenRef.current !== token) return
+      setOrders(current => activeTokenRef.current === token ? mergeWaiterOrders(current, page.orders || []) : current)
+      setHasMoreOrders(activeTokenRef.current === token && Boolean(page.hasMore))
     } catch (cause) {
+      if (activeTokenRef.current !== token) return
       setError(cause instanceof Error ? cause.message : 'Older receipts could not be loaded.')
-    } finally { setLoadingOlderOrders(false) }
+    } finally { if (activeTokenRef.current === token) setLoadingOlderOrders(false) }
   }
 
   async function mergeTables() {
@@ -354,6 +376,7 @@ export default function WaiterPortalPage() {
     setError('')
     try {
       await waiterRequest(`/orders/${orderId}/served`, token, { method: 'POST' })
+      if (activeTokenRef.current !== token) return
       const served = orders.find(order => order.id === orderId)
       if (served) printStageReceipt({ ...served, status: 'served' }, 'bill')
       await loadPortal(token)

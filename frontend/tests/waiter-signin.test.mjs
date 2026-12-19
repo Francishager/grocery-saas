@@ -11,6 +11,21 @@ test('waiter sign-in requests only the waiter code and PIN', async () => {
   assert.ok(!page.includes('Business URL / slug'))
 })
 
+test('waiter account changes clear prior orders and ignore responses from the previous session', async () => {
+  const page = await read('../src/pages/auth/WaiterPortalPage.tsx')
+  assert.match(page, /activeTokenRef\.current = data\.token[\s\S]*?setOrders\(\[\]\)[\s\S]*?ordersInitialized\.current = false[\s\S]*?setToken\(data\.token\)/)
+  assert.match(page, /activeTokenRef\.current !== sessionToken\) return/)
+  assert.match(page, /activeTokenRef\.current === token \? mergeWaiterOrders/)
+})
+
+test('waiter portal bootstrap avoids a separate identity request', async () => {
+  const page = await read('../src/pages/auth/WaiterPortalPage.tsx')
+  const route = await read('../../backend/routes/restaurant.js')
+  assert.match(page, /const \[menuData, orderData\] = await Promise\.all\(/)
+  assert.doesNotMatch(page, /waiterRequest\('\/me'/)
+  assert.match(route, /waiter: \{ id: waiter\.id, name: waiter\.name, canManageTables: waiter\.canManageTables \}/)
+})
+
 test('waiter menu and order item names wrap instead of being truncated', async () => {
   const page = await read('../src/pages/auth/WaiterPortalPage.tsx')
   assert.match(page, /<p className="col-span-2 min-w-0 break-words whitespace-normal text-base font-semibold leading-snug">\{entry\.product\.name\}/)
