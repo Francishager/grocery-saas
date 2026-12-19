@@ -460,7 +460,7 @@ function App() {
           <Route path="salon/reminders" element={<FeatureGuard feature="salon_spa"><FeatureGuard feature="salon.booking_reminders" permission={servicePagePermissions('appointments')}><SalonAdvancedPage section="reminders" /></FeatureGuard></FeatureGuard>} />
           <Route path="salon/packages" element={<FeatureGuard feature="salon_spa"><FeatureGuard feature="salon.packages" permission="canViewSalonPackages"><SalonAdvancedPage section="packages" /></FeatureGuard></FeatureGuard>} />
           <Route path="salon/reports" element={<FeatureGuard feature="salon_spa"><FeatureGuard feature="salon.analytics" permission="canViewSalonReports"><SalonAdvancedPage section="reports" /></FeatureGuard></FeatureGuard>} />
-          <Route path="reports" element={<FeatureGuard feature={['reports', 'property_management.landlord', 'property_management.agent']}><ReportsPage /></FeatureGuard>} />
+          <Route path="reports" element={<FeatureGuard feature={['reports', 'restaurant.reports', 'bar.reports', 'property_management.landlord', 'property_management.agent']}><ReportsPage /></FeatureGuard>} />
           <Route path="audit" element={<FeatureGuard feature="audit"><AuditLogPage /></FeatureGuard>} />
           <Route path="branches" element={<FeatureGuard feature="multi_branch"><BranchesPage /></FeatureGuard>} />
           <Route path="trash" element={<TrashPage />} />

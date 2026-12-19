@@ -191,7 +191,7 @@ const navItems = [
   { to: '/tenant/communication', label: 'Communication', icon: Bell, feature: 'communication', permission: 'canViewCommunication' },
   { to: '/tenant/integrations', label: 'Integrations', icon: Plug, feature: 'integrations', permission: 'canViewSettings' },
   { to: '/tenant/payments', label: 'JibuSales Pay', icon: CreditCard, feature: 'jibusales_pay', permission: 'canViewPayments' },
-  { to: '/tenant/reports', label: 'Reports', icon: TrendingUp, feature: 'reports', permission: GRANULAR_REPORT_PERMISSION_KEYS, isReports: true },
+  { to: '/tenant/reports', label: 'Reports', icon: TrendingUp, feature: ['reports', 'restaurant.reports', 'bar.reports'], permission: GRANULAR_REPORT_PERMISSION_KEYS, isReports: true },
   { to: '/tenant/audit', label: 'Audit Log', icon: ClipboardList, feature: 'audit', permission: 'canViewAuditReport' },
   { to: '/tenant/settings', label: 'Business Settings', icon: Settings, permission: 'canViewSettings', feature: 'settings', isSettings: true },
   { to: '/tenant/data-importer', label: 'Data Importer', icon: FileSpreadsheet, permission: 'canImportInventory', feature: 'developer.data_importer' },
@@ -199,7 +199,7 @@ const navItems = [
 ]
 
 interface ReportSubItem { id: string; label: string; permission?: string; capability?: keyof BusinessProfile }
-interface ReportCategoryDef { id: string; label: string; icon: ComponentType<{ className?: string }>; permission: string | string[]; feature?: string; capability?: keyof BusinessProfile; items: ReportSubItem[] }
+interface ReportCategoryDef { id: string; label: string; icon: ComponentType<{ className?: string }>; permission: string | string[]; feature?: string | string[]; capability?: keyof BusinessProfile; items: ReportSubItem[] }
 
 const reportCategories: ReportCategoryDef[] = [
   {
@@ -329,6 +329,19 @@ const reportCategories: ReportCategoryDef[] = [
       { id: 'rentalsReturns', label: 'Rental Returns Report' },
       { id: 'rentalsDaily', label: 'Daily Rental Report' },
       { id: 'rentalsMonthly', label: 'Monthly Rental Report' },
+    ],
+  },
+  {
+    id: 'hospitality', label: 'Restaurant & Bar Reports', icon: UtensilsCrossed,
+    permission: ['canViewRestaurant', 'canViewBarOrders'], capability: 'hospitality', feature: ['restaurant.reports', 'bar.reports'],
+    items: [
+      { id: 'hospitalitySalesSummary', label: 'Hospitality Sales Summary' },
+      { id: 'hospitalitySalesByDay', label: 'Daily Sales' },
+      { id: 'hospitalityByOrderType', label: 'Sales by Order Type' },
+      { id: 'hospitalityPaymentMethods', label: 'Sales by Payment Method' },
+      { id: 'hospitalityTopItems', label: 'Top Selling Menu Items' },
+      { id: 'hospitalityOrdersByWaiter', label: 'Bar Orders by Waiter' },
+      { id: 'hospitalityWaiterSummary', label: 'Waiter Order Summary' },
     ],
   },
   {
