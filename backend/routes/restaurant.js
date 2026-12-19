@@ -570,7 +570,7 @@ router.get('/waiter-session/menu', waiterSessionRequired, async (req, res) => {
       hasActiveOrders: table.orders.length > 0 || tables.some(child => child.mergedWith === table.id && child.orders.length > 0),
       mergedTables: tables.filter(child => child.mergedWith === table.id).map(({ id, name, capacity }) => ({ id, name, capacity })),
     })) : []
-    res.json({ entries: annotateHappyHourEntries(entries, happyHourRules), tables: availableTables, tableManagement, barOnly, happyHourEnabled: hasFeatureAccess(features, 'bar.happy_hour') || hasFeatureAccess(features, 'restaurant.happy_hour'), business: { name: tenant.name, address: tenant.address, phone: tenant.phone, email: tenant.email, logo: tenant.logo, currency: tenant.currency, receiptFooter: tenant.receiptFooter } })
+    res.json({ entries: annotateHappyHourEntries(entries, happyHourRules), tables: availableTables, tableManagement, barOnly, happyHourEnabled: hasFeatureAccess(features, 'bar.happy_hour') || hasFeatureAccess(features, 'restaurant.happy_hour'), business: { name: tenant.name, address: tenant.address, phone: tenant.phone, email: tenant.email, logo: tenant.logo, currency: tenant.currency, receiptFooter: tenant.receiptFooter, timezone: tenant.timezone } })
   } catch (error) { handleBranchError(res, error) }
 })
 
@@ -623,17 +623,37 @@ router.post('/waiter-session/tables/:id/unmerge', waiterSessionRequired, waiterT
 router.get('/waiter-session/orders', waiterSessionRequired, async (req, res) => {
   try {
     const { tenant, waiter } = req.waiterSession
+    const limitValue = Number.parseInt(String(req.query.limit || '30'), 10)
+    const limit = Number.isInteger(limitValue) ? Math.max(1, Math.min(limitValue, 50)) : 30
+    const cursorId = typeof req.query.cursor === 'string' ? req.query.cursor.trim() : ''
+    const cursorOrder = cursorId ? await prisma.restaurantOrder.findFirst({
+      where: orderScopeWhere({ tenantId: tenant.id, branchId: waiter.branchId }, { id: cursorId, waiterId: waiter.id }),
+      select: { id: true, createdAt: true },
+    }) : null
+    if (cursorId && !cursorOrder) return res.status(404).json({ error: 'The receipt history cursor is no longer available.' })
+    const where = orderScopeWhere({ tenantId: tenant.id, branchId: waiter.branchId }, { waiterId: waiter.id })
+    if (cursorOrder) {
+      where.AND = [...(where.AND || []), { OR: [
+        { createdAt: { lt: cursorOrder.createdAt } },
+        { createdAt: cursorOrder.createdAt, id: { lt: cursorOrder.id } },
+      ] }]
+    }
     const orders = await prisma.restaurantOrder.findMany({
-      where: orderScopeWhere({ tenantId: tenant.id, branchId: waiter.branchId }, { waiterId: waiter.id }),
+      where,
       select: { id: true, orderNo: true, orderType: true, status: true, guestCount: true, subtotal: true, discount: true, total: true, tipAmount: true, specialInstructions: true, paymentStatus: true, paymentMethod: true, saleId: true, createdAt: true, table: { select: { name: true } }, items: { select: { id: true, quantity: true, price: true, discount: true, total: true, promotionName: true, station: true, specialInstructions: true, product: { select: { name: true } } } } },
-      orderBy: { createdAt: 'desc' }, take: 100,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: limit + 1,
     })
-    const saleIds = [...new Set(orders.map(order => order.saleId).filter(Boolean))]
+    const hasMore = orders.length > limit
+    const pageOrders = orders.slice(0, limit)
+    const saleIds = [...new Set(pageOrders.map(order => order.saleId).filter(Boolean))]
     const sales = saleIds.length
       ? await prisma.sale.findMany({ where: { tenantId: tenant.id, id: { in: saleIds } }, select: { id: true, receiptNo: true } })
       : []
     const receiptNoBySaleId = new Map(sales.map(sale => [sale.id, sale.receiptNo]))
-    res.json(orders.map(order => ({ ...order, saleReceiptNo: order.saleId ? receiptNoBySaleId.get(order.saleId) || null : null })))
+    res.json({
+      orders: pageOrders.map(order => ({ ...order, saleReceiptNo: order.saleId ? receiptNoBySaleId.get(order.saleId) || null : null })),
+      hasMore,
+    })
   } catch (error) { handleBranchError(res, error) }
 })
 

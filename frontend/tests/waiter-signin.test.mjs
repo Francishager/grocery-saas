@@ -17,3 +17,15 @@ test('waiter menu and order item names wrap instead of being truncated', async (
   assert.match(page, /className="min-w-0 break-words">\{item\.quantity\} × \{item\.product\.name\}/)
   assert.doesNotMatch(page, /className="truncate font-medium">\{entry\.product\.name\}/)
 })
+
+test('waiter portal pins the new-order panel and groups paged receipts by business date', async () => {
+  const page = await read('../src/pages/auth/WaiterPortalPage.tsx')
+  assert.match(page, /orders\?limit=30/)
+  assert.match(page, /cursor=\$\{encodeURIComponent\(cursor\)\}/)
+  assert.match(page, /groupedOrders\.map\(\(group, groupIndex\)/)
+  assert.match(page, /<details key=\{group\.day\} open=\{groupIndex === 0\}/)
+  assert.match(page, /Load older receipts/)
+  assert.match(page, /sticky top-\[4\.5rem\].*New order/)
+  assert.match(page, /lg:sticky lg:top-\[4\.75rem\].*lg:h-\[calc\(100vh-5\.5rem\)\]/)
+  assert.match(page, /overflow-y-auto overscroll-contain/)
+})

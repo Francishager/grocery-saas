@@ -60,6 +60,17 @@ test('waiter data endpoints are restricted to the waiter and cannot finalize pay
   assert.ok(!source.includes("router.post('/waiter-session/orders/:id/complete'"));
 });
 
+test('waiter receipt history is tenant/waiter scoped, date ordered, and keyset paginated', async () => {
+  const source = await read('../routes/restaurant.js');
+  const orders = source.match(/router\.get\('\/waiter-session\/orders'[\s\S]*?\n\}\)/)?.[0] || '';
+  assert.ok(orders.includes('waiterId: waiter.id'));
+  assert.ok(orders.includes('orderScopeWhere({ tenantId: tenant.id, branchId: waiter.branchId }'));
+  assert.ok(orders.includes('cursorOrder.createdAt'));
+  assert.ok(orders.includes("orderBy: [{ createdAt: 'desc' }, { id: 'desc' }]"));
+  assert.ok(orders.includes('take: limit + 1'));
+  assert.ok(orders.includes('hasMore'));
+});
+
 test('waiter order submission honors Bar promotions when Restaurant and Bar are both enabled', async () => {
   const source = await read('../routes/restaurant.js');
   const create = source.match(/router\.post\('\/waiter-session\/orders'[\s\S]*?\n\}\)/)?.[0] || '';
