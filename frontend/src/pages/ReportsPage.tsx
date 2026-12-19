@@ -103,16 +103,10 @@ const CATEGORIES: ReportCategory[] = [
   {
     id: 'sales', label: 'Sales Reports', icon: ShoppingCart, permission: 'canViewSalesReport',
     items: [
-      { id: 'salesSummary', label: 'Sales Summary', apiFn: reportsApiV2.salesSummary, renderType: 'summary',
+      { id: 'salesSummary', label: 'Sales Summary', apiFn: reportsApiV2.salesSummary, renderType: 'summary', showBranchFilter: true,
         summaryKeys: [
           { key: 'count', label: 'Total Sales', format: 'number' },
           { key: 'totalRevenue', label: 'Total Revenue', format: 'currency' },
-          { key: 'serviceAndHireBookedAmount', label: 'Service & Hire Bookings', format: 'currency' },
-          { key: 'goodsBookedAmount', label: 'Goods in Bookings', format: 'currency' },
-          { key: 'consumablesIssuedCost', label: 'Consumables Issued Cost', format: 'currency' },
-          { key: 'historicalCount', label: 'Historical Records', format: 'number' },
-          { key: 'historicalAmountNotPosted', label: 'Historical Value Not Added to Current Operations', format: 'currency' },
-          { key: 'historicalReceivableOutstanding', label: 'Collectible Historical Rental Receivables', format: 'currency' },
           { key: 'totalSubtotal', label: 'Subtotal', format: 'currency' },
           { key: 'totalDiscount', label: 'Total Discount', format: 'currency' },
           { key: 'totalTax', label: 'Total Tax', format: 'currency' },
@@ -1491,18 +1485,6 @@ function PropertyManagementCharts({ reportId, data }: { reportId: string; data: 
 function AdvancedSalesSummary({ data }: { data: any }) {
   if (!data) return <p className="text-center text-muted-foreground py-8">No data available.</p>
 
-  const trendData = Array.isArray(data.trend) && data.trend.length > 0
-    ? data.trend
-    : [
-        { label: 'Sales', value: Number(data.totalRevenue || 0) },
-      ]
-
-  const performance = [
-    { name: 'Revenue', value: Number(data.totalRevenue || 0) },
-    { name: 'Discount', value: Number(data.totalDiscount || 0) },
-    { name: 'Tax', value: Number(data.totalTax || 0) },
-  ]
-
   return (
     <div className="space-y-4">
       <SummaryCards data={data} keys={[
@@ -1513,43 +1495,7 @@ function AdvancedSalesSummary({ data }: { data: any }) {
         { key: 'totalTax', label: 'Total Tax', format: 'currency' },
         { key: 'avgSale', label: 'Average Sale', format: 'currency' },
       ]} />
-      <div className="grid gap-4 xl:grid-cols-[1.4fr_0.8fr]">
-        <Card>
-          <CardHeader><CardTitle className="text-base">Revenue Trend</CardTitle></CardHeader>
-          <CardContent className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={trendData}>
-                <defs>
-                  <linearGradient id="revenueFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#2563eb" stopOpacity={0.35} />
-                    <stop offset="95%" stopColor="#2563eb" stopOpacity={0.02} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid {...chartGrid} />
-                <XAxis dataKey="label" tick={{ ...chartAxisTick, fontSize: 11 }} tickLine={false} axisLine={false} />
-                <YAxis tick={{ ...chartAxisTick, fontSize: 11 }} tickLine={false} axisLine={false} />
-                <Tooltip {...chartTooltip} formatter={(value: any) => formatCurrency(Number(value) || 0)} />
-                <Area type="monotone" dataKey="value" stroke="#2563eb" fill="url(#revenueFill)" strokeWidth={2} />
-              </AreaChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader><CardTitle className="text-base">Revenue Mix</CardTitle></CardHeader>
-          <CardContent className="h-72">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie data={performance} dataKey="value" nameKey="name" innerRadius={55} outerRadius={90} paddingAngle={2}>
-                  <Cell fill="#2563eb" />
-                  <Cell fill="#f59e0b" />
-                  <Cell fill="#10b981" />
-                </Pie>
-                <Tooltip {...chartTooltip} formatter={(value: any) => formatCurrency(Number(value) || 0)} />
-              </PieChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
-      </div>
+      <p className="text-xs text-muted-foreground">Revenue excludes tax. Total discount includes item discounts and cash discounts.</p>
     </div>
   )
 }
@@ -2464,6 +2410,7 @@ export default function ReportsPage() {
         const params: any = {}
         if (from) params.from = from
         if (to) params.to = to
+        if (currentReport.showBranchFilter && selectedBranchId && selectedBranchId !== 'all') params.branchId = selectedBranchId
         const result = await getLocalReportData(currentReport.id, params)
         setReportData(result)
       }
@@ -2475,7 +2422,7 @@ export default function ReportsPage() {
       }
       // API failed — try offline
       try {
-        const result = await getLocalReportData(currentReport.id, { from, to })
+        const result = await getLocalReportData(currentReport.id, { from, to, branchId: selectedBranchId })
         setReportData(result)
       } catch {
         toast({ variant: 'destructive', title: 'Failed to load report', description: error.message })

@@ -4,6 +4,7 @@ import { Router } from "express";
 import prisma from "../db.js";
 import { customerPaymentDisplayReference } from '../utils/customerPaymentReference.js';
 import { createReceivableSalesView } from '../utils/receivableSalesView.js';
+import { summarizeSalesAggregates } from '../utils/salesSummary.js';
 import { outstandingCustomerSummary } from '../utils/customerBalance.js';
 import { loadOutstandingReceivableRows } from '../utils/outstandingReceivables.js';
 import { buildWeeklySalesTrend, currentWeekRange, percentageChange } from '../utils/weeklySalesReport.js';
@@ -2212,17 +2213,25 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
 router.get("/sales/summary", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const where = scopedSaleWhere(req, s);
+    const dateFilter = {};
+    if (req.query.from || req.query.to) {
+      const tenant = await prisma.tenant.findUnique({ where: { id: s.tenantId }, select: { timezone: true } });
+      const fromDate = req.query.from || req.query.to;
+      const toDate = req.query.to || req.query.from;
+      const { start, end } = dayRange(fromDate, toDate, tenant?.timezone || "Africa/Kampala");
+      dateFilter.createdAt = {
+        ...(req.query.from ? { gte: start } : {}),
+        ...(req.query.to ? { lte: end } : {}),
+      };
+    }
+    const where = scopedSaleWhere(req, s, dateFilter);
     const [agg, recordAgg, count, recordCount] = await Promise.all([
-      prisma.sale.aggregate({ where, _sum: { total: true, discount: true, tax: true, subtotal: true }, _avg: { total: true } }),
-      salesView.aggregate({ where, _sum: { total: true, discount: true, tax: true, subtotal: true }, _avg: { total: true } }),
+      prisma.sale.aggregate({ where, _sum: { total: true, discount: true, cashDiscount: true, tax: true, subtotal: true } }),
+      salesView.aggregate({ where, _sum: { total: true, discount: true, cashDiscount: true, tax: true, subtotal: true } }),
       prisma.sale.count({ where }),
       salesView.count({ where }),
     ]);
-    const totalCount = count + recordCount;
-    const grossSales = Number(agg._sum.total || 0) + Number(recordAgg._sum.total || 0);
-    const totalRevenue = aggregateNetRevenue(agg) + aggregateNetRevenue(recordAgg);
-    res.json({ count: totalCount, grossSales, totalRevenue, totalSubtotal: (agg._sum.subtotal || 0) + (recordAgg._sum.subtotal || 0), totalDiscount: (agg._sum.discount || 0) + (recordAgg._sum.discount || 0), totalTax: (agg._sum.tax || 0) + (recordAgg._sum.tax || 0), avgSale: totalCount ? totalRevenue / totalCount : 0, avgGrossSale: totalCount ? grossSales / totalCount : 0 });
+    res.json(summarizeSalesAggregates(agg, recordAgg, count, recordCount));
   } catch (err) { handleBranchError(res, err); }
 });
 

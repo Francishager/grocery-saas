@@ -443,7 +443,7 @@ export async function getLocalReportData(reportId: string, params?: any): Promis
     return d >= from && d <= to
   }
 
-  const filteredSales = sales.filter(filterByDate)
+  const filteredSales = sales.filter(r => filterByDate(r) && (!params?.branchId || r.branchId === params.branchId))
   const filteredExpenses = expenses.filter(filterByDate)
 
   switch (reportId) {
@@ -451,9 +451,9 @@ export async function getLocalReportData(reportId: string, params?: any): Promis
       const count = filteredSales.length
       const grossSales = filteredSales.reduce((s, x) => s + Number(x.total || 0), 0)
       const totalRevenue = filteredSales.reduce((s, x) => s + saleNetRevenue(x), 0)
-      const totalSubtotal = filteredSales.reduce((s, x) => s + x.subtotal, 0)
-      const totalDiscount = filteredSales.reduce((s, x) => s + (x.discount || 0), 0)
-      const totalTax = filteredSales.reduce((s, x) => s + (x.tax || 0), 0)
+      const totalSubtotal = filteredSales.reduce((s, x) => s + Number(x.subtotal || 0), 0)
+      const totalDiscount = filteredSales.reduce((s, x) => s + Number(x.discount || 0) + Number(x.cashDiscount || 0), 0)
+      const totalTax = filteredSales.reduce((s, x) => s + Number(x.tax || 0), 0)
       return { count, grossSales, totalRevenue, totalSubtotal, totalDiscount, totalTax, avgSale: count ? totalRevenue / count : 0, avgGrossSale: count ? grossSales / count : 0 }
     }
     case 'salesDaily': {

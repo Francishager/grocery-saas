@@ -1,6 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { summarizeCashMovements, accountCashBalances, expenseDateWhere, loadJournalExpenseRows, postedJournalWhere, loadLedgerBalances, ledgerBalanceSheet } from '../src/utils/reportAccounting.js';
+import { summarizeSalesAggregates } from '../src/utils/salesSummary.js';
+
+test('sales summary combines POS and receivable sales and includes cash discounts', () => {
+  const summary = summarizeSalesAggregates(
+    { _sum: { total: 118, subtotal: 100, discount: 5, cashDiscount: 3, tax: 18 } },
+    { _sum: { total: 236, subtotal: 200, discount: 10, cashDiscount: 4, tax: 36 } },
+    1,
+    2,
+  );
+  assert.deepEqual(summary, {
+    count: 3,
+    grossSales: 354,
+    totalRevenue: 300,
+    totalSubtotal: 300,
+    totalDiscount: 22,
+    totalTax: 54,
+    avgSale: 100,
+    avgGrossSale: 118,
+  });
+});
+
+test('sales summary returns zero averages for an empty period', () => {
+  const summary = summarizeSalesAggregates({}, {}, 0, 0);
+  assert.equal(summary.count, 0);
+  assert.equal(summary.avgSale, 0);
+  assert.equal(summary.avgGrossSale, 0);
+});
 
 test('balance sheet reports recorded equity and exposes a difference instead of plugging it', () => {
   const accounts = [
