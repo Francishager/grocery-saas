@@ -68,6 +68,30 @@ test('server menu annotations expose only active bar item offers', () => {
   assert.equal(entries[1].activePromotion, undefined)
 })
 
+test('waiter menu quote applies deal unit price, percentage off, and amount off per deal unit', () => {
+  const product = { baseUnit: 'Bottle', units: [] }
+  const productById = new Map([['drink-1', product]])
+  const cases = [
+    [rule({ promoType: 'price_override', promoPrice: 700, promoUnit: 'Bottle' }), 1400],
+    [rule({ promoType: 'percent_off', discountPercent: 20, promoUnit: 'Bottle' }), 1600],
+    [rule({ promoType: 'fixed_off', discountValue: 100, promoUnit: 'Bottle' }), 1800],
+  ]
+
+  for (const [promotion, expectedTotal] of cases) {
+    const menu = annotateHappyHourEntries([
+      { productId: 'drink-1', station: 'bar', price: 1000, product },
+    ], [promotion])[0]
+    assert.equal(menu.activePromotions[0].promoType, promotion.promoType)
+
+    const [quoted] = applyHappyHourToItems([{
+      productId: 'drink-1', station: 'bar', price: 1000, quantity: 2, discount: 0, total: 2000,
+    }], [promotion], productById)
+    assert.equal(quoted.total, expectedTotal)
+    assert.equal(quoted.discount, 2000 - expectedTotal)
+    assert.equal(quoted.promotionName, promotion.name)
+  }
+})
+
 test('bar promotions do not discount food or other non-bar order lines', () => {
   const items = applyHappyHourToItems([
     { productId: 'drink-1', station: 'bar', price: 10000, quantity: 1, discount: 0, total: 10000 },

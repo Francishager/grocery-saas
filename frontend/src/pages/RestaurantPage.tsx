@@ -35,7 +35,7 @@ interface Order { id: string; orderNo: string; status: string; orderType: string
 interface Reservation { id: string; customerName: string; customerPhone: string | null; date: string; time: string; guests: number; status: string; specialRequests: string | null; table?: Table | null }
 interface Recipe { id: string; name: string; yield: string | null; isActive: boolean; product: { id: string; name: string }; ingredients: { id: string; productId: string; product: { id: string; name: string }; quantity: number; unit: string }[] }
 interface Delivery { id: string; customerName: string; customerPhone: string; address: string; riderName: string | null; riderPhone: string | null; deliveryFee: number; status: string; order?: { id: string; orderNo: string } | null }
-interface Product { id: string; name: string; price: number; quantity: number; image?: string | null; itemType?: string; minStock?: number; baseUnit?: string; contentsUnit?: string | null; contentsPerBaseUnit?: number | null; units?: Array<{ unitName: string; conversionFactor?: number }>; expiryDate?: string | null; branchId?: string | null; cost?: number | null }
+interface Product { id: string; name: string; price: number; quantity: number; image?: string | null; itemType?: string; minStock?: number; category?: { id: string; name: string } | null; categoryName?: string | null; baseUnit?: string; contentsUnit?: string | null; contentsPerBaseUnit?: number | null; units?: Array<{ unitName: string; conversionFactor?: number }>; expiryDate?: string | null; branchId?: string | null; cost?: number | null }
 interface RestaurantMenuEntry { id: string; productId: string; category: string; description: string | null; station: string; price: number; effectivePrice?: number; activePromotion?: BarPromotion; activePromotions?: BarPromotion[]; isAvailable: boolean; sortOrder: number; product: Product & { category?: { id: string; name: string } | null } }
 interface DashboardStats { ordersToday: number; openTables: number; occupiedTables: number; kitchenOrders: number; barOrders: number; todaySales: number | null; avgBill: number | null; completedCount: number | null }
 type HappyHourSchedule = { mode: 'daily' | 'weekly' | 'date'; daysOfWeek: string; date: string; startTime: string; endTime: string; startDate: string; endDate: string }
@@ -1647,7 +1647,8 @@ export default function RestaurantPage() {
               <Label>Tracked inventory item</Label>
               <FormSelectSearch value={menuForm.productId} disabled={Boolean(editingMenuEntry)} onChange={value => {
                 const product = products.find(item => item.id === value)
-                setMenuForm(current => ({ ...current, productId: String(value ?? ''), price: String(product?.price ?? '') }))
+                const productCategory = String(product?.category?.name || product?.categoryName || '').trim()
+                setMenuForm(current => ({ ...current, productId: String(value ?? ''), price: String(product?.price ?? ''), ...(barWorkspace && productCategory ? { category: productCategory } : {}) }))
               }} placeholder="Choose item linked to stock and cost" searchPlaceholder="Search inventory items..." options={products.filter(product => editingMenuEntry?.productId === product.id || !menuEntries.some(entry => entry.productId === product.id)).map(product => ({ value: product.id, label: `${product.name} · stock ${product.quantity}` }))} />
               <p className="mt-1 text-xs text-muted-foreground">Menu pricing and availability are managed here. Stock and recipe ingredients remain linked to inventory.</p>
             </div>

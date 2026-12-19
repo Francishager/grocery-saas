@@ -23,6 +23,19 @@ test('bundle unit conversions use the configured selling-unit factor', () => {
   assert.equal(pricing.calculateBarLineTotal(2400, 1, product, [promo]), 1800)
 })
 
+test('waiter menu prices honor each single-item deal type at its configured deal-unit quantity', () => {
+  const product = { baseUnit: 'Bottle', units: [] }
+  const quantity = 2
+  const cases = [
+    [{ promoType: 'price_override', promoPrice: 700, promoUnit: 'Bottle', minQuantity: 1 }, 1400],
+    [{ promoType: 'percent_off', discountPercent: 20, promoUnit: 'Bottle', minQuantity: 1 }, 1600],
+    [{ promoType: 'fixed_off', discountValue: 100, promoUnit: 'Bottle', minQuantity: 1 }, 1800],
+  ]
+  for (const [promotion, expected] of cases) {
+    assert.equal(pricing.calculateBarLineTotal(1000, quantity, product, [promotion]), expected)
+  }
+})
+
 test('all-products bundle estimate pools mixed menu items and charges leftover items normally', () => {
   const promotion = { id: 'mix-bundle', name: 'Mix 3 for 2,500', productId: null, promoType: 'bulk_price', bundleSize: 3, bundlePrice: 2500, minQuantity: 1 }
   const lines = [1200, 1000, 800, 700].map((price, index) => ({

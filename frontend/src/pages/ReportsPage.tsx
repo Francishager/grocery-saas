@@ -720,7 +720,7 @@ const CATEGORIES: ReportCategory[] = [
         columns: [dateCol('date', 'Date'), textCol('orderNo', 'Order'), textCol('waiter', 'Waiter / Server'), textCol('collectedBy', 'Collected By'), textCol('orderType', 'Type'), textCol('table', 'Table'), numberCol('barItems', 'Bar Items'), textCol('itemsSummary', 'Items'), textCol('status', 'Order Status'), textCol('paymentStatus', 'Payment'), textCol('paymentMethod', 'Method'), currencyCol('total', 'Total')] },
       { id: 'hospitalityWaiterSummary', label: 'Waiter Order Summary', renderType: 'table',
         apiFn: async (params) => (await reportsApiV2.restaurantOrderReports({ ...params, barOnly: 'true' }))?.byWaiter || [],
-        columns: [textCol('name', 'Waiter / Staff'), numberCol('orders', 'Orders'), numberCol('paid', 'Paid'), numberCol('partial', 'Partial'), numberCol('unpaid', 'Unpaid'), numberCol('cancelled', 'Cancelled'), currencyCol('revenue', 'Revenue')] },
+        columns: [textCol('name', 'Waiter / Staff'), numberCol('orders', 'Orders'), numberCol('paid', 'Paid'), numberCol('partial', 'Partial'), numberCol('unpaid', 'Unpaid'), numberCol('pending', 'Pending'), numberCol('inProgress', 'In Progress'), numberCol('cancelled', 'Cancelled'), currencyCol('revenue', 'Revenue')] },
     ]
   },
   {

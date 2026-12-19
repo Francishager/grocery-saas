@@ -1983,7 +1983,7 @@ router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermissio
         take: 500,
         select: {
           id: true, orderNo: true, orderType: true, status: true, paymentStatus: true, paymentMethod: true,
-          subtotal: true, discount: true, tipAmount: true, total: true, guestCount: true, createdAt: true,
+          subtotal: true, discount: true, tipAmount: true, total: true, guestCount: true, createdAt: true, saleId: true,
           table: { select: { name: true } },
           waiter: { select: { id: true, name: true } },
           user: { select: { fname: true, lname: true, email: true } },
@@ -2004,6 +2004,14 @@ router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermissio
       : []
     const userNameById = new Map(staffUsers.map(user => [user.id, [user.fname, user.lname].filter(Boolean).join(' ') || user.email]))
 
+    // The collector is recorded on the linked Sale (waiter orders have no userId);
+    // fall back to the order's creator for unpaid/unlinked orders.
+    const saleIds = [...new Set(orders.map(order => order.saleId).filter(Boolean))]
+    const sales = saleIds.length
+      ? await prisma.sale.findMany({ where: { tenantId: scope.tenantId, id: { in: saleIds } }, select: { id: true, user: { select: { fname: true, lname: true, email: true } } } })
+      : []
+    const collectorNameBySaleId = new Map(sales.map(sale => [sale.id, sale.user ? [sale.user.fname, sale.user.lname].filter(Boolean).join(' ') || sale.user.email : null]))
+
     const personKey = (group) => group.waiterId ? `waiter:${group.waiterId}` : group.userId ? `user:${group.userId}` : 'unassigned'
     const waiterIds = [...new Set(waiterGroups.map(group => group.waiterId).filter(Boolean))]
     const waiters = waiterIds.length
@@ -2014,13 +2022,17 @@ router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermissio
     const byPerson = new Map()
     for (const group of waiterGroups) {
       const key = personKey(group)
-      const row = byPerson.get(key) || { key, waiterId: group.waiterId, userId: group.userId, name: null, orders: 0, paid: 0, partial: 0, unpaid: 0, cancelled: 0, revenue: 0 }
+      const row = byPerson.get(key) || { key, waiterId: group.waiterId, userId: group.userId, name: null, orders: 0, paid: 0, partial: 0, unpaid: 0, pending: 0, inProgress: 0, cancelled: 0, revenue: 0 }
       const count = group._count?._all || 0
       row.orders += count
       if (group.status === 'cancelled') row.cancelled += count
-      else if (group.paymentStatus === 'paid') row.paid += count
-      else if (group.paymentStatus === 'partial') row.partial += count
-      else if (group.paymentStatus === 'unpaid' || group.paymentStatus === 'overdue') row.unpaid += count
+      else {
+        if (group.paymentStatus === 'paid') row.paid += count
+        else if (group.paymentStatus === 'partial') row.partial += count
+        else if (group.paymentStatus === 'unpaid' || group.paymentStatus === 'overdue') row.unpaid += count
+        if (group.status === 'pending') row.pending += count
+        else if (['preparing', 'ready', 'served'].includes(group.status)) row.inProgress += count
+      }
       if (group.status === 'completed') row.revenue += Number(group._sum?.total || 0)
       byPerson.set(key, row)
     }
@@ -2033,7 +2045,8 @@ router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermissio
       .sort((a, b) => b.orders - a.orders)
 
     const orderRows = orders.map(order => {
-      const collectedBy = order.user ? [order.user.fname, order.user.lname].filter(Boolean).join(' ') || order.user.email : null
+      const orderCreator = order.user ? [order.user.fname, order.user.lname].filter(Boolean).join(' ') || order.user.email : null
+      const collectedBy = (order.saleId ? collectorNameBySaleId.get(order.saleId) : null) || orderCreator
       const barItemCount = order.items.filter(item => item.station === 'bar').reduce((sum, item) => sum + item.quantity, 0)
       const itemsSummary = order.items.map(item => `${item.quantity}× ${item.product?.name || 'Item'}`).join(', ')
       return {
@@ -2059,14 +2072,18 @@ router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermissio
       }
     })
 
-    const summary = { totalOrders: 0, paidOrders: 0, partialOrders: 0, unpaidOrders: 0, cancelledOrders: 0 }
+    const summary = { totalOrders: 0, paidOrders: 0, partialOrders: 0, unpaidOrders: 0, pendingOrders: 0, inProgressOrders: 0, cancelledOrders: 0 }
     for (const group of waiterGroups) {
       const count = group._count?._all || 0
       summary.totalOrders += count
       if (group.status === 'cancelled') summary.cancelledOrders += count
-      else if (group.paymentStatus === 'paid') summary.paidOrders += count
-      else if (group.paymentStatus === 'partial') summary.partialOrders += count
-      else if (group.paymentStatus === 'unpaid' || group.paymentStatus === 'overdue') summary.unpaidOrders += count
+      else {
+        if (group.paymentStatus === 'paid') summary.paidOrders += count
+        else if (group.paymentStatus === 'partial') summary.partialOrders += count
+        else if (group.paymentStatus === 'unpaid' || group.paymentStatus === 'overdue') summary.unpaidOrders += count
+        if (group.status === 'pending') summary.pendingOrders += count
+        else if (['preparing', 'ready', 'served'].includes(group.status)) summary.inProgressOrders += count
+      }
     }
 
     res.json({

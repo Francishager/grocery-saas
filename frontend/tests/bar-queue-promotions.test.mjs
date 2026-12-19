@@ -19,8 +19,16 @@ test('creating or editing a promotion refreshes the menu, and open Bar menus pol
   const waiterPage = await read('../src/pages/auth/WaiterPortalPage.tsx')
   assert.match(waiterPage, /portal\?\.happyHourEnabled[\s\S]*?setInterval\([\s\S]*?10000\)/)
   assert.match(waiterPage, /calculateBarLineTotal\(Number\(entry\.price\), quantity, entry\.product, itemPromotions\)/)
-  assert.match(waiterPage, /displayedUnitPrice = quantity > 0 && !sharedBundle \? lineTotal \/ quantity/)
+  assert.match(waiterPage, /const displayedUnitPrice = quantity > 0 && quotedItem[\s\S]*?lineTotal \/ quantity/)
+  assert.match(waiterPage, /const lineDiscount = quotedItem\?\.discount/)
+  assert.match(waiterPage, /quotedItem=\{orderQuote\?\.items\.find\(item => item\.productId === entry\.productId\)\}/)
   assert.match(waiterPage, /Selected \{quantity\} · \{lineTotal\.toLocaleString\(\)\} UGX/)
+})
+
+test('selecting tracked inventory for a Bar menu auto-fills its product category', async () => {
+  const page = await read('../src/pages/RestaurantPage.tsx')
+  assert.match(page, /const productCategory = String\(product\?\.category\?\.name \|\| product\?\.categoryName \|\| ''\)\.trim\(\)/)
+  assert.match(page, /barWorkspace && productCategory \? \{ category: productCategory \} : \{\}/)
 })
 
 test('waiter cart requests an authoritative promotion quote and displays quoted item totals', async () => {
@@ -32,6 +40,14 @@ test('waiter cart requests an authoritative promotion quote and displays quoted 
   const route = await read('../../backend/routes/restaurant.js')
   assert.match(route, /router\.post\('\/waiter-session\/quote',[\s\S]*?buildWaiterOrderQuote/)
   assert.match(route, /router\.post\('\/waiter-session\/orders',[\s\S]*?buildWaiterOrderQuote/)
+})
+
+test('waiter selected menu items show the server-quoted deal price and savings', async () => {
+  const waiterPage = await read('../src/pages/auth/WaiterPortalPage.tsx')
+  assert.match(waiterPage, /quotedItem\?\.total \?\? localLineTotal/)
+  assert.match(waiterPage, /Number\(item\.discount\) > 0[\s\S]*?Save \{Number\(item\.discount\)\.toLocaleString\(\)\} UGX/)
+  assert.match(waiterPage, /Number\(item\.price\) \* Number\(item\.quantity\)/)
+  assert.match(waiterPage, /line-through/)
 })
 
 test('waiter receipts and owner reprints preserve the saved Bar order timestamp', async () => {
