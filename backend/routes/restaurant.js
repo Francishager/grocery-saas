@@ -1913,14 +1913,14 @@ router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermissio
 
     const userIds = [...new Set(waiterGroups.map(group => group.userId).filter(Boolean))]
     const staffUsers = userIds.length
-      ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, fname: true, lname: true, email: true } })
+      ? await prisma.user.findMany({ where: { tenantId: scope.tenantId, id: { in: userIds } }, select: { id: true, fname: true, lname: true, email: true } })
       : []
     const userNameById = new Map(staffUsers.map(user => [user.id, [user.fname, user.lname].filter(Boolean).join(' ') || user.email]))
 
     const personKey = (group) => group.waiterId ? `waiter:${group.waiterId}` : group.userId ? `user:${group.userId}` : 'unassigned'
     const waiterIds = [...new Set(waiterGroups.map(group => group.waiterId).filter(Boolean))]
     const waiters = waiterIds.length
-      ? await prisma.waiter.findMany({ where: { id: { in: waiterIds } }, select: { id: true, name: true } })
+      ? await prisma.waiter.findMany({ where: { tenantId: scope.tenantId, id: { in: waiterIds } }, select: { id: true, name: true } })
       : []
     const waiterNameById = new Map(waiters.map(waiter => [waiter.id, waiter.name]))
 

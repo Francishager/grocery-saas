@@ -336,7 +336,6 @@ const reportCategories: ReportCategoryDef[] = [
     permission: ['canViewRestaurant', 'canViewBarOrders'], capability: 'hospitality', feature: ['restaurant.reports', 'bar.reports'],
     items: [
       { id: 'hospitalitySalesSummary', label: 'Hospitality Sales Summary' },
-      { id: 'hospitalitySalesByDay', label: 'Daily Sales' },
       { id: 'hospitalityByOrderType', label: 'Sales by Order Type' },
       { id: 'hospitalityPaymentMethods', label: 'Sales by Payment Method' },
       { id: 'hospitalityTopItems', label: 'Top Selling Menu Items' },

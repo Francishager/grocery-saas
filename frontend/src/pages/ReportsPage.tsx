@@ -708,9 +708,6 @@ const CATEGORIES: ReportCategory[] = [
           { key: 'cancelledOrders', label: 'Cancelled Orders', format: 'number' },
         ]
       },
-      { id: 'hospitalitySalesByDay', label: 'Daily Sales', renderType: 'table',
-        apiFn: async (params) => (await reportsApiV2.restaurantReports(params))?.byDay || [],
-        columns: [textCol('day', 'Date'), numberCol('orders', 'Orders'), currencyCol('revenue', 'Revenue'), numberCol('covers', 'Covers')] },
       { id: 'hospitalityByOrderType', label: 'Sales by Order Type', renderType: 'table',
         apiFn: async (params) => (await reportsApiV2.restaurantReports(params))?.byOrderType || [],
         columns: [textCol('orderType', 'Order Type'), numberCol('orders', 'Orders'), currencyCol('revenue', 'Revenue'), numberCol('covers', 'Covers')] },
