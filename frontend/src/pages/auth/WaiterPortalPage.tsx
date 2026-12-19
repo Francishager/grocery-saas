@@ -11,7 +11,7 @@ import { buildApiUrl } from '@/lib/apiConfig'
 import { buildReceiptPreviewFromData } from '@/lib/receiptPreview'
 import { printReceiptInBrowser } from '@/lib/receiptPrint'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
-import { barPromotionLabel, barPromotionThresholdNote, calculateBarOrderTotal, type BarPromotion } from '@/lib/barPromotionPricing'
+import { barPromotionLabel, barPromotionThresholdNote, calculateBarLineTotal, calculateBarOrderTotal, type BarPromotion } from '@/lib/barPromotionPricing'
 
 const SESSION_KEY = 'jibusales.waiter.session'
 type MenuEntry = { id: string; productId: string; category: string; station: string; price: number; effectivePrice?: number; activePromotion?: BarPromotion; activePromotions?: BarPromotion[]; product: { id: string; name: string; image?: string | null; baseUnit?: string | null; contentsUnit?: string | null; contentsPerBaseUnit?: number | null; units?: Array<{ unitName: string; conversionFactor?: number | null }> } }
@@ -24,6 +24,25 @@ function mergeWaiterOrders(current: WaiterOrder[], incoming: WaiterOrder[]) {
   const byId = new Map(current.map(order => [order.id, order]))
   incoming.forEach(order => byId.set(order.id, order))
   return [...byId.values()].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() || b.id.localeCompare(a.id))
+}
+
+function WaiterMenuCard({ entry, quantity, onQuantityChange }: { entry: MenuEntry; quantity: number; onQuantityChange: (quantity: number) => void }) {
+  const promotions = entry.activePromotions || (entry.activePromotion ? [entry.activePromotion] : [])
+  const sharedBundle = promotions.some(promotion => promotion.promoType === 'bulk_price' && (!promotion.productId || (promotion.eligibleProductIds?.length || 0) > 1))
+  const itemPromotions = promotions.filter(promotion => !(promotion.promoType === 'bulk_price' && (!promotion.productId || (promotion.eligibleProductIds?.length || 0) > 1)))
+  const lineTotal = calculateBarLineTotal(Number(entry.price), quantity, entry.product, itemPromotions)
+  const regularLineTotal = Number(entry.price) * quantity
+
+  return <Card><CardContent className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-3 p-3">
+    <p className="col-span-2 min-w-0 break-words whitespace-normal text-base font-semibold leading-snug">{entry.product.name}</p>
+    {entry.product.image ? <img src={entry.product.image} alt="" className="h-[4.5rem] w-[4.5rem] rounded-lg object-cover" /> : <div className="grid h-[4.5rem] w-[4.5rem] place-items-center rounded-lg bg-muted"><UtensilsCrossed className="h-8 w-8 text-muted-foreground" /></div>}
+    <div className="min-w-0">{promotions.map((promotion, index) => <div key={`${promotion.name}-${index}`}><Badge className="my-1 max-w-full whitespace-normal break-words bg-emerald-700 text-white">{promotion.name} · {barPromotionLabel(promotion)}</Badge>{barPromotionThresholdNote(promotion) && <p className="break-words text-xs text-muted-foreground">{barPromotionThresholdNote(promotion)}</p>}</div>)}
+      <p className="text-sm text-muted-foreground">{Number(entry.effectivePrice) < Number(entry.price) && <span className="mr-1 line-through">{Number(entry.price).toLocaleString()}</span>}{Number(entry.effectivePrice ?? entry.price).toLocaleString()} UGX</p>
+      {quantity > 0 && <p className="mt-1 text-xs font-medium text-foreground">Selected {quantity} · {lineTotal.toLocaleString()} UGX{lineTotal < regularLineTotal ? ` (save ${(regularLineTotal - lineTotal).toLocaleString()})` : ''}</p>}
+      {quantity > 0 && sharedBundle && <p className="mt-1 text-xs text-muted-foreground">Shared bundle savings are reflected in the estimated order total when the offer target is met.</p>}
+    </div>
+    <div className="col-span-2 flex items-center justify-end gap-1 border-t pt-2"><Button variant="outline" size="icon" aria-label={`Remove one ${entry.product.name}`} onClick={() => onQuantityChange(Math.max(0, quantity - 1))}><Minus className="h-4 w-4" /></Button><span className="w-8 text-center tabular-nums">{quantity}</span><Button size="icon" aria-label={`Add one ${entry.product.name}`} onClick={() => onQuantityChange(Math.min(999, quantity + 1))}><Plus className="h-4 w-4" /></Button></div>
+  </CardContent></Card>
 }
 
 async function waiterRequest(path: string, token: string, init: RequestInit = {}) {
@@ -313,7 +332,7 @@ export default function WaiterPortalPage() {
     <div className="grid gap-6 px-4 py-5 lg:grid-cols-[1.15fr_.85fr] xl:px-6 2xl:px-10">
       <section className="space-y-4"><div><h1 className="text-xl font-semibold">Menu</h1></div>
         {portal.happyHourEnabled && <p className="rounded-md border border-emerald-700/25 bg-emerald-700/5 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-200">Offers apply automatically. For a bundle, mix items listed under the same offer to reach its target. Only that offer’s eligible items count; extra items remain at their regular or other offer price.</p>}
-        {Object.entries(groupedMenu).map(([category, entries]) => <section key={category}><h2 className="mb-2 text-sm font-semibold text-muted-foreground">{category}</h2><div className="grid gap-2 sm:grid-cols-2 2xl:grid-cols-3">{entries.map(entry => <Card key={entry.id}><CardContent className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-3 p-3"><p className="col-span-2 min-w-0 break-words whitespace-normal text-base font-semibold leading-snug">{entry.product.name}</p>{entry.product.image ? <img src={entry.product.image} alt="" className="h-[4.5rem] w-[4.5rem] rounded-lg object-cover" /> : <div className="grid h-[4.5rem] w-[4.5rem] place-items-center rounded-lg bg-muted"><UtensilsCrossed className="h-8 w-8 text-muted-foreground" /></div>}<div className="min-w-0">{(entry.activePromotions || (entry.activePromotion ? [entry.activePromotion] : [])).map((promotion, index) => <div key={`${promotion.name}-${index}`}><Badge className="my-1 max-w-full whitespace-normal break-words bg-emerald-700 text-white">{promotion.name} · {barPromotionLabel(promotion)}</Badge>{barPromotionThresholdNote(promotion) && <p className="break-words text-xs text-muted-foreground">{barPromotionThresholdNote(promotion)}</p>}</div>)}<p className="text-sm text-muted-foreground">{Number(entry.effectivePrice) < Number(entry.price) && <span className="mr-1 line-through">{Number(entry.price).toLocaleString()}</span>}{Number(entry.effectivePrice ?? entry.price).toLocaleString()} UGX</p></div><div className="col-span-2 flex items-center justify-end gap-1 border-t pt-2"><Button variant="outline" size="icon" aria-label={`Remove one ${entry.product.name}`} onClick={() => setQuantities(current => ({ ...current, [entry.productId]: Math.max(0, (current[entry.productId] || 0) - 1) }))}><Minus className="h-4 w-4" /></Button><span className="w-8 text-center tabular-nums">{quantities[entry.productId] || 0}</span><Button size="icon" aria-label={`Add one ${entry.product.name}`} onClick={() => setQuantities(current => ({ ...current, [entry.productId]: Math.min(999, (current[entry.productId] || 0) + 1) }))}><Plus className="h-4 w-4" /></Button></div></CardContent></Card>)}</div></section>)}
+        {Object.entries(groupedMenu).map(([category, entries]) => <section key={category}><h2 className="mb-2 text-sm font-semibold text-muted-foreground">{category}</h2><div className="grid gap-2 sm:grid-cols-2 2xl:grid-cols-3">{entries.map(entry => <WaiterMenuCard key={entry.id} entry={entry} quantity={quantities[entry.productId] || 0} onQuantityChange={quantity => setQuantities(current => ({ ...current, [entry.productId]: quantity }))} />)}</div></section>)}
         {!portal.entries.length && <Card><CardContent className="py-8 text-center text-sm text-muted-foreground">No available menu items. Ask a manager to update the menu.</CardContent></Card>}
       </section>
       <section className="space-y-4 lg:sticky lg:top-[4.75rem] lg:flex lg:h-[calc(100vh-5.5rem)] lg:min-h-0 lg:flex-col">{portal.waiter.canManageTables && <Card className="lg:max-h-[24vh] lg:shrink-0 lg:overflow-y-auto"><CardHeader><CardTitle className="text-base">Floor tables</CardTitle></CardHeader><CardContent className="space-y-4">

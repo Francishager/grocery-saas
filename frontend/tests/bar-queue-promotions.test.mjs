@@ -18,6 +18,8 @@ test('creating or editing a promotion refreshes the menu, and open Bar menus pol
   assert.match(page, /\['menu', 'orders'\]\.includes\(tab\)[\s\S]*?setInterval\(\(\) => void refreshMenuOffers\(\), 10000\)/)
   const waiterPage = await read('../src/pages/auth/WaiterPortalPage.tsx')
   assert.match(waiterPage, /portal\?\.happyHourEnabled[\s\S]*?setInterval\([\s\S]*?10000\)/)
+  assert.match(waiterPage, /calculateBarLineTotal\(Number\(entry\.price\), quantity, entry\.product, itemPromotions\)/)
+  assert.match(waiterPage, /Selected \{quantity\} · \{lineTotal\.toLocaleString\(\)\} UGX/)
 })
 
 test('waiter cart estimate passes product IDs so selected-item bundles can mix eligible menu items', async () => {
