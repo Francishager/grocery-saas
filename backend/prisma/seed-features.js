@@ -171,6 +171,7 @@ async function seedFeatures() {
     { name: 'bar.split_bills', displayName: 'Bar Split Bills', module: 'bar', category: 'advanced', description: 'Split a bar check into separately paid customer bills' },
     { name: 'bar.delivery', displayName: 'Bar Delivery', module: 'bar', category: 'advanced', description: 'Track bar orders sent for delivery' },
     { name: 'bar.tips', displayName: 'Bar Tips', module: 'bar', category: 'advanced', description: 'Track and report tips recorded on bar orders' },
+    { name: 'bar.reports', displayName: 'Bar Reports', module: 'bar', category: 'advanced', description: 'Bar sales, order and waiter performance reports' },
 
     // ===== Fuel Station =====
     { name: 'fuel_station', displayName: 'Fuel Station', module: 'fuel_station', category: 'advanced', description: 'Fuel station management' },

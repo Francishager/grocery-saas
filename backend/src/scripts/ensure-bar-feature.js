@@ -38,6 +38,7 @@ try {
     ['bar.split_bills', 'Bar Split Bills', 'Split a bar check into separately paid customer bills.'],
     ['bar.delivery', 'Bar Delivery', 'Track bar orders sent for delivery.'],
     ['bar.tips', 'Bar Tips', 'Track and report tips recorded on bar orders.'],
+    ['bar.reports', 'Bar Reports', 'Bar sales, order and waiter performance reports.'],
   ]
   for (const [name, displayName, description] of barFeatures) {
     await prisma.feature.upsert({
@@ -57,6 +58,19 @@ try {
       displayName: 'Legacy Bar Display',
       description: 'Compatibility entitlement for existing restaurant plans with bar service.',
       module: 'bar', category: 'advanced', isActive: true,
+    },
+  })
+  await prisma.feature.upsert({
+    where: { name: 'restaurant.reports' },
+    create: {
+      name: 'restaurant.reports', displayName: 'Restaurant Reports',
+      description: 'Restaurant and bar sales, order and staff performance reports.',
+      module: 'restaurant', category: 'advanced', isActive: true,
+    },
+    update: {
+      displayName: 'Restaurant Reports',
+      description: 'Restaurant and bar sales, order and staff performance reports.',
+      module: 'restaurant', category: 'advanced', isActive: true,
     },
   })
   console.log('Standalone Bar features are ready. Existing Restaurant and legacy Bar entitlements are unchanged.')

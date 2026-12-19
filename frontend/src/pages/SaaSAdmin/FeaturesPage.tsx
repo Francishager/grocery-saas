@@ -197,6 +197,7 @@ const MODULES = [
       { name: 'bar.split_bills', displayName: 'Bar Split Bills' },
       { name: 'bar.delivery', displayName: 'Bar Delivery' },
       { name: 'bar.tips', displayName: 'Bar Tips' },
+      { name: 'bar.reports', displayName: 'Bar Reports' },
       { name: 'restaurant.bar', displayName: 'Legacy Bar Display (existing plans)' },
     ]
   },

@@ -38,7 +38,7 @@ import { useBusinessProfile, type BusinessProfile } from '@/lib/businessProfile'
 type IconType = React.ComponentType<{ className?: string }>
 
 interface ReportItem {
-  feature?: string
+  feature?: string | string[]
   permission?: string | string[]
   capability?: keyof BusinessProfile
   dataKey?: string
@@ -58,7 +58,7 @@ interface ReportCategory {
   label: string
   icon: IconType
   permission: string | string[]
-  feature?: string
+  feature?: string | string[]
   capability?: keyof BusinessProfile
   items: ReportItem[]
 }
@@ -695,6 +695,7 @@ const CATEGORIES: ReportCategory[] = [
   {
     id: 'hospitality', label: 'Restaurant & Bar Reports', icon: UtensilsCrossed,
     permission: ['canViewRestaurant', 'canViewBarOrders'], capability: 'hospitality',
+    feature: ['restaurant.reports', 'bar.reports'],
     items: [
       { id: 'hospitalitySalesSummary', label: 'Hospitality Sales Summary', renderType: 'summary',
         apiFn: async (params) => (await reportsApiV2.restaurantReports(params))?.summary || {},
@@ -719,6 +720,16 @@ const CATEGORIES: ReportCategory[] = [
       { id: 'hospitalityTopItems', label: 'Top Selling Menu Items', renderType: 'table',
         apiFn: async (params) => (await reportsApiV2.restaurantReports(params))?.topItems || [],
         columns: [textCol('product', 'Menu Item'), numberCol('quantity', 'Qty Sold'), numberCol('orders', 'Orders'), currencyCol('revenue', 'Revenue')] },
+      { id: 'hospitalityOrdersByWaiter', label: 'Bar Orders by Waiter', renderType: 'table',
+        apiFn: async (params) => {
+          const data = await reportsApiV2.restaurantOrderReports({ ...params, barOnly: 'true' })
+          const label = (value?: string | null) => value ? value.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : '—'
+          return (data?.orders || []).map((order: any) => ({ ...order, status: label(order.status), paymentStatus: label(order.paymentStatus), orderType: label(order.orderType) }))
+        },
+        columns: [dateCol('date', 'Date'), textCol('orderNo', 'Order'), textCol('waiter', 'Waiter / Server'), textCol('orderType', 'Type'), textCol('table', 'Table'), numberCol('barItems', 'Bar Items'), textCol('itemsSummary', 'Items'), textCol('status', 'Order Status'), textCol('paymentStatus', 'Payment'), textCol('paymentMethod', 'Method'), currencyCol('total', 'Total')] },
+      { id: 'hospitalityWaiterSummary', label: 'Waiter Order Summary', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.restaurantOrderReports({ ...params, barOnly: 'true' }))?.byWaiter || [],
+        columns: [textCol('name', 'Waiter / Staff'), numberCol('orders', 'Orders'), numberCol('paid', 'Paid'), numberCol('unpaid', 'Unpaid'), numberCol('cancelled', 'Cancelled'), currencyCol('revenue', 'Revenue')] },
     ]
   },
   {

@@ -142,6 +142,26 @@ function requireModuleFeature(restaurantFeature, barFeature = restaurantFeature)
 function isBarModuleRequest(req) {
   return String(req.headers['x-jibusales-module'] || req.query?.module || '').toLowerCase() === 'bar'
 }
+// Hospitality reports are a separate SaaS-admin-controlled entitlement on top of
+// the restaurant/bar modules: restaurant.reports or bar.reports grants access.
+function requireHospitalityReportFeature(req, res, next) {
+  if (!req.user) return res.status(401).json({ message: 'Authentication required' })
+  if (['saas_admin', 'platform_admin', 'super_admin'].includes(req.user.role) || req.user.isPlatformUser) return next()
+  const run = async () => {
+    const tenantId = req.user.tenantId || req.user.tenant_id || req.user.business_id
+    if (!tenantId) return res.status(403).json({ message: 'Tenant access required', code: 'TENANT_REQUIRED' })
+    const features = req.tenantFeatures || await getTenantFeatures(tenantId)
+    if (!hasFeatureAccess(features, 'restaurant.reports') && !hasFeatureAccess(features, 'bar.reports')) {
+      return res.status(403).json({ message: 'Hospitality reports are not available on your current subscription plan.', code: 'FEATURE_NOT_ENABLED', feature: 'restaurant.reports' })
+    }
+    req.tenantFeatures = features
+    next()
+  }
+  run().catch(error => {
+    console.error('Hospitality reports feature check error:', error)
+    res.status(500).json({ message: 'Failed to verify feature access' })
+  })
+}
 function requireRestaurantOrBarPermission(restaurantPermissions, barPermissions) {
   return (req, res, next) => requireAnyPermission(isBarModuleRequest(req) ? barPermissions : restaurantPermissions)(req, res, next)
 }
@@ -1754,7 +1774,7 @@ router.get('/dashboard', authenticateToken, requireRestaurantOrBarPermission(['c
 })
 
 // ---------------------------------------------------------------- reports
-router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission(['canViewRestaurant'], ['canViewBarOrders']), requireModuleFeature('restaurant', 'bar'), async (req, res) => {
+router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission(['canViewRestaurant'], ['canViewBarOrders']), requireModuleFeature('restaurant', 'bar'), requireHospitalityReportFeature, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const baseWhere = scopedWhere(scope)
@@ -1828,6 +1848,134 @@ router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission
       byPaymentStatus: byPaymentStatus.map(r => ({ paymentStatus: r.paymentStatus, orders: r._count?._all || 0, revenue: money(Number(r._sum?.total || 0)) })),
       byPaymentMethod: byPaymentMethod.map(r => ({ ...r, revenue: money(Number(r.revenue)) })),
       topItems: topItems.map(r => ({ ...r, revenue: money(Number(r.revenue)) })),
+    })
+  } catch (error) { handleBranchError(res, error) }
+})
+
+// Per-order report: every restaurant/bar order with its server/waiter, order
+// status and payment status so owners can audit paid, unpaid and cancelled work.
+router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermission(['canViewRestaurant'], ['canViewBarOrders']), requireModuleFeature('restaurant', 'bar'), requireHospitalityReportFeature, async (req, res) => {
+  try {
+    const scope = await resolveBranchScope(prisma, req)
+    const baseWhere = scopedWhere(scope)
+    const from = req.query.from ? new Date(req.query.from) : null
+    const to = req.query.to ? new Date(req.query.to) : null
+    if (to && !Number.isNaN(to.getTime())) to.setHours(23, 59, 59, 999)
+    const validFrom = from && !Number.isNaN(from.getTime()) ? from : null
+    const validTo = to && !Number.isNaN(to.getTime()) ? to : null
+    const dateFilter = (validFrom || validTo) ? { createdAt: { ...(validFrom ? { gte: validFrom } : {}), ...(validTo ? { lte: validTo } : {}) } } : {}
+
+    const waiterId = typeof req.query.waiterId === 'string' && req.query.waiterId.trim() ? req.query.waiterId.trim() : null
+    const status = ['pending', 'preparing', 'ready', 'served', 'completed', 'cancelled'].includes(req.query.status) ? req.query.status : null
+    const paymentStatus = ['paid', 'partial', 'unpaid', 'overdue'].includes(req.query.paymentStatus) ? req.query.paymentStatus : null
+    const barOnly = req.query.barOnly === 'true' || req.query.barOnly === '1' || req.query.barOnly === true
+    const orderWhere = {
+      ...baseWhere,
+      ...dateFilter,
+      ...(waiterId ? { waiterId } : {}),
+      ...(status ? { status } : {}),
+      ...(paymentStatus ? { paymentStatus } : {}),
+      ...(barOnly ? { items: { some: { station: 'bar' } } } : {}),
+    }
+
+    const canViewSales = req.user.permissions?.includes('*') || req.user.permissions?.includes('canViewSale') || req.user.permissions?.includes('canViewReportSalesSummary')
+    const money = (value) => (canViewSales ? value : null)
+
+    const [orders, waiterGroups] = await Promise.all([
+      prisma.restaurantOrder.findMany({
+        where: orderWhere,
+        orderBy: { createdAt: 'desc' },
+        take: 500,
+        select: {
+          id: true, orderNo: true, orderType: true, status: true, paymentStatus: true, paymentMethod: true,
+          subtotal: true, discount: true, tipAmount: true, total: true, guestCount: true, createdAt: true,
+          table: { select: { name: true } },
+          waiter: { select: { id: true, name: true } },
+          user: { select: { fname: true, lname: true, email: true } },
+          items: { select: { quantity: true, price: true, total: true, station: true, promotionName: true, product: { select: { name: true } } } },
+        },
+      }),
+      prisma.restaurantOrder.groupBy({
+        by: ['waiterId', 'userId', 'status', 'paymentStatus'],
+        where: orderWhere,
+        _count: { _all: true },
+        _sum: { total: true },
+      }),
+    ])
+
+    const userIds = [...new Set(waiterGroups.map(group => group.userId).filter(Boolean))]
+    const staffUsers = userIds.length
+      ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, fname: true, lname: true, email: true } })
+      : []
+    const userNameById = new Map(staffUsers.map(user => [user.id, [user.fname, user.lname].filter(Boolean).join(' ') || user.email]))
+
+    const personKey = (group) => group.waiterId ? `waiter:${group.waiterId}` : group.userId ? `user:${group.userId}` : 'unassigned'
+    const waiterIds = [...new Set(waiterGroups.map(group => group.waiterId).filter(Boolean))]
+    const waiters = waiterIds.length
+      ? await prisma.waiter.findMany({ where: { id: { in: waiterIds } }, select: { id: true, name: true } })
+      : []
+    const waiterNameById = new Map(waiters.map(waiter => [waiter.id, waiter.name]))
+
+    const byPerson = new Map()
+    for (const group of waiterGroups) {
+      const key = personKey(group)
+      const row = byPerson.get(key) || { key, waiterId: group.waiterId, userId: group.userId, name: null, orders: 0, paid: 0, unpaid: 0, cancelled: 0, revenue: 0 }
+      const count = group._count?._all || 0
+      row.orders += count
+      if (group.status === 'cancelled') row.cancelled += count
+      else if (group.paymentStatus === 'paid') row.paid += count
+      else if (group.paymentStatus === 'unpaid' || group.paymentStatus === 'overdue') row.unpaid += count
+      if (group.status === 'completed') row.revenue += Number(group._sum?.total || 0)
+      byPerson.set(key, row)
+    }
+    const byWaiter = [...byPerson.values()]
+      .map(row => ({
+        ...row,
+        name: row.waiterId ? waiterNameById.get(row.waiterId) || 'Former waiter' : row.userId ? userNameById.get(row.userId) || 'Staff' : 'Unassigned',
+        revenue: money(row.revenue),
+      }))
+      .sort((a, b) => b.orders - a.orders)
+
+    const orderRows = orders.map(order => {
+      const collectedBy = order.user ? [order.user.fname, order.user.lname].filter(Boolean).join(' ') || order.user.email : null
+      const barItemCount = order.items.filter(item => item.station === 'bar').reduce((sum, item) => sum + item.quantity, 0)
+      const itemsSummary = order.items.map(item => `${item.quantity}× ${item.product?.name || 'Item'}`).join(', ')
+      return {
+        id: order.id,
+        orderNo: order.orderNo,
+        date: order.createdAt,
+        orderType: order.orderType,
+        status: order.status,
+        paymentStatus: order.paymentStatus,
+        paymentMethod: order.paymentMethod || null,
+        table: order.table?.name || null,
+        waiter: order.waiter?.name || collectedBy || 'Unassigned',
+        collectedBy,
+        guests: order.guestCount,
+        itemCount: order.items.reduce((sum, item) => sum + item.quantity, 0),
+        barItems: barItemCount,
+        hasBarItems: barItemCount > 0,
+        itemsSummary: itemsSummary.length > 300 ? `${itemsSummary.slice(0, 297)}…` : itemsSummary,
+        subtotal: money(Number(order.subtotal || 0)),
+        discount: money(Number(order.discount || 0)),
+        tip: money(Number(order.tipAmount || 0)),
+        total: money(Number(order.total || 0)),
+      }
+    })
+
+    const summary = { totalOrders: 0, paidOrders: 0, unpaidOrders: 0, cancelledOrders: 0 }
+    for (const group of waiterGroups) {
+      const count = group._count?._all || 0
+      summary.totalOrders += count
+      if (group.status === 'cancelled') summary.cancelledOrders += count
+      else if (group.paymentStatus === 'paid') summary.paidOrders += count
+      else if (group.paymentStatus === 'unpaid' || group.paymentStatus === 'overdue') summary.unpaidOrders += count
+    }
+
+    res.json({
+      summary,
+      byWaiter,
+      orders: orderRows,
     })
   } catch (error) { handleBranchError(res, error) }
 })
