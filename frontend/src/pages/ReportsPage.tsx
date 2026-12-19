@@ -2450,6 +2450,11 @@ export default function ReportsPage() {
         if (currentReport.entityType === 'tenancy' && selectedEntityId) params.tenancyId = selectedEntityId
         if (currentReport.showBranchFilter && selectedBranchId && selectedBranchId !== 'all') params.branchId = selectedBranchId
         params.reportId = currentReport.id
+        if (currentReport.categoryId === 'hospitality' && canAccessFeature('bar') &&
+          (!canAccessFeature('restaurant') || !hasPermission('canViewRestaurant'))) {
+          params.module = 'bar'
+          params.barOnly = true
+        }
         if (currentReport.id === 'salesDaily') {
           if (selectedStaffId) params.staffId = selectedStaffId
           if (selectedDailyCustomerId) params.customerId = selectedDailyCustomerId
@@ -2481,7 +2486,7 @@ export default function ReportsPage() {
     } finally {
       setLoading(false)
     }
-  }, [currentReport, from, to, selectedEntityId, selectedBranchId, selectedStaffId, selectedDailyCustomerId, selectedPaymentMethod, toast, online])
+  }, [currentReport, from, to, selectedEntityId, selectedBranchId, selectedStaffId, selectedDailyCustomerId, selectedPaymentMethod, toast, online, canAccessFeature, hasPermission])
 
   useEffect(() => {
     if (!currentReport) {

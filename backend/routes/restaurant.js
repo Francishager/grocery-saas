@@ -1784,10 +1784,18 @@ router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission
     const validFrom = from && !Number.isNaN(from.getTime()) ? from : null
     const validTo = to && !Number.isNaN(to.getTime()) ? to : null
     const dateFilter = (validFrom || validTo) ? { createdAt: { ...(validFrom ? { gte: validFrom } : {}), ...(validTo ? { lte: validTo } : {}) } } : {}
-    const completedWhere = { ...baseWhere, status: 'completed', ...dateFilter }
-    const cancelledWhere = { ...baseWhere, status: 'cancelled', ...dateFilter }
+    const barOnly = isBarModuleRequest(req) || req.query.barOnly === 'true' || req.query.barOnly === '1'
+    const barOrderFilter = barOnly ? { items: { some: { station: 'bar' } } } : {}
+    const completedWhere = { ...baseWhere, ...barOrderFilter, status: 'completed', ...dateFilter }
+    const cancelledWhere = { ...baseWhere, ...barOrderFilter, status: 'cancelled', ...dateFilter }
+    const paymentStatusWhere = { ...baseWhere, ...barOrderFilter, ...dateFilter }
+    const barItemExistsSql = barOnly ? Prisma.sql`AND EXISTS (
+      SELECT 1 FROM restaurant_order_items bar_report_item
+      WHERE bar_report_item."orderId" = restaurant_orders.id AND bar_report_item.station = 'bar'
+    )` : Prisma.empty
+    const barLineFilterSql = barOnly ? Prisma.sql`AND i.station = 'bar'` : Prisma.empty
 
-    const canViewSales = req.user.permissions?.includes('*') || req.user.permissions?.includes('canViewSale') || req.user.permissions?.includes('canViewReportSalesSummary')
+    const canViewSales = req.user.permissions?.includes('*') || req.user.permissions?.includes('canViewSale') || req.user.permissions?.includes('canViewReportSalesSummary') || (barOnly && req.user.permissions?.includes('canViewBarOrders'))
     const money = (value) => (canViewSales ? value : null)
 
     const [totals, cancelled, byOrderType, byPaymentStatus, byPaymentMethod, byDay, topItems] = await Promise.all([
@@ -1799,14 +1807,14 @@ router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission
       }),
       prisma.restaurantOrder.aggregate({ where: cancelledWhere, _count: { _all: true }, _sum: { total: true } }),
       prisma.restaurantOrder.groupBy({ by: ['orderType'], where: completedWhere, _count: { _all: true }, _sum: { total: true, guestCount: true } }),
-      prisma.restaurantOrder.groupBy({ by: ['paymentStatus'], where: { ...baseWhere, ...dateFilter }, _count: { _all: true }, _sum: { total: true } }),
+      prisma.restaurantOrder.groupBy({ by: ['paymentStatus'], where: paymentStatusWhere, _count: { _all: true }, _sum: { total: true } }),
       prisma.$queryRaw`
         SELECT COALESCE(NULLIF("paymentMethod", ''), ' unspecified') AS method, COUNT(*)::int AS orders,
           COALESCE(SUM(total), 0)::float AS revenue
         FROM restaurant_orders
         WHERE "tenantId" = ${scope.tenantId} ${scope.branchId ? Prisma.sql`AND "branchId" = ${scope.branchId}` : Prisma.empty}
           AND status = 'completed' ${validFrom ? Prisma.sql`AND "createdAt" >= ${validFrom}` : Prisma.empty}
-          ${validTo ? Prisma.sql`AND "createdAt" <= ${validTo}` : Prisma.empty}
+          ${validTo ? Prisma.sql`AND "createdAt" <= ${validTo}` : Prisma.empty} ${barItemExistsSql}
         GROUP BY 1 ORDER BY revenue DESC`,
       prisma.$queryRaw`
         SELECT to_char("createdAt", 'YYYY-MM-DD') AS day, COUNT(*)::int AS orders,
@@ -1814,7 +1822,7 @@ router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission
         FROM restaurant_orders
         WHERE "tenantId" = ${scope.tenantId} ${scope.branchId ? Prisma.sql`AND "branchId" = ${scope.branchId}` : Prisma.empty}
           AND status = 'completed' ${validFrom ? Prisma.sql`AND "createdAt" >= ${validFrom}` : Prisma.empty}
-          ${validTo ? Prisma.sql`AND "createdAt" <= ${validTo}` : Prisma.empty}
+          ${validTo ? Prisma.sql`AND "createdAt" <= ${validTo}` : Prisma.empty} ${barItemExistsSql}
         GROUP BY 1 ORDER BY 1 DESC LIMIT 62`,
       prisma.$queryRaw`
         SELECT p.name AS product, SUM(i.quantity)::int AS quantity, COALESCE(SUM(i.total), 0)::float AS revenue,
@@ -1824,7 +1832,7 @@ router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission
         JOIN products p ON p.id = i."productId"
         WHERE o."tenantId" = ${scope.tenantId} ${scope.branchId ? Prisma.sql`AND o."branchId" = ${scope.branchId}` : Prisma.empty}
           AND o.status = 'completed' ${validFrom ? Prisma.sql`AND o."createdAt" >= ${validFrom}` : Prisma.empty}
-          ${validTo ? Prisma.sql`AND o."createdAt" <= ${validTo}` : Prisma.empty}
+          ${validTo ? Prisma.sql`AND o."createdAt" <= ${validTo}` : Prisma.empty} ${barLineFilterSql}
         GROUP BY p.name ORDER BY revenue DESC LIMIT 15`,
     ])
 
@@ -1868,7 +1876,7 @@ router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermissio
     const waiterId = typeof req.query.waiterId === 'string' && req.query.waiterId.trim() ? req.query.waiterId.trim() : null
     const status = ['pending', 'preparing', 'ready', 'served', 'completed', 'cancelled'].includes(req.query.status) ? req.query.status : null
     const paymentStatus = ['paid', 'partial', 'unpaid', 'overdue'].includes(req.query.paymentStatus) ? req.query.paymentStatus : null
-    const barOnly = req.query.barOnly === 'true' || req.query.barOnly === '1' || req.query.barOnly === true
+    const barOnly = isBarModuleRequest(req) || req.query.barOnly === 'true' || req.query.barOnly === '1' || req.query.barOnly === true
     const orderWhere = {
       ...baseWhere,
       ...dateFilter,
@@ -1878,7 +1886,7 @@ router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermissio
       ...(barOnly ? { items: { some: { station: 'bar' } } } : {}),
     }
 
-    const canViewSales = req.user.permissions?.includes('*') || req.user.permissions?.includes('canViewSale') || req.user.permissions?.includes('canViewReportSalesSummary')
+    const canViewSales = req.user.permissions?.includes('*') || req.user.permissions?.includes('canViewSale') || req.user.permissions?.includes('canViewReportSalesSummary') || (barOnly && req.user.permissions?.includes('canViewBarOrders'))
     const money = (value) => (canViewSales ? value : null)
 
     const [orders, waiterGroups] = await Promise.all([
@@ -1892,7 +1900,7 @@ router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermissio
           table: { select: { name: true } },
           waiter: { select: { id: true, name: true } },
           user: { select: { fname: true, lname: true, email: true } },
-          items: { select: { quantity: true, price: true, total: true, station: true, promotionName: true, product: { select: { name: true } } } },
+          items: { where: barOnly ? { station: 'bar' } : {}, select: { quantity: true, price: true, total: true, station: true, promotionName: true, product: { select: { name: true } } } },
         },
       }),
       prisma.restaurantOrder.groupBy({
