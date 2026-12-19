@@ -1948,11 +1948,12 @@ router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermissio
     const byPerson = new Map()
     for (const group of waiterGroups) {
       const key = personKey(group)
-      const row = byPerson.get(key) || { key, waiterId: group.waiterId, userId: group.userId, name: null, orders: 0, paid: 0, unpaid: 0, cancelled: 0, revenue: 0 }
+      const row = byPerson.get(key) || { key, waiterId: group.waiterId, userId: group.userId, name: null, orders: 0, paid: 0, partial: 0, unpaid: 0, cancelled: 0, revenue: 0 }
       const count = group._count?._all || 0
       row.orders += count
       if (group.status === 'cancelled') row.cancelled += count
       else if (group.paymentStatus === 'paid') row.paid += count
+      else if (group.paymentStatus === 'partial') row.partial += count
       else if (group.paymentStatus === 'unpaid' || group.paymentStatus === 'overdue') row.unpaid += count
       if (group.status === 'completed') row.revenue += Number(group._sum?.total || 0)
       byPerson.set(key, row)
@@ -1978,7 +1979,7 @@ router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermissio
         paymentStatus: order.paymentStatus,
         paymentMethod: order.paymentMethod || null,
         table: order.table?.name || null,
-        waiter: order.waiter?.name || collectedBy || 'Unassigned',
+        waiter: order.waiter?.name || null,
         collectedBy,
         guests: order.guestCount,
         itemCount: order.items.reduce((sum, item) => sum + item.quantity, 0),
@@ -1992,12 +1993,13 @@ router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermissio
       }
     })
 
-    const summary = { totalOrders: 0, paidOrders: 0, unpaidOrders: 0, cancelledOrders: 0 }
+    const summary = { totalOrders: 0, paidOrders: 0, partialOrders: 0, unpaidOrders: 0, cancelledOrders: 0 }
     for (const group of waiterGroups) {
       const count = group._count?._all || 0
       summary.totalOrders += count
       if (group.status === 'cancelled') summary.cancelledOrders += count
       else if (group.paymentStatus === 'paid') summary.paidOrders += count
+      else if (group.paymentStatus === 'partial') summary.partialOrders += count
       else if (group.paymentStatus === 'unpaid' || group.paymentStatus === 'overdue') summary.unpaidOrders += count
     }
 
