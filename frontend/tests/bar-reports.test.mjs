@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const reportsPage = readFileSync(path.join(root, 'frontend/src/pages/ReportsPage.tsx'), 'utf8');
+const restaurantPage = readFileSync(path.join(root, 'frontend/src/pages/RestaurantPage.tsx'), 'utf8');
 const tenantLayout = readFileSync(path.join(root, 'frontend/src/components/layout/TenantLayout.tsx'), 'utf8');
 const app = readFileSync(path.join(root, 'frontend/src/App.tsx'), 'utf8');
 const restaurantRoutes = readFileSync(path.join(root, 'backend/routes/restaurant.js'), 'utf8');
@@ -36,5 +37,8 @@ test('Bar waiter reports expose an individual waiter filter backed by the scoped
   assert.match(reportsPage, /id: 'hospitalityWaiterSummary'[\s\S]*waiterFilter: true/);
   assert.match(reportsPage, /if \(currentReport\.waiterFilter && selectedWaiterId\) params\.waiterId = selectedWaiterId/);
   assert.match(reportsPage, /<Label className="text-xs">Waiter \/ Server<\/Label>[\s\S]*waiterList\.map/);
+  assert.match(reportsPage, /currencyCol\('amountDue', 'Outstanding with Waiter'\)/);
   assert.match(restaurantRoutes, /\.\.\.\(waiterId \? \{ waiterId \} : \{\}\)/);
+  assert.match(restaurantRoutes, /waiterDueGroups[\s\S]*status: 'served', saleId: \{ not: null \}/);
+  assert.match(restaurantPage, /o\.status === 'served' && o\.paymentStatus === 'unpaid' && o\.saleId && <Badge variant="outline">Waiter balance due<\/Badge>/);
 });

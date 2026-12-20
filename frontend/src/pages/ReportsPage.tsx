@@ -727,7 +727,7 @@ const CATEGORIES: ReportCategory[] = [
           const data = await reportsApiV2.restaurantOrderReports({ ...params, barOnly: 'true' })
           return { rows: data?.byWaiter || [], waiters: data?.byWaiter || [] }
         },
-        columns: [textCol('name', 'Waiter / Staff'), numberCol('orders', 'Orders'), numberCol('paid', 'Paid'), numberCol('partial', 'Partial'), numberCol('unpaid', 'Unpaid'), numberCol('pending', 'Pending'), numberCol('inProgress', 'In Progress'), numberCol('cancelled', 'Cancelled'), currencyCol('revenue', 'Revenue')] },
+        columns: [textCol('name', 'Waiter / Staff'), numberCol('orders', 'Orders'), numberCol('paid', 'Paid'), numberCol('partial', 'Partial'), numberCol('unpaid', 'Unpaid'), numberCol('pending', 'Pending'), numberCol('inProgress', 'In Progress'), numberCol('cancelled', 'Cancelled'), currencyCol('amountDue', 'Outstanding with Waiter'), currencyCol('revenue', 'Revenue')] },
     ]
   },
   {

@@ -245,7 +245,34 @@ const waiterLoginLimiter = createRateLimiter({
   keyGenerator: req => `${String(req.body?.code || '').trim().toLowerCase()}:${req.ip || 'unknown'}`,
 })
 
-async function recordRestaurantSaleCollection(tx, req, { tenantId, branchId, sale, paymentMethod, cashAccountId, waiterId = null, allowAssignedPaymentCollection = false }) {
+async function ensureWaiterDueAccount(tx, tenantId) {
+  const marker = 'JibuSales system accounting role: barWaiterOrderReceivableAccountId'
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`bar-waiter-due:${tenantId}`}))`
+  const account = await tx.account.findFirst({ where: { tenantId, description: { contains: marker } }, include: { _count: { select: { children: true } } } })
+  if (account) {
+    if (!account.isActive || account.type !== 'asset' || account.parentId || account._count.children || linkedCashAccountId(account)) {
+      throw Object.assign(new Error('The system-managed waiter order receivable account is not a valid postable asset account.'), { statusCode: 409 })
+    }
+    return account
+  }
+  const accounts = await tx.account.findMany({ where: { tenantId }, select: { code: true } })
+  const usedCodes = new Set(accounts.map(row => row.code))
+  const baseCode = 'SYS-BAR-WAITER-DUE'
+  let code = baseCode
+  for (let suffix = 1; usedCodes.has(code); suffix += 1) code = `${baseCode}-${suffix}`
+  return tx.account.create({ data: {
+    tenantId,
+    code,
+    name: 'Bar Waiter Order Receivable (JibuSales)',
+    type: 'asset',
+    subType: 'current_asset',
+    isActive: true,
+    isSystemManaged: true,
+    description: marker,
+  } })
+}
+
+async function recordRestaurantSaleCollection(tx, req, { tenantId, branchId, sale, paymentMethod, cashAccountId, waiterId = null, allowAssignedPaymentCollection = false, settleWaiterDue = false }) {
   if (waiterId && !cashAccountId) {
     throw Object.assign(new Error('Assign an active transaction account to this waiter before they collect a bill.'), { statusCode: 409, code: 'WAITER_COLLECTION_ACCOUNT_REQUIRED' })
   }
@@ -296,14 +323,86 @@ async function recordRestaurantSaleCollection(tx, req, { tenantId, branchId, sal
     if (!linkedAccount || linkedCashAccountId(linkedAccount) !== cashAccount.id) {
       throw Object.assign(new Error('The assigned transaction account is not linked to the chart of accounts. Ask an accounting administrator to sync transaction accounts.'), { statusCode: 409 })
     }
-    await postReceivablesJournal(tx, {
-      tenantId, branchId, userId: req.user.id,
-      sourceType: 'POS_SALE', sourceId: sale.id, date: sale.createdAt,
-      reference: sale.receiptNo, description: `Restaurant order sale ${sale.receiptNo}`,
-      lines: cashSaleRecognitionLines(accountingConfig, sale, sale.items || [], linkedAccount.id),
-    })
+    if (settleWaiterDue) {
+      const dueAccount = await ensureWaiterDueAccount(tx, tenantId)
+      await postReceivablesJournal(tx, {
+        tenantId, branchId, userId: req.user.id,
+        sourceType: 'BAR_WAITER_DUE_SETTLEMENT', sourceId: sale.id, date: new Date(),
+        reference: sale.receiptNo, description: `Settle waiter order balance ${sale.receiptNo}`,
+        lines: [
+          { accountId: linkedAccount.id, debit: sale.total, credit: 0, description: 'Payment received for served Bar order' },
+          { accountId: dueAccount.id, debit: 0, credit: sale.total, description: 'Waiter order receivable settled' },
+        ],
+      })
+    } else {
+      await postReceivablesJournal(tx, {
+        tenantId, branchId, userId: req.user.id,
+        sourceType: 'POS_SALE', sourceId: sale.id, date: sale.createdAt,
+        reference: sale.receiptNo, description: `Restaurant order sale ${sale.receiptNo}`,
+        lines: cashSaleRecognitionLines(accountingConfig, sale, sale.items || [], linkedAccount.id),
+      })
+    }
   }
   return { recorded: true, cashAccountId: cashAccount.id }
+}
+
+async function recognizeServedBarOrder(tx, req, order) {
+  if (order.saleId) return tx.restaurantOrder.findUnique({ where: { id: order.id }, include: { items: true, table: true } })
+  const promotionDiscount = order.items.reduce((sum, item) => sum + Number(item.discount || 0), 0)
+  const receiptNo = `RCP-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
+  const saleItems = await Promise.all(order.items.map(async item => {
+    const recipe = await tx.recipe.findFirst({
+      where: { productId: item.productId, tenantId: order.tenantId, isActive: true },
+      include: { ingredients: { include: { product: { select: { cost: true } } } } },
+    })
+    const cost = recipe
+      ? recipe.ingredients.reduce((sum, ingredient) => sum + Number(ingredient.product.cost || 0) * Number(ingredient.quantity || 0), 0)
+      : Number(item.product?.cost || 0)
+    return { productId: item.productId, quantity: item.quantity, price: item.price, cost, discount: item.discount, total: item.total }
+  }))
+  const sale = await tx.sale.create({
+    data: {
+      receiptNo, tenantId: order.tenantId, branchId: order.branchId,
+      userId: req.user.id,
+      servedBy: order.waiter?.name || [req.user.fname, req.user.lname].filter(Boolean).join(' ').trim() || req.user.email || 'Server not recorded',
+      customerName: order.customer?.name || null,
+      subtotal: order.subtotal,
+      discount: promotionDiscount,
+      tax: 0,
+      total: order.total,
+      paymentMethod: 'waiter_due',
+      status: 'completed',
+      notes: `Served Bar order ${order.orderNo}; payment outstanding against ${order.waiter?.name || 'assigned server'}`,
+      items: { create: saleItems },
+    },
+  })
+  await deductRestaurantOrderInventory(tx, order.tenantId, order.items)
+
+  const accountingConfig = await getReceivablesAccountingConfig(tx, order.tenantId)
+  if (accountingConfig?.isEnabled) {
+    const dueAccount = await ensureWaiterDueAccount(tx, order.tenantId)
+    const saleCost = saleItems.reduce((sum, item) => sum + Number(item.cost || 0) * Number(item.quantity || 0), 0)
+    await postReceivablesJournal(tx, {
+      tenantId: order.tenantId, branchId: order.branchId, userId: req.user.id,
+      sourceType: 'BAR_WAITER_ORDER_SALE', sourceId: sale.id, date: sale.createdAt,
+      reference: sale.receiptNo, description: `Served Bar order ${order.orderNo} - payment due from waiter`,
+      lines: [
+        { accountId: dueAccount.id, debit: sale.total, credit: 0, description: 'Served Bar order awaiting waiter settlement' },
+        { accountId: accountingConfig.salesRevenueAccountId, debit: 0, credit: sale.total, description: 'Bar sales revenue' },
+        ...(saleCost > 0 ? [
+          { accountId: accountingConfig.costOfGoodsSoldAccountId, debit: saleCost, credit: 0, description: 'Cost of Bar items served' },
+          { accountId: accountingConfig.inventoryAccountId, debit: 0, credit: saleCost, description: 'Bar inventory relieved on service' },
+        ] : []),
+      ],
+    })
+  }
+
+  const updated = await tx.restaurantOrder.update({
+    where: { id: order.id },
+    data: { saleId: sale.id, paymentStatus: 'unpaid', paymentMethod: 'waiter_due' },
+    include: { items: true, table: true },
+  })
+  return updated
 }
 
 async function readWaiterSession(req) {
@@ -1215,6 +1314,7 @@ router.put('/orders/:id/status', authenticateToken, requireRestaurantOrBarPermis
     const existingOrder = await prisma.restaurantOrder.findFirst({ where: orderScopeWhere(scope, { id: req.params.id }), include: { items: true } })
     if (!existingOrder || (standaloneBar && existingOrder.items.some(item => item.station !== 'bar'))) return res.status(404).json({ message: 'Order not found' })
     if (existingOrder.status === 'completed' && status !== 'completed') return res.status(409).json({ error: 'Completed orders are retained for reporting and audit. They cannot be changed or cancelled.' })
+    if (status === 'cancelled' && existingOrder.saleId) return res.status(409).json({ error: 'This order has already been served and recorded as a sale. Use an authorized credit note or correction; cancellation will not silently restore consumed stock or erase the waiter balance.' })
     const isBarOrder = existingOrder.items.length > 0 && existingOrder.items.every(item => item.station === 'bar')
     const canManageBarOrder = granted.includes('*') || (standaloneBar ? granted.includes('canEditBarOrders') : granted.includes('canEditRestaurant'))
     const barQueueOnly = !canManageBarOrder && granted.includes('canUpdateBarQueue')
@@ -1226,6 +1326,27 @@ router.put('/orders/:id/status', authenticateToken, requireRestaurantOrBarPermis
       return res.status(409).json({ error: isBarOrder ? 'This bar order cannot be served from its current status.' : 'The kitchen must mark this restaurant order ready before it can be served.' })
     }
     if (standaloneBar && !granted.includes('*') && !granted.includes('canEditBarOrders') && !granted.includes('canUpdateBarQueue') && !(status === 'cancelled' && canCancelOrder)) return res.status(403).json({ error: 'You do not have permission to update bar orders.' })
+    if (status === 'served' && isBarOrder) {
+      const servedOrder = await prisma.$transaction(async tx => {
+        await tx.$queryRaw`SELECT id FROM restaurant_orders WHERE id = ${existingOrder.id} AND "tenantId" = ${scope.tenantId} FOR UPDATE`
+        const current = await tx.restaurantOrder.findFirst({
+          where: orderScopeWhere(scope, { id: existingOrder.id }),
+          include: { items: { include: { product: true } }, table: true, waiter: { select: { id: true, name: true }, }, customer: true },
+        })
+        if (!current) throw Object.assign(new Error('Order not found.'), { statusCode: 404 })
+        if (current.saleId) return current
+        if (!['pending', 'preparing', 'ready', 'served'].includes(current.status)) throw Object.assign(new Error('This Bar order can no longer be served.'), { statusCode: 409 })
+        if (!current.items.length || current.items.some(item => item.station !== 'bar')) throw Object.assign(new Error('Only Bar orders can use waiter settlement.'), { statusCode: 409 })
+        await tx.restaurantOrder.update({ where: { id: current.id }, data: { status: 'served' } })
+        await tx.restaurantOrderItem.updateMany({ where: { orderId: current.id, status: { in: ['pending', 'preparing', 'ready'] } }, data: { status: 'served' } })
+        const refreshed = await tx.restaurantOrder.findUnique({
+          where: { id: current.id },
+          include: { items: { include: { product: true } }, waiter: { select: { id: true, name: true } }, customer: true },
+        })
+        return recognizeServedBarOrder(tx, req, refreshed)
+      }, { isolationLevel: 'Serializable' })
+      return res.json(servedOrder)
+    }
     const order = await prisma.restaurantOrder.update({
       where: { id: existingOrder.id },
       data: { status },
@@ -1332,6 +1453,15 @@ router.post('/orders/:id/complete', authenticateToken, requireRestaurantOrBarPer
       const granted = Array.isArray(req.user?.permissions) ? req.user.permissions : []
       const collectorOnly = hasBarPaymentCollectionOnlyAccess(req)
       const barOnlyOrder = order.items.length > 0 && order.items.every(item => item.station === 'bar')
+      const existingWaiterDueSale = barOnlyOrder && order.saleId
+        ? await tx.sale.findFirst({ where: { id: order.saleId, tenantId: order.tenantId }, include: { items: { include: { product: true } } } })
+        : null
+      const settlingWaiterDue = existingWaiterDueSale?.paymentMethod === 'waiter_due' && order.paymentStatus !== 'paid'
+      const accountingConfig = settlingWaiterDue ? await getReceivablesAccountingConfig(tx, order.tenantId) : null
+      const waiterDueJournalPosted = Boolean(settlingWaiterDue && accountingConfig?.isEnabled && await tx.journalEntry.findFirst({
+        where: { tenantId: order.tenantId, sourceType: 'BAR_WAITER_ORDER_SALE', sourceId: existingWaiterDueSale.id },
+        select: { id: true },
+      }))
       const assignedBarCollector = barOnlyOrder && (granted.includes('*') || granted.includes('canCollectBarPayments'))
       if (collectorOnly && (!hasBarOnlyAccess(req) || !barOnlyOrder)) throw Object.assign(new Error('Bar payment collection only applies to bar orders.'), { statusCode: 404 })
       if (!granted.includes('*') && !(barOnlyOrder ? granted.includes('canEditBarOrders') : granted.includes('canEditRestaurant')) && !collectorOnly) {
@@ -1345,6 +1475,9 @@ router.post('/orders/:id/complete', authenticateToken, requireRestaurantOrBarPer
 
       const finalDiscount = Number(discount) || 0
       const finalTip = Number(tipAmount) || 0
+      if (settlingWaiterDue && (finalDiscount !== 0 || finalTip !== 0 || tipWaiterId)) {
+        throw Object.assign(new Error('This served order is already recorded against the waiter. Settle the recorded amount first; adjustments require a separate authorized correction.'), { statusCode: 409 })
+      }
       if (!Number.isFinite(finalDiscount) || finalDiscount < 0 || finalDiscount > Number(order.total)) throw Object.assign(new Error('Discount must be between zero and the remaining order total.'), { statusCode: 400 })
       if (!Number.isFinite(finalTip) || finalTip < 0) throw Object.assign(new Error('Tip must be zero or greater.'), { statusCode: 400 })
       const promotionDiscount = order.items.reduce((sum, item) => sum + Number(item.discount || 0), 0)
@@ -1360,7 +1493,7 @@ router.post('/orders/:id/complete', authenticateToken, requireRestaurantOrBarPer
           : Number(item.product.cost || 0)
         return { productId: item.productId, quantity: item.quantity, price: item.price, cost, discount: item.discount, total: item.total }
       }))
-      const sale = await tx.sale.create({
+      const sale = settlingWaiterDue ? existingWaiterDueSale : await tx.sale.create({
         data: {
           receiptNo, tenantId: order.tenantId, branchId: order.branchId,
           userId: req.user.id,
@@ -1383,10 +1516,15 @@ router.post('/orders/:id/complete', authenticateToken, requireRestaurantOrBarPer
         cashAccountId: assignedBarCollector ? (req.userCashAccountId || req.user?.cashAccountId) : (order.waiter ? order.waiter.cashAccountId : (req.userCashAccountId || req.user?.cashAccountId)),
         waiterId: assignedBarCollector ? null : (order.waiter?.id || null),
         allowAssignedPaymentCollection: assignedBarCollector,
+        settleWaiterDue: waiterDueJournalPosted,
         sale: { ...sale, items: order.items.map((item, index) => ({ ...item, cost: saleItems[index]?.cost })) },
       })
 
-      await deductRestaurantOrderInventory(tx, order.tenantId, order.items)
+      if (settlingWaiterDue) {
+        await tx.sale.update({ where: { id: sale.id }, data: { paymentMethod: method, amountPaid: sale.total, notes: `Served Bar order ${order.orderNo}; waiter balance settled by ${method}.` } })
+      } else {
+        await deductRestaurantOrderInventory(tx, order.tenantId, order.items)
+      }
       if (finalTip > 0 && tipWaiterId) {
         await tx.tip.create({
           data: { tenantId: order.tenantId, orderId: order.id, waiterId: tipWaiterId, userId: req.user.id, amount: finalTip, tipType: 'amount' }
@@ -1873,7 +2011,10 @@ router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission
     const dateFilter = (validFrom || validToExclusive) ? { createdAt: { ...(validFrom ? { gte: validFrom } : {}), ...(validToExclusive ? { lt: validToExclusive } : {}) } } : {}
     const barOnly = isBarModuleRequest(req) || req.query.barOnly === 'true' || req.query.barOnly === '1'
     const barOrderFilter = barOnly ? { items: { some: { station: 'bar' } } } : {}
-    const completedWhere = { ...baseWhere, ...barOrderFilter, status: 'completed', ...dateFilter }
+    const completedWhere = { ...baseWhere, ...barOrderFilter, ...dateFilter, OR: [
+      { status: 'completed' },
+      { status: 'served', saleId: { not: null } },
+    ] }
     const cancelledWhere = { ...baseWhere, ...barOrderFilter, status: 'cancelled', ...dateFilter }
     const paymentStatusWhere = { ...baseWhere, ...barOrderFilter, ...dateFilter }
     const barItemExistsSql = barOnly ? Prisma.sql`AND EXISTS (
@@ -1900,7 +2041,7 @@ router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission
           COALESCE(SUM(total), 0)::float AS revenue
         FROM restaurant_orders
         WHERE "tenantId" = ${scope.tenantId} ${scope.branchId ? Prisma.sql`AND "branchId" = ${scope.branchId}` : Prisma.empty}
-          AND status = 'completed' ${validFrom ? Prisma.sql`AND "createdAt" >= ${validFrom}` : Prisma.empty}
+          AND (status = 'completed' OR (status = 'served' AND "saleId" IS NOT NULL)) ${validFrom ? Prisma.sql`AND "createdAt" >= ${validFrom}` : Prisma.empty}
           ${validToExclusive ? Prisma.sql`AND "createdAt" < ${validToExclusive}` : Prisma.empty} ${barItemExistsSql}
         GROUP BY 1 ORDER BY revenue DESC`,
       prisma.$queryRaw`
@@ -1908,7 +2049,7 @@ router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission
           COALESCE(SUM(total), 0)::float AS revenue, COALESCE(SUM("guestCount"), 0)::int AS covers
         FROM restaurant_orders
         WHERE "tenantId" = ${scope.tenantId} ${scope.branchId ? Prisma.sql`AND "branchId" = ${scope.branchId}` : Prisma.empty}
-          AND status = 'completed' ${validFrom ? Prisma.sql`AND "createdAt" >= ${validFrom}` : Prisma.empty}
+          AND (status = 'completed' OR (status = 'served' AND "saleId" IS NOT NULL)) ${validFrom ? Prisma.sql`AND "createdAt" >= ${validFrom}` : Prisma.empty}
           ${validToExclusive ? Prisma.sql`AND "createdAt" < ${validToExclusive}` : Prisma.empty} ${barItemExistsSql}
         GROUP BY 1 ORDER BY 1 DESC LIMIT 62`,
       prisma.$queryRaw`
@@ -1918,7 +2059,7 @@ router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission
         JOIN restaurant_orders o ON o.id = i."orderId"
         JOIN products p ON p.id = i."productId"
         WHERE o."tenantId" = ${scope.tenantId} ${scope.branchId ? Prisma.sql`AND o."branchId" = ${scope.branchId}` : Prisma.empty}
-          AND o.status = 'completed' ${validFrom ? Prisma.sql`AND o."createdAt" >= ${validFrom}` : Prisma.empty}
+          AND (o.status = 'completed' OR (o.status = 'served' AND o."saleId" IS NOT NULL)) ${validFrom ? Prisma.sql`AND o."createdAt" >= ${validFrom}` : Prisma.empty}
           ${validToExclusive ? Prisma.sql`AND o."createdAt" < ${validToExclusive}` : Prisma.empty} ${barLineFilterSql}
         GROUP BY p.name ORDER BY revenue DESC LIMIT 15`,
     ])
@@ -1976,7 +2117,7 @@ router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermissio
     const canViewSales = req.user.permissions?.includes('*') || req.user.permissions?.includes('canViewSale') || req.user.permissions?.includes('canViewReportSalesSummary') || (barOnly && req.user.permissions?.includes('canViewBarOrders'))
     const money = (value) => (canViewSales ? value : null)
 
-    const [orders, waiterGroups] = await Promise.all([
+    const [orders, waiterGroups, waiterDueGroups] = await Promise.all([
       prisma.restaurantOrder.findMany({
         where: orderWhere,
         orderBy: { createdAt: 'desc' },
@@ -1994,6 +2135,11 @@ router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermissio
         by: ['waiterId', 'userId', 'status', 'paymentStatus'],
         where: orderWhere,
         _count: { _all: true },
+        _sum: { total: true },
+      }),
+      prisma.restaurantOrder.groupBy({
+        by: ['waiterId', 'userId'],
+        where: { ...orderWhere, status: 'served', saleId: { not: null }, paymentStatus: { not: 'paid' } },
         _sum: { total: true },
       }),
     ])
@@ -2022,7 +2168,7 @@ router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermissio
     const byPerson = new Map()
     for (const group of waiterGroups) {
       const key = personKey(group)
-      const row = byPerson.get(key) || { key, waiterId: group.waiterId, userId: group.userId, name: null, orders: 0, paid: 0, partial: 0, unpaid: 0, pending: 0, inProgress: 0, cancelled: 0, revenue: 0 }
+      const row = byPerson.get(key) || { key, waiterId: group.waiterId, userId: group.userId, name: null, orders: 0, paid: 0, partial: 0, unpaid: 0, pending: 0, inProgress: 0, cancelled: 0, revenue: 0, amountDue: 0 }
       const count = group._count?._all || 0
       row.orders += count
       if (group.status === 'cancelled') row.cancelled += count
@@ -2036,11 +2182,13 @@ router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermissio
       if (group.status === 'completed') row.revenue += Number(group._sum?.total || 0)
       byPerson.set(key, row)
     }
+    const dueByPerson = new Map(waiterDueGroups.map(group => [personKey(group), Number(group._sum?.total || 0)]))
     const byWaiter = [...byPerson.values()]
       .map(row => ({
         ...row,
         name: row.waiterId ? waiterNameById.get(row.waiterId) || 'Former waiter' : row.userId ? userNameById.get(row.userId) || 'Staff' : 'Unassigned',
-        revenue: money(row.revenue),
+        amountDue: money(dueByPerson.get(row.key) || 0),
+        revenue: money(row.revenue + (dueByPerson.get(row.key) || 0)),
       }))
       .sort((a, b) => b.orders - a.orders)
 

@@ -22,6 +22,26 @@ test('waiter-only portal still cannot finalize an order or collect a payment', a
   assert.ok(!source.includes("router.post('/waiter-session/orders/:id/complete'"));
 });
 
+test('served Bar orders recognize the sale and consume stock once, with payment settling waiter due instead of reposting revenue', async () => {
+  const source = await readFile(new URL('../routes/restaurant.js', import.meta.url), 'utf8');
+  const served = source.match(/async function recognizeServedBarOrder[\s\S]*?\n\}/)?.[0] || '';
+  const status = source.match(/router\.put\('\/orders\/:id\/status'[\s\S]*?\n\}\)/)?.[0] || '';
+  const completion = source.match(/router\.post\('\/orders\/:id\/complete'[\s\S]*?\n\}\)/)?.[0] || '';
+  const collection = source.match(/async function recordRestaurantSaleCollection[\s\S]*?\n\}/)?.[0] || '';
+
+  assert.match(status, /status === 'served' && isBarOrder/);
+  assert.match(status, /FOR UPDATE/);
+  assert.match(served, /if \(order\.saleId\) return/);
+  assert.match(served, /paymentMethod: 'waiter_due'/);
+  assert.match(served, /deductRestaurantOrderInventory/);
+  assert.match(served, /sourceType: 'BAR_WAITER_ORDER_SALE'/);
+  assert.match(source, /barWaiterOrderReceivableAccountId/);
+  assert.match(completion, /settleWaiterDue: waiterDueJournalPosted/);
+  assert.match(completion, /if \(settlingWaiterDue\)[\s\S]*?else \{\s*await deductRestaurantOrderInventory/);
+  assert.match(collection, /sourceType: 'BAR_WAITER_DUE_SETTLEMENT'/);
+  assert.match(status, /already been served and recorded as a sale/);
+});
+
 test('waiter checkout uses its assigned server account while Bar cashiers use their assigned staff account', async () => {
   const source = await readFile(new URL('../routes/restaurant.js', import.meta.url), 'utf8');
   const completion = source.match(/router\.post\('\/orders\/:id\/complete'[\s\S]*?\n\}\)/)?.[0] || '';
