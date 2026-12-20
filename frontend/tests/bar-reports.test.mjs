@@ -30,3 +30,11 @@ test('hospitality waiter lookups are tenant-scoped and Bar does not duplicate th
   assert.doesNotMatch(reportsPage, /hospitalitySalesByDay/);
   assert.doesNotMatch(tenantLayout, /hospitalitySalesByDay/);
 });
+
+test('Bar waiter reports expose an individual waiter filter backed by the scoped waiterId query', () => {
+  assert.match(reportsPage, /id: 'hospitalityOrdersByWaiter'[\s\S]*waiterFilter: true/);
+  assert.match(reportsPage, /id: 'hospitalityWaiterSummary'[\s\S]*waiterFilter: true/);
+  assert.match(reportsPage, /if \(currentReport\.waiterFilter && selectedWaiterId\) params\.waiterId = selectedWaiterId/);
+  assert.match(reportsPage, /<Label className="text-xs">Waiter \/ Server<\/Label>[\s\S]*waiterList\.map/);
+  assert.match(restaurantRoutes, /\.\.\.\(waiterId \? \{ waiterId \} : \{\}\)/);
+});

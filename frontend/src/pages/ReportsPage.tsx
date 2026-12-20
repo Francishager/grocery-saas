@@ -51,6 +51,7 @@ interface ReportItem {
   entityType?: 'customer' | 'supplier' | 'product' | 'tenancy'
   ledgerType?: 'customer' | 'supplier' | 'product' | 'financial'
   showBranchFilter?: boolean
+  waiterFilter?: boolean
 }
 
 interface ReportCategory {
@@ -711,15 +712,21 @@ const CATEGORIES: ReportCategory[] = [
       { id: 'hospitalityTopItems', label: 'Top Selling Menu Items', renderType: 'table',
         apiFn: async (params) => (await reportsApiV2.restaurantReports(params))?.topItems || [],
         columns: [textCol('product', 'Menu Item'), numberCol('quantity', 'Qty Sold'), numberCol('orders', 'Orders'), currencyCol('revenue', 'Revenue')] },
-      { id: 'hospitalityOrdersByWaiter', label: 'Bar Orders by Waiter', renderType: 'table',
+      { id: 'hospitalityOrdersByWaiter', label: 'Bar Orders by Waiter', renderType: 'table', waiterFilter: true,
         apiFn: async (params) => {
           const data = await reportsApiV2.restaurantOrderReports({ ...params, barOnly: 'true' })
           const label = (value?: string | null) => value ? value.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : '—'
-          return (data?.orders || []).map((order: any) => ({ ...order, status: label(order.status), paymentStatus: label(order.paymentStatus), orderType: label(order.orderType) }))
+          return {
+            rows: (data?.orders || []).map((order: any) => ({ ...order, status: label(order.status), paymentStatus: label(order.paymentStatus), orderType: label(order.orderType) })),
+            waiters: data?.byWaiter || [],
+          }
         },
         columns: [dateCol('date', 'Date'), textCol('orderNo', 'Order'), textCol('waiter', 'Waiter / Server'), textCol('collectedBy', 'Collected By'), textCol('orderType', 'Type'), textCol('table', 'Table'), numberCol('barItems', 'Bar Items'), textCol('itemsSummary', 'Items'), textCol('status', 'Order Status'), textCol('paymentStatus', 'Payment'), textCol('paymentMethod', 'Method'), currencyCol('total', 'Total')] },
-      { id: 'hospitalityWaiterSummary', label: 'Waiter Order Summary', renderType: 'table',
-        apiFn: async (params) => (await reportsApiV2.restaurantOrderReports({ ...params, barOnly: 'true' }))?.byWaiter || [],
+      { id: 'hospitalityWaiterSummary', label: 'Waiter Order Summary', renderType: 'table', waiterFilter: true,
+        apiFn: async (params) => {
+          const data = await reportsApiV2.restaurantOrderReports({ ...params, barOnly: 'true' })
+          return { rows: data?.byWaiter || [], waiters: data?.byWaiter || [] }
+        },
         columns: [textCol('name', 'Waiter / Staff'), numberCol('orders', 'Orders'), numberCol('paid', 'Paid'), numberCol('partial', 'Partial'), numberCol('unpaid', 'Unpaid'), numberCol('pending', 'Pending'), numberCol('inProgress', 'In Progress'), numberCol('cancelled', 'Cancelled'), currencyCol('revenue', 'Revenue')] },
     ]
   },
@@ -2157,6 +2164,7 @@ export default function ReportsPage() {
   const [selectedStaffId, setSelectedStaffId] = useState('')
   const [selectedDailyCustomerId, setSelectedDailyCustomerId] = useState('')
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState('')
+  const [selectedWaiterId, setSelectedWaiterId] = useState('')
   const [showAdvancedReportOptions, setShowAdvancedReportOptions] = useState(false)
   const [entityList, setEntityList] = useState<any[]>([])
   const [entityListLoading, setEntityListLoading] = useState(false)
@@ -2166,6 +2174,7 @@ export default function ReportsPage() {
   const [branchList, setBranchList] = useState<any[]>([])
   const [dailyStaffList, setDailyStaffList] = useState<any[]>([])
   const [dailyCustomerList, setDailyCustomerList] = useState<any[]>([])
+  const [waiterList, setWaiterList] = useState<any[]>([])
   const [businessInfo, setBusinessInfo] = useState<BusinessInfo | null>(null)
   const { toast } = useToast()
   const { hasPermission, user } = useJWTAuth()
@@ -2195,7 +2204,11 @@ export default function ReportsPage() {
   const currentReport = useMemo(() => ALL_VISIBLE_REPORTS.find(r => r.id === selectedReport), [selectedReport, ALL_VISIBLE_REPORTS])
   const isWeeklySalesReport = currentReport?.id === 'salesWeekly'
 
-  useEffect(() => setShowAdvancedReportOptions(false), [selectedReport])
+  useEffect(() => {
+    setShowAdvancedReportOptions(false)
+    setSelectedWaiterId('')
+    setWaiterList([])
+  }, [selectedReport])
 
   // Fetch entity list when report changes
   useEffect(() => {
@@ -2392,6 +2405,7 @@ export default function ReportsPage() {
         if (currentReport.entityType === 'product' && selectedEntityId) params.productId = selectedEntityId
         if (currentReport.entityType === 'tenancy' && selectedEntityId) params.tenancyId = selectedEntityId
         if (currentReport.showBranchFilter && selectedBranchId && selectedBranchId !== 'all') params.branchId = selectedBranchId
+        if (currentReport.waiterFilter && selectedWaiterId) params.waiterId = selectedWaiterId
         params.reportId = currentReport.id
         if (currentReport.categoryId === 'hospitality' && canAccessFeature('bar') &&
           (!canAccessFeature('restaurant') || !hasPermission('canViewRestaurant'))) {
@@ -2404,7 +2418,12 @@ export default function ReportsPage() {
           if (selectedPaymentMethod) params.paymentMethod = selectedPaymentMethod
         }
         const result = await currentReport.apiFn(params)
-        setReportData(result)
+        if (currentReport.waiterFilter && result && !Array.isArray(result)) {
+          setReportData(result.rows || [])
+          if (!selectedWaiterId) setWaiterList((result.waiters || []).filter((waiter: any) => waiter.waiterId && waiter.name))
+        } else {
+          setReportData(result)
+        }
       } else {
         // Offline — generate from local IndexedDB data
         const params: any = {}
@@ -2430,7 +2449,7 @@ export default function ReportsPage() {
     } finally {
       setLoading(false)
     }
-  }, [currentReport, from, to, selectedEntityId, selectedBranchId, selectedStaffId, selectedDailyCustomerId, selectedPaymentMethod, toast, online, canAccessFeature, hasPermission])
+  }, [currentReport, from, to, selectedEntityId, selectedBranchId, selectedStaffId, selectedDailyCustomerId, selectedPaymentMethod, selectedWaiterId, toast, online, canAccessFeature, hasPermission])
 
   useEffect(() => {
     if (!currentReport) {
@@ -2440,7 +2459,7 @@ export default function ReportsPage() {
     // Entity selection is optional — load report with or without entity
     loadReport()
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedReport, selectedEntityId, selectedBranchId, selectedStaffId, selectedDailyCustomerId, selectedPaymentMethod, from, to])
+  }, [selectedReport, selectedEntityId, selectedBranchId, selectedStaffId, selectedDailyCustomerId, selectedPaymentMethod, selectedWaiterId, from, to])
 
   const canExport = hasPermission('canExportReport')
 
@@ -2707,6 +2726,20 @@ export default function ReportsPage() {
                       <SelectContent>
                         <SelectItem value="all">All Branches</SelectItem>
                         {branchList.map(b => <SelectItem key={b.id} value={b.id}>{b.name}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+                {currentReport.waiterFilter && (
+                  <div>
+                    <Label className="text-xs">Waiter / Server</Label>
+                    <Select value={selectedWaiterId || 'all'} onValueChange={(value) => setSelectedWaiterId(value === 'all' ? '' : value)}>
+                      <SelectTrigger className="w-[190px]">
+                        <SelectValue placeholder="All waiters / servers" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All waiters / servers</SelectItem>
+                        {waiterList.map((waiter) => <SelectItem key={waiter.waiterId} value={waiter.waiterId}>{waiter.name}</SelectItem>)}
                       </SelectContent>
                     </Select>
                   </div>
