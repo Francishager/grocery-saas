@@ -32,15 +32,6 @@ try {
   await prisma.$executeRawUnsafe(`ALTER TABLE financial_service_records ADD COLUMN IF NOT EXISTS "commissionAmount" NUMERIC(24,6)`);
   await prisma.$executeRawUnsafe(`ALTER TABLE financial_service_records ADD COLUMN IF NOT EXISTS "chargeAmount" NUMERIC(24,6)`);
   await prisma.$executeRawUnsafe(`ALTER TABLE financial_service_records ADD COLUMN IF NOT EXISTS "walletBalanceAfter" NUMERIC(24,6)`);
-  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS financial_service_customers (
-    id TEXT PRIMARY KEY, "tenantId" TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-    "branchId" TEXT REFERENCES branches(id) ON DELETE SET NULL,
-    name TEXT NOT NULL, phone TEXT, email TEXT, "idNumber" TEXT, address TEXT, notes TEXT,
-    currency TEXT NOT NULL DEFAULT 'UGX', "walletBalance" NUMERIC(24,6) NOT NULL DEFAULT 0,
-    active BOOLEAN NOT NULL DEFAULT TRUE,
-    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP)`);
-  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS financial_service_customer_scope_idx ON financial_service_customers ("tenantId", "branchId")`);
   await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS financial_service_reconciliations (
     id TEXT PRIMARY KEY, "tenantId" TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
     "branchId" TEXT REFERENCES branches(id) ON DELETE SET NULL,

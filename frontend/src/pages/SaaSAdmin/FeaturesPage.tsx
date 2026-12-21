@@ -159,6 +159,7 @@ const MODULES = [
       { name: 'financial_services.providers', displayName: 'Provider Directory' },
       { name: 'financial_services.commissions', displayName: 'Commission Register' },
       { name: 'financial_services.transactions', displayName: 'Customer Transaction Register' },
+      { name: 'financial_services.customers', displayName: 'Customer Wallets' },
       { name: 'financial_services.reconciliation', displayName: 'Provider Reconciliation' },
       { name: 'financial_services.reports', displayName: 'Financial Services Reports' },
     ]
@@ -340,7 +341,7 @@ const MODULES = [
 
 const FEATURE_SECTIONS = [
   { id: 'business-operations', title: 'Business Operations', description: 'Core selling, inventory, customer, supplier, branch and financial workflows.', modules: ['dashboard', 'sales', 'inventory', 'customers', 'suppliers', 'procurement', 'financial', 'receivables', 'payables', 'accounting', 'reports', 'multi_branch'] },
-  { id: 'industry-modules', title: 'Industry Modules', description: 'Specialized workflows for healthcare, bar, property, salon, service, hospitality, fuel, manufacturing and agriculture businesses.', modules: ['clinic_management', 'pharmacy_management', 'bar', 'restaurant', 'salon_spa', 'service', 'rentals', 'property_management', 'fuel_station', 'manufacturing', 'agriculture', 'assets'] },
+  { id: 'industry-modules', title: 'Industry Modules', description: 'Specialized workflows for healthcare, bar, property, salon, service, hospitality, fuel, manufacturing and agriculture businesses.', modules: ['clinic_management', 'pharmacy_management', 'bar', 'restaurant', 'salon_spa', 'service', 'rentals', 'property_management', 'fuel_station', 'manufacturing', 'agriculture', 'assets', 'financial_services'] },
   { id: 'people-platform', title: 'People & Platform', description: 'Workforce, communication, planning, customer relationships, administration, security and developer tools.', modules: ['hr', 'business_tools', 'communication', 'integrations', 'settings', 'audit', 'developer', 'referrals'] },
 ]
 

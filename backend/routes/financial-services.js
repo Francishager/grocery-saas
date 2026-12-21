@@ -13,6 +13,7 @@ import {
   postFinancialServiceJournal,
   autoPostFinancialServiceRecord,
 } from '../src/services/financialServicesAccountingService.js';
+import { openCustomerWallet, getCustomerWalletBalance } from '../src/services/customerWalletService.js';
 
 const router = Router();
 router.use(authenticateToken, requireFeature('financial_services'));
@@ -122,42 +123,72 @@ router.patch('/providers/:id', requireFeature('financial_services.providers'), r
 
 // ---------- Customers (wallets) ----------
 
+// Customers are the shared receivables Customer records; wallet balances live
+// in customer_wallet_transactions (direction in/out) via customerWalletService.
+const roundMoney = value => Math.round((Number(value) || 0) * 100) / 100;
+const customerBranchWhere = scope => scope.branchId ? { OR: [{ branchId: scope.branchId }, { branchId: null }] } : {};
+
 router.get('/customers', requirePermission('canViewFinancialServices'), async (req, res) => {
   try {
     const s = await branchScope(req);
-    const rows = await prisma.$queryRaw`SELECT c.*, COUNT(r.id)::int AS "transactionCount" FROM financial_service_customers c LEFT JOIN financial_service_records r ON r."customerId" = c.id AND r."tenantId" = c."tenantId" WHERE c."tenantId" = ${s.tenantId} AND ${branchCond('c', s)} GROUP BY c.id ORDER BY c.name`;
-    res.json(rows.map(r => ({ ...r, walletBalance: String(r.walletBalance) })));
+    const [customers, tenant, fsCounts] = await Promise.all([
+      prisma.customer.findMany({
+        where: { tenantId: s.tenantId, ...customerBranchWhere(s) },
+        orderBy: { name: 'asc' },
+        include: { wallet: { select: { id: true, isActive: true } } },
+      }),
+      prisma.tenant.findUnique({ where: { id: s.tenantId }, select: { currency: true } }),
+      prisma.$queryRaw`SELECT "customerId", COUNT(*)::int AS count FROM financial_service_records WHERE "tenantId" = ${s.tenantId} AND "customerId" IS NOT NULL GROUP BY "customerId"`,
+    ]);
+    const walletIds = customers.map(c => c.wallet?.isActive ? c.wallet.id : null).filter(Boolean);
+    const txnGroups = walletIds.length
+      ? await prisma.customerWalletTransaction.groupBy({ by: ['walletId', 'direction'], where: { tenantId: s.tenantId, walletId: { in: walletIds } }, _sum: { amount: true } })
+      : [];
+    const balances = new Map();
+    for (const g of txnGroups) balances.set(g.walletId, roundMoney((balances.get(g.walletId) || 0) + (g.direction === 'in' ? 1 : -1) * Number(g._sum.amount || 0)));
+    const countMap = new Map(fsCounts.map(r => [r.customerId, r.count]));
+    const currency = String(tenant?.currency || 'UGX').toUpperCase();
+    res.json(customers.map(c => ({
+      id: c.id, name: c.name, phone: c.phone, email: c.email, idNumber: c.nin,
+      address: c.address, notes: c.notes, currency,
+      walletBalance: String(balances.get(c.wallet?.id) || 0),
+      transactionCount: countMap.get(c.id) || 0,
+      active: c.status === 'active', status: c.status,
+      walletEnabled: Boolean(c.wallet?.isActive),
+      receivableBalance: c.balance,
+    })));
   } catch (e) { fail(res, e); }
 });
 
 router.post('/customers', requireFeature('financial_services.customers'), requirePermission('canCreateFinancialServiceRecord'), async (req, res) => {
   try {
     const s = await branchScope(req);
-    const { name, phone, email, idNumber, address, notes, currency: ccy } = req.body;
+    const { name, phone, email, idNumber, address, notes } = req.body;
     if (!String(name || '').trim()) throw bad('Customer name is required.');
-    const walletCurrency = ccy ? currency(ccy) : 'UGX';
-    const id = randomUUID();
-    await prisma.$executeRaw`INSERT INTO financial_service_customers (id,"tenantId","branchId",name,phone,email,"idNumber",address,notes,currency,"walletBalance") VALUES (${id},${s.tenantId},${s.branchId},${String(name).trim()},${phone || null},${email || null},${idNumber || null},${address || null},${notes || null},${walletCurrency},0)`;
-    res.status(201).json({ id });
+    const customer = await prisma.customer.create({ data: {
+      tenantId: s.tenantId, branchId: s.branchId,
+      name: String(name).trim(), phone: phone || null, email: email || null,
+      nin: idNumber || null, address: address || null, notes: notes || null,
+    } });
+    res.status(201).json({ id: customer.id });
   } catch (e) { fail(res, e); }
 });
 
 router.patch('/customers/:id', requireFeature('financial_services.customers'), requirePermission('canCreateFinancialServiceRecord'), async (req, res) => {
   try {
     const s = await branchScope(req);
-    const rows = await prisma.$queryRaw`SELECT id FROM financial_service_customers WHERE id = ${req.params.id} AND "tenantId" = ${s.tenantId} AND ${branchCond('', s)}`;
-    if (!rows.length) throw Object.assign(new Error('Customer not found.'), { statusCode: 404 });
+    const existing = await prisma.customer.findFirst({ where: { id: req.params.id, tenantId: s.tenantId } });
+    if (!existing) throw Object.assign(new Error('Customer not found.'), { statusCode: 404 });
     const { name, phone, email, idNumber, address, notes, active } = req.body;
-    await prisma.$executeRaw`UPDATE financial_service_customers SET
-      name = COALESCE(${name ? String(name).trim() : null}, name),
-      phone = COALESCE(${phone ?? null}, phone),
-      email = COALESCE(${email ?? null}, email),
-      "idNumber" = COALESCE(${idNumber ?? null}, "idNumber"),
-      address = COALESCE(${address ?? null}, address),
-      notes = COALESCE(${notes ?? null}, notes),
-      active = COALESCE(${active === undefined ? null : Boolean(active)}, active),
-      "updatedAt" = CURRENT_TIMESTAMP
-      WHERE id = ${req.params.id}`;
+    await prisma.customer.update({ where: { id: existing.id }, data: {
+      ...(name !== undefined ? { name: String(name).trim() } : {}),
+      ...(phone !== undefined ? { phone: phone || null } : {}),
+      ...(email !== undefined ? { email: email || null } : {}),
+      ...(idNumber !== undefined ? { nin: idNumber || null } : {}),
+      ...(address !== undefined ? { address: address || null } : {}),
+      ...(notes !== undefined ? { notes: notes || null } : {}),
+      ...(active !== undefined ? { status: active ? 'active' : 'inactive' } : {}),
+    } });
     res.json({ ok: true });
   } catch (e) { fail(res, e); }
 });
@@ -247,14 +278,18 @@ router.get('/overview', requirePermission('canViewFinancialServices'), async (re
   try {
     const s = await branchScope(req);
     await ensureFinancialServicesLedgerSetup(prisma, s.tenantId, req.user.id);
-    const [totals, byDay, providers, pendingPosting, recent, wallets] = await Promise.all([
+    const [totals, byDay, providers, pendingPosting, recent, walletStats, tenant] = await Promise.all([
       prisma.$queryRaw`SELECT kind, "reportCurrency" AS currency, COUNT(*)::int AS count, COALESCE(SUM("reportAmount"),0)::float AS amount FROM financial_service_records WHERE "tenantId" = ${s.tenantId} AND ${branchCond('', s)} GROUP BY kind, "reportCurrency" ORDER BY kind, "reportCurrency"`,
       prisma.$queryRaw`SELECT "businessDate"::text AS day, kind, "reportCurrency" AS currency, COALESCE(SUM("reportAmount"),0)::float AS amount FROM financial_service_records WHERE "tenantId" = ${s.tenantId} AND ${branchCond('', s)} AND "businessDate" >= CURRENT_DATE - INTERVAL '30 days' GROUP BY "businessDate", kind, "reportCurrency" ORDER BY "businessDate"`,
       prisma.$queryRaw`SELECT COUNT(*)::int AS count FROM financial_service_providers WHERE "tenantId" = ${s.tenantId} AND ${branchCond('', s)} AND active = TRUE`,
       prisma.$queryRaw`SELECT COUNT(*)::int AS count FROM financial_service_records WHERE "tenantId" = ${s.tenantId} AND ${branchCond('', s)} AND "postingStatus" = 'unposted'`,
       prisma.$queryRaw`SELECT ${Prisma.raw(recordSelect)} FROM ${Prisma.raw(recordFrom)} WHERE r."tenantId" = ${s.tenantId} AND ${branchCond('r', s)} ORDER BY r."businessDate" DESC, r."createdAt" DESC LIMIT 8`,
-      prisma.$queryRaw`SELECT COUNT(*)::int AS customers, COALESCE(SUM(c."walletBalance"),0)::float AS totalBalance, c.currency FROM financial_service_customers c WHERE c."tenantId" = ${s.tenantId} AND ${branchCond('c', s)} AND c.active = TRUE GROUP BY c.currency`,
+      prisma.customerWalletTransaction.groupBy({ by: ['direction'], where: { tenantId: s.tenantId, ...(s.branchId ? { branchId: s.branchId } : {}) }, _sum: { amount: true } }),
+      prisma.tenant.findUnique({ where: { id: s.tenantId }, select: { currency: true } }),
     ]);
+    const walletBalance = roundMoney((walletStats || []).reduce((sum, g) => sum + (g.direction === 'in' ? 1 : -1) * Number(g._sum.amount || 0), 0));
+    const walletCustomers = await prisma.customer.count({ where: { tenantId: s.tenantId, walletEnabled: true, ...customerBranchWhere(s) } });
+    const wallets = [{ customers: walletCustomers, active: walletCustomers, totalBalance: walletBalance, currency: String(tenant?.currency || 'UGX').toUpperCase() }];
     res.json({
       totals: totals.map(t => ({ ...t, amount: Number(t.amount) })),
       byDay,
@@ -285,7 +320,7 @@ router.get('/reports', requireFeature('financial_services.reports'), requirePerm
     if (kind) conditions.push(Prisma.sql`r.kind = ${kind}`);
     const where = Prisma.join(conditions, ' AND ');
     const fromSql = Prisma.raw(recordFrom);
-    const [summary, byDay, byProvider, floatByDay, wallets, fees] = await Promise.all([
+    const [summary, byDay, byProvider, floatByDay, walletGroups, fees, tenant] = await Promise.all([
       prisma.$queryRaw`SELECT r.kind, r."reportCurrency" AS currency, COUNT(*)::int AS count, COALESCE(SUM(r."reportAmount"),0)::float AS amount FROM ${fromSql} WHERE ${where} GROUP BY r.kind, r."reportCurrency" ORDER BY r.kind, r."reportCurrency"`,
       prisma.$queryRaw`SELECT r."businessDate"::text AS day, r.kind, r."reportCurrency" AS currency, COUNT(*)::int AS count, COALESCE(SUM(r."reportAmount"),0)::float AS amount FROM ${fromSql} WHERE ${where} GROUP BY r."businessDate", r.kind, r."reportCurrency" ORDER BY r."businessDate"`,
       prisma.$queryRaw`SELECT COALESCE(p.name, 'Unassigned') AS provider, r."reportCurrency" AS currency, COUNT(*)::int AS count, COALESCE(SUM(r."reportAmount"),0)::float AS amount FROM ${fromSql} WHERE ${where} GROUP BY p.name, r."reportCurrency" ORDER BY amount DESC`,
@@ -295,9 +330,13 @@ router.get('/reports', requireFeature('financial_services.reports'), requirePerm
         COALESCE(SUM(CASE WHEN r.kind = 'commission' THEN r."reportAmount" ELSE 0 END),0)::float AS commissions,
         COALESCE(SUM(CASE WHEN r.kind IN ('deposit','commission','income') THEN r."reportAmount" WHEN r.kind IN ('withdrawal','bill_payment','expense') THEN -r."reportAmount" ELSE 0 END),0)::float AS net
         FROM ${fromSql} WHERE ${where} GROUP BY p.id, p.name, r."businessDate", r."reportCurrency" ORDER BY r."businessDate" DESC`,
-      prisma.$queryRaw`SELECT COUNT(*)::int AS customers, COUNT(*) FILTER (WHERE c.active)::int AS active, COALESCE(SUM(c."walletBalance"),0)::float AS totalBalance, c.currency FROM financial_service_customers c WHERE c."tenantId" = ${s.tenantId} AND ${branchCond('c', s)} GROUP BY c.currency`,
+      prisma.customerWalletTransaction.groupBy({ by: ['direction'], where: { tenantId: s.tenantId, ...(s.branchId ? { branchId: s.branchId } : {}) }, _sum: { amount: true } }),
       prisma.$queryRaw`SELECT COALESCE(SUM(r."commissionAmount"),0)::float AS commissions, COALESCE(SUM(r."chargeAmount"),0)::float AS charges, r."reportCurrency" AS currency FROM ${fromSql} WHERE ${where} GROUP BY r."reportCurrency"`,
+      prisma.tenant.findUnique({ where: { id: s.tenantId }, select: { currency: true } }),
     ]);
+    const walletBalance = roundMoney((walletGroups || []).reduce((sum, g) => sum + (g.direction === 'in' ? 1 : -1) * Number(g._sum.amount || 0), 0));
+    const walletCustomers = await prisma.customer.count({ where: { tenantId: s.tenantId, walletEnabled: true, ...customerBranchWhere(s) } });
+    const wallets = [{ customers: walletCustomers, active: walletCustomers, totalBalance: walletBalance, currency: String(tenant?.currency || 'UGX').toUpperCase() }];
     res.json({
       summary: summary.map(r => ({ ...r, amount: Number(r.amount) })),
       byDay,
@@ -344,20 +383,39 @@ router.post('/records', requirePermission('canCreateFinancialServiceRecord'), as
         if (!providers.length) throw bad('Select an active provider for this branch.');
         provider = providers[0];
       }
-      let customer = null, walletDelta = null, walletAfter = null;
+      let customer = null, wallet = null, walletAmount = null, walletBalanceBefore = null;
       if (customerId) {
-        const customers = await tx.$queryRaw`SELECT * FROM financial_service_customers WHERE id = ${customerId} AND "tenantId" = ${s.tenantId} AND ${branchCond('', s)} AND active = TRUE FOR UPDATE`;
-        if (!customers.length) throw bad('Select an active customer for this branch.');
-        customer = customers[0];
-        if (String(customer.currency).toUpperCase() !== reporting) throw bad(`This customer\u2019s wallet uses ${customer.currency}; record the transaction in that currency or update the customer.`);
-        walletDelta = kind === 'deposit' ? converted.toNumber() : -converted.toNumber();
-        if (walletDelta < 0 && Number(customer.walletBalance) + walletDelta < -0.000001) throw bad(`${customer.name} has insufficient wallet balance (${customer.walletBalance} ${customer.currency}).`);
-        const updated = await tx.$queryRaw`UPDATE financial_service_customers SET "walletBalance" = "walletBalance" + ${walletDelta}::numeric, "updatedAt" = CURRENT_TIMESTAMP WHERE id = ${customerId} RETURNING "walletBalance"`;
-        walletAfter = Number(updated[0].walletBalance);
+        customer = await tx.customer.findFirst({
+          where: { id: customerId, tenantId: s.tenantId, status: 'active', ...customerBranchWhere(s) },
+        });
+        if (!customer) throw bad('Select an active customer for this branch.');
+        const opened = await openCustomerWallet(tx, { scope: { tenantId: s.tenantId, branchId: s.branchId }, customerId, userId: req.user.id, branchId: s.branchId, allowLegacyMigration: false });
+        wallet = opened.wallet;
+        walletBalanceBefore = await getCustomerWalletBalance(tx, s.tenantId, wallet.id);
+        walletAmount = converted.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+        const delta = kind === 'deposit' ? walletAmount.toNumber() : -walletAmount.toNumber();
+        if (delta < 0 && roundMoney(walletBalanceBefore + delta) < -0.005) throw bad(`${customer.name} has insufficient wallet balance (${walletBalanceBefore}).`);
       }
       const fees = computeFees(provider, converted.toNumber());
       const hasFees = provider && customerFundsKinds.has(kind) && (fees.commissionAmount > 0 || fees.chargeAmount > 0);
-      await tx.$executeRaw`INSERT INTO financial_service_records (id,"tenantId","branchId","providerId","userId",reference,kind,"businessDate",currency,amount,"reportCurrency","exchangeRate","rateDate","reportAmount",description,"sourceReference","customerId","customerName","commissionAmount","chargeAmount","walletBalanceAfter") VALUES (${id},${s.tenantId},${s.branchId},${providerId || null},${req.user.id},${String(reference).trim()},${kind},${day}::date,${original},${value.toFixed(6)}::numeric,${reporting},${rate.toFixed(6)}::numeric,${rateDay}::date,${converted.toFixed(6)}::numeric,${description || null},${sourceReference || null},${customerId},${customer ? String(customer.name) : null},${hasFees ? fees.commissionAmount.toFixed(6) : null}::numeric,${hasFees ? fees.chargeAmount.toFixed(6) : null}::numeric,${walletAfter}::numeric)`;
+      await tx.$executeRaw`INSERT INTO financial_service_records (id,"tenantId","branchId","providerId","userId",reference,kind,"businessDate",currency,amount,"reportCurrency","exchangeRate","rateDate","reportAmount",description,"sourceReference","customerId","customerName","commissionAmount","chargeAmount") VALUES (${id},${s.tenantId},${s.branchId},${providerId || null},${req.user.id},${String(reference).trim()},${kind},${day}::date,${original},${value.toFixed(6)}::numeric,${reporting},${rate.toFixed(6)}::numeric,${rateDay}::date,${converted.toFixed(6)}::numeric,${description || null},${sourceReference || null},${customerId},${customer ? String(customer.name) : null},${hasFees ? fees.commissionAmount.toFixed(6) : null}::numeric,${hasFees ? fees.chargeAmount.toFixed(6) : null}::numeric)`;
+      if (wallet) {
+        await tx.customerWalletTransaction.create({ data: {
+          tenantId: s.tenantId,
+          branchId: s.branchId || wallet.branchId || customer.branchId || null,
+          walletId: wallet.id,
+          userId: req.user.id,
+          kind: `financial_service_${kind}`,
+          direction: kind === 'deposit' ? 'in' : 'out',
+          amount: walletAmount.toFixed(2),
+          reference: String(reference).trim(),
+          sourceType: 'financial_service_record',
+          sourceId: id,
+          notes: description || null,
+        } });
+        const walletAfter = await getCustomerWalletBalance(tx, s.tenantId, wallet.id);
+        await tx.$executeRaw`UPDATE financial_service_records SET "walletBalanceAfter" = ${walletAfter}::numeric WHERE id = ${id}`;
+      }
       const record = {
         id, kind, businessDate: day, reportCurrency: reporting,
         reportAmount: converted.toNumber(), reference: String(reference).trim(), description: description || null,

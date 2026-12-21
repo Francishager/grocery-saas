@@ -116,7 +116,7 @@ export default function FinancialServicesPage() {
   const [editingProvider, setEditingProvider] = useState<Provider | null>(null)
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null)
   const [provider, setProvider] = useState({ name: '', category: 'mobile_money', country: 'UG', reference: '', notes: '', commissionType: 'none', commissionValue: '', chargeType: 'none', chargeValue: '' })
-  const [customer, setCustomer] = useState({ name: '', phone: '', email: '', idNumber: '', currency: 'UGX', notes: '' })
+  const [customer, setCustomer] = useState({ name: '', phone: '', email: '', idNumber: '', notes: '' })
   const [recon, setRecon] = useState({ providerId: '', periodStart: '', periodEnd: '', statementTotal: '', notes: '' })
   const [record, setRecord] = useState({ reference: '', kind: 'deposit', businessDate: today(), currency: 'UGX', reportCurrency: 'UGX', exchangeRate: '1', rateDate: today(), amount: '', providerId: '', customerId: '', description: '' })
   const [filters, setFilters] = useState({ q: '', kind: 'all', providerId: 'all', status: 'all' })
@@ -158,7 +158,7 @@ export default function FinancialServicesPage() {
 
   function openCustomerDialog(c?: Customer) {
     setEditingCustomer(c || null)
-    setCustomer(c ? { name: c.name, phone: c.phone || '', email: c.email || '', idNumber: c.idNumber || '', currency: c.currency, notes: '' } : { name: '', phone: '', email: '', idNumber: '', currency: 'UGX', notes: '' })
+    setCustomer(c ? { name: c.name, phone: c.phone || '', email: c.email || '', idNumber: c.idNumber || '', notes: '' } : { name: '', phone: '', email: '', idNumber: '', notes: '' })
     setDialog('customer')
   }
 
@@ -280,7 +280,7 @@ export default function FinancialServicesPage() {
     overview: { title: 'Financial Services', subtitle: 'Agent banking & mobile money — float, commissions and ledger posting' },
     providers: { title: 'Providers', subtitle: 'Banks, mobile money operators and agent networks you work with' },
     transactions: { title: 'Transactions', subtitle: 'Every agent banking movement, in transaction and reporting currency' },
-    customers: { title: 'Customers', subtitle: 'Customer wallets — deposits credit float, withdrawals and bill payments debit it' },
+    customers: { title: 'Customers', subtitle: 'Shared customer directory — agent banking deposits credit the wallet, withdrawals and bill payments debit it' },
     reconciliation: { title: 'Reconciliation', subtitle: 'Match register activity against provider statements' },
   }
   const heading = titles[section]
@@ -349,17 +349,14 @@ export default function FinancialServicesPage() {
 
       <Dialog open={dialog === 'customer'} onOpenChange={o => !o && setDialog(null)}>
         <DialogContent>
-          <DialogHeader><DialogTitle>{editingCustomer ? 'Edit Customer' : 'Add Customer'}</DialogTitle><DialogDescription>Customer wallet for agent banking — deposits credit it, withdrawals and bill payments debit it.</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>{editingCustomer ? 'Edit Customer' : 'Add Customer'}</DialogTitle><DialogDescription>Shared customer directory — the wallet activates on the first agent banking transaction. Wallets use the business currency.</DialogDescription></DialogHeader>
           <form onSubmit={saveCustomer} className="space-y-4">
             <div className="space-y-1.5"><Label htmlFor="cname">Full name *</Label><Input id="cname" required value={customer.name} onChange={e => setCustomer(c => ({ ...c, name: e.target.value }))} placeholder="Customer name" /></div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5"><Label htmlFor="cphone">Phone</Label><Input id="cphone" value={customer.phone} onChange={e => setCustomer(c => ({ ...c, phone: e.target.value }))} placeholder="+256…" /></div>
-              <div className="space-y-1.5"><Label htmlFor="ccurrency">Wallet currency</Label><Input id="ccurrency" maxLength={3} value={customer.currency} onChange={e => setCustomer(c => ({ ...c, currency: e.target.value.toUpperCase() }))} /></div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5"><Label htmlFor="cidnum">ID number</Label><Input id="cidnum" value={customer.idNumber} onChange={e => setCustomer(c => ({ ...c, idNumber: e.target.value }))} /></div>
               <div className="space-y-1.5"><Label htmlFor="cemail">Email</Label><Input id="cemail" type="email" value={customer.email} onChange={e => setCustomer(c => ({ ...c, email: e.target.value }))} /></div>
             </div>
+            <div className="space-y-1.5"><Label htmlFor="cidnum">ID number</Label><Input id="cidnum" value={customer.idNumber} onChange={e => setCustomer(c => ({ ...c, idNumber: e.target.value }))} /></div>
             <div className="space-y-1.5"><Label htmlFor="cnotes">Notes (optional)</Label><Input id="cnotes" value={customer.notes} onChange={e => setCustomer(c => ({ ...c, notes: e.target.value }))} /></div>
             <DialogFooter><Button type="button" variant="outline" onClick={() => setDialog(null)}>Cancel</Button><Button type="submit" disabled={saving}>{saving ? 'Saving…' : editingCustomer ? 'Save changes' : 'Add customer'}</Button></DialogFooter>
           </form>
