@@ -24,7 +24,7 @@ const BUSINESS_TYPE_LABELS: Record<string, string> = {
   supermarket: 'Supermarket', wholesale: 'Wholesale', restaurant: 'Restaurant',
   bar: 'Bar', restaurant_bar: 'Restaurant & Bar', cafe: 'Cafe',
   coffee_shop: 'Coffee Shop', fast_food: 'Fast Food', hotel_restaurant: 'Hotel Restaurant',
-  bakery: 'Bakery', service: 'Service Business', salon_spa: 'Salon & Spa',
+  bakery: 'Bakery', service: 'Service Business', financial_services: 'Financial Services', salon_spa: 'Salon & Spa',
   repair_shop: 'Repair Shop', manufacturing: 'Manufacturing', property_management: 'Property Management', education: 'Education Institute', other: 'Other',
 }
 

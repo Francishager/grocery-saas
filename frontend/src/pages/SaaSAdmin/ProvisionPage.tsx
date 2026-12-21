@@ -360,6 +360,7 @@ export const ProvisionPage: React.FC = () => {
               <option value="hotel_restaurant">Hotel Restaurant</option>
               <option value="bakery">Bakery</option>
               <option value="service">Service Business</option>
+              <option value="financial_services">Financial Services</option>
               <option value="salon_spa">Salon & Spa</option>
               <option value="repair_shop">Repair Shop</option>
               <option value="manufacturing">Manufacturing</option>

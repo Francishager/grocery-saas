@@ -39,6 +39,7 @@ const requiredScripts = [
   'ensure-waiter-order-attribution-schema.js',
   'ensure-waiter-cash-account-schema.js',
   'ensure-clinic-pharmacy-schema.js',
+  'ensure-financial-services-schema.js',
   'ensure-business-messaging-schema.js',
   'ensure-jibu-network-schema.js',
   'ensure-financial-year-close-schema.js',

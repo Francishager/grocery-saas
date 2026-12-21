@@ -42,6 +42,15 @@ test('served Bar orders recognize the sale and consume stock once, with payment 
   assert.match(status, /already been served and recorded as a sale/);
 });
 
+test('splitting a recorded Bar sale cannot deduct inventory again', async () => {
+  const source = await readFile(new URL('../routes/restaurant.js', import.meta.url), 'utf8');
+  const split = source.match(/router\.post\('\/orders\/:id\/split'[\s\S]*?\n\}\)/)?.[0] || '';
+  const guard = split.indexOf('if (order.saleId) throw');
+  assert.ok(guard >= 0);
+  assert.ok(guard < split.indexOf('tx.sale.create'));
+  assert.ok(guard < split.indexOf('deductRestaurantOrderInventory'));
+});
+
 test('waiter checkout uses its assigned server account while Bar cashiers use their assigned staff account', async () => {
   const source = await readFile(new URL('../routes/restaurant.js', import.meta.url), 'utf8');
   const completion = source.match(/router\.post\('\/orders\/:id\/complete'[\s\S]*?\n\}\)/)?.[0] || '';

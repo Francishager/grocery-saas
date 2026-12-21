@@ -46,6 +46,7 @@ const CustomerProfilePage = lazy(() => import('@/pages/receivables/CustomerProfi
 const ReceivableReconciliationPage = lazy(() => import('@/pages/receivables/ReceivableReconciliationPage'))
 const PayablesPage = lazy(() => import('@/pages/receivables/PayablesPage'))
 const RentalsPage = lazy(() => import('@/pages/RentalsPage'))
+const FinancialServicesPage = lazy(() => import('@/pages/FinancialServicesPage'))
 const RentalItemsPage = lazy(() => import('@/pages/RentalItemsPage'))
 const RentalPaymentsPage = lazy(() => import('@/pages/RentalPaymentsPage'))
 const RentalCRMPage = lazy(() => import('@/pages/CRMPage'))
@@ -354,6 +355,7 @@ function App() {
           <Route path="inventory/:tab" element={<FeatureGuard feature="inventory"><InventoryPage /></FeatureGuard>} />
           <Route path="purchases" element={<Navigate to="/tenant/payables" replace />} />
           <Route path="receivables" element={<Navigate to="/tenant/receivables/customers" replace />} />
+          <Route path="financial-services/:section" element={<FeatureGuard feature="financial_services" permission="canViewFinancialServices"><FinancialServicesPage /></FeatureGuard>} />
           <Route path="receivables/rentals" element={<FeatureGuard feature="rentals" permission="canViewRental"><RentalsPage section="receivables" /></FeatureGuard>} />
           <Route path="receivables/reconciliation" element={<FeatureGuard feature="receivables" permission="canViewReceivableReconciliation"><ReceivableReconciliationPage /></FeatureGuard>} />
           <Route path="receivables/customers/:customerId" element={<FeatureGuard feature="receivables"><CustomerProfilePage /></FeatureGuard>} />

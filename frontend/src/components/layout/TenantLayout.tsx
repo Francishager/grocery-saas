@@ -170,6 +170,7 @@ const navItems = [
   { to: '/tenant/inventory', label: 'Inventory', icon: Package, feature: 'inventory', permission: 'canViewProduct', isInventory: true },
   { to: '/tenant/receivables', label: 'Receivables', icon: CreditCard, feature: 'receivables', permission: 'canViewReceivable', isReceivables: true },
   { to: '/tenant/payables', label: 'Payables', icon: Building2, feature: 'payables', permission: 'canViewPayable' },
+  { to: '/tenant/financial-services/overview', label: 'Financial Services', icon: BadgeDollarSign, feature: 'financial_services', permission: 'canViewFinancialServices' },
   { to: '/tenant/procurement', label: 'Procurement Network', icon: Truck, permission: 'canViewProcurement', isProcurement: true },
   { to: '/tenant/rentals/bookings', label: 'Rentals', icon: Clock, permission: 'canViewRental', feature: 'rentals', isRentals: true },
   { to: '/tenant/rentals/planner', label: 'Planner', icon: CalendarClock, permission: ['canViewPlanner', 'canCreatePlannerEntry', 'canEditPlannerEntry', 'canDeletePlannerEntry'], feature: 'planner', isStandalonePlanner: true },

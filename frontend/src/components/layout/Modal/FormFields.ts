@@ -176,6 +176,7 @@ export const businessSettingsFormFields: FormField[] = [
       { value: 'hotel_restaurant', label: 'Hotel Restaurant' },
       { value: 'bakery', label: 'Bakery' },
       { value: 'service', label: 'Service Business' },
+      { value: 'financial_services', label: 'Financial Services' },
       { value: 'salon_spa', label: 'Salon & Spa' },
       { value: 'repair_shop', label: 'Repair Shop' },
       { value: 'manufacturing', label: 'Manufacturing' },

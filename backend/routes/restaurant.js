@@ -1566,6 +1566,10 @@ router.post('/orders/:id/split', authenticateToken, requireRestaurantOrBarPermis
       }
       if (order.status === 'completed' || order.status === 'cancelled') throw Object.assign(new Error('Order is already completed or cancelled.'), { statusCode: 409 })
 
+      // Serving a Bar order may already have created its sale and relieved stock.
+      // Splitting here would create new sales and deduct that same stock again.
+      if (order.saleId) throw Object.assign(new Error('This order has already been recorded against the waiter. Settle the existing sale instead of splitting it into new sales.'), { statusCode: 409 })
+
       const allocations = splits.flatMap(split => Array.isArray(split.itemIds) ? split.itemIds : [])
       const expectedIds = order.items.map(item => item.id)
       if (!expectedIds.length || splits.some(split => !Array.isArray(split.itemIds) || split.itemIds.length === 0) || allocations.length !== expectedIds.length || new Set(allocations).size !== expectedIds.length || expectedIds.some(id => !allocations.includes(id))) {

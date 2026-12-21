@@ -154,6 +154,16 @@ const MODULES = [
     ]
   },
   {
+    id: 'financial_services', name: 'Financial Services', icon: ClipboardList, color: 'text-emerald-700 bg-emerald-100', features: [
+      { name: 'financial_services', displayName: 'Financial Services' },
+      { name: 'financial_services.providers', displayName: 'Provider Directory' },
+      { name: 'financial_services.commissions', displayName: 'Commission Register' },
+      { name: 'financial_services.transactions', displayName: 'Customer Transaction Register' },
+      { name: 'financial_services.reconciliation', displayName: 'Provider Reconciliation' },
+      { name: 'financial_services.reports', displayName: 'Financial Services Reports' },
+    ]
+  },
+  {
     id: 'clinic_management', name: 'Clinic Management', icon: ClipboardList, color: 'text-emerald-700 bg-emerald-100', features: [
       { name: 'clinic_management', displayName: 'Clinic Management' },
     ]
