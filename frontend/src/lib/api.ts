@@ -397,13 +397,15 @@ export const inventoryApi = {
     q?: string,
     branchId?: string,
     itemType?: string,
-    movementParams?: { from?: string; to?: string }
+    movementParams?: { from?: string; to?: string },
+    hospitalityView?: string
   ) => {
     const data = await api.get<any>('/api/inventory', {
       params: {
         search: q,
         branchId,
         itemType,
+        hospitalityView,
         limit: 1000000,
         includeDailyMovements: true,
         from: movementParams?.from,

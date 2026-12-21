@@ -15,6 +15,7 @@ import { createRateLimiter } from '../src/middleware/rateLimit.js'
 import { ensureTransactionAccounts, syncLinkedTransactionAccountBalance, linkedCashAccountId } from '../src/utils/accountingSync.js'
 import { cashSaleRecognitionLines, getReceivablesAccountingConfig, postReceivablesJournal } from '../src/services/receivablesAccountingService.js'
 import { deductRestaurantOrderInventory } from '../src/services/restaurantOrderInventoryService.js'
+import { summarizeBarOrders } from '../src/utils/barReportSummary.js'
 import { annotateHappyHourEntries, applyHappyHourToItems, loadActiveHappyHourRules } from '../src/utils/happyHourPricing.js'
 import { businessDateRange } from '../src/utils/businessDateRange.js'
 
@@ -2037,6 +2038,23 @@ router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission
 
     const canViewSales = req.user.permissions?.includes('*') || req.user.permissions?.includes('canViewSale') || req.user.permissions?.includes('canViewReportSalesSummary') || (barOnly && req.user.permissions?.includes('canViewBarOrders'))
     const money = (value) => (canViewSales ? value : null)
+
+    if (barOnly) {
+      const orders = await prisma.restaurantOrder.findMany({
+        where: paymentStatusWhere,
+        select: {
+          status: true, saleId: true, paymentStatus: true, paymentMethod: true, orderType: true,
+          total: true, tax: true, tipAmount: true, guestCount: true, createdAt: true,
+          items: { select: { productId: true, station: true, quantity: true, price: true, total: true, discount: true, product: { select: { name: true } } } },
+        },
+      })
+      const result = summarizeBarOrders(orders, range.timeZone)
+      for (const key of ['revenue', 'averageBill', 'subtotal', 'tax', 'tips', 'discounts', 'cancelledValue']) result.summary[key] = money(result.summary[key])
+      for (const group of ['byDay', 'byOrderType', 'byPaymentStatus', 'byPaymentMethod', 'topItems']) {
+        result[group] = result[group].map(row => ({ ...row, revenue: money(row.revenue) }))
+      }
+      return res.json(result)
+    }
 
     const [totals, cancelled, byOrderType, byPaymentStatus, byPaymentMethod, byDay, topItems] = await Promise.all([
       prisma.restaurantOrder.aggregate({

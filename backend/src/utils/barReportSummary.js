@@ -1,0 +1,57 @@
+// Allocate order-level adjustments proportionally to each line's net value.
+export function summarizeBarOrders(orders, timeZone = 'UTC') {
+  const summary = { completedOrders: 0, revenue: 0, averageBill: 0, covers: 0, subtotal: 0, tax: 0, tips: 0, discounts: 0, cancelledOrders: 0, cancelledValue: 0 };
+  const days = new Map(), types = new Map(), statuses = new Map(), methods = new Map(), products = new Map();
+  const dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+  const dayKey = date => {
+    const parts = Object.fromEntries(dayFormat.formatToParts(new Date(date)).map(p => [p.type, p.value]));
+    return `${parts.year}-${parts.month}-${parts.day}`;
+  };
+  const add = (map, key, initial, values) => {
+    const row = map.get(key) || initial;
+    for (const [field, value] of Object.entries(values)) row[field] += value;
+    map.set(key, row);
+  };
+  for (const order of orders) {
+    const lines = order.items.filter(item => item.station === 'bar');
+    if (!lines.length) continue;
+    const allNet = order.items.reduce((sum, item) => sum + Number(item.total || 0), 0);
+    const barNet = lines.reduce((sum, item) => sum + Number(item.total || 0), 0);
+    const share = allNet > 0 ? barNet / allNet : (lines.length === order.items.length ? 1 : 0);
+    const revenue = Number(order.total || 0) * share;
+    add(statuses, order.paymentStatus, { paymentStatus: order.paymentStatus, orders: 0, revenue: 0 }, { orders: 1, revenue });
+    if (order.status === 'cancelled') {
+      summary.cancelledOrders++;
+      summary.cancelledValue += revenue;
+      continue;
+    }
+    if (order.status !== 'completed' && !(order.status === 'served' && order.saleId)) continue;
+    summary.completedOrders++;
+    summary.revenue += revenue;
+    summary.covers += Number(order.guestCount || 0);
+    summary.subtotal += lines.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 0), 0);
+    summary.discounts += lines.reduce((sum, item) => sum + Number(item.discount || 0), 0) + Math.max(0, allNet + Number(order.tax || 0) + Number(order.tipAmount || 0) - Number(order.total || 0)) * share;
+    summary.tax += Number(order.tax || 0) * share;
+    summary.tips += Number(order.tipAmount || 0) * share;
+    const day = dayKey(order.createdAt);
+    add(days, day, { day, orders: 0, revenue: 0, covers: 0 }, { orders: 1, revenue, covers: Number(order.guestCount || 0) });
+    add(types, order.orderType, { orderType: order.orderType, orders: 0, revenue: 0, covers: 0 }, { orders: 1, revenue, covers: Number(order.guestCount || 0) });
+    const method = order.paymentMethod || 'unspecified';
+    add(methods, method, { method, orders: 0, revenue: 0 }, { orders: 1, revenue });
+    const seen = new Set();
+    for (const item of lines) {
+      const key = item.productId;
+      const product = item.product?.name || 'Item';
+      add(products, key, { product, quantity: 0, revenue: 0, orders: 0 }, {
+        quantity: Number(item.quantity || 0), revenue: allNet > 0 ? Number(order.total || 0) * Number(item.total || 0) / allNet : 0,
+        orders: seen.has(key) ? 0 : 1,
+      });
+      seen.add(key);
+    }
+  }
+  summary.averageBill = summary.completedOrders ? summary.revenue / summary.completedOrders : 0;
+  return { summary, byDay: [...days.values()].sort((a, b) => b.day.localeCompare(a.day)).slice(0, 62),
+    byOrderType: [...types.values()], byPaymentStatus: [...statuses.values()],
+    byPaymentMethod: [...methods.values()].sort((a, b) => b.revenue - a.revenue),
+    topItems: [...products.values()].sort((a, b) => b.revenue - a.revenue).slice(0, 15) };
+}

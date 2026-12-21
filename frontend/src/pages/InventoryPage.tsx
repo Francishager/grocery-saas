@@ -482,7 +482,7 @@ export default function InventoryPage() {
   useEffect(() => {
     loadInventory()
     return () => { inventoryRequestRef.current += 1 }
-  }, [appliedSearch, branchFilter, activeType, movementPreset, customMovementDate, online, canManageInventory])
+  }, [appliedSearch, branchFilter, activeType, movementPreset, customMovementDate, online, canManageInventory, hospitalityView, showHospitalityInventory])
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -602,7 +602,8 @@ export default function InventoryPage() {
           appliedSearch,
           branchFilter || undefined,
           typeFilter,
-          movementParams
+          movementParams,
+          showHospitalityInventory ? hospitalityView : undefined
         )
         if (requestId !== inventoryRequestRef.current) return
         setItems(Array.isArray(data?.products) ? data.products : [])

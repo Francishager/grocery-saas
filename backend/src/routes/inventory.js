@@ -605,7 +605,7 @@ async function buildInventoryMovementSummary(scope, products, range, req) {
       stockReceived,
       otherStockOut,
       returns,
-      lowStockProducts: products.filter((product) => product.isActive !== false && product.itemType !== "service" && Number(product.quantity || 0) <= Number(product.minStock || 0)).length,
+      lowStockProducts: products.filter((product) => product.isActive !== false && product.itemType !== "service" && Number(product.quantity || 0) > 0 && Number(product.quantity || 0) <= Number(product.minStock || 0)).length,
       outOfStockProducts: products.filter((product) => product.isActive !== false && product.itemType !== "service" && Number(product.quantity || 0) <= 0).length,
     },
   };
@@ -843,6 +843,25 @@ router.get("/", authenticateToken, blockPlatformStaffFromTenantData, async (req,
     else if (allowedItemTypes.length < 3) where.itemType = { in: allowedItemTypes };
     else if (itemType) where.itemType = String(itemType);
     if (category) where.categoryId = category;
+    const hospitalityView = String(req.query.hospitalityView || 'all');
+    if (['bar', 'menu', 'ingredients', 'supplies'].includes(hospitalityView)) {
+      const entries = await prisma.restaurantMenuEntry.findMany({
+        where: {
+          tenantId, ...(hospitalityView === 'bar' ? { station: 'bar' } : {}),
+          ...(scope.branchId ? { OR: [{ branchId: scope.branchId }, { branchId: null }] } : {}),
+        },
+        select: { productId: true },
+      });
+      const menuIds = [...new Set(entries.map(entry => entry.productId))];
+      const recipes = ['ingredients', 'supplies'].includes(hospitalityView)
+        ? await prisma.recipe.findMany({
+          where: { tenantId, isActive: true },
+          select: { ingredients: { select: { productId: true } } },
+        }) : [];
+      const ingredientIds = [...new Set(recipes.flatMap(recipe => recipe.ingredients.map(item => item.productId)))];
+      where.id = hospitalityView === 'supplies' ? { notIn: [...new Set([...menuIds, ...ingredientIds])] }
+        : { in: hospitalityView === 'ingredients' ? ingredientIds : menuIds };
+    }
     if (lowStock === "true") where.quantity = { lte: 10 };
 
     // Barcode exact lookup (highest priority)
