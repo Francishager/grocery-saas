@@ -48,6 +48,31 @@ const branchScope = async req => {
 const branchCond = (alias, scope) => Prisma.sql`(${scope.branchId}::text IS NULL OR ${Prisma.raw(alias ? `${alias}."branchId"` : '"branchId"')} = ${scope.branchId})`;
 const recordSelect = `r.*, p.name AS "providerName"`;
 const recordFrom = `financial_service_records r LEFT JOIN financial_service_providers p ON p.id = r."providerId" AND p."tenantId" = r."tenantId"`;
+const customerFundsKinds = new Set(['deposit', 'withdrawal', 'bill_payment']);
+const feeTypes = ['percent', 'fixed'];
+
+const providerFees = (body = {}) => {
+  const out = {};
+  for (const [typeKey, valueKey] of [['commissionType', 'commissionValue'], ['chargeType', 'chargeValue']]) {
+    const type = body[typeKey] ? String(body[typeKey]) : null;
+    if (type && !feeTypes.includes(type)) throw bad('Commission and charge types must be percent or fixed.');
+    out[typeKey] = type;
+    out[valueKey] = type ? amount(body[valueKey] ?? 0).toFixed(6) : null;
+  }
+  return out;
+};
+
+const computeFees = (provider, base) => {
+  const fees = { commissionAmount: 0, chargeAmount: 0 };
+  if (!provider) return fees;
+  for (const [typeKey, valueKey, target] of [['commissionType', 'commissionValue', 'commissionAmount'], ['chargeType', 'chargeValue', 'chargeAmount']]) {
+    const type = provider[typeKey], value = Number(provider[valueKey]) || 0;
+    if (!type || value <= 0) continue;
+    const raw = type === 'percent' ? base * value / 100 : value;
+    fees[target] = Math.min(Math.max(Math.round(raw * 1000000) / 1000000, 0), base);
+  }
+  return fees;
+};
 
 // ---------- Providers ----------
 
@@ -64,9 +89,129 @@ router.post('/providers', requireFeature('financial_services.providers'), requir
     const s = await branchScope(req);
     const { name, category, country, reference, notes } = req.body;
     if (!String(name || '').trim() || !categories.includes(category) || !/^[A-Z]{2}$/.test(String(country || ''))) throw bad('Enter a provider name, category and two-letter country code.');
+    const fees = providerFees(req.body);
     const id = randomUUID();
-    await prisma.$executeRaw`INSERT INTO financial_service_providers (id,"tenantId","branchId",name,category,country,reference,notes) VALUES (${id},${s.tenantId},${s.branchId},${String(name).trim()},${category},${country},${reference || null},${notes || null})`;
+    await prisma.$executeRaw`INSERT INTO financial_service_providers (id,"tenantId","branchId",name,category,country,reference,notes,"commissionType","commissionValue","chargeType","chargeValue") VALUES (${id},${s.tenantId},${s.branchId},${String(name).trim()},${category},${country},${reference || null},${notes || null},${fees.commissionType},${fees.commissionValue},${fees.chargeType},${fees.chargeValue})`;
     res.status(201).json({ id });
+  } catch (e) { fail(res, e); }
+});
+
+router.patch('/providers/:id', requireFeature('financial_services.providers'), requirePermission('canCreateFinancialProvider'), async (req, res) => {
+  try {
+    const s = await branchScope(req);
+    const rows = await prisma.$queryRaw`SELECT id FROM financial_service_providers WHERE id = ${req.params.id} AND "tenantId" = ${s.tenantId} AND ${branchCond('', s)}`;
+    if (!rows.length) throw Object.assign(new Error('Provider not found.'), { statusCode: 404 });
+    const { name, category, country, reference, notes, active } = req.body;
+    const hasFees = ['commissionType', 'commissionValue', 'chargeType', 'chargeValue'].some((k) => k in req.body);
+    const fees = hasFees ? providerFees(req.body) : null;
+    await prisma.$executeRaw`UPDATE financial_service_providers SET
+      name = COALESCE(${name ? String(name).trim() : null}, name),
+      category = COALESCE(${category || null}, category),
+      country = COALESCE(${country || null}, country),
+      reference = COALESCE(${reference ?? null}, reference),
+      notes = COALESCE(${notes ?? null}, notes),
+      active = COALESCE(${active === undefined ? null : Boolean(active)}, active),
+      "commissionType" = ${fees ? fees.commissionType : Prisma.sql`"commissionType"`},
+      "commissionValue" = ${fees ? fees.commissionValue : Prisma.sql`"commissionValue"`},
+      "chargeType" = ${fees ? fees.chargeType : Prisma.sql`"chargeType"`},
+      "chargeValue" = ${fees ? fees.chargeValue : Prisma.sql`"chargeValue"`}
+      WHERE id = ${req.params.id}`;
+    res.json({ ok: true });
+  } catch (e) { fail(res, e); }
+});
+
+// ---------- Customers (wallets) ----------
+
+router.get('/customers', requirePermission('canViewFinancialServices'), async (req, res) => {
+  try {
+    const s = await branchScope(req);
+    const rows = await prisma.$queryRaw`SELECT c.*, COUNT(r.id)::int AS "transactionCount" FROM financial_service_customers c LEFT JOIN financial_service_records r ON r."customerId" = c.id AND r."tenantId" = c."tenantId" WHERE c."tenantId" = ${s.tenantId} AND ${branchCond('c', s)} GROUP BY c.id ORDER BY c.name`;
+    res.json(rows.map(r => ({ ...r, walletBalance: String(r.walletBalance) })));
+  } catch (e) { fail(res, e); }
+});
+
+router.post('/customers', requireFeature('financial_services.customers'), requirePermission('canCreateFinancialServiceRecord'), async (req, res) => {
+  try {
+    const s = await branchScope(req);
+    const { name, phone, email, idNumber, address, notes, currency: ccy } = req.body;
+    if (!String(name || '').trim()) throw bad('Customer name is required.');
+    const walletCurrency = ccy ? currency(ccy) : 'UGX';
+    const id = randomUUID();
+    await prisma.$executeRaw`INSERT INTO financial_service_customers (id,"tenantId","branchId",name,phone,email,"idNumber",address,notes,currency,"walletBalance") VALUES (${id},${s.tenantId},${s.branchId},${String(name).trim()},${phone || null},${email || null},${idNumber || null},${address || null},${notes || null},${walletCurrency},0)`;
+    res.status(201).json({ id });
+  } catch (e) { fail(res, e); }
+});
+
+router.patch('/customers/:id', requireFeature('financial_services.customers'), requirePermission('canCreateFinancialServiceRecord'), async (req, res) => {
+  try {
+    const s = await branchScope(req);
+    const rows = await prisma.$queryRaw`SELECT id FROM financial_service_customers WHERE id = ${req.params.id} AND "tenantId" = ${s.tenantId} AND ${branchCond('', s)}`;
+    if (!rows.length) throw Object.assign(new Error('Customer not found.'), { statusCode: 404 });
+    const { name, phone, email, idNumber, address, notes, active } = req.body;
+    await prisma.$executeRaw`UPDATE financial_service_customers SET
+      name = COALESCE(${name ? String(name).trim() : null}, name),
+      phone = COALESCE(${phone ?? null}, phone),
+      email = COALESCE(${email ?? null}, email),
+      "idNumber" = COALESCE(${idNumber ?? null}, "idNumber"),
+      address = COALESCE(${address ?? null}, address),
+      notes = COALESCE(${notes ?? null}, notes),
+      active = COALESCE(${active === undefined ? null : Boolean(active)}, active),
+      "updatedAt" = CURRENT_TIMESTAMP
+      WHERE id = ${req.params.id}`;
+    res.json({ ok: true });
+  } catch (e) { fail(res, e); }
+});
+
+router.get('/customers/:id/transactions', requirePermission('canViewFinancialServices'), async (req, res) => {
+  try {
+    const s = await branchScope(req);
+    const rows = await prisma.$queryRaw`SELECT ${Prisma.raw(recordSelect)} FROM ${Prisma.raw(recordFrom)} WHERE r."tenantId" = ${s.tenantId} AND r."customerId" = ${req.params.id} ORDER BY r."businessDate" DESC, r."createdAt" DESC LIMIT 200`;
+    res.json(rows.map(r => ({ ...r, amount: String(r.amount), exchangeRate: String(r.exchangeRate), reportAmount: String(r.reportAmount) })));
+  } catch (e) { fail(res, e); }
+});
+
+// ---------- Provider reconciliation ----------
+
+const reconciliationSelect = `x.*, p.name AS "providerName"`;
+const reconciliationFrom = `financial_service_reconciliations x JOIN financial_service_providers p ON p.id = x."providerId"`;
+
+router.get('/reconciliations', requireFeature('financial_services.reconciliation'), requirePermission('canViewFinancialServices'), async (req, res) => {
+  try {
+    const s = await branchScope(req);
+    const { providerId } = req.query;
+    const conditions = [Prisma.sql`x."tenantId" = ${s.tenantId}`, branchCond('x', s)];
+    if (providerId) conditions.push(Prisma.sql`x."providerId" = ${providerId}`);
+    const rows = await prisma.$queryRaw`SELECT ${Prisma.raw(reconciliationSelect)} FROM ${Prisma.raw(reconciliationFrom)} WHERE ${Prisma.join(conditions, ' AND ')} ORDER BY x."periodEnd" DESC LIMIT 200`;
+    res.json(rows.map(r => ({ ...r, registerTotal: String(r.registerTotal), statementTotal: String(r.statementTotal), difference: String(r.difference) })));
+  } catch (e) { fail(res, e); }
+});
+
+router.post('/reconciliations', requireFeature('financial_services.reconciliation'), requirePermission('canManageFinancialServicesAccounts'), async (req, res) => {
+  try {
+    const s = await branchScope(req);
+    const { providerId } = req.body;
+    const start = date(req.body.periodStart), end = date(req.body.periodEnd);
+    if (end < start) throw bad('Period end must be on or after period start.');
+    const statement = amount(req.body.statementTotal);
+    if (!providerId) throw bad('Select a provider to reconcile.');
+    const provider = await prisma.$queryRaw`SELECT id FROM financial_service_providers WHERE id = ${providerId} AND "tenantId" = ${s.tenantId} AND active = TRUE`;
+    if (!provider.length) throw bad('Select an active provider for this business.');
+    const totals = await prisma.$queryRaw`SELECT
+      COALESCE(SUM(CASE WHEN kind = 'deposit' THEN "reportAmount" ELSE 0 END),0)::float AS deposits,
+      COALESCE(SUM(CASE WHEN kind IN ('withdrawal','bill_payment') THEN "reportAmount" ELSE 0 END),0)::float AS payouts,
+      COALESCE(SUM(CASE WHEN kind = 'commission' THEN "reportAmount" ELSE 0 END),0)::float AS commissions,
+      COALESCE(SUM(CASE WHEN kind = 'income' THEN "reportAmount" ELSE 0 END),0)::float AS otherIncome,
+      COALESCE(SUM(CASE WHEN kind = 'expense' THEN "reportAmount" ELSE 0 END),0)::float AS expenses
+      FROM financial_service_records WHERE "tenantId" = ${s.tenantId} AND "providerId" = ${providerId} AND "businessDate" >= ${start}::date AND "businessDate" <= ${end}::date`;
+    const t = totals[0] || {};
+    const netFloat = (Number(t.deposits) || 0) - (Number(t.payouts) || 0);
+    const netActivity = netFloat + (Number(t.commissions) || 0) + (Number(t.otherIncome) || 0) - (Number(t.expenses) || 0);
+    const registerTotal = new Prisma.Decimal(netActivity.toFixed(6));
+    const difference = statement.minus(registerTotal).toDecimalPlaces(6);
+    const status = difference.abs().lt('0.01') ? 'matched' : 'variance';
+    const id = randomUUID();
+    await prisma.$executeRaw`INSERT INTO financial_service_reconciliations (id,"tenantId","branchId","providerId","periodStart","periodEnd","registerTotal","statementTotal","difference",status,notes,"createdBy") VALUES (${id},${s.tenantId},${s.branchId},${providerId},${start}::date,${end}::date,${registerTotal.toFixed(6)}::numeric,${statement.toFixed(6)}::numeric,${difference.toFixed(6)}::numeric,${status},${req.body.notes || null},${req.user.id})`;
+    res.status(201).json({ id, registerTotal: registerTotal.toFixed(6), difference: difference.toFixed(6), status });
   } catch (e) { fail(res, e); }
 });
 
@@ -102,18 +247,20 @@ router.get('/overview', requirePermission('canViewFinancialServices'), async (re
   try {
     const s = await branchScope(req);
     await ensureFinancialServicesLedgerSetup(prisma, s.tenantId, req.user.id);
-    const [totals, byDay, providers, pendingPosting, recent] = await Promise.all([
+    const [totals, byDay, providers, pendingPosting, recent, wallets] = await Promise.all([
       prisma.$queryRaw`SELECT kind, "reportCurrency" AS currency, COUNT(*)::int AS count, COALESCE(SUM("reportAmount"),0)::float AS amount FROM financial_service_records WHERE "tenantId" = ${s.tenantId} AND ${branchCond('', s)} GROUP BY kind, "reportCurrency" ORDER BY kind, "reportCurrency"`,
       prisma.$queryRaw`SELECT "businessDate"::text AS day, kind, "reportCurrency" AS currency, COALESCE(SUM("reportAmount"),0)::float AS amount FROM financial_service_records WHERE "tenantId" = ${s.tenantId} AND ${branchCond('', s)} AND "businessDate" >= CURRENT_DATE - INTERVAL '30 days' GROUP BY "businessDate", kind, "reportCurrency" ORDER BY "businessDate"`,
       prisma.$queryRaw`SELECT COUNT(*)::int AS count FROM financial_service_providers WHERE "tenantId" = ${s.tenantId} AND ${branchCond('', s)} AND active = TRUE`,
       prisma.$queryRaw`SELECT COUNT(*)::int AS count FROM financial_service_records WHERE "tenantId" = ${s.tenantId} AND ${branchCond('', s)} AND "postingStatus" = 'unposted'`,
       prisma.$queryRaw`SELECT ${Prisma.raw(recordSelect)} FROM ${Prisma.raw(recordFrom)} WHERE r."tenantId" = ${s.tenantId} AND ${branchCond('r', s)} ORDER BY r."businessDate" DESC, r."createdAt" DESC LIMIT 8`,
+      prisma.$queryRaw`SELECT COUNT(*)::int AS customers, COALESCE(SUM(c."walletBalance"),0)::float AS totalBalance, c.currency FROM financial_service_customers c WHERE c."tenantId" = ${s.tenantId} AND ${branchCond('c', s)} AND c.active = TRUE GROUP BY c.currency`,
     ]);
     res.json({
       totals: totals.map(t => ({ ...t, amount: Number(t.amount) })),
       byDay,
       providers: providers[0]?.count || 0,
       pendingPosting: pendingPosting[0]?.count || 0,
+      wallets,
       recent: recent.map(r => ({ ...r, amount: String(r.amount), reportAmount: String(r.reportAmount) })),
     });
   } catch (e) { fail(res, e); }
@@ -138,15 +285,26 @@ router.get('/reports', requireFeature('financial_services.reports'), requirePerm
     if (kind) conditions.push(Prisma.sql`r.kind = ${kind}`);
     const where = Prisma.join(conditions, ' AND ');
     const fromSql = Prisma.raw(recordFrom);
-    const [summary, byDay, byProvider] = await Promise.all([
+    const [summary, byDay, byProvider, floatByDay, wallets, fees] = await Promise.all([
       prisma.$queryRaw`SELECT r.kind, r."reportCurrency" AS currency, COUNT(*)::int AS count, COALESCE(SUM(r."reportAmount"),0)::float AS amount FROM ${fromSql} WHERE ${where} GROUP BY r.kind, r."reportCurrency" ORDER BY r.kind, r."reportCurrency"`,
       prisma.$queryRaw`SELECT r."businessDate"::text AS day, r.kind, r."reportCurrency" AS currency, COUNT(*)::int AS count, COALESCE(SUM(r."reportAmount"),0)::float AS amount FROM ${fromSql} WHERE ${where} GROUP BY r."businessDate", r.kind, r."reportCurrency" ORDER BY r."businessDate"`,
       prisma.$queryRaw`SELECT COALESCE(p.name, 'Unassigned') AS provider, r."reportCurrency" AS currency, COUNT(*)::int AS count, COALESCE(SUM(r."reportAmount"),0)::float AS amount FROM ${fromSql} WHERE ${where} GROUP BY p.name, r."reportCurrency" ORDER BY amount DESC`,
+      prisma.$queryRaw`SELECT p.id AS "providerId", COALESCE(p.name, 'Unassigned') AS provider, r."businessDate"::text AS day, r."reportCurrency" AS currency,
+        COALESCE(SUM(CASE WHEN r.kind = 'deposit' THEN r."reportAmount" ELSE 0 END),0)::float AS deposits,
+        COALESCE(SUM(CASE WHEN r.kind IN ('withdrawal','bill_payment') THEN r."reportAmount" ELSE 0 END),0)::float AS payouts,
+        COALESCE(SUM(CASE WHEN r.kind = 'commission' THEN r."reportAmount" ELSE 0 END),0)::float AS commissions,
+        COALESCE(SUM(CASE WHEN r.kind IN ('deposit','commission','income') THEN r."reportAmount" WHEN r.kind IN ('withdrawal','bill_payment','expense') THEN -r."reportAmount" ELSE 0 END),0)::float AS net
+        FROM ${fromSql} WHERE ${where} GROUP BY p.id, p.name, r."businessDate", r."reportCurrency" ORDER BY r."businessDate" DESC`,
+      prisma.$queryRaw`SELECT COUNT(*)::int AS customers, COUNT(*) FILTER (WHERE c.active)::int AS active, COALESCE(SUM(c."walletBalance"),0)::float AS totalBalance, c.currency FROM financial_service_customers c WHERE c."tenantId" = ${s.tenantId} AND ${branchCond('c', s)} GROUP BY c.currency`,
+      prisma.$queryRaw`SELECT COALESCE(SUM(r."commissionAmount"),0)::float AS commissions, COALESCE(SUM(r."chargeAmount"),0)::float AS charges, r."reportCurrency" AS currency FROM ${fromSql} WHERE ${where} GROUP BY r."reportCurrency"`,
     ]);
     res.json({
       summary: summary.map(r => ({ ...r, amount: Number(r.amount) })),
       byDay,
       byProvider: byProvider.map(r => ({ ...r, amount: Number(r.amount) })),
+      floatByDay,
+      wallets,
+      fees: fees.map(f => ({ ...f, commissions: Number(f.commissions), charges: Number(f.charges) })),
     });
   } catch (e) { fail(res, e); }
 });
@@ -168,6 +326,7 @@ router.post('/records', requirePermission('canCreateFinancialServiceRecord'), as
     const s = await branchScope(req);
     const { reference, kind, businessDate, providerId, description, sourceReference, rateDate } = req.body;
     if (!kinds.includes(kind)) throw bad('Choose a valid record type.');
+    if (kind === 'expense') throw bad('Record expenses under Accounting → Expenses so they post through the standard expense journal.');
     if (!String(reference || '').trim()) throw bad('A unique reference is required.');
     const value = amount(req.body.amount), rate = amount(req.body.exchangeRate || 1);
     const original = currency(req.body.currency), reporting = currency(req.body.reportCurrency);
@@ -175,13 +334,30 @@ router.post('/records', requirePermission('canCreateFinancialServiceRecord'), as
     if (original !== reporting && (!req.body.exchangeRate || !rateDate)) throw bad('Provide the approved conversion rate and its date.');
     const day = date(businessDate), rateDay = date(rateDate || businessDate);
     const converted = value.mul(rate).toDecimalPlaces(6, Prisma.Decimal.ROUND_HALF_UP);
+    const customerId = req.body.customerId || null;
+    if (customerId && !customerFundsKinds.has(kind)) throw bad('Customers can only be linked to deposits, withdrawals and bill payments.');
     const id = randomUUID();
     const result = await prisma.$transaction(async tx => {
+      let provider = null;
       if (providerId) {
-        const providers = await tx.$queryRaw`SELECT id FROM financial_service_providers WHERE id = ${providerId} AND "tenantId" = ${s.tenantId} AND ${branchCond('', s)} AND active = TRUE`;
+        const providers = await tx.$queryRaw`SELECT * FROM financial_service_providers WHERE id = ${providerId} AND "tenantId" = ${s.tenantId} AND ${branchCond('', s)} AND active = TRUE`;
         if (!providers.length) throw bad('Select an active provider for this branch.');
+        provider = providers[0];
       }
-      await tx.$executeRaw`INSERT INTO financial_service_records (id,"tenantId","branchId","providerId","userId",reference,kind,"businessDate",currency,amount,"reportCurrency","exchangeRate","rateDate","reportAmount",description,"sourceReference") VALUES (${id},${s.tenantId},${s.branchId},${providerId || null},${req.user.id},${String(reference).trim()},${kind},${day}::date,${original},${value.toFixed(6)}::numeric,${reporting},${rate.toFixed(6)}::numeric,${rateDay}::date,${converted.toFixed(6)}::numeric,${description || null},${sourceReference || null})`;
+      let customer = null, walletDelta = null, walletAfter = null;
+      if (customerId) {
+        const customers = await tx.$queryRaw`SELECT * FROM financial_service_customers WHERE id = ${customerId} AND "tenantId" = ${s.tenantId} AND ${branchCond('', s)} AND active = TRUE FOR UPDATE`;
+        if (!customers.length) throw bad('Select an active customer for this branch.');
+        customer = customers[0];
+        if (String(customer.currency).toUpperCase() !== reporting) throw bad(`This customer\u2019s wallet uses ${customer.currency}; record the transaction in that currency or update the customer.`);
+        walletDelta = kind === 'deposit' ? converted.toNumber() : -converted.toNumber();
+        if (walletDelta < 0 && Number(customer.walletBalance) + walletDelta < -0.000001) throw bad(`${customer.name} has insufficient wallet balance (${customer.walletBalance} ${customer.currency}).`);
+        const updated = await tx.$queryRaw`UPDATE financial_service_customers SET "walletBalance" = "walletBalance" + ${walletDelta}::numeric, "updatedAt" = CURRENT_TIMESTAMP WHERE id = ${customerId} RETURNING "walletBalance"`;
+        walletAfter = Number(updated[0].walletBalance);
+      }
+      const fees = computeFees(provider, converted.toNumber());
+      const hasFees = provider && customerFundsKinds.has(kind) && (fees.commissionAmount > 0 || fees.chargeAmount > 0);
+      await tx.$executeRaw`INSERT INTO financial_service_records (id,"tenantId","branchId","providerId","userId",reference,kind,"businessDate",currency,amount,"reportCurrency","exchangeRate","rateDate","reportAmount",description,"sourceReference","customerId","customerName","commissionAmount","chargeAmount","walletBalanceAfter") VALUES (${id},${s.tenantId},${s.branchId},${providerId || null},${req.user.id},${String(reference).trim()},${kind},${day}::date,${original},${value.toFixed(6)}::numeric,${reporting},${rate.toFixed(6)}::numeric,${rateDay}::date,${converted.toFixed(6)}::numeric,${description || null},${sourceReference || null},${customerId},${customer ? String(customer.name) : null},${hasFees ? fees.commissionAmount.toFixed(6) : null}::numeric,${hasFees ? fees.chargeAmount.toFixed(6) : null}::numeric,${walletAfter}::numeric)`;
       const record = {
         id, kind, businessDate: day, reportCurrency: reporting,
         reportAmount: converted.toNumber(), reference: String(reference).trim(), description: description || null,

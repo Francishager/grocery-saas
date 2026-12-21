@@ -817,6 +817,24 @@ const CATEGORIES: ReportCategory[] = [
           return (data?.byDay || []).map((d: any) => ({ ...d, kind: labels[d.kind] || d.kind }))
         },
         columns: [dateCol('day', 'Date'), textCol('kind', 'Type'), textCol('currency', 'Currency'), numberCol('count', 'Transactions'), currencyCol('amount', 'Amount')] },
+      { id: 'fsFloatDaily', label: 'Daily Float Movement by Provider', renderType: 'table', showBranchFilter: true,
+        apiFn: async (params) => {
+          const data = await reportsApiV2.financialServicesReports(params)
+          return (data?.floatByDay || []).map((d: any) => ({ ...d, net: Number(d.net) || 0 }))
+        },
+        columns: [dateCol('day', 'Date'), textCol('provider', 'Provider'), textCol('currency', 'Currency'), currencyCol('deposits', 'Deposits In'), currencyCol('payouts', 'Payouts Out'), currencyCol('commissions', 'Commissions'), currencyCol('net', 'Net Float')] },
+      { id: 'fsWallets', label: 'Customer Wallet Balances', renderType: 'table', showBranchFilter: true,
+        apiFn: async (params) => {
+          const data = await reportsApiV2.financialServicesReports(params)
+          return data?.wallets || []
+        },
+        columns: [numberCol('customers', 'Customers'), numberCol('active', 'Active'), textCol('currency', 'Currency'), currencyCol('totalBalance', 'Total Wallet Balance')] },
+      { id: 'fsFees', label: 'Commissions & Charges Earned', renderType: 'table', showBranchFilter: true,
+        apiFn: async (params) => {
+          const data = await reportsApiV2.financialServicesReports(params)
+          return (data?.fees || []).map((f: any) => ({ currency: f.currency, commissions: Number(f.commissions) || 0, charges: Number(f.charges) || 0 }))
+        },
+        columns: [textCol('currency', 'Currency'), currencyCol('commissions', 'Commissions Earned'), currencyCol('charges', 'Customer Charges')] },
     ]
   },
   {

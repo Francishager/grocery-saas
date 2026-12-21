@@ -419,6 +419,8 @@ const financialServicesSubItems = [
   { to: '/tenant/financial-services/overview', label: 'Dashboard', icon: LayoutDashboard, feature: 'financial_services', permission: 'canViewFinancialServices' },
   { to: '/tenant/financial-services/providers', label: 'Providers', icon: Building2, feature: 'financial_services.providers', permission: ['canViewFinancialServices', 'canCreateFinancialProvider'] },
   { to: '/tenant/financial-services/transactions', label: 'Transactions', icon: ArrowRightLeft, feature: 'financial_services.transactions', permission: 'canViewFinancialServices' },
+  { to: '/tenant/financial-services/customers', label: 'Customers', icon: Users, feature: 'financial_services.customers', permission: 'canViewFinancialServices' },
+  { to: '/tenant/financial-services/reconciliation', label: 'Reconciliation', icon: ClipboardCheck, feature: 'financial_services.reconciliation', permission: ['canViewFinancialServices', 'canManageFinancialServicesAccounts'] },
 ]
 
 const hrAccountingSubItems = [
