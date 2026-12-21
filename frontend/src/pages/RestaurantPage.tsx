@@ -525,6 +525,23 @@ export default function RestaurantPage() {
     return () => window.clearInterval(timer)
   }, [barWorkspace, hasFeature, refreshMenuOffers, tab])
 
+  useEffect(() => {
+    if (!barWorkspace || tab !== 'menu') return
+    let pending = false
+    const refresh = async () => {
+      if (document.hidden || pending) return
+      pending = true
+      try { await refreshMenuOffers() } finally { pending = false }
+    }
+    const timer = window.setInterval(() => void refresh(), 5000)
+    const onVisible = () => { if (!document.hidden) void refresh() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [barWorkspace, tab, refreshMenuOffers])
+
   // === Table handlers ===
   const createTable = async () => {
     if (!tableForm.name.trim()) { toast({ variant: 'destructive', title: 'Table name is required' }); return }

@@ -485,6 +485,23 @@ export default function InventoryPage() {
   }, [appliedSearch, branchFilter, activeType, movementPreset, customMovementDate, online, canManageInventory, hospitalityView, showHospitalityInventory])
 
   useEffect(() => {
+    if (!online || !showHospitalityInventory || hospitalityView !== 'bar' || showForm || editingItem) return
+    let pending = false
+    const refresh = async () => {
+      if (document.hidden || pending || loading) return
+      pending = true
+      try { await loadInventory(true) } finally { pending = false }
+    }
+    const timer = window.setInterval(() => void refresh(), 5000)
+    const onVisible = () => { if (!document.hidden) void refresh() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [online, showHospitalityInventory, hospitalityView, showForm, editingItem, loading, appliedSearch, branchFilter, activeType, movementPreset, customMovementDate])
+
+  useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (
         categoryPickerRef.current &&
@@ -583,11 +600,13 @@ export default function InventoryPage() {
     }
   }
 
-  const loadInventory = async () => {
+  const loadInventory = async (silent = false) => {
     const requestId = ++inventoryRequestRef.current
     const typeFilter = activeType === 'all' ? undefined : activeType
-    setLoading(true)
-    setInventoryError(null)
+    if (!silent) {
+      setLoading(true)
+      setInventoryError(null)
+    }
     try {
       if (online) {
         if (isServicesPage) {
@@ -618,10 +637,12 @@ export default function InventoryPage() {
       }
     } catch (error: any) {
       if (requestId !== inventoryRequestRef.current) return
-      setItems([])
-      setMovementItems([])
-      setMovementSummary(emptyMovementSummary)
-      setInventoryError(error?.message || `Unable to load ${isServicesPage ? 'services' : 'products'}. Please try again.`)
+      if (!silent) {
+        setItems([])
+        setMovementItems([])
+        setMovementSummary(emptyMovementSummary)
+        setInventoryError(error?.message || `Unable to load ${isServicesPage ? 'services' : 'products'}. Please try again.`)
+      }
     } finally {
       if (requestId === inventoryRequestRef.current) setLoading(false)
     }
