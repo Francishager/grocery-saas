@@ -6,7 +6,7 @@ import {
   CreditCard, BarChart3, Calendar, Loader2,
   FileText, Printer, Download, FileSpreadsheet, ChevronDown, Wrench, Clock, WifiOff, Fuel, Factory, X,
   TrendingUp, TrendingDown, AlertTriangle, Info, Lightbulb, Award, ArrowUpRight, ArrowDownRight, DollarSign as DollarIcon, SlidersHorizontal,
-  GraduationCap, UtensilsCrossed, Wheat
+  GraduationCap, UtensilsCrossed, Wheat, Wallet
 } from 'lucide-react'
 import { ResponsiveContainer, AreaChart, Area, CartesianGrid, XAxis, YAxis, Tooltip, BarChart, Bar, PieChart, Pie, Cell, LineChart, Line } from 'recharts'
 import { chartAxisLine, chartAxisTick, chartGrid, chartTooltip } from '@/lib/chartTheme'
@@ -760,6 +760,63 @@ const CATEGORIES: ReportCategory[] = [
       { id: 'agricultureRecentHarvests', label: 'Recent Harvests', renderType: 'table',
         apiFn: async (params) => (await reportsApiV2.agricultureReports(params))?.recentHarvests || [],
         columns: [dateCol('date', 'Date'), textCol('product', 'Product'), textCol('type', 'Type'), numberCol('quantity', 'Qty'), textCol('unit', 'Unit'), textCol('quality', 'Quality')] },
+    ]
+  },
+  {
+    id: 'financialServices', label: 'Financial Services Reports', icon: Wallet,
+    permission: 'canViewFinancialServices', feature: 'financial_services',
+    items: [
+      { id: 'fsSummary', label: 'Agent Banking Summary', renderType: 'summary', showBranchFilter: true,
+        apiFn: async (params) => {
+          const data = await reportsApiV2.financialServicesReports(params)
+          const totals: Record<string, number> = { transactions: 0, customerFundsHeld: 0, commissionsEarned: 0, otherIncome: 0, expenses: 0 }
+          for (const row of data?.summary || []) {
+            totals.transactions += row.count || 0
+            const amount = Number(row.amount) || 0
+            if (row.kind === 'deposit') totals.customerFundsHeld += amount
+            else if (row.kind === 'withdrawal' || row.kind === 'bill_payment') totals.customerFundsHeld -= amount
+            else if (row.kind === 'commission') totals.commissionsEarned += amount
+            else if (row.kind === 'income') totals.otherIncome += amount
+            else if (row.kind === 'expense') totals.expenses += amount
+          }
+          return totals
+        },
+        summaryKeys: [
+          { key: 'customerFundsHeld', label: 'Customer Float Held', format: 'currency' },
+          { key: 'commissionsEarned', label: 'Commissions Earned', format: 'currency' },
+          { key: 'otherIncome', label: 'Other Income', format: 'currency' },
+          { key: 'expenses', label: 'Expenses', format: 'currency' },
+          { key: 'transactions', label: 'Transactions', format: 'number' },
+        ]
+      },
+      { id: 'fsByType', label: 'Transactions by Type', renderType: 'table', showBranchFilter: true,
+        apiFn: async (params) => {
+          const data = await reportsApiV2.financialServicesReports(params)
+          const labels: Record<string, string> = { deposit: 'Cash Deposit', withdrawal: 'Cash Withdrawal', transfer: 'Wallet Transfer', bill_payment: 'Bill Payment', commission: 'Commission', income: 'Other Income', expense: 'Expense' }
+          const grouped = new Map<string, { kind: string; currency: string; count: number; amount: number }>()
+          for (const row of data?.summary || []) {
+            const key = `${row.kind}|${row.currency}`
+            const cur = grouped.get(key) || { kind: row.kind, currency: row.currency, count: 0, amount: 0 }
+            cur.count += row.count || 0
+            cur.amount += Number(row.amount) || 0
+            grouped.set(key, cur)
+          }
+          return [...grouped.values()].map(r => ({ ...r, kind: labels[r.kind] || r.kind }))
+        },
+        columns: [textCol('kind', 'Type'), textCol('currency', 'Currency'), numberCol('count', 'Transactions'), currencyCol('amount', 'Amount')] },
+      { id: 'fsByProvider', label: 'Activity by Provider', renderType: 'table', showBranchFilter: true,
+        apiFn: async (params) => {
+          const data = await reportsApiV2.financialServicesReports(params)
+          return (data?.byProvider || []).map((p: any) => ({ provider: p.provider, currency: p.currency, count: p.count, amount: p.amount }))
+        },
+        columns: [textCol('provider', 'Provider'), textCol('currency', 'Currency'), numberCol('count', 'Transactions'), currencyCol('amount', 'Amount')] },
+      { id: 'fsDaily', label: 'Daily Activity', renderType: 'table', showBranchFilter: true,
+        apiFn: async (params) => {
+          const data = await reportsApiV2.financialServicesReports(params)
+          const labels: Record<string, string> = { deposit: 'Cash Deposit', withdrawal: 'Cash Withdrawal', transfer: 'Wallet Transfer', bill_payment: 'Bill Payment', commission: 'Commission', income: 'Other Income', expense: 'Expense' }
+          return (data?.byDay || []).map((d: any) => ({ ...d, kind: labels[d.kind] || d.kind }))
+        },
+        columns: [dateCol('day', 'Date'), textCol('kind', 'Type'), textCol('currency', 'Currency'), numberCol('count', 'Transactions'), currencyCol('amount', 'Amount')] },
     ]
   },
   {

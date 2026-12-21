@@ -3,7 +3,7 @@ import { canViewReportItem, GRANULAR_REPORT_PERMISSION_KEYS } from '@/lib/report
 import { Outlet, NavLink, useNavigate, useSearchParams, useLocation } from 'react-router-dom'
 import { Fingerprint, MessageSquare, Trash2 } from 'lucide-react'
 import { trashPermissions } from '@/lib/trashPermissions'
-import { LayoutDashboard, ShoppingCart, Package, TrendingUp, LogOut, Menu, Users, ClipboardList, CreditCard, Building2, Wallet, GitBranch, ChevronDown, ChevronRight, DollarSign, FileText, BarChart3, Settings, Shield, Upload, Clock, Wrench, RotateCcw, Calculator, ArrowRightLeft, Bell, Plug, UtensilsCrossed, Sun, Moon, Gift, Fuel, Factory, Sprout, FileSpreadsheet, Gauge, Truck, TrendingUp as TrendingUpIcon, ClipboardList as ClipboardIcon, BadgeDollarSign, CreditCard as CardIcon, Droplet, ClipboardCheck, UserCog, Tags, Award, Leaf, ShoppingBag, Wrench as WrenchIcon, Receipt, CalendarClock, CalendarDays, Star, Badge, Calendar, Store, Handshake, Table2, Beaker, ChefHat, Wine, Home, Activity, Globe2, Warehouse, GraduationCap, BookOpen, FlaskConical, Syringe, FileBarChart, Settings2 } from 'lucide-react'
+import { LayoutDashboard, ShoppingCart, Package, TrendingUp, LogOut, Menu, Users, ClipboardList, CreditCard, Building2, Wallet, GitBranch, ChevronDown, ChevronRight, DollarSign, FileText, BarChart3, Settings, Shield, Upload, Clock, Wrench, RotateCcw, Calculator, ArrowRightLeft, Bell, Plug, UtensilsCrossed, Sun, Moon, Gift, Fuel, Factory, Sprout, FileSpreadsheet, Gauge, Truck, TrendingUp as TrendingUpIcon, ClipboardList as ClipboardIcon, BadgeDollarSign, CreditCard as CardIcon, Droplet, ClipboardCheck, UserCog, Tags, Award, Leaf, ShoppingBag, Wrench as WrenchIcon, Receipt, CalendarClock, CalendarDays, Star, Badge, Calendar, Store, Handshake, Table2, Beaker, ChefHat, Wine, Home, Activity, Globe2, Warehouse, GraduationCap, BookOpen, FlaskConical, Syringe } from 'lucide-react'
 import { useState, useEffect, useRef, type ComponentType } from 'react'
 import { cacheTenantFormattingSettings, cn } from '@/lib/utils'
 import { getApiBaseUrl } from '@/lib/apiConfig'
@@ -419,8 +419,6 @@ const financialServicesSubItems = [
   { to: '/tenant/financial-services/overview', label: 'Dashboard', icon: LayoutDashboard, feature: 'financial_services', permission: 'canViewFinancialServices' },
   { to: '/tenant/financial-services/providers', label: 'Providers', icon: Building2, feature: 'financial_services.providers', permission: ['canViewFinancialServices', 'canCreateFinancialProvider'] },
   { to: '/tenant/financial-services/transactions', label: 'Transactions', icon: ArrowRightLeft, feature: 'financial_services.transactions', permission: 'canViewFinancialServices' },
-  { to: '/tenant/financial-services/reports', label: 'Reports', icon: FileBarChart, feature: 'financial_services.reports', permission: 'canViewFinancialServices' },
-  { to: '/tenant/financial-services/settings', label: 'Accounts & Posting', icon: Settings2, feature: 'financial_services.reports', permission: ['canViewFinancialServices', 'canManageFinancialServicesAccounts'] },
 ]
 
 const hrAccountingSubItems = [

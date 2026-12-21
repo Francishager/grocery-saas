@@ -1004,6 +1004,7 @@ export const reportsApiV2 = {
   restaurantReports: (params?: ReportParams) => api.get<any>('/api/restaurant/reports/sales', { params }),
   restaurantOrderReports: (params?: ReportParams) => api.get<any>('/api/restaurant/reports/orders', { params }),
   agricultureReports: (params?: ReportParams) => api.get<any>('/api/agriculture/reports', { params }),
+  financialServicesReports: (params?: ReportParams) => api.get<any>('/api/financial-services/reports', { params }),
   propertyTenancies: () => api.get<any[]>('/api/property-management/reports/tenancies'),
   propertyTenancyStatement: (tenancyId: string) => api.get<any>(`/api/property-management/tenancies/${encodeURIComponent(tenancyId)}/statement`),
   // Sales Reports

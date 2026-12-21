@@ -23,6 +23,53 @@ export async function getFinancialServicesAccountingConfig(client, tenantId) {
   return rows[0] || null
 }
 
+// First-use provisioning: creates dedicated chart accounts and enables
+// auto-posting so tenants never have to map accounts manually.
+const fsAccountSpecs = [
+  ['floatAccountId', 'Agent Float & Mobile Money', 'FS-1100', 'asset', 'current_asset'],
+  ['customerFundsAccountId', 'Customer Funds Held (Agent Banking)', 'FS-2100', 'liability', 'current_liability'],
+  ['commissionIncomeAccountId', 'Agent Commission Income', 'FS-4200', 'revenue', 'operating_revenue'],
+  ['otherIncomeAccountId', 'Agent Other Income', 'FS-4210', 'revenue', 'operating_revenue'],
+  ['expenseAccountId', 'Agent Operating Expenses', 'FS-5200', 'expense', 'operating_expense'],
+]
+const fsMarker = (role) => `JibuSales financial services role: ${role}`
+
+async function ensureFsAccount(client, tenantId, role, name, baseCode, type, subType, allAccounts) {
+  const marker = fsMarker(role)
+  const existing = allAccounts.find((row) => row.description === marker)
+  if (existing) {
+    const postable = existing.isActive && existing.type === type && !existing.parentId && !existing._count?.children && String(existing.subType || '').toLowerCase() !== 'category'
+    if (!postable) throw Object.assign(new Error(`System account “${existing.name}” for Financial Services is inactive or not postable.`), { statusCode: 409 })
+    return existing
+  }
+  let code = baseCode, suffix = 1
+  while (allAccounts.some((row) => row.code === code)) code = `${baseCode}-${suffix++}`
+  const account = await client.account.create({
+    data: { tenantId, code, name: `${name} (JibuSales)`, type, subType, isActive: true, isSystemManaged: true, description: marker },
+    include: { _count: { select: { children: true } } },
+  })
+  allAccounts.push(account)
+  return account
+}
+
+export async function ensureFinancialServicesLedgerSetup(client, tenantId, userId) {
+  const existing = await getFinancialServicesAccountingConfig(client, tenantId)
+  if (existing) return existing
+  const accounts = await client.account.findMany({ where: { tenantId }, include: { _count: { select: { children: true } } } })
+  const values = {}
+  for (const [field, name, code, type, subType] of fsAccountSpecs) {
+    values[field] = (await ensureFsAccount(client, tenantId, field, name, code, type, subType, accounts)).id
+  }
+  if (new Set(Object.values(values)).size !== fsAccountSpecs.length) {
+    throw Object.assign(new Error('Financial Services system accounts must be distinct.'), { statusCode: 409 })
+  }
+  const now = new Date()
+  await client.$executeRaw`INSERT INTO financial_service_account_configs ("tenantId","floatAccountId","customerFundsAccountId","commissionIncomeAccountId","otherIncomeAccountId","expenseAccountId","isEnabled","configuredBy","configuredAt","updatedBy","updatedAt")
+    VALUES (${tenantId},${values.floatAccountId},${values.customerFundsAccountId},${values.commissionIncomeAccountId},${values.otherIncomeAccountId},${values.expenseAccountId},TRUE,${userId},${now},${userId},${now})
+    ON CONFLICT ("tenantId") DO NOTHING`
+  return getFinancialServicesAccountingConfig(client, tenantId)
+}
+
 export async function saveFinancialServicesAccountingConfig(client, tenantId, userId, values) {
   const config = {
     floatAccountId: values.floatAccountId || null,
@@ -152,7 +199,8 @@ export async function postFinancialServiceJournal(client, {
 // store on the record. Config missing/disabled -> 'unposted'; transfer ->
 // 'not_applicable'; success -> 'posted' with journalId.
 export async function autoPostFinancialServiceRecord(tx, { tenantId, branchId, userId, record }) {
-  const config = await getFinancialServicesAccountingConfig(tx, tenantId)
+  let config = await getFinancialServicesAccountingConfig(tx, tenantId)
+  if (!config) config = await ensureFinancialServicesLedgerSetup(tx, tenantId, userId)
   if (!config?.isEnabled) return { postingStatus: 'unposted', journalId: null }
   const lines = financialServiceRecordLines(config, record)
   if (!lines) return { postingStatus: 'not_applicable', journalId: null }

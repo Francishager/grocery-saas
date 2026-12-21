@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { NavLink, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 import { apiFetch } from '@/lib/api'
 import { useAuth } from '@/hooks/useAuth'
 import { Button } from '@/components/ui/button'
@@ -7,15 +7,13 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
-import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { cn, formatCurrency } from '@/lib/utils'
 import { useToast } from '@/hooks/use-toast'
 import {
-  LayoutDashboard, Building2, ArrowLeftRight, FileBarChart, Settings2,
-  Plus, RefreshCw, Wallet, TrendingUp, TrendingDown, Landmark,
+  Plus, Wallet, TrendingUp, TrendingDown, Landmark,
   CheckCircle2, Clock, AlertTriangle, Search,
 } from 'lucide-react'
 
@@ -26,20 +24,8 @@ type RecordRow = {
   providerName?: string; providerId?: string; description?: string | null; journalId?: string | null
   postingStatus?: string; postedAt?: string | null; createdAt?: string
 }
-type Account = { id: string; code: string; name: string; type: string; subType?: string | null; balance?: number }
-type FsConfig = {
-  floatAccountId?: string | null; customerFundsAccountId?: string | null
-  commissionIncomeAccountId?: string | null; otherIncomeAccountId?: string | null
-  expenseAccountId?: string | null; isEnabled?: boolean
-} | null
 
-const sections = [
-  { id: 'overview', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'providers', label: 'Providers', icon: Building2 },
-  { id: 'transactions', label: 'Transactions', icon: ArrowLeftRight },
-  { id: 'reports', label: 'Reports', icon: FileBarChart },
-  { id: 'settings', label: 'Accounts & Posting', icon: Settings2 },
-] as const
+const VALID_SECTIONS = new Set(['overview', 'providers', 'transactions'])
 
 const KIND_LABELS: Record<string, string> = {
   deposit: 'Cash Deposit',
@@ -63,16 +49,23 @@ const CUSTOMER_FUNDS_KINDS = new Set(['deposit', 'withdrawal', 'bill_payment'])
 const title = (s: string) => s.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
 const today = () => new Date().toLocaleDateString('en-CA')
 const fmtDate = (d?: string | null) => d ? new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'
-const fmtDateTime = (d?: string | null) => d ? new Date(d).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'
+
+function selectedBranchId(): string | null {
+  const id = localStorage.getItem('selectedBranchId')
+  return id && id !== 'all' ? id : null
+}
 
 async function request(path: string, init?: RequestInit) {
-  const res = await apiFetch('/api/financial-services' + path, init)
+  const branchId = selectedBranchId()
+  const method = (init?.method || 'GET').toUpperCase()
+  let url = '/api/financial-services' + path
+  if (method === 'GET' && branchId) url += (path.includes('?') ? '&' : '?') + 'branchId=' + encodeURIComponent(branchId)
+  const res = await apiFetch(url, init)
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data.error || 'Unable to complete request.')
   return data
 }
-const post = (body: object) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-const put = (body: object) => ({ method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+const post = (body: object) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, branchId: selectedBranchId() || undefined }) })
 
 function kindBadge(kind: string) {
   const styles: Record<string, string> = {
@@ -94,7 +87,8 @@ function postingBadge(status?: string) {
 }
 
 export default function FinancialServicesPage() {
-  const { section = 'overview' } = useParams()
+  const { section: rawSection } = useParams()
+  const section = VALID_SECTIONS.has(rawSection || '') ? rawSection! : 'overview'
   const { hasPermission } = useAuth()
   const { toast } = useToast()
   const canCreateProvider = hasPermission('canCreateFinancialProvider')
@@ -104,9 +98,6 @@ export default function FinancialServicesPage() {
   const [providers, setProviders] = useState<Provider[]>([])
   const [records, setRecords] = useState<RecordRow[]>([])
   const [overview, setOverview] = useState<any>(null)
-  const [report, setReport] = useState<any>(null)
-  const [configData, setConfigData] = useState<{ config: FsConfig; accounts: Account[] }>({ config: null, accounts: [] })
-  const [accounts, setAccounts] = useState<Account[]>([])
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -115,11 +106,8 @@ export default function FinancialServicesPage() {
   const [provider, setProvider] = useState({ name: '', category: 'mobile_money', country: 'UG', reference: '', notes: '' })
   const [record, setRecord] = useState({ reference: '', kind: 'deposit', businessDate: today(), currency: 'UGX', reportCurrency: 'UGX', exchangeRate: '1', rateDate: today(), amount: '', providerId: '', description: '' })
   const [filters, setFilters] = useState({ q: '', kind: 'all', providerId: 'all', status: 'all' })
-  const [reportFilters, setReportFilters] = useState({ from: '', to: '', providerId: 'all', kind: 'all' })
-  const [fsConfig, setFsConfig] = useState<Record<string, string>>({})
-  const [autoPost, setAutoPost] = useState(false)
 
-  const loadCore = useCallback(async () => {
+  const load = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
@@ -135,34 +123,7 @@ export default function FinancialServicesPage() {
     finally { setLoading(false) }
   }, [])
 
-  const loadSection = useCallback(async () => {
-    try {
-      if (section === 'reports') {
-        const params = new URLSearchParams()
-        if (reportFilters.from) params.set('from', reportFilters.from)
-        if (reportFilters.to) params.set('to', reportFilters.to)
-        if (reportFilters.providerId !== 'all') params.set('providerId', reportFilters.providerId)
-        if (reportFilters.kind !== 'all') params.set('kind', reportFilters.kind)
-        setReport(await request('/reports?' + params.toString()))
-      } else if (section === 'settings') {
-        const data = await request('/accounting-config')
-        setConfigData(data)
-        setAccounts(data.accounts || [])
-        const c = data.config || {}
-        setFsConfig({
-          floatAccountId: c.floatAccountId || '',
-          customerFundsAccountId: c.customerFundsAccountId || '',
-          commissionIncomeAccountId: c.commissionIncomeAccountId || '',
-          otherIncomeAccountId: c.otherIncomeAccountId || '',
-          expenseAccountId: c.expenseAccountId || '',
-        })
-        setAutoPost(Boolean(c.isEnabled))
-      }
-    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to load section.') }
-  }, [section, reportFilters])
-
-  useEffect(() => { void loadCore() }, [loadCore])
-  useEffect(() => { void loadSection() }, [loadSection])
+  useEffect(() => { void load() }, [load])
 
   async function saveProvider(e: FormEvent) {
     e.preventDefault()
@@ -172,7 +133,7 @@ export default function FinancialServicesPage() {
       await request('/providers', post(provider))
       setDialog(null)
       setProvider({ name: '', category: 'mobile_money', country: 'UG', reference: '', notes: '' })
-      await loadCore()
+      await load()
       toast({ title: 'Provider added' })
     } catch (err) { setError(err instanceof Error ? err.message : 'Unable to save.') }
     finally { setSaving(false) }
@@ -191,7 +152,7 @@ export default function FinancialServicesPage() {
       }))
       setDialog(null)
       setRecord(r => ({ ...r, reference: '', amount: '', description: '' }))
-      await loadCore()
+      await load()
       toast({
         title: 'Transaction recorded',
         description: result?.postingStatus === 'posted' ? 'Posted to the ledger automatically.' : result?.postingStatus === 'not_applicable' ? 'Internal transfer — not posted to the ledger.' : 'Saved — pending ledger posting.',
@@ -203,7 +164,7 @@ export default function FinancialServicesPage() {
   async function postRecord(id: string) {
     try {
       await request(`/records/${id}/post`, post({}))
-      await loadCore()
+      await load()
       toast({ title: 'Posted to ledger' })
     } catch (e) { toast({ variant: 'destructive', title: 'Post failed', description: e instanceof Error ? e.message : undefined }) }
   }
@@ -212,7 +173,7 @@ export default function FinancialServicesPage() {
     setPostingAll(true)
     try {
       const result = await request('/records/post-pending', post({}))
-      await loadCore()
+      await load()
       toast({
         title: `Posted ${result.posted} record${result.posted === 1 ? '' : 's'}`,
         description: result.failed ? `${result.failed} could not be posted — check account mappings.` : undefined,
@@ -220,18 +181,6 @@ export default function FinancialServicesPage() {
       })
     } catch (e) { toast({ variant: 'destructive', title: 'Bulk post failed', description: e instanceof Error ? e.message : undefined }) }
     finally { setPostingAll(false) }
-  }
-
-  async function saveConfig(e: FormEvent) {
-    e.preventDefault()
-    setSaving(true)
-    setError('')
-    try {
-      await request('/accounting-config', put({ ...fsConfig, isEnabled: autoPost }))
-      toast({ title: autoPost ? 'Auto-posting enabled' : 'Account mapping saved' })
-      await loadSection()
-    } catch (err) { setError(err instanceof Error ? err.message : 'Unable to save mapping.') }
-    finally { setSaving(false) }
   }
 
   const filteredRecords = useMemo(() => records.filter(r => {
@@ -247,38 +196,31 @@ export default function FinancialServicesPage() {
 
   const pendingCount = records.filter(r => r.postingStatus === 'unposted').length
 
+  const titles: Record<string, { title: string; subtitle: string }> = {
+    overview: { title: 'Financial Services', subtitle: 'Agent banking & mobile money — float, commissions and ledger posting' },
+    providers: { title: 'Providers', subtitle: 'Banks, mobile money operators and agent networks you work with' },
+    transactions: { title: 'Transactions', subtitle: 'Every agent banking movement, in transaction and reporting currency' },
+  }
+  const heading = titles[section]
+
   return (
     <div className="space-y-5 p-3 md:p-6">
       <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Financial Services</h1>
-          <p className="text-sm text-muted-foreground">Agent banking &amp; mobile money — float, commissions and ledger posting</p>
+          <h1 className="text-2xl font-bold tracking-tight">{heading.title}</h1>
+          <p className="text-sm text-muted-foreground">{heading.subtitle}</p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => void loadCore()} disabled={loading}>
-            <RefreshCw className={cn('mr-1.5 h-4 w-4', loading && 'animate-spin')} />Refresh
-          </Button>
-          {canCreateRecord && <Button size="sm" onClick={() => setDialog('record')}><Plus className="mr-1.5 h-4 w-4" />New Transaction</Button>}
+          {canCreateRecord && (section === 'transactions' || section === 'overview') && <Button size="sm" onClick={() => setDialog('record')}><Plus className="mr-1.5 h-4 w-4" />New Transaction</Button>}
         </div>
       </header>
-
-      <nav className="flex flex-wrap gap-2">
-        {sections.map(s => (
-          <NavLink key={s.id} to={`/tenant/financial-services/${s.id}`}
-            className={({ isActive }) => cn('flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors', isActive ? 'border-primary bg-primary text-primary-foreground' : 'hover:bg-muted')}>
-            <s.icon className="h-4 w-4" />{s.label}
-          </NavLink>
-        ))}
-      </nav>
 
       {error && <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">{error}</div>}
 
       {loading && !overview ? <div className="flex h-48 items-center justify-center text-muted-foreground">Loading…</div> : <>
         {section === 'overview' && <OverviewSection overview={overview} pendingCount={pendingCount} records={filteredRecords.slice(0, 8)} canManageAccounts={canManageAccounts} onPostPending={postAllPending} postingAll={postingAll} onPostRecord={postRecord} />}
-        {section === 'providers' && <ProvidersSection providers={providers} canCreate={canCreateProvider} onAdd={() => setDialog('provider')} onRefresh={loadCore} />}
+        {section === 'providers' && <ProvidersSection providers={providers} canCreate={canCreateProvider} onAdd={() => setDialog('provider')} />}
         {section === 'transactions' && <TransactionsSection records={filteredRecords} providers={providers} filters={filters} setFilters={setFilters} canCreate={canCreateRecord} onAdd={() => setDialog('record')} pendingCount={pendingCount} canManageAccounts={canManageAccounts} onPostPending={postAllPending} postingAll={postingAll} onPostRecord={postRecord} />}
-        {section === 'reports' && <ReportsSection report={report} filters={reportFilters} setFilters={setReportFilters} providers={providers} />}
-        {section === 'settings' && <SettingsSection config={configData.config} accounts={accounts} fsConfig={fsConfig} setFsConfig={setFsConfig} autoPost={autoPost} setAutoPost={setAutoPost} saving={saving} canManage={canManageAccounts} onSave={saveConfig} />}
       </>}
 
       <Dialog open={dialog === 'provider'} onOpenChange={o => !o && setDialog(null)}>
@@ -405,15 +347,12 @@ function OverviewSection({ overview, totals, pendingCount, records, canManageAcc
   )
 }
 
-function ProvidersSection({ providers, canCreate, onAdd, onRefresh }: any) {
+function ProvidersSection({ providers, canCreate, onAdd }: any) {
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between">
         <div><CardTitle className="text-base">Providers</CardTitle><p className="text-sm text-muted-foreground">Banks, mobile money operators and agent networks you work with.</p></div>
-        <div className="flex gap-2">
-          <Button variant="outline" size="sm" onClick={onRefresh}><RefreshCw className="mr-1.5 h-4 w-4" />Refresh</Button>
-          {canCreate && <Button size="sm" onClick={onAdd}><Plus className="mr-1.5 h-4 w-4" />Add provider</Button>}
-        </div>
+        {canCreate && <Button size="sm" onClick={onAdd}><Plus className="mr-1.5 h-4 w-4" />Add provider</Button>}
       </CardHeader>
       <CardContent className="p-0">
         <Table>
@@ -497,158 +436,5 @@ function TransactionsSection({ records, providers, filters, setFilters, canCreat
         <RecordsTable records={records} showPosting onPostRecord={onPostRecord} />
       </CardContent>
     </Card>
-  )
-}
-
-function ReportsSection({ report, filters, setFilters, providers }: any) {
-  const r = report || {}
-  const summaryByKind = new Map<string, { count: number; amount: number; currency: string }>()
-  for (const row of r.summary || []) {
-    const key = row.kind + '|' + row.currency
-    const cur = summaryByKind.get(key) || { count: 0, amount: 0, currency: row.currency }
-    cur.count += row.count
-    cur.amount += row.amount
-    summaryByKind.set(key, cur)
-  }
-  return (
-    <div className="space-y-5">
-      <Card>
-        <CardHeader className="space-y-3">
-          <CardTitle className="text-base">Financial Services Report</CardTitle>
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="space-y-1"><Label className="text-xs">From</Label><Input type="date" value={filters.from} onChange={e => setFilters((f: any) => ({ ...f, from: e.target.value }))} /></div>
-            <div className="space-y-1"><Label className="text-xs">To</Label><Input type="date" value={filters.to} onChange={e => setFilters((f: any) => ({ ...f, to: e.target.value }))} /></div>
-            <div className="space-y-1"><Label className="text-xs">Provider</Label>
-              <Select value={filters.providerId} onValueChange={v => setFilters((f: any) => ({ ...f, providerId: v }))}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent><SelectItem value="all">All providers</SelectItem>{providers.map((p: Provider) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1"><Label className="text-xs">Type</Label>
-              <Select value={filters.kind} onValueChange={v => setFilters((f: any) => ({ ...f, kind: v }))}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent><SelectItem value="all">All types</SelectItem>{Object.entries(KIND_LABELS).map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}</SelectContent>
-              </Select>
-            </div>
-          </div>
-        </CardHeader>
-      </Card>
-
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {[...summaryByKind.entries()].map(([key, v]) => {
-          const kind = key.split('|')[0]
-          return (
-            <Card key={key}>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">{KIND_LABELS[kind] || title(kind)}</CardTitle>
-                {kindBadge(kind)}
-              </CardHeader>
-              <CardContent>
-                <div className="text-xl font-bold">{formatCurrency(v.amount, v.currency)}</div>
-                <p className="text-xs text-muted-foreground">{v.count} transaction{v.count === 1 ? '' : 's'}</p>
-              </CardContent>
-            </Card>
-          )
-        })}
-        {summaryByKind.size === 0 && <Card className="sm:col-span-2 lg:col-span-4"><CardContent className="py-10 text-center text-muted-foreground">No data for the selected filters.</CardContent></Card>}
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader><CardTitle className="text-base">By provider</CardTitle></CardHeader>
-          <CardContent className="p-0">
-            <Table>
-              <TableHeader><TableRow><TableHead>Provider</TableHead><TableHead className="text-right">Count</TableHead><TableHead className="text-right">Amount</TableHead></TableRow></TableHeader>
-              <TableBody>
-                {(r.byProvider || []).length === 0 && <TableRow><TableCell colSpan={3} className="py-8 text-center text-muted-foreground">No provider activity.</TableCell></TableRow>}
-                {(r.byProvider || []).map((p: any, i: number) => (
-                  <TableRow key={i}><TableCell className="font-medium">{p.provider}</TableCell><TableCell className="text-right">{p.count}</TableCell><TableCell className="text-right font-medium">{formatCurrency(p.amount, p.currency)}</TableCell></TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader><CardTitle className="text-base">Daily activity</CardTitle></CardHeader>
-          <CardContent className="p-0 max-h-96 overflow-auto">
-            <Table>
-              <TableHeader><TableRow><TableHead>Date</TableHead><TableHead>Type</TableHead><TableHead className="text-right">Count</TableHead><TableHead className="text-right">Amount</TableHead></TableRow></TableHeader>
-              <TableBody>
-                {(r.byDay || []).length === 0 && <TableRow><TableCell colSpan={4} className="py-8 text-center text-muted-foreground">No activity in range.</TableCell></TableRow>}
-                {(r.byDay || []).map((d: any, i: number) => (
-                  <TableRow key={i}><TableCell className="whitespace-nowrap">{fmtDate(d.day)}</TableCell><TableCell>{kindBadge(d.kind)}</TableCell><TableCell className="text-right">{d.count}</TableCell><TableCell className="text-right font-medium">{formatCurrency(d.amount, d.currency)}</TableCell></TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      </div>
-    </div>
-  )
-}
-
-const CONFIG_ROLES = [
-  { key: 'floatAccountId', label: 'Agent float / cash account', hint: 'Asset account holding your mobile money float and cash', type: 'asset' },
-  { key: 'customerFundsAccountId', label: 'Customer funds held', hint: 'Liability account for money held on behalf of customers', type: 'liability' },
-  { key: 'commissionIncomeAccountId', label: 'Commission income', hint: 'Revenue account for provider commissions', type: 'revenue' },
-  { key: 'otherIncomeAccountId', label: 'Other income', hint: 'Revenue account for non-commission income', type: 'revenue' },
-  { key: 'expenseAccountId', label: 'Operating expenses', hint: 'Expense account for agent running costs', type: 'expense' },
-] as const
-
-function SettingsSection({ config, accounts, fsConfig, setFsConfig, autoPost, setAutoPost, saving, canManage, onSave }: any) {
-  const accountsFor = (type: string) => accounts.filter(a => String(a.type).toLowerCase() === type || (type === 'expense' && String(a.type).toLowerCase() === 'expenses'))
-  const mapped = CONFIG_ROLES.every(r => fsConfig[r.key])
-  return (
-    <div className="grid gap-4 lg:grid-cols-3">
-      <Card className="lg:col-span-2">
-        <CardHeader>
-          <CardTitle className="text-base">Ledger account mapping</CardTitle>
-          <p className="text-sm text-muted-foreground">Choose which chart-of-accounts accounts receive Financial Services postings. Deposits credit customer funds; withdrawals, bill payments and expenses draw down float; commissions and other income credit revenue.</p>
-        </CardHeader>
-        <CardContent>
-          {canManage ? (
-            <form onSubmit={onSave} className="space-y-4">
-              <div className="flex items-center justify-between rounded-lg border p-3">
-                <div>
-                  <p className="text-sm font-medium">Auto-post transactions to the ledger</p>
-                  <p className="text-xs text-muted-foreground">New transactions post a journal entry immediately. Internal transfers are never posted.</p>
-                </div>
-                <Switch checked={autoPost} onCheckedChange={setAutoPost} disabled={!mapped} />
-              </div>
-              {!mapped && <p className="text-xs text-amber-600">Map all five accounts to enable auto-posting.</p>}
-              <div className="grid gap-4 sm:grid-cols-2">
-                {CONFIG_ROLES.map(role => (
-                  <div key={role.key} className="space-y-1.5">
-                    <Label>{role.label}</Label>
-                    <Select value={fsConfig[role.key] || 'none'} onValueChange={v => setFsConfig((f: any) => ({ ...f, [role.key]: v === 'none' ? '' : v }))}>
-                      <SelectTrigger><SelectValue placeholder="Select account" /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="none">— Select —</SelectItem>
-                        {accountsFor(role.type).map(a => <SelectItem key={a.id} value={a.id}>{a.code} · {a.name}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                    <p className="text-xs text-muted-foreground">{role.hint}</p>
-                  </div>
-                ))}
-              </div>
-              <Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save mapping'}</Button>
-            </form>
-          ) : (
-            <p className="text-sm text-muted-foreground">You need the "Manage Financial Services Accounts" permission to change ledger mappings.</p>
-          )}
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader><CardTitle className="text-base">How posting works</CardTitle></CardHeader>
-        <CardContent className="space-y-3 text-sm text-muted-foreground">
-          <p><span className="font-medium text-foreground">Deposit</span> — Dr Float, Cr Customer funds held</p>
-          <p><span className="font-medium text-foreground">Withdrawal / Bill payment</span> — Dr Customer funds held, Cr Float</p>
-          <p><span className="font-medium text-foreground">Commission / Other income</span> — Dr Float, Cr Income</p>
-          <p><span className="font-medium text-foreground">Expense</span> — Dr Expense, Cr Float</p>
-          <p><span className="font-medium text-foreground">Transfer</span> — internal movement, never posted</p>
-          <p className="pt-2 text-xs">Amounts post in the transaction's reporting currency. Existing unposted records can be posted in bulk from the Transactions or Dashboard tabs.</p>
-        </CardContent>
-      </Card>
-    </div>
   )
 }
