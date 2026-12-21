@@ -155,9 +155,11 @@ router.get("/eligible-sales", authenticateToken, requirePermission("canViewSale"
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const limit = Math.min(Math.max(Number(req.query.limit || 100), 1), 500);
     const search = String(req.query.search || "").trim();
+    const saleId = String(req.query.saleId || "").trim();
     const sales = await prisma.sale.findMany({
       where: scopedWhere(scope, {
         status: { not: "cancelled" },
+        ...(saleId ? { id: saleId } : {}),
         ...(search ? {
           OR: [
             { receiptNo: { contains: search, mode: "insensitive" } },

@@ -12,6 +12,7 @@ import { formatCurrency, formatDisplayDate } from '@/lib/utils'
 import { Loader2, Plus, Receipt, RotateCcw, Search } from 'lucide-react'
 import { useOnlineStatus } from '@/db/hooks'
 import { getLocalReturns } from '@/db/hybrid'
+import { useSearchParams } from 'react-router-dom'
 
 interface SaleReturn {
   id: string
@@ -64,6 +65,8 @@ const paymentLabel = (method?: string) => String(method || 'cash').replace(/_/g,
 const money = (value: unknown) => Number.isFinite(Number(value)) ? Number(value) : 0
 
 export default function ReturnsPage() {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const linkedSaleId = searchParams.get('saleId') || ''
   const { toast } = useToast()
   const online = useOnlineStatus()
   const [returns, setReturns] = useState<SaleReturn[]>([])
@@ -116,6 +119,7 @@ export default function ReturnsPage() {
     setSalesLoading(true)
     try {
       const params = new URLSearchParams({ limit: '200' })
+      if (linkedSaleId) params.set('saleId', linkedSaleId)
       if (saleSearch.trim()) params.set('search', saleSearch.trim())
       const res = await apiFetch(`/api/returns/eligible-sales?${params.toString()}`)
       if (!res.ok) throw new Error('Failed to load sale receipts')
@@ -134,8 +138,18 @@ export default function ReturnsPage() {
   }, [])
 
   useEffect(() => {
+    if (linkedSaleId) setShowModal(true)
+  }, [linkedSaleId])
+
+  useEffect(() => {
+    if (showModal && linkedSaleId && returnableSales.some(sale => sale.id === linkedSaleId)) {
+      selectSale(linkedSaleId)
+    }
+  }, [showModal, linkedSaleId, returnableSales])
+
+  useEffect(() => {
     if (showModal) fetchReturnableSales()
-  }, [showModal, saleSearch, online])
+  }, [showModal, saleSearch, online, linkedSaleId])
 
   const resetForm = () => {
     setSaleId('')
@@ -147,7 +161,14 @@ export default function ReturnsPage() {
 
   const handleModalOpen = (open: boolean) => {
     setShowModal(open)
-    if (!open) resetForm()
+    if (!open) {
+      resetForm()
+      if (linkedSaleId) {
+        const next = new URLSearchParams(searchParams)
+        next.delete('saleId')
+        setSearchParams(next, { replace: true })
+      }
+    }
   }
 
   const selectSale = (id: string) => {

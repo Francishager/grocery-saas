@@ -414,6 +414,10 @@ const PERMISSION_TO_FEATURES = {
   canViewAccounting: ['accounting'],
   canCreateAccounting: ['accounting'],
   canEditAccounting: ['accounting'],
+  canViewFinancialServices: ['financial_services'],
+  canCreateFinancialProvider: ['financial_services', 'financial_services.providers'],
+  canCreateFinancialServiceRecord: ['financial_services', 'financial_services.transactions'],
+  canManageFinancialServicesAccounts: ['financial_services', 'financial_services.reports'],
   canManageFinancialYearClose: ['accounting'],
   canSignOffFinancialYearClose: ['accounting'],
   canReopenFinancialYearClose: ['accounting'],
@@ -666,6 +670,8 @@ export const ALL_PERMISSION_KEYS = [
   "canViewTeamMessaging", "canSendTeamMessages",
   // Accounting
   "canViewAccounting", "canCreateAccounting", "canEditAccounting", "canViewFinancialYearClose", "canManageFinancialYearClose", "canCreateFinancialYearClose", "canSignOffFinancialYearClose", "canReopenFinancialYearClose", "canDeleteAccounting", "canReverseAccountingEntry", "canPostToProtectedAccounts", "canViewChartOfAccounts", "canCreateChartOfAccounts", "canEditChartOfAccounts",
+  // Financial Services (agent banking / mobile money)
+  "canViewFinancialServices", "canCreateFinancialProvider", "canCreateFinancialServiceRecord", "canManageFinancialServicesAccounts",
   // Transaction Accounts & Cash Movements
   "canViewTransactionAccount", "canUseAnyTransactionAccount", "canUseOtherCashAccount", "canUseOwnCashAccount", "canUseOtherStaffCashAccount",
   "canUseSafeAccount", "canUseBankAccount", "canUseMobileMoneyAccount", "canUseCardAccount",
@@ -744,6 +750,7 @@ export const PERMISSION_CATEGORIES = [
   { id: 'communication', name: 'Communication' },
   { id: 'team_messaging', name: 'Team Messaging' },
   { id: 'accounting', name: 'Accounting' },
+  { id: 'financial_services', name: 'Financial Services' },
   { id: 'transactions', name: 'Transaction Accounts & Cash Movements' },
   { id: 'payment_methods', name: 'Payment Methods' },
   { id: 'jibusales_pay', name: 'JibuSales Pay' },
@@ -1592,6 +1599,22 @@ const PERMISSION_DETAIL_OVERRIDES = {
   canReopenFinancialYearClose: {
     name: 'Reopen financial year',
     description: 'Reopen a closed period with a documented reason when an authorized correction is required.',
+  },
+  canViewFinancialServices: {
+    name: 'View Financial Services',
+    description: 'Open the agent banking register, providers, transactions, and Financial Services reports.',
+  },
+  canCreateFinancialProvider: {
+    name: 'Add Financial Services providers',
+    description: 'Register banks, mobile money operators, and other financial service providers.',
+  },
+  canCreateFinancialServiceRecord: {
+    name: 'Record Financial Services transactions',
+    description: 'Record deposits, withdrawals, transfers, bill payments, commissions, income, and expenses.',
+  },
+  canManageFinancialServicesAccounts: {
+    name: 'Manage Financial Services accounts',
+    description: 'Map ledger accounts for auto-posting and post Financial Services records to the books.',
   },
   canDeleteAccounting: {
     name: 'Delete accounting entries',
