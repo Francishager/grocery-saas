@@ -1588,6 +1588,11 @@ model UserPermission {
   canDeleteCommunication                 Boolean  @default(false)
   canViewTeamMessaging                   Boolean  @default(false)
   canSendTeamMessages                    Boolean  @default(false)
+  // Financial Services
+  canViewFinancialServices               Boolean  @default(false)
+  canCreateFinancialProvider             Boolean  @default(false)
+  canCreateFinancialServiceRecord        Boolean  @default(false)
+  canManageFinancialServicesAccounts     Boolean  @default(false)
   // Accounting
   canViewAccounting                      Boolean  @default(false)
   canCreateAccounting                    Boolean  @default(false)
