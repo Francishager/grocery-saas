@@ -1358,7 +1358,7 @@ export default function RestaurantPage() {
                     </div>
                     <p className="mt-1 text-sm text-muted-foreground">{entry.category} · {entry.station === 'bar' ? 'Bar' : 'Kitchen'}</p>
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                      <Badge variant="outline">{entry.product.quantity} in stock</Badge>
+                      <Badge variant="outline">{Number(entry.product.quantity).toLocaleString(undefined, { maximumFractionDigits: 6 })} {entry.product.baseUnit || 'Piece'} in stock</Badge>
                       {!entry.isAvailable && <Badge variant="secondary">Paused</Badge>}
                     </div>
                     {(entry.activePromotions || (entry.activePromotion ? [entry.activePromotion] : [])).map((promotion, index) => <div key={`${promotion.name}-${index}`} className="mt-2 min-w-0"><Badge className="max-w-full whitespace-normal break-words bg-emerald-700 text-white">{promotion.name} · {barPromotionLabel(promotion)}</Badge>{barPromotionThresholdNote(promotion) && <p className="mt-1 break-words text-xs text-muted-foreground">{barPromotionThresholdNote(promotion)}</p>}</div>)}
