@@ -1746,6 +1746,10 @@ const PERMISSION_CATEGORY_OVERRIDES = {
   canCreateRentLateFee: 'property_management',
   canEditRentLateFee: 'property_management',
   canDeleteRentLateFee: 'property_management',
+  canViewFinancialServices: 'financial_services',
+  canCreateFinancialProvider: 'financial_services',
+  canCreateFinancialServiceRecord: 'financial_services',
+  canManageFinancialServicesAccounts: 'financial_services',
 };
 
 function permissionCategoryForKey(key) {

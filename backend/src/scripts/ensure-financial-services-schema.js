@@ -16,9 +16,23 @@ try {
     "reportCurrency" TEXT NOT NULL, "exchangeRate" NUMERIC(24,10) NOT NULL,
     "rateDate" DATE NOT NULL, "reportAmount" NUMERIC(24,6) NOT NULL,
     description TEXT, "sourceReference" TEXT, "journalId" TEXT REFERENCES journal_entries(id),
+    "postingStatus" TEXT NOT NULL DEFAULT 'unposted', "postedAt" TIMESTAMP(3), "postedBy" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE ("tenantId", reference))`);
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS financial_service_record_scope_idx ON financial_service_records ("tenantId", "branchId", "businessDate")`);
+  await prisma.$executeRawUnsafe(`ALTER TABLE financial_service_records ADD COLUMN IF NOT EXISTS "postingStatus" TEXT NOT NULL DEFAULT 'unposted'`);
+  await prisma.$executeRawUnsafe(`ALTER TABLE financial_service_records ADD COLUMN IF NOT EXISTS "postedAt" TIMESTAMP(3)`);
+  await prisma.$executeRawUnsafe(`ALTER TABLE financial_service_records ADD COLUMN IF NOT EXISTS "postedBy" TEXT`);
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS financial_service_account_configs (
+    "tenantId" TEXT PRIMARY KEY REFERENCES tenants(id) ON DELETE CASCADE,
+    "floatAccountId" TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+    "customerFundsAccountId" TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+    "commissionIncomeAccountId" TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+    "otherIncomeAccountId" TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+    "expenseAccountId" TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+    "isEnabled" BOOLEAN NOT NULL DEFAULT FALSE,
+    "configuredBy" TEXT, "configuredAt" TIMESTAMP(3), "updatedBy" TEXT,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP)`);
   for (const [name, displayName] of [
     ['financial_services', 'Financial Services'],
     ['financial_services.providers', 'Provider Directory'],

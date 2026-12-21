@@ -3,7 +3,7 @@ import { canViewReportItem, GRANULAR_REPORT_PERMISSION_KEYS } from '@/lib/report
 import { Outlet, NavLink, useNavigate, useSearchParams, useLocation } from 'react-router-dom'
 import { Fingerprint, MessageSquare, Trash2 } from 'lucide-react'
 import { trashPermissions } from '@/lib/trashPermissions'
-import { LayoutDashboard, ShoppingCart, Package, TrendingUp, LogOut, Menu, Users, ClipboardList, CreditCard, Building2, Wallet, GitBranch, ChevronDown, ChevronRight, DollarSign, FileText, BarChart3, Settings, Shield, Upload, Clock, Wrench, RotateCcw, Calculator, ArrowRightLeft, Bell, Plug, UtensilsCrossed, Sun, Moon, Gift, Fuel, Factory, Sprout, FileSpreadsheet, Gauge, Truck, TrendingUp as TrendingUpIcon, ClipboardList as ClipboardIcon, BadgeDollarSign, CreditCard as CardIcon, Droplet, ClipboardCheck, UserCog, Tags, Award, Leaf, ShoppingBag, Wrench as WrenchIcon, Receipt, CalendarClock, CalendarDays, Star, Badge, Calendar, Store, Handshake, Table2, Beaker, ChefHat, Wine, Home, Activity, Globe2, Warehouse, GraduationCap, BookOpen, FlaskConical, Syringe } from 'lucide-react'
+import { LayoutDashboard, ShoppingCart, Package, TrendingUp, LogOut, Menu, Users, ClipboardList, CreditCard, Building2, Wallet, GitBranch, ChevronDown, ChevronRight, DollarSign, FileText, BarChart3, Settings, Shield, Upload, Clock, Wrench, RotateCcw, Calculator, ArrowRightLeft, Bell, Plug, UtensilsCrossed, Sun, Moon, Gift, Fuel, Factory, Sprout, FileSpreadsheet, Gauge, Truck, TrendingUp as TrendingUpIcon, ClipboardList as ClipboardIcon, BadgeDollarSign, CreditCard as CardIcon, Droplet, ClipboardCheck, UserCog, Tags, Award, Leaf, ShoppingBag, Wrench as WrenchIcon, Receipt, CalendarClock, CalendarDays, Star, Badge, Calendar, Store, Handshake, Table2, Beaker, ChefHat, Wine, Home, Activity, Globe2, Warehouse, GraduationCap, BookOpen, FlaskConical, Syringe, FileBarChart, Settings2 } from 'lucide-react'
 import { useState, useEffect, useRef, type ComponentType } from 'react'
 import { cacheTenantFormattingSettings, cn } from '@/lib/utils'
 import { getApiBaseUrl } from '@/lib/apiConfig'
@@ -170,7 +170,7 @@ const navItems = [
   { to: '/tenant/inventory', label: 'Inventory', icon: Package, feature: 'inventory', permission: 'canViewProduct', isInventory: true },
   { to: '/tenant/receivables', label: 'Receivables', icon: CreditCard, feature: 'receivables', permission: 'canViewReceivable', isReceivables: true },
   { to: '/tenant/payables', label: 'Payables', icon: Building2, feature: 'payables', permission: 'canViewPayable' },
-  { to: '/tenant/financial-services/overview', label: 'Financial Services', icon: BadgeDollarSign, feature: 'financial_services', permission: 'canViewFinancialServices' },
+  { to: '/tenant/financial-services/overview', label: 'Financial Services', icon: BadgeDollarSign, feature: 'financial_services', permission: 'canViewFinancialServices', isFinancialServices: true },
   { to: '/tenant/procurement', label: 'Procurement Network', icon: Truck, permission: 'canViewProcurement', isProcurement: true },
   { to: '/tenant/rentals/bookings', label: 'Rentals', icon: Clock, permission: 'canViewRental', feature: 'rentals', isRentals: true },
   { to: '/tenant/rentals/planner', label: 'Planner', icon: CalendarClock, permission: ['canViewPlanner', 'canCreatePlannerEntry', 'canEditPlannerEntry', 'canDeletePlannerEntry'], feature: 'planner', isStandalonePlanner: true },
@@ -415,6 +415,14 @@ const accountingSubItems = [
   { to: '/tenant/accounting/staff-till', label: 'Staff Till Sheet', icon: Users, feature: 'accounting', permission: 'canViewStaffTillSheet' },
 ]
 
+const financialServicesSubItems = [
+  { to: '/tenant/financial-services/overview', label: 'Dashboard', icon: LayoutDashboard, feature: 'financial_services', permission: 'canViewFinancialServices' },
+  { to: '/tenant/financial-services/providers', label: 'Providers', icon: Building2, feature: 'financial_services.providers', permission: ['canViewFinancialServices', 'canCreateFinancialProvider'] },
+  { to: '/tenant/financial-services/transactions', label: 'Transactions', icon: ArrowRightLeft, feature: 'financial_services.transactions', permission: 'canViewFinancialServices' },
+  { to: '/tenant/financial-services/reports', label: 'Reports', icon: FileBarChart, feature: 'financial_services.reports', permission: 'canViewFinancialServices' },
+  { to: '/tenant/financial-services/settings', label: 'Accounts & Posting', icon: Settings2, feature: 'financial_services.reports', permission: ['canViewFinancialServices', 'canManageFinancialServicesAccounts'] },
+]
+
 const hrAccountingSubItems = [
   { to: '/tenant/hr/accounting/overview', label: 'Overview', icon: Calculator, feature: 'hr', permission: ['canViewHRPayroll', 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance'] },
   { to: '/tenant/hr/accounting/mappings', label: 'Account Mappings', icon: Settings, feature: 'hr', permission: ['canEditHRPayrollSettings', 'canCreateHRPayroll', 'canApproveHRPayroll', 'canPostHRPayroll', 'canPayHRPayroll', 'canEditHRPayrollSettings', 'canRecordHROpeningBalance'] },
@@ -458,6 +466,7 @@ export function TenantLayout() {
   const [inventoryExpanded, setInventoryExpanded] = useState(false)
   const [rentalsExpanded, setRentalsExpanded] = useState(false)
   const [accountingExpanded, setAccountingExpanded] = useState(false)
+  const [financialServicesExpanded, setFinancialServicesExpanded] = useState(false)
   const [fuelStationExpanded, setFuelStationExpanded] = useState(false)
   const [receivablesExpanded, setReceivablesExpanded] = useState(false)
   const [restaurantExpanded, setRestaurantExpanded] = useState(false)
@@ -733,6 +742,7 @@ export function TenantLayout() {
     setInventoryExpanded(group === 'inventory')
     setRentalsExpanded(group === 'rentals')
     setAccountingExpanded(group === 'accounting')
+    setFinancialServicesExpanded(group === 'financial-services')
     setFuelStationExpanded(group === 'fuel')
     setReceivablesExpanded(group === 'receivables')
     setRestaurantExpanded(group === 'restaurant')
@@ -754,6 +764,7 @@ export function TenantLayout() {
   const toggleInventory = () => toggleExpandedGroup('inventory', inventoryExpanded)
   const toggleRentals = () => toggleExpandedGroup('rentals', rentalsExpanded)
   const toggleAccounting = () => toggleExpandedGroup('accounting', accountingExpanded)
+  const toggleFinancialServices = () => toggleExpandedGroup('financial-services', financialServicesExpanded)
   const toggleFuelStation = () => toggleExpandedGroup('fuel', fuelStationExpanded)
   const toggleReceivables = () => toggleExpandedGroup('receivables', receivablesExpanded)
   const toggleService = () => toggleExpandedGroup('service', serviceExpanded)
@@ -774,6 +785,7 @@ export function TenantLayout() {
     if (path.startsWith('/tenant/inventory')) group = 'inventory'
     else if (path.startsWith('/tenant/rentals')) group = 'rentals'
     else if (path.startsWith('/tenant/accounting') || path === '/tenant/transfers') group = 'accounting'
+    else if (path.startsWith('/tenant/financial-services')) group = 'financial-services'
     else if (path.startsWith('/tenant/fuel-station')) group = 'fuel'
     else if (path.startsWith('/tenant/receivables')) group = 'receivables'
     else if (path.startsWith('/tenant/service')) group = 'service'
@@ -818,6 +830,7 @@ export function TenantLayout() {
   const visibleInventorySubItems = inventorySubItems.filter(subItemVisible)
   const visibleRentalSubItems = canAccessFeature('rentals') ? rentalSubItems.filter(subItemVisible) : []
   const visibleAccountingSubItems = accountingSubItems.filter(subItemVisible)
+  const visibleFinancialServicesSubItems = financialServicesSubItems.filter(subItemVisible)
   const visibleFuelStationSubItems = fuelStationSubItems.filter(subItemVisible)
   const nouns = getBusinessNouns(user?.businessType, canAccessFeature)
   const visibleReceivablesSubItems = receivablesSubItems
@@ -903,6 +916,7 @@ export function TenantLayout() {
     if (item.permission && !hasRequiredPermission(item.permission)) {
       // For parent items with sub-items, show if any sub-item is visible
       if (item.isAccounting && visibleAccountingSubItems.length > 0) return true
+      if (item.isFinancialServices && visibleFinancialServicesSubItems.length > 0) return true
       if (item.isInventory && visibleInventorySubItems.length > 0) return true
       if (item.isFuelStation && visibleFuelStationSubItems.length > 0) return true
       if (item.isReceivables && visibleReceivablesSubItems.length > 0) return true
@@ -1050,6 +1064,31 @@ export function TenantLayout() {
                         <NavLink key={sub.to} to={sub.to} onClick={() => setSidebarOpen(false)}
                           className={({ isActive }) => cn('flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors', isActive ? 'bg-primary/20 font-medium text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white')}>
 <sub.icon className="h-4 w-4" />{t(sub.label)}
+                        </NavLink>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : item.isFinancialServices ? (
+                <div key={item.to}>
+                  <button
+                    onClick={() => toggleFinancialServices()}
+                    className={cn('flex w-full min-h-12 items-center gap-4 rounded-lg px-4 py-3 text-base font-medium transition-colors lg:min-h-0 lg:gap-3 lg:px-3 lg:py-2 lg:text-sm', financialServicesExpanded || location.pathname.startsWith('/tenant/financial-services') ? 'bg-primary text-primary-foreground shadow-sm' : 'text-slate-300 hover:bg-white/10 hover:text-white')}
+                  >
+                    <item.icon className="h-6 w-6 lg:h-5 lg:w-5" />
+<span className="flex-1 text-left">{t(item.label)}</span>
+                    {financialServicesExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                  </button>
+                  {financialServicesExpanded && (
+                    <div className="ml-4 border-l border-white/10 pl-2 mt-1 space-y-1">
+                      {visibleFinancialServicesSubItems.map(sub => (
+                        <NavLink key={sub.to} to={sub.to} onClick={() => setSidebarOpen(false)}
+                          className={({ isActive }) => {
+                            const fullPath = location.pathname + location.search
+                            const isExact = fullPath === sub.to
+                            return cn('flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors', isExact ? 'bg-primary/20 font-medium text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white')
+                          }}>
+                          <sub.icon className="h-4 w-4" />{sub.label}
                         </NavLink>
                       ))}
                     </div>

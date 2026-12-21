@@ -77,6 +77,7 @@ export const permissionCategories = [
   { id: 'communication', name: 'Communication' },
   { id: 'team_messaging', name: 'Team Messaging' },
   { id: 'accounting', name: 'Accounting' },
+  { id: 'financial_services', name: 'Financial Services' },
   { id: 'transactions', name: 'Transaction Accounts & Cash Movements' },
   { id: 'billing', name: 'Billing & Subscription' },
 ]
@@ -489,6 +490,12 @@ export const permissions: Permission[] = [
   { id: 'canViewChartOfAccounts', name: 'View Chart of Accounts', description: 'View account structure, categories, balances, and history', category: 'accounting', accessesBusinessData: true },
   { id: 'canCreateChartOfAccounts', name: 'Create Chart of Accounts', description: 'Create normal ledger accounts and account categories', category: 'accounting', accessesBusinessData: true },
   { id: 'canEditChartOfAccounts', name: 'Edit Chart of Accounts', description: 'Edit or deactivate normal ledger accounts and account categories', category: 'accounting', accessesBusinessData: true },
+
+  // Financial Services (agent banking / mobile money)
+  { id: 'canViewFinancialServices', name: 'View Financial Services', description: 'Open the agent banking register, providers, transactions, and reports', category: 'financial_services', accessesBusinessData: true },
+  { id: 'canCreateFinancialProvider', name: 'Add Financial Services Providers', description: 'Register banks, mobile money operators, and other providers', category: 'financial_services', accessesBusinessData: true },
+  { id: 'canCreateFinancialServiceRecord', name: 'Record Financial Services Transactions', description: 'Record deposits, withdrawals, transfers, bill payments, commissions, income, and expenses', category: 'financial_services', accessesBusinessData: true },
+  { id: 'canManageFinancialServicesAccounts', name: 'Manage Financial Services Accounts', description: 'Map ledger accounts for auto-posting and post records to the books', category: 'financial_services', accessesBusinessData: true },
 
   // Transaction Accounts & Cash Movements
   { id: 'canViewTransactionAccount', name: 'View Transaction Accounts', description: 'View cash, safe, bank, mobile money, and card transaction accounts', category: 'transactions', accessesBusinessData: true },
