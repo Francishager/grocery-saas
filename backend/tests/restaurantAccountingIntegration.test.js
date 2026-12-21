@@ -37,9 +37,19 @@ test('served Bar orders recognize the sale and consume stock once, with payment 
   assert.match(served, /sourceType: 'BAR_WAITER_ORDER_SALE'/);
   assert.match(source, /barWaiterOrderReceivableAccountId/);
   assert.match(completion, /settleWaiterDue: waiterDueJournalPosted/);
-  assert.match(completion, /if \(settlingWaiterDue\)[\s\S]*?else \{\s*await deductRestaurantOrderInventory/);
+  assert.match(completion, /if \(settlingWaiterDue\)[\s\S]*?else if \(!order\.stockDeductedAt\) \{\s*await deductRestaurantOrderInventory/);
   assert.match(collection, /sourceType: 'BAR_WAITER_DUE_SETTLEMENT'/);
   assert.match(status, /already been served and recorded as a sale/);
+});
+
+test('waiter Serve checks and records stock inside the locked transaction', async () => {
+  const source = await readFile(new URL('../routes/restaurant.js', import.meta.url), 'utf8');
+  const serve = source.match(/router\.post\('\/waiter-session\/orders\/:id\/served'[\s\S]*?\n\}\)/)?.[0] || '';
+  assert.match(serve, /FOR UPDATE/);
+  assert.match(serve, /!order\.stockDeductedAt && !order\.saleId/);
+  assert.match(serve, /await deductRestaurantOrderInventory/);
+  assert.match(serve, /stockDeductedAt: new Date\(\)/);
+  assert.match(serve, /isolationLevel: 'Serializable'/);
 });
 
 test('splitting a recorded Bar sale cannot deduct inventory again', async () => {

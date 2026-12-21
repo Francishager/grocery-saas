@@ -14,7 +14,7 @@ import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { barPromotionLabel, barPromotionThresholdNote, calculateBarLineTotal, type BarPromotion } from '@/lib/barPromotionPricing'
 
 const SESSION_KEY = 'jibusales.waiter.session'
-type MenuEntry = { id: string; productId: string; category: string; station: string; price: number; effectivePrice?: number; activePromotion?: BarPromotion; activePromotions?: BarPromotion[]; product: { id: string; name: string; image?: string | null; baseUnit?: string | null; contentsUnit?: string | null; contentsPerBaseUnit?: number | null; units?: Array<{ unitName: string; conversionFactor?: number | null }> } }
+type MenuEntry = { id: string; productId: string; category: string; station: string; price: number; effectivePrice?: number; activePromotion?: BarPromotion; activePromotions?: BarPromotion[]; product: { id: string; name: string; quantity?: number | string; itemType?: string; image?: string | null; baseUnit?: string | null; contentsUnit?: string | null; contentsPerBaseUnit?: number | null; units?: Array<{ unitName: string; conversionFactor?: number | null }> } }
 type WaiterOrder = { id: string; orderNo: string; orderType: string; status: string; guestCount?: number; subtotal: number; discount: number; total: number; tipAmount?: number; specialInstructions?: string | null; paymentStatus?: string; paymentMethod?: string | null; saleId?: string | null; saleReceiptNo?: string | null; createdAt: string; table?: { name: string } | null; items: Array<{ id: string; quantity: number; price: number; discount: number; total: number; promotionName?: string | null; station: string; specialInstructions?: string | null; product: { name: string } }> }
 type ReceiptStage = 'ordered' | 'bill' | 'paid'
 type PortalData = { entries: MenuEntry[]; tables: Array<{ id: string; name: string; capacity: number; seatedCount: number; remainingSeats: number }>; tableManagement?: Array<{ id: string; name: string; capacity: number; status: string; hasActiveOrders: boolean; mergedTables: Array<{ id: string; name: string; capacity: number }> }>; barOnly: boolean; happyHourEnabled?: boolean; business: { name: string; address?: string | null; phone?: string | null; email?: string | null; logo?: string | null; currency?: string | null; receiptFooter?: string | null; timezone?: string | null }; waiter: { id: string; name: string; canManageTables: boolean } }
@@ -28,6 +28,7 @@ function mergeWaiterOrders(current: WaiterOrder[], incoming: WaiterOrder[]) {
 }
 
 function WaiterMenuCard({ entry, quantity, quotedItem, onQuantityChange }: { entry: MenuEntry; quantity: number; quotedItem?: WaiterOrderQuote['items'][number]; onQuantityChange: (quantity: number) => void }) {
+  const maxQuantity = entry.product.itemType === 'service' ? 999 : Math.max(0, Math.min(999, Math.floor(Number(entry.product.quantity ?? 0))))
   const promotions = entry.activePromotions || (entry.activePromotion ? [entry.activePromotion] : [])
   const sharedBundle = promotions.some(promotion => promotion.promoType === 'bulk_price' && (!promotion.productId || (promotion.eligibleProductIds?.length || 0) > 1))
   const itemPromotions = promotions.filter(promotion => !(promotion.promoType === 'bulk_price' && (!promotion.productId || (promotion.eligibleProductIds?.length || 0) > 1)))
@@ -47,7 +48,12 @@ function WaiterMenuCard({ entry, quantity, quotedItem, onQuantityChange }: { ent
       {quantity > 0 && <p className="mt-1 text-xs font-medium text-foreground">Selected {quantity} · {lineTotal.toLocaleString()} UGX{lineDiscount > 0 ? <span className="text-emerald-700 dark:text-emerald-300"> (save {lineDiscount.toLocaleString()})</span> : null}</p>}
       {quantity > 0 && sharedBundle && <p className="mt-1 text-xs text-muted-foreground">Shared bundle savings are reflected in the estimated order total when the offer target is met.</p>}
     </div>
-    <div className="col-span-2 flex items-center justify-end gap-1 border-t pt-2"><Button variant="outline" size="icon" aria-label={`Remove one ${entry.product.name}`} onClick={() => onQuantityChange(Math.max(0, quantity - 1))}><Minus className="h-4 w-4" /></Button><span className="w-8 text-center tabular-nums">{quantity}</span><Button size="icon" aria-label={`Add one ${entry.product.name}`} onClick={() => onQuantityChange(Math.min(999, quantity + 1))}><Plus className="h-4 w-4" /></Button></div>
+    <div className="col-span-2 flex flex-wrap items-center justify-end gap-1 border-t pt-2">
+      {maxQuantity === 0 && <Badge variant="secondary" className="mr-auto">Out of stock</Badge>}
+      <Button variant="outline" size="icon" disabled={quantity <= 0} aria-label={`Remove one ${entry.product.name}`} onClick={() => onQuantityChange(Math.max(0, quantity - 1))}><Minus className="h-4 w-4" /></Button>
+      <span className="w-8 text-center tabular-nums">{quantity}</span>
+      <Button size="icon" disabled={quantity >= maxQuantity} aria-label={`Add one ${entry.product.name}`} onClick={() => onQuantityChange(Math.min(maxQuantity, quantity + 1))}><Plus className="h-4 w-4" /></Button>
+    </div>
   </CardContent></Card>
 }
 

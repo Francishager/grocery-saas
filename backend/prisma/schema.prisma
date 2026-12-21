@@ -5400,6 +5400,7 @@ model RestaurantOrder {
   paymentStatus       PaymentStatus    @default(unpaid)
   paymentMethod       String?
   saleId              String? // linked Sale when completed
+  stockDeductedAt     DateTime?
   deliveryId          String?          @unique // linked Delivery if delivery order
   createdAt           DateTime         @default(now())
   updatedAt           DateTime         @updatedAt

@@ -2,6 +2,7 @@ import prisma from '../db.js';
 import { readFile } from 'node:fs/promises';
 
 try {
+  await prisma.$executeRawUnsafe('ALTER TABLE "restaurant_orders" ADD COLUMN IF NOT EXISTS "stockDeductedAt" TIMESTAMP(3)');
   const orderTypeEnum = await prisma.$queryRawUnsafe(`
     SELECT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'OrderType') AS exists;
   `);

@@ -247,7 +247,7 @@ const waiterLoginLimiter = createRateLimiter({
 
 async function ensureWaiterDueAccount(tx, tenantId) {
   const marker = 'JibuSales system accounting role: barWaiterOrderReceivableAccountId'
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`bar-waiter-due:${tenantId}`}))`
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`bar-waiter-due:${tenantId}`}))`
   const account = await tx.account.findFirst({ where: { tenantId, description: { contains: marker } }, include: { _count: { select: { children: true } } } })
   if (account) {
     if (!account.isActive || account.type !== 'asset' || account.parentId || account._count.children || linkedCashAccountId(account)) {
@@ -376,7 +376,7 @@ async function recognizeServedBarOrder(tx, req, order) {
       items: { create: saleItems },
     },
   })
-  await deductRestaurantOrderInventory(tx, order.tenantId, order.items)
+  if (!order.stockDeductedAt) await deductRestaurantOrderInventory(tx, order.tenantId, order.items)
 
   const accountingConfig = await getReceivablesAccountingConfig(tx, order.tenantId)
   if (accountingConfig?.isEnabled) {
@@ -399,7 +399,7 @@ async function recognizeServedBarOrder(tx, req, order) {
 
   const updated = await tx.restaurantOrder.update({
     where: { id: order.id },
-    data: { saleId: sale.id, paymentStatus: 'unpaid', paymentMethod: 'waiter_due' },
+    data: { saleId: sale.id, paymentStatus: 'unpaid', paymentMethod: 'waiter_due', stockDeductedAt: order.stockDeductedAt || new Date() },
     include: { items: true, table: true },
   })
   return updated
@@ -692,7 +692,7 @@ router.get('/waiter-session/menu', waiterSessionRequired, async (req, res) => {
       : {}
     const entries = await prisma.restaurantMenuEntry.findMany({
       where: { tenantId: tenant.id, ...menuBranchFilter, isAvailable: true, ...(barOnly ? { station: 'bar' } : {}), product: { isActive: true } },
-      select: { id: true, productId: true, category: true, station: true, price: true, product: { select: { id: true, name: true, image: true, baseUnit: true, contentsUnit: true, contentsPerBaseUnit: true, units: { select: { unitName: true, conversionFactor: true } } } } },
+      select: { id: true, productId: true, category: true, station: true, price: true, product: { select: { id: true, name: true, image: true, quantity: true, itemType: true, baseUnit: true, contentsUnit: true, contentsPerBaseUnit: true, units: { select: { unitName: true, conversionFactor: true } } } } },
       orderBy: [{ category: 'asc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }],
     })
     const happyHourFeature = hasFeatureAccess(features, 'bar.happy_hour') ? 'bar.happy_hour' : 'restaurant.happy_hour'
@@ -866,17 +866,25 @@ router.post('/waiter-session/orders', waiterSessionRequired, async (req, res) =>
 router.post('/waiter-session/orders/:id/served', waiterSessionRequired, async (req, res) => {
   try {
     const { tenant, waiter, features } = req.waiterSession
-    const order = await prisma.restaurantOrder.findFirst({ where: orderScopeWhere({ tenantId: tenant.id, branchId: waiter.branchId }, { id: req.params.id, waiterId: waiter.id }), select: { id: true, status: true, orderType: true, items: { select: { station: true, status: true } } } })
-    if (!order) return res.status(404).json({ error: 'Order not found in this waiter account.' })
-    const barOrder = order.items.length > 0 && order.items.every(item => item.station === 'bar')
-    const barServerSession = barOrder && (hasFeatureAccess(features, 'bar') || hasFeatureAccess(features, 'restaurant.bar'))
-    if (order.status !== 'ready' && !(barServerSession && ['pending', 'preparing'].includes(order.status))) {
-      return res.status(409).json({ error: barServerSession ? 'This order is not ready to serve.' : 'Restaurant orders can be marked served after the kitchen marks them ready.' })
-    }
     await prisma.$transaction(async tx => {
-      await tx.restaurantOrder.update({ where: { id: order.id }, data: { status: 'served' } })
+      await tx.$queryRaw`SELECT id FROM restaurant_orders WHERE id = ${req.params.id} AND "tenantId" = ${tenant.id} FOR UPDATE`
+      const order = await tx.restaurantOrder.findFirst({
+        where: orderScopeWhere({ tenantId: tenant.id, branchId: waiter.branchId }, { id: req.params.id, waiterId: waiter.id }),
+        include: { items: { include: { product: true } } },
+      })
+      if (!order) throw Object.assign(new Error('Order not found in this waiter account.'), { statusCode: 404 })
+      if (order.status === 'served') return
+      const barOrder = order.items.length > 0 && order.items.every(item => item.station === 'bar')
+      const barServerSession = barOrder && (hasFeatureAccess(features, 'bar') || hasFeatureAccess(features, 'restaurant.bar'))
+      if (order.status !== 'ready' && !(barServerSession && ['pending', 'preparing'].includes(order.status))) {
+        throw Object.assign(new Error('This order is not ready to serve.'), { statusCode: 409 })
+      }
+      if (barServerSession && !order.stockDeductedAt && !order.saleId) {
+        await deductRestaurantOrderInventory(tx, tenant.id, order.items)
+      }
+      await tx.restaurantOrder.update({ where: { id: order.id }, data: { status: 'served', ...(barServerSession && !order.stockDeductedAt ? { stockDeductedAt: new Date() } : {}) } })
       await tx.restaurantOrderItem.updateMany({ where: { orderId: order.id, status: { in: barServerSession ? ['pending', 'preparing', 'ready'] : ['ready'] } }, data: { status: 'served' } })
-    })
+    }, { isolationLevel: 'Serializable' })
     res.json({ message: 'Order marked as served.' })
   } catch (error) { handleBranchError(res, error) }
 })
@@ -1522,7 +1530,7 @@ router.post('/orders/:id/complete', authenticateToken, requireRestaurantOrBarPer
 
       if (settlingWaiterDue) {
         await tx.sale.update({ where: { id: sale.id }, data: { paymentMethod: method, amountPaid: sale.total, notes: `Served Bar order ${order.orderNo}; waiter balance settled by ${method}.` } })
-      } else {
+      } else if (!order.stockDeductedAt) {
         await deductRestaurantOrderInventory(tx, order.tenantId, order.items)
       }
       if (finalTip > 0 && tipWaiterId) {
@@ -1606,7 +1614,7 @@ router.post('/orders/:id/split', authenticateToken, requireRestaurantOrBarPermis
         createdSales.push(sale)
       }
 
-      await deductRestaurantOrderInventory(tx, order.tenantId, order.items)
+      if (!order.stockDeductedAt) await deductRestaurantOrderInventory(tx, order.tenantId, order.items)
       await tx.restaurantOrder.update({ where: { id: order.id }, data: { status: 'completed', paymentStatus: 'paid' } })
       if (order.tableId) await updateTableAfterOrderChange(tx, order.tableId, order.tenantId, order.branchId, 'cleaning')
       return createdSales
