@@ -75,6 +75,8 @@ export const relworxAdapter = {
       qr: false,
       terminals: false,
       softpos: false,
+      payouts: true,
+      walletBalance: true,
     };
   },
 
@@ -128,6 +130,38 @@ export const relworxAdapter = {
 
   async getStatus({ payment, account, credentials }) {
     const creds = credentialsFor({ ...(account || {}), credentials });
+    // Payouts are reconciled through the merchant transaction history — the
+    // request-status endpoint only covers collection requests.
+    if (payment?.railType === 'payout') {
+      const url = new URL(apiUrl('/payment-requests/transactions', creds));
+      url.searchParams.set('account_no', String(creds.accountNo || ''));
+      const response = await fetch(url, {
+        headers: {
+          Authorization: `Bearer ${creds.apiKey}`,
+          Accept: 'application/vnd.relworx.v2',
+          'Content-Type': 'application/json',
+        },
+        dispatcher: getFixieDispatcher(),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data?.success !== true) {
+        throw new Error(data?.message || data?.error || 'Could not verify payout status');
+      }
+      const transactions = Array.isArray(data?.transactions) ? data.transactions : [];
+      const match = transactions.find((t) =>
+        String(t?.customer_reference || '') === String(payment.providerRef || payment.reference)
+        && String(t?.transaction_type || '').toLowerCase() === 'payout'
+      ) || (payment.providerPaymentId
+        ? transactions.find((t) => String(t?.internal_reference || t?.id || '') === String(payment.providerPaymentId))
+        : null);
+      if (!match) return { status: payment.status, raw: data };
+      const normalized = normalizeRelworxStatus(match?.status || match?.request_status || match?.payment_status || match?.transaction_status);
+      return {
+        status: STATUS_MAP[normalized] || 'PENDING',
+        feeAmount: match?.charge != null ? Number(match.charge) : null,
+        raw: match,
+      };
+    }
     const providerPaymentId = payment.providerPaymentId || payment.providerRef;
     if (!providerPaymentId) return { status: payment.status, raw: null };
     const url = new URL(apiUrl('/mobile-money/check-request-status', creds));
@@ -159,6 +193,70 @@ export const relworxAdapter = {
 
   async refund() {
     return { supported: false };
+  },
+
+  // Disburse funds from the merchant wallet to a customer MSISDN.
+  async payout({ payment, account, credentials }) {
+    const creds = credentialsFor({ ...(account || {}), credentials });
+    if (!creds.apiKey || !creds.accountNo) {
+      throw new Error('Relworx account is not fully configured (apiKey and accountNo required)');
+    }
+    const amount = Number(payment.amount);
+    if (!Number.isFinite(amount) || amount <= 0) throw new Error('A valid payout amount is required');
+    const msisdn = normalizeMsisdn(payment.msisdn || payment.customerPhone);
+    const reference = String(payment.providerRef || payment.reference || '').slice(0, 36);
+    if (reference.length < 8) throw new Error('Payout reference must be 8-36 characters');
+
+    const { ok, status: httpStatus, data } = await relworxFetch('/mobile-money/send-payment', {
+      method: 'POST',
+      credentials: creds,
+      body: {
+        account_no: creds.accountNo,
+        reference,
+        msisdn,
+        currency: String(payment.currency || 'UGX').toUpperCase(),
+        amount,
+        description: String(payment.description || `JibuSales payout ${payment.reference}`).slice(0, 200),
+      },
+    });
+
+    if (!ok || data?.success !== true || !data?.internal_reference) {
+      const error = new Error(data?.message || data?.error || 'Mobile money payout request failed');
+      error.definitivePayoutFailure = httpStatus >= 400 && httpStatus < 500;
+      throw error;
+    }
+
+    return {
+      status: 'PENDING',
+      providerPaymentId: String(data.internal_reference),
+      providerRef: reference,
+      feeAmount: data?.charge != null ? Number(data.charge) : null,
+      raw: data,
+    };
+  },
+
+  // Live float/wallet balance on the merchant account — used to guard payouts.
+  async getWalletBalance({ account, credentials, currency = 'UGX' } = {}) {
+    const creds = credentialsFor({ ...(account || {}), credentials });
+    if (!creds.apiKey || !creds.accountNo) {
+      throw new Error('Relworx account is not fully configured (apiKey and accountNo required)');
+    }
+    const url = new URL(apiUrl('/mobile-money/check-wallet-balance', creds));
+    url.searchParams.set('account_no', String(creds.accountNo));
+    url.searchParams.set('currency', String(currency || 'UGX').toUpperCase());
+    const response = await fetch(url, {
+      headers: {
+        Authorization: `Bearer ${creds.apiKey}`,
+        Accept: 'application/vnd.relworx.v2',
+        'Content-Type': 'application/json',
+      },
+      dispatcher: getFixieDispatcher(),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data?.success !== true) {
+      throw new Error(data?.message || data?.error || 'Could not retrieve wallet balance');
+    }
+    return { balance: Number(data?.balance ?? 0), currency: String(currency || 'UGX').toUpperCase(), raw: data };
   },
 
   verifyWebhook({ payload, credentials, webhookUrl }) {

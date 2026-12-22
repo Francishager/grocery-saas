@@ -1,7 +1,7 @@
 import { appConfirm } from '@/lib/appFeedback'
 import { apiFetch } from '../../lib/api'
 import React, { useState, useEffect } from 'react'
-import { applyFeatureBranchSelection, buildFeatureEntitlementTree, FeatureEntitlementTree } from '@/components/FeatureEntitlementTree'
+import { applyFeatureBranchSelection, buildFeatureEntitlementTree, isStandaloneFeatureBranch, FeatureEntitlementTree } from '@/components/FeatureEntitlementTree'
 import { ToggleLeft, ToggleRight, Loader2, RefreshCw, Plus, Trash2, DollarSign, Package, ShoppingCart, Briefcase, BarChart3, Save, X, Users, Building2, CreditCard, FileText, ClipboardList, Clock, Wrench, GitBranch, MessageSquare, Settings, LayoutDashboard, UtensilsCrossed, Wine, Fuel, Factory, Sprout, Database, Code, Gift, Store, Search } from 'lucide-react'
 
 interface Feature { id: string; name: string; displayName: string; slug: string; category: string; module: string; description: string; isActive: boolean }
@@ -162,6 +162,14 @@ const MODULES = [
       { name: 'financial_services.customers', displayName: 'Customer Wallets' },
       { name: 'financial_services.reconciliation', displayName: 'Provider Reconciliation' },
       { name: 'financial_services.reports', displayName: 'Financial Services Reports' },
+      { name: 'financial_services.float_accounts', displayName: 'Float Accounts' },
+      { name: 'financial_services.live', displayName: 'Live Provider Execution' },
+      { name: 'financial_services.reversals', displayName: 'Transaction Reversal' },
+      { name: 'financial_services.limits', displayName: 'Transaction & Float Limits' },
+      { name: 'financial_services.day_close', displayName: 'End-of-Day Closing' },
+      { name: 'financial_services.statements', displayName: 'Float Statements' },
+      { name: 'financial_services.settlements', displayName: 'Commission Settlement' },
+      { name: 'financial_services.notifications', displayName: 'Agent Notifications' },
     ]
   },
   {
@@ -409,7 +417,7 @@ export const FeaturesPage: React.FC = () => {
       const allCatalogItems = MODULES.flatMap(module => module.features.map(feature => ({ ...feature, module })))
       const allNames = [...new Set([...features.map(feature => feature.name), ...allCatalogItems.map(feature => feature.name)])]
       const selectedNow = allNames.filter(name => getTenantFeatureState(name) === 'enabled')
-      const selectedNext = applyFeatureBranchSelection(allNames, selectedNow, names, enabled)
+      const selectedNext = applyFeatureBranchSelection(allNames, selectedNow, names, enabled, { cascadeAncestors: !isStandaloneFeatureBranch(names) })
       const changedNames = allNames.filter(name => selectedNext.has(name) !== selectedNow.includes(name))
       if (!changedNames.length) { setSaving(false); return }
       const catalogItems = changedNames.map(name => {

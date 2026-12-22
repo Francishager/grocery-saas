@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { apiFetch } from '@/lib/api'
 import { useAuth } from '@/hooks/useAuth'
+import { useFeatureAccess } from '@/services/featureAccessService'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -17,17 +18,23 @@ import {
   CheckCircle2, Clock, AlertTriangle, Search,
 } from 'lucide-react'
 
-type Provider = { id: string; name: string; category: string; country: string; reference?: string | null; notes?: string | null; active?: boolean; commissionType?: string | null; commissionValue?: string | null; chargeType?: string | null; chargeValue?: string | null }
+type Provider = { id: string; name: string; category: string; network?: string | null; country: string; reference?: string | null; notes?: string | null; active?: boolean; dailyLimit?: string | number | null; commissionType?: string | null; commissionValue?: string | null; chargeType?: string | null; chargeValue?: string | null; transactionCount?: number; lastActivity?: string | null; volumes?: { currency: string; amount: number }[]; floatCount?: number }
 type Customer = { id: string; name: string; phone?: string | null; email?: string | null; idNumber?: string | null; currency: string; walletBalance: string; active?: boolean; transactionCount?: number }
 type Reconciliation = { id: string; providerName: string; periodStart: string; periodEnd: string; registerTotal: string; statementTotal: string; difference: string; status: string; notes?: string | null; createdAt: string }
+type FloatAccount = { id: string; name: string; network: string; accountNo?: string | null; currency: string; providerId?: string | null; providerName?: string | null; merchantAccountId?: string | null; merchantAccountLabel?: string | null; merchantAccountStatus?: string | null; openingBalance: string | number; openingDate?: string | null; balance: string | number; dailyLimit?: string | number | null; active?: boolean; notes?: string | null }
+type DayClose = { id: string; businessDate: string; status: string; variances?: { floatAccountId: string; name: string; expected: number; counted: number | null; variance: number | null }[] | null; notes?: string | null; createdAt: string }
+type CommissionRow = { userId: string; userName: string; recordCount: number; pending: number; settled: number }
 type RecordRow = {
   id: string; reference: string; kind: string; businessDate: string; currency: string
   amount: string; reportCurrency: string; reportAmount: string; exchangeRate: string
   providerName?: string; providerId?: string; description?: string | null; journalId?: string | null
   postingStatus?: string; postedAt?: string | null; createdAt?: string
+  customerId?: string | null; customerName?: string | null; floatAccountId?: string | null
+  counterpartyRef?: string | null; executionMode?: string; executionStatus?: string | null; paymentId?: string | null
+  reversedAt?: string | null; reversalOfId?: string | null; reversalReason?: string | null
 }
 
-const VALID_SECTIONS = new Set(['overview', 'providers', 'transactions', 'customers', 'reconciliation'])
+const VALID_SECTIONS = new Set(['overview', 'providers', 'transactions', 'customers', 'reconciliation', 'float', 'dayclose', 'commissions'])
 
 const KIND_LABELS: Record<string, string> = {
   deposit: 'Cash Deposit',
@@ -47,7 +54,17 @@ const KIND_HINTS: Record<string, string> = {
   income: 'Other money earned',
   expense: 'Operating cost paid from float',
 }
+const PROVIDER_NETWORKS = ['mtn_momo', 'airtel_money', 'bank', 'other']
 const CUSTOMER_FUNDS_KINDS = new Set(['deposit', 'withdrawal', 'bill_payment'])
+// Agent-facing action names — the register keeps the accounting labels.
+const AGENT_KIND_LABELS: Record<string, string> = {
+  deposit: 'Cash In',
+  withdrawal: 'Cash Out',
+  transfer: 'Send Money',
+  bill_payment: 'Pay Bill',
+  commission: 'Commission',
+  income: 'Other Income',
+}
 // Expenses are recorded through Accounting → Expenses so they post through the
 // standard expense journal; the register only accepts agent-banking movements.
 const RECORD_KIND_OPTIONS = Object.entries(KIND_LABELS).filter(([k]) => k !== 'expense')
@@ -92,49 +109,82 @@ function postingBadge(status?: string) {
   return <Badge variant="outline" className="border-amber-500/30 bg-amber-500/10 text-amber-600"><Clock className="mr-1 h-3 w-3" />Unposted</Badge>
 }
 
+const EXECUTION_STYLES: Record<string, string> = {
+  initiating: 'border-sky-500/30 bg-sky-500/10 text-sky-600',
+  pending: 'border-amber-500/30 bg-amber-500/10 text-amber-600',
+  successful: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600',
+  failed: 'border-rose-500/30 bg-rose-500/10 text-rose-600',
+}
+function executionBadge(status?: string | null) {
+  if (!status) return null
+  return <Badge variant="outline" className={cn('font-medium', EXECUTION_STYLES[status] || '')}>{title(status)}</Badge>
+}
+
 export default function FinancialServicesPage() {
   const { section: rawSection } = useParams()
   const section = VALID_SECTIONS.has(rawSection || '') ? rawSection! : 'overview'
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const { hasPermission } = useAuth()
+  const { canAccessFeature } = useFeatureAccess()
   const { toast } = useToast()
   const canCreateProvider = hasPermission('canCreateFinancialProvider')
+  const canEditProvider = hasPermission('canEditFinancialProvider')
   const canCreateRecord = hasPermission('canCreateFinancialServiceRecord')
-  const canManageAccounts = hasPermission('canManageFinancialServicesAccounts')
+  const canEditRecord = hasPermission('canEditFinancialServiceRecord')
+  const canCreateCustomer = hasPermission('canCreateFinancialServiceCustomer')
+  const canEditCustomer = hasPermission('canEditFinancialServiceCustomer')
+  const canCreateFloat = hasPermission('canCreateFinancialServiceFloat')
+  const canEditFloat = hasPermission('canEditFinancialServiceFloat')
+  const canCreateRecon = hasPermission('canCreateFinancialServiceReconciliation')
+  const canManageAccounts = hasPermission('canEditFinancialServicesAccounts')
+  const canAccessLive = canAccessFeature('financial_services.live')
 
   const [providers, setProviders] = useState<Provider[]>([])
   const [records, setRecords] = useState<RecordRow[]>([])
   const [customers, setCustomers] = useState<Customer[]>([])
   const [reconciliations, setReconciliations] = useState<Reconciliation[]>([])
+  const [floatAccounts, setFloatAccounts] = useState<FloatAccount[]>([])
   const [overview, setOverview] = useState<any>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [postingAll, setPostingAll] = useState(false)
-  const [dialog, setDialog] = useState<'provider' | 'record' | 'customer' | null>(null)
+  const [dialog, setDialog] = useState<'provider' | 'record' | 'customer' | 'float' | null>(null)
   const [viewCustomer, setViewCustomer] = useState<Customer | null>(null)
   const [customerTxns, setCustomerTxns] = useState<RecordRow[]>([])
   const [editingProvider, setEditingProvider] = useState<Provider | null>(null)
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null)
-  const [provider, setProvider] = useState({ name: '', category: 'mobile_money', country: 'UG', reference: '', notes: '', commissionType: 'none', commissionValue: '', chargeType: 'none', chargeValue: '' })
+  const [editingFloat, setEditingFloat] = useState<FloatAccount | null>(null)
+  const [provider, setProvider] = useState({ name: '', category: 'mobile_money', network: '', country: 'UG', reference: '', notes: '', dailyLimit: '', commissionType: 'none', commissionValue: '', chargeType: 'none', chargeValue: '' })
   const [customer, setCustomer] = useState({ name: '', phone: '', email: '', idNumber: '', notes: '' })
+  const [floatForm, setFloatForm] = useState({ name: '', network: 'mtn_momo', accountNo: '', currency: 'UGX', providerId: '', merchantAccountId: '', openingBalance: '', openingDate: today(), dailyLimit: '', notes: '' })
+  const [dayCloseDate, setDayCloseDate] = useState(today())
+  const [dayClosePreview, setDayClosePreview] = useState<{ id: string; name: string; currency: string; expected: number }[] | null>(null)
+  const [dayCloseCounts, setDayCloseCounts] = useState<Record<string, string>>({})
+  const [dayCloses, setDayCloses] = useState<DayClose[]>([])
+  const [commissions, setCommissions] = useState<CommissionRow[]>([])
+  const [merchantAccounts, setMerchantAccounts] = useState<any[]>([])
   const [recon, setRecon] = useState({ providerId: '', periodStart: '', periodEnd: '', statementTotal: '', notes: '' })
-  const [record, setRecord] = useState({ reference: '', kind: 'deposit', businessDate: today(), currency: 'UGX', reportCurrency: 'UGX', exchangeRate: '1', rateDate: today(), amount: '', providerId: '', customerId: '', description: '' })
-  const [filters, setFilters] = useState({ q: '', kind: 'all', providerId: 'all', status: 'all' })
+  const [record, setRecord] = useState({ reference: '', kind: 'deposit', businessDate: today(), currency: 'UGX', reportCurrency: 'UGX', exchangeRate: '1', rateDate: today(), amount: '', providerId: '', customerId: '', floatAccountId: '', counterpartyRef: '', live: false, description: '' })
+  const [filters, setFilters] = useState({ q: '', kind: 'all', providerId: searchParams.get('providerId') || 'all', status: 'all' })
 
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
-      const [p, r, o, c] = await Promise.all([
+      const [p, r, o, c, f] = await Promise.all([
         request('/providers'),
         request('/records'),
         request('/overview'),
         request('/customers'),
+        request('/float-accounts'),
       ])
       setProviders(Array.isArray(p) ? p : [])
       setRecords(Array.isArray(r) ? r : [])
       setOverview(o || null)
       setCustomers(Array.isArray(c) ? c : [])
+      setFloatAccounts(Array.isArray(f) ? f : [])
     } catch (e) { setError(e instanceof Error ? e.message : 'Unable to load records.') }
     finally { setLoading(false) }
   }, [])
@@ -143,16 +193,27 @@ export default function FinancialServicesPage() {
     try { setReconciliations(await request('/reconciliations') || []) } catch { setReconciliations([]) }
   }, [])
 
+  const loadDayCloses = useCallback(async () => {
+    try { setDayCloses(await request('/day-close') || []) } catch { setDayCloses([]) }
+  }, [])
+
+  const loadCommissions = useCallback(async () => {
+    try { setCommissions(await request('/commissions') || []) } catch { setCommissions([]) }
+  }, [])
+
   useEffect(() => { void load() }, [load])
   useEffect(() => { if (section === 'reconciliation') void loadReconciliations() }, [section, loadReconciliations])
+  useEffect(() => { if (section === 'dayclose') { void loadDayCloses(); void previewDayClose(dayCloseDate) } }, [section, loadDayCloses]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (section === 'commissions') void loadCommissions() }, [section, loadCommissions])
 
   function openProviderDialog(p?: Provider) {
     setEditingProvider(p || null)
     setProvider(p ? {
-      name: p.name, category: p.category, country: p.country, reference: p.reference || '', notes: p.notes || '',
+      name: p.name, category: p.category, network: p.network || '', country: p.country, reference: p.reference || '', notes: p.notes || '',
       commissionType: p.commissionType || 'none', commissionValue: p.commissionValue || '',
       chargeType: p.chargeType || 'none', chargeValue: p.chargeValue || '',
-    } : { name: '', category: 'mobile_money', country: 'UG', reference: '', notes: '', commissionType: 'none', commissionValue: '', chargeType: 'none', chargeValue: '' })
+      dailyLimit: p.dailyLimit == null ? '' : String(p.dailyLimit),
+    } : { name: '', category: 'mobile_money', network: '', country: 'UG', reference: '', notes: '', dailyLimit: '', commissionType: 'none', commissionValue: '', chargeType: 'none', chargeValue: '' })
     setDialog('provider')
   }
 
@@ -175,10 +236,12 @@ export default function FinancialServicesPage() {
     try {
       const body = {
         ...provider,
+        network: provider.network || undefined,
         commissionType: provider.commissionType === 'none' ? null : provider.commissionType,
         commissionValue: provider.commissionType === 'none' ? null : provider.commissionValue,
         chargeType: provider.chargeType === 'none' ? null : provider.chargeType,
         chargeValue: provider.chargeType === 'none' ? null : provider.chargeValue,
+        dailyLimit: provider.dailyLimit === '' ? null : provider.dailyLimit,
       }
       if (editingProvider) await request(`/providers/${editingProvider.id}`, patch(body))
       else await request('/providers', post(body))
@@ -218,24 +281,36 @@ export default function FinancialServicesPage() {
     finally { setSaving(false) }
   }
 
+  const [customerQuery, setCustomerQuery] = useState('')
+
+  function openRecordDialog(kind?: string) {
+    if (kind) setRecord(r => ({ ...r, kind }))
+    setCustomerQuery('')
+    setDialog('record')
+  }
+
   async function saveRecord(e: FormEvent) {
     e.preventDefault()
     setSaving(true)
     setError('')
     try {
+      const live = record.live && CUSTOMER_FUNDS_KINDS.has(record.kind) && Boolean(record.customerId)
       const result = await request('/records', post({
         ...record,
         providerId: record.providerId || undefined,
         customerId: record.customerId || undefined,
+        floatAccountId: record.floatAccountId || undefined,
+        executionMode: live ? 'live' : 'manual',
         exchangeRate: record.currency === record.reportCurrency ? '1' : record.exchangeRate,
         rateDate: record.currency === record.reportCurrency ? record.businessDate : record.rateDate,
       }))
       setDialog(null)
-      setRecord(r => ({ ...r, reference: '', amount: '', description: '', customerId: '' }))
+      setRecord(r => ({ ...r, reference: '', amount: '', description: '', customerId: '', counterpartyRef: '', live: false }))
       await load()
       toast({
-        title: 'Transaction recorded',
-        description: result?.postingStatus === 'posted' ? 'Posted to the ledger automatically.' : result?.postingStatus === 'not_applicable' ? 'Internal transfer — not posted to the ledger.' : 'Saved — pending ledger posting.',
+        title: result?.executionStatus === 'failed' ? 'Recorded — live execution failed' : 'Transaction recorded',
+        description: result?.warning || (result?.executionStatus ? `Live payment ${result.executionStatus} — journal posts on confirmation.` : result?.postingStatus === 'posted' ? 'Posted to the ledger automatically.' : result?.postingStatus === 'not_applicable' ? 'Internal transfer — not posted to the ledger.' : 'Saved — pending ledger posting.'),
+        variant: result?.executionStatus === 'failed' ? 'destructive' : undefined,
       })
     } catch (err) { setError(err instanceof Error ? err.message : 'Unable to save.') }
     finally { setSaving(false) }
@@ -247,6 +322,110 @@ export default function FinancialServicesPage() {
       await load()
       toast({ title: 'Posted to ledger' })
     } catch (e) { toast({ variant: 'destructive', title: 'Post failed', description: e instanceof Error ? e.message : undefined }) }
+  }
+
+  async function syncExecution(id: string) {
+    try {
+      const result = await request(`/records/${id}/sync-execution`, post({}))
+      await load()
+      toast({ title: `Execution: ${result.executionStatus || 'unknown'}`, description: result.postingStatus === 'posted' ? 'Journal posted.' : undefined })
+    } catch (e) { toast({ variant: 'destructive', title: 'Sync failed', description: e instanceof Error ? e.message : undefined }) }
+  }
+
+  async function reverseRecord(r: RecordRow) {
+    const reason = window.prompt(`Reverse ${r.reference} (${KIND_LABELS[r.kind] || r.kind} ${r.reportAmount} ${r.reportCurrency})?\n\nThis mirrors the wallet, float and ledger entries. Enter a reason (optional):`)
+    if (reason === null) return
+    try {
+      await request(`/records/${r.id}/reverse`, post({ reason: reason || undefined }))
+      await load()
+      toast({ title: 'Transaction reversed', description: `${r.reference} was mirrored by a reversal entry.` })
+    } catch (e) { toast({ variant: 'destructive', title: 'Reversal failed', description: e instanceof Error ? e.message : undefined }) }
+  }
+
+  async function previewDayClose(day: string) {
+    setDayCloseDate(day)
+    setDayCloseCounts({})
+    try {
+      const data = await request(`/day-close/preview?date=${encodeURIComponent(day)}`)
+      setDayClosePreview(Array.isArray(data?.floats) ? data.floats : [])
+    } catch { setDayClosePreview([]) }
+  }
+
+  async function closeDay() {
+    setSaving(true)
+    setError('')
+    try {
+      const counts = (dayClosePreview || []).map(f => ({ floatAccountId: f.id, countedBalance: dayCloseCounts[f.id] ?? '' })).filter(c => c.countedBalance !== '')
+      const result = await request('/day-close', post({ businessDate: dayCloseDate, counts }))
+      const variances = result?.variances || []
+      const off = variances.filter((v: any) => v.variance !== null && Math.abs(v.variance) > 0.005)
+      toast({ title: 'Day closed', description: off.length ? `${off.length} float${off.length === 1 ? '' : 's'} show a variance — see below.` : 'All counted floats match the expected balances.', variant: off.length ? 'destructive' : undefined })
+      setDayClosePreview(null)
+      setDayCloseCounts({})
+      await loadDayCloses()
+    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to close the day.') }
+    finally { setSaving(false) }
+  }
+
+  async function downloadStatement(f: FloatAccount) {
+    try {
+      const branchId = selectedBranchId()
+      const url = '/api/financial-services/float-accounts/' + f.id + '/statement?format=csv' + (branchId ? '&branchId=' + encodeURIComponent(branchId) : '')
+      const res = await apiFetch(url)
+      if (!res.ok) throw new Error('Statement download failed.')
+      const blob = await res.blob()
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = `float-statement-${f.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.csv`
+      a.click()
+      URL.revokeObjectURL(a.href)
+    } catch (e) { toast({ variant: 'destructive', title: 'Statement failed', description: e instanceof Error ? e.message : undefined }) }
+  }
+
+  async function settleCommissions() {
+    setSaving(true)
+    setError('')
+    try {
+      const result = await request('/commissions/settle', post({}))
+      toast({ title: 'Commissions settled', description: `${result.settledCount} entries — ${formatCurrency(result.settledAmount, 'UGX')} marked settled.` })
+      await loadCommissions()
+    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to settle commissions.') }
+    finally { setSaving(false) }
+  }
+
+  function openFloatDialog(f?: FloatAccount) {
+    setEditingFloat(f || null)
+    setFloatForm(f ? {
+      name: f.name, network: f.network, accountNo: f.accountNo || '', currency: f.currency,
+      providerId: f.providerId || '', merchantAccountId: f.merchantAccountId || '', openingBalance: '', openingDate: today(),
+      dailyLimit: f.dailyLimit == null ? '' : String(f.dailyLimit), notes: f.notes || '',
+    } : { name: '', network: 'mtn_momo', accountNo: '', currency: 'UGX', providerId: '', merchantAccountId: '', openingBalance: '', openingDate: today(), dailyLimit: '', notes: '' })
+    setDialog('float')
+    if (!merchantAccounts.length) {
+      request('/payment-accounts').then(d => setMerchantAccounts(Array.isArray(d) ? d : [])).catch(() => {})
+    }
+  }
+
+  async function saveFloat(e: FormEvent) {
+    e.preventDefault()
+    setSaving(true)
+    setError('')
+    try {
+      const body = {
+        name: floatForm.name, network: floatForm.network, accountNo: floatForm.accountNo || undefined,
+        currency: floatForm.currency, providerId: floatForm.providerId || undefined,
+        merchantAccountId: floatForm.merchantAccountId || null, notes: floatForm.notes || undefined,
+        dailyLimit: floatForm.dailyLimit === '' ? null : floatForm.dailyLimit,
+        ...(editingFloat ? {} : { openingBalance: floatForm.openingBalance || '0', openingDate: floatForm.openingDate || undefined }),
+      }
+      if (editingFloat) await request(`/float-accounts/${editingFloat.id}`, patch(body))
+      else await request('/float-accounts', post(body))
+      setDialog(null)
+      setEditingFloat(null)
+      await load()
+      toast({ title: editingFloat ? 'Float account updated' : 'Float registered' })
+    } catch (err) { setError(err instanceof Error ? err.message : 'Unable to save.') }
+    finally { setSaving(false) }
   }
 
   async function postAllPending() {
@@ -276,12 +455,46 @@ export default function FinancialServicesPage() {
 
   const pendingCount = records.filter(r => r.postingStatus === 'unposted').length
 
+  // Rail-aware form helpers — the form adapts to how the money actually moves.
+  const selectedProvider = providers.find(p => p.id === record.providerId)
+  const providerCategory = selectedProvider?.category || ''
+  const selectedFloat = floatAccounts.find(f => f.id === record.floatAccountId)
+  const liveEffective = record.live && CUSTOMER_FUNDS_KINDS.has(record.kind) && Boolean(record.customerId)
+  const estReportAmount = (Number(record.amount) || 0) * (Number(record.exchangeRate) || 1)
+  // Mirror of the backend floatMovementSign: on digital rails the agent float
+  // moves opposite to the customer wallet — deposits disburse e-money (float
+  // down), withdrawals collect it (float up). Live execution and cash tills
+  // flip deposit/withdrawal.
+  const floatSign = (kind: string, network?: string, live?: boolean) => {
+    const digital = network !== 'cash'
+    if (kind === 'deposit') return digital ? (live ? 1 : -1) : 1
+    if (kind === 'withdrawal') return digital ? (live ? -1 : 1) : -1
+    if (kind === 'bill_payment' || kind === 'expense') return -1
+    if (kind === 'commission' || kind === 'income') return 1
+    return 0
+  }
+  const floatDelta = selectedFloat ? floatSign(record.kind, selectedFloat.network, liveEffective) * estReportAmount : 0
+  const floatShort = Boolean(selectedFloat && selectedFloat.currency === record.reportCurrency && record.amount && floatDelta < 0 && Math.abs(floatDelta) > Number(selectedFloat.balance) + 0.005)
+  const crossNetwork = Boolean(selectedFloat?.network && selectedProvider?.network && selectedFloat.network !== selectedProvider.network && !['cash', 'other'].includes(selectedFloat.network) && !['cash', 'other'].includes(selectedProvider.network))
+  const counterpartyMeta: Record<string, { label: string; placeholder: string; hint: string }> = {
+    mobile_money: { label: 'Customer MoMo number', placeholder: 'e.g. 2567…', hint: 'Mobile money prompt goes to this number.' },
+    bank: { label: 'Customer bank account', placeholder: 'Account number', hint: 'The bank account the money moves to or from.' },
+    transfer: { label: 'Destination account / wallet', placeholder: 'Account or wallet number', hint: 'Where the transferred money lands.' },
+    bill_payment: { label: 'Biller account / reference', placeholder: 'Account or bill reference', hint: 'The biller\u2019s account or payment reference.' },
+  }
+  const counterpartyInfo = counterpartyMeta[providerCategory] || { label: 'Customer reference / account', placeholder: 'Optional', hint: 'Any reference that identifies the other side of this transaction.' }
+  const customerQueryNorm = customerQuery.trim().toLowerCase()
+  const customerOptions = customers.filter(c => c.active !== false && (!customerQueryNorm || c.name.toLowerCase().includes(customerQueryNorm) || (c.phone || '').includes(customerQueryNorm)))
+
   const titles: Record<string, { title: string; subtitle: string }> = {
     overview: { title: 'Financial Services', subtitle: 'Agent banking & mobile money — float, commissions and ledger posting' },
     providers: { title: 'Providers', subtitle: 'Banks, mobile money operators and agent networks you work with' },
     transactions: { title: 'Transactions', subtitle: 'Every agent banking movement, in transaction and reporting currency' },
     customers: { title: 'Customers', subtitle: 'Shared customer directory — agent banking deposits credit the wallet, withdrawals and bill payments debit it' },
     reconciliation: { title: 'Reconciliation', subtitle: 'Match register activity against provider statements' },
+    float: { title: 'Float Accounts', subtitle: 'Register the mobile money, bank and cash pools that hold your agent float' },
+    dayclose: { title: 'End-of-Day Closing', subtitle: 'Count each float against the expected balance and close the business day' },
+    commissions: { title: 'Commission Settlement', subtitle: 'Track commissions earned per agent and mark them settled' },
   }
   const heading = titles[section]
 
@@ -292,17 +505,21 @@ export default function FinancialServicesPage() {
           <h1 className="text-2xl font-bold tracking-tight">{heading.title}</h1>
           <p className="text-sm text-muted-foreground">{heading.subtitle}</p>
         </div>
-        {section === 'transactions' && canCreateRecord && <Button size="sm" onClick={() => setDialog('record')}><Plus className="mr-1.5 h-4 w-4" />New Transaction</Button>}
+        {section === 'transactions' && canCreateRecord && <Button size="sm" onClick={() => openRecordDialog()}><Plus className="mr-1.5 h-4 w-4" />New Transaction</Button>}
+        {section === 'float' && canCreateFloat && <Button size="sm" onClick={() => openFloatDialog()}><Plus className="mr-1.5 h-4 w-4" />Register float</Button>}
       </header>
 
       {error && <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">{error}</div>}
 
       {loading && !overview ? <div className="flex h-48 items-center justify-center text-muted-foreground">Loading…</div> : <>
-        {section === 'overview' && <OverviewSection overview={overview} pendingCount={pendingCount} records={filteredRecords.slice(0, 8)} canManageAccounts={canManageAccounts} onPostPending={postAllPending} postingAll={postingAll} onPostRecord={postRecord} />}
-        {section === 'providers' && <ProvidersSection providers={providers} canCreate={canCreateProvider} onAdd={() => openProviderDialog()} onEdit={openProviderDialog} />}
-        {section === 'transactions' && <TransactionsSection records={filteredRecords} providers={providers} filters={filters} setFilters={setFilters} pendingCount={pendingCount} canManageAccounts={canManageAccounts} onPostPending={postAllPending} postingAll={postingAll} onPostRecord={postRecord} />}
-        {section === 'customers' && <CustomersSection customers={customers} canCreate={canCreateRecord} onAdd={() => openCustomerDialog()} onEdit={openCustomerDialog} onView={viewCustomerTransactions} />}
-        {section === 'reconciliation' && <ReconciliationSection reconciliations={reconciliations} providers={providers} recon={recon} setRecon={setRecon} saving={saving} canManage={canManageAccounts} onSave={saveReconciliation} />}
+        {section === 'overview' && <OverviewSection overview={overview} pendingCount={pendingCount} records={filteredRecords.slice(0, 8)} floats={floatAccounts} livePending={records.filter(r => r.executionMode === 'live' && ['initiating', 'pending'].includes(r.executionStatus || '')).length} canCreateRecord={canCreateRecord} onNewTransaction={openRecordDialog} canManageAccounts={canManageAccounts} onPostPending={postAllPending} postingAll={postingAll} onPostRecord={canManageAccounts ? postRecord : undefined} onSyncExecution={canEditRecord ? syncExecution : undefined} onReverse={canEditRecord && canAccessFeature('financial_services.reversals') ? reverseRecord : undefined} />}
+        {section === 'providers' && <ProvidersSection providers={providers} canCreate={canCreateProvider} canEdit={canEditProvider} onAdd={() => openProviderDialog()} onEdit={openProviderDialog} onViewActivity={(p: Provider) => navigate(`/tenant/financial-services/transactions?providerId=${p.id}`)} />}
+        {section === 'transactions' && <TransactionsSection records={filteredRecords} providers={providers} filters={filters} setFilters={setFilters} pendingCount={pendingCount} canManageAccounts={canManageAccounts} onPostPending={postAllPending} postingAll={postingAll} onPostRecord={canManageAccounts ? postRecord : undefined} onSyncExecution={canEditRecord ? syncExecution : undefined} onReverse={canEditRecord && canAccessFeature('financial_services.reversals') ? reverseRecord : undefined} />}
+        {section === 'customers' && <CustomersSection customers={customers} canCreate={canCreateCustomer} canEdit={canEditCustomer} onAdd={() => openCustomerDialog()} onEdit={openCustomerDialog} onView={viewCustomerTransactions} />}
+        {section === 'reconciliation' && <ReconciliationSection reconciliations={reconciliations} providers={providers} recon={recon} setRecon={setRecon} saving={saving} canManage={canCreateRecon} onSave={saveReconciliation} />}
+        {section === 'float' && <FloatAccountsSection floats={floatAccounts} canCreate={canCreateFloat} canEdit={canEditFloat} onAdd={() => openFloatDialog()} onEdit={openFloatDialog} onStatement={canAccessFeature('financial_services.statements') ? downloadStatement : undefined} />}
+        {section === 'dayclose' && <DayCloseSection preview={dayClosePreview} counts={dayCloseCounts} setCounts={setDayCloseCounts} closes={dayCloses} date={dayCloseDate} onDateChange={previewDayClose} saving={saving} canClose={canManageAccounts && canAccessFeature('financial_services.day_close')} onClose={closeDay} />}
+        {section === 'commissions' && <CommissionsSection rows={commissions} saving={saving} canSettle={canManageAccounts && canAccessFeature('financial_services.settlements')} onSettle={settleCommissions} />}
       </>}
 
       <Dialog open={dialog === 'provider'} onOpenChange={o => !o && setDialog(null)}>
@@ -318,6 +535,13 @@ export default function FinancialServicesPage() {
                 </Select>
               </div>
               <div className="space-y-1.5"><Label htmlFor="pcountry">Country code</Label><Input id="pcountry" required maxLength={2} value={provider.country} onChange={e => setProvider(p => ({ ...p, country: e.target.value.toUpperCase() }))} placeholder="UG" /></div>
+            </div>
+            <div className="space-y-1.5"><Label>Network</Label>
+              <Select value={provider.network || 'none'} onValueChange={v => setProvider(p => ({ ...p, network: v === 'none' ? '' : v }))}>
+                <SelectTrigger><SelectValue placeholder="Any / not specified" /></SelectTrigger>
+                <SelectContent><SelectItem value="none">Any / not specified</SelectItem>{PROVIDER_NETWORKS.map(n => <SelectItem key={n} value={n}>{title(n)}</SelectItem>)}</SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">Set this when the provider is a specific network (e.g. MTN vs Airtel) — it powers cross-network agent transactions.</p>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5"><Label>Commission</Label>
@@ -340,6 +564,7 @@ export default function FinancialServicesPage() {
               </div>
             </div>
             <p className="text-xs text-muted-foreground">Commission is what the provider pays you; charge is the fee added to customer transactions. Both apply to deposits, withdrawals and bill payments.</p>
+            <div className="space-y-1.5"><Label htmlFor="pdlimit">Daily limit (optional)</Label><Input id="pdlimit" type="number" min="0" step="any" value={provider.dailyLimit} onChange={e => setProvider(p => ({ ...p, dailyLimit: e.target.value }))} placeholder="Max register volume per day" /><p className="text-xs text-muted-foreground">Caps the day's transaction volume on this provider — enforced when the limits feature is on.</p></div>
             <div className="space-y-1.5"><Label htmlFor="pref">Reference / agent ID (optional)</Label><Input id="pref" value={provider.reference} onChange={e => setProvider(p => ({ ...p, reference: e.target.value }))} /></div>
             <div className="space-y-1.5"><Label htmlFor="pnotes">Notes (optional)</Label><Input id="pnotes" value={provider.notes} onChange={e => setProvider(p => ({ ...p, notes: e.target.value }))} /></div>
             <DialogFooter><Button type="button" variant="outline" onClick={() => setDialog(null)}>Cancel</Button><Button type="submit" disabled={saving}>{saving ? 'Saving…' : editingProvider ? 'Save changes' : 'Add provider'}</Button></DialogFooter>
@@ -363,6 +588,54 @@ export default function FinancialServicesPage() {
         </DialogContent>
       </Dialog>
 
+      <Dialog open={dialog === 'float'} onOpenChange={o => !o && setDialog(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader><DialogTitle>{editingFloat ? 'Edit Float Account' : 'Register Float'}</DialogTitle><DialogDescription>Declare a pool of agent money — a MoMo merchant wallet, bank account, till or cash float. Optionally link a connected mobile money or bank account for live execution and balance checks.</DialogDescription></DialogHeader>
+          <form onSubmit={saveFloat} className="space-y-4">
+            <div className="space-y-1.5"><Label htmlFor="fname">Float name *</Label><Input id="fname" required value={floatForm.name} onChange={e => setFloatForm(f => ({ ...f, name: e.target.value }))} placeholder="MTN MoMo Merchant Wallet" /></div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5"><Label>Network</Label>
+                <Select value={floatForm.network} onValueChange={v => setFloatForm(f => ({ ...f, network: v }))}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>{['mtn_momo', 'airtel_money', 'bank', 'cash', 'other'].map(n => <SelectItem key={n} value={n}>{title(n)}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5"><Label htmlFor="facct">Account / till / wallet no.</Label><Input id="facct" value={floatForm.accountNo} onChange={e => setFloatForm(f => ({ ...f, accountNo: e.target.value }))} placeholder="2567…" /></div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5"><Label>Provider</Label>
+                <Select value={floatForm.providerId || 'none'} onValueChange={v => setFloatForm(f => ({ ...f, providerId: v === 'none' ? '' : v }))}>
+                  <SelectTrigger><SelectValue placeholder="None" /></SelectTrigger>
+                  <SelectContent><SelectItem value="none">None</SelectItem>{providers.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5"><Label>Currency</Label><Input maxLength={3} value={floatForm.currency} onChange={e => setFloatForm(f => ({ ...f, currency: e.target.value.toUpperCase() }))} /></div>
+            </div>
+            <div className="space-y-1.5"><Label>Connected payment account</Label>
+              <Select value={floatForm.merchantAccountId || 'none'} onValueChange={v => setFloatForm(f => ({ ...f, merchantAccountId: v === 'none' ? '' : v }))}>
+                <SelectTrigger><SelectValue placeholder="None — manual float only" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">None — manual float only</SelectItem>
+                  {merchantAccounts.filter((a: any) => a.status === 'active').map((a: any) => <SelectItem key={a.id} value={a.id}>{a.label} · {a.provider}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">Linking enables live execution — real mobile money prompts and payouts — plus provider balance checks.</p>
+            </div>
+            {!editingFloat && (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5"><Label htmlFor="fopen">Opening float</Label><Input id="fopen" type="number" min="0" step="any" value={floatForm.openingBalance} onChange={e => setFloatForm(f => ({ ...f, openingBalance: e.target.value }))} placeholder="0" /></div>
+                <div className="space-y-1.5"><Label htmlFor="fopendate">As of</Label><Input id="fopendate" type="date" value={floatForm.openingDate} onChange={e => setFloatForm(f => ({ ...f, openingDate: e.target.value }))} /></div>
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5"><Label htmlFor="fdlimit">Daily limit (optional)</Label><Input id="fdlimit" type="number" min="0" step="any" value={floatForm.dailyLimit} onChange={e => setFloatForm(f => ({ ...f, dailyLimit: e.target.value }))} placeholder="Max volume per day" /></div>
+              <div className="space-y-1.5"><Label htmlFor="fnotes">Notes</Label><Input id="fnotes" value={floatForm.notes} onChange={e => setFloatForm(f => ({ ...f, notes: e.target.value }))} /></div>
+            </div>
+            <DialogFooter><Button type="button" variant="outline" onClick={() => setDialog(null)}>Cancel</Button><Button type="submit" disabled={saving}>{saving ? 'Saving…' : editingFloat ? 'Save changes' : 'Register float'}</Button></DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={Boolean(viewCustomer)} onOpenChange={o => !o && setViewCustomer(null)}>
         <DialogContent className="max-w-2xl">
           <DialogHeader><DialogTitle>{viewCustomer?.name} — Wallet</DialogTitle><DialogDescription>Balance {viewCustomer ? formatCurrency(Number(viewCustomer.walletBalance), viewCustomer.currency) : ''} · recent transactions</DialogDescription></DialogHeader>
@@ -374,28 +647,76 @@ export default function FinancialServicesPage() {
         <DialogContent className="max-w-lg">
           <DialogHeader><DialogTitle>New Transaction</DialogTitle><DialogDescription>{KIND_HINTS[record.kind]}</DialogDescription></DialogHeader>
           <form onSubmit={saveRecord} className="space-y-4">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5"><Label>Type</Label>
-                <Select value={record.kind} onValueChange={v => setRecord(r => ({ ...r, kind: v }))}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>{RECORD_KIND_OPTIONS.map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}</SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1.5"><Label>Provider</Label>
-                <Select value={record.providerId || 'none'} onValueChange={v => setRecord(r => ({ ...r, providerId: v === 'none' ? '' : v }))}>
-                  <SelectTrigger><SelectValue placeholder="Select provider" /></SelectTrigger>
-                  <SelectContent><SelectItem value="none">No provider</SelectItem>{providers.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent>
-                </Select>
+            <div className="space-y-1.5"><Label>Action</Label>
+              <div className="grid grid-cols-3 gap-2">
+                {RECORD_KIND_OPTIONS.map(([k, l]) => (
+                  <button type="button" key={k} onClick={() => setRecord(r => ({ ...r, kind: k }))}
+                    className={cn('rounded-lg border px-2 py-2.5 text-sm font-medium transition-colors', record.kind === k ? 'border-primary bg-primary/10 text-primary' : 'hover:bg-muted')}>
+                    {AGENT_KIND_LABELS[k] || l}
+                  </button>
+                ))}
               </div>
             </div>
+            <div className="space-y-1.5"><Label>Provider / network</Label>
+              <Select value={record.providerId || 'none'} onValueChange={v => {
+                const cat = v === 'none' ? '' : providers.find(p => p.id === v)?.category || ''
+                const cust = customers.find(c => c.id === record.customerId)
+                setRecord(r => ({ ...r, providerId: v === 'none' ? '' : v, counterpartyRef: r.counterpartyRef || (cat === 'mobile_money' ? cust?.phone || '' : '') }))
+              }}>
+                <SelectTrigger><SelectValue placeholder="Select provider" /></SelectTrigger>
+                <SelectContent><SelectItem value="none">No provider</SelectItem>{providers.map(p => <SelectItem key={p.id} value={p.id}>{p.name} · {title(p.category)}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
             {CUSTOMER_FUNDS_KINDS.has(record.kind) && (
-              <div className="space-y-1.5"><Label>Customer wallet</Label>
-                <Select value={record.customerId || 'none'} onValueChange={v => setRecord(r => ({ ...r, customerId: v === 'none' ? '' : v }))}>
+              <div className="space-y-1.5">
+                <Label>Customer</Label>
+                <Input placeholder="Search customer by name or phone…" value={customerQuery} onChange={e => setCustomerQuery(e.target.value)} />
+                <Select value={record.customerId || 'none'} onValueChange={v => {
+                  const cust = customers.find(c => c.id === v)
+                  setRecord(r => ({ ...r, customerId: v === 'none' ? '' : v, live: v === 'none' ? false : r.live, counterpartyRef: r.counterpartyRef || (providerCategory === 'mobile_money' ? cust?.phone || '' : '') }))
+                }}>
                   <SelectTrigger><SelectValue placeholder="Select customer (optional)" /></SelectTrigger>
-                  <SelectContent><SelectItem value="none">No customer</SelectItem>{customers.filter(c => c.active !== false).map(c => <SelectItem key={c.id} value={c.id}>{c.name} · {formatCurrency(Number(c.walletBalance), c.currency)}</SelectItem>)}</SelectContent>
+                  <SelectContent><SelectItem value="none">No customer (walk-in)</SelectItem>{customerOptions.map(c => <SelectItem key={c.id} value={c.id}>{c.name} · {c.phone || 'no phone'} · {formatCurrency(Number(c.walletBalance), c.currency)}</SelectItem>)}</SelectContent>
                 </Select>
+                {customerQueryNorm && <p className="text-xs text-muted-foreground">{customerOptions.length} match{customerOptions.length === 1 ? '' : 'es'} — pick the customer or leave as walk-in.</p>}
                 <p className="text-xs text-muted-foreground">{record.kind === 'deposit' ? 'Credits the customer wallet.' : 'Debits the customer wallet — insufficient balance is rejected.'} Provider commission &amp; charge are recorded automatically.</p>
               </div>
+            )}
+            {CUSTOMER_FUNDS_KINDS.has(record.kind) && (
+              <div className="space-y-1.5">
+                <Label htmlFor="rcp">{counterpartyInfo.label}</Label>
+                <Input id="rcp" value={record.counterpartyRef} onChange={e => setRecord(r => ({ ...r, counterpartyRef: e.target.value }))} placeholder={counterpartyInfo.placeholder} />
+                <p className="text-xs text-muted-foreground">
+                  {counterpartyInfo.hint}
+                  {providerCategory === 'mobile_money' && record.customerId && customers.find(c => c.id === record.customerId)?.phone && !record.counterpartyRef && ` Using the customer's number on file.`}
+                </p>
+              </div>
+            )}
+            <div className="space-y-1.5"><Label>Float account</Label>
+              <Select value={record.floatAccountId || 'none'} onValueChange={v => setRecord(r => ({ ...r, floatAccountId: v === 'none' ? '' : v }))}>
+                <SelectTrigger><SelectValue placeholder="General float (optional)" /></SelectTrigger>
+                <SelectContent><SelectItem value="none">General float</SelectItem>{floatAccounts.filter(f => f.active !== false).map(f => <SelectItem key={f.id} value={f.id}>{f.name} · {formatCurrency(Number(f.balance), f.currency)}</SelectItem>)}</SelectContent>
+              </Select>
+              <p className={cn('text-xs', floatShort ? 'font-medium text-rose-600' : 'text-muted-foreground')}>
+                {selectedFloat
+                  ? `Available: ${formatCurrency(Number(selectedFloat.balance), selectedFloat.currency)} → after this: ${formatCurrency(Number(selectedFloat.balance) + (selectedFloat.currency === record.reportCurrency ? floatDelta : 0), selectedFloat.currency)}`
+                  : 'The MoMo/bank/cash pool this movement hits — powers per-float balances and daily float reports.'}
+                {floatShort && ' Insufficient float — this would overdraw the pool.'}
+                {crossNetwork && ` Cross-network: customer on ${title(selectedProvider!.network!)} rail, funded from your ${title(selectedFloat!.network!)} float.`}
+              </p>
+            </div>
+            {record.customerId && CUSTOMER_FUNDS_KINDS.has(record.kind) && canAccessLive && (
+              <label className="flex items-start gap-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 text-sm">
+                <input type="checkbox" className="mt-0.5" checked={record.live} onChange={e => setRecord(r => ({ ...r, live: e.target.checked }))} />
+                <span>
+                  <span className="font-medium">Execute live — send a real mobile money prompt</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {record.kind === 'deposit'
+                      ? 'Sends a mobile money collection request to the MoMo number above — the journal posts when the provider confirms.'
+                      : 'Sends a mobile money payout to the MoMo number above — the journal posts when the provider confirms.'}
+                  </span>
+                </span>
+              </label>
             )}
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5"><Label htmlFor="rref">Reference *</Label><Input id="rref" required value={record.reference} onChange={e => setRecord(r => ({ ...r, reference: e.target.value }))} placeholder="TXN-0001" /></div>
@@ -413,7 +734,7 @@ export default function FinancialServicesPage() {
               </div>
             )}
             <div className="space-y-1.5"><Label htmlFor="rdesc">Description</Label><Input id="rdesc" value={record.description} onChange={e => setRecord(r => ({ ...r, description: e.target.value }))} placeholder="Customer name, biller, notes…" /></div>
-            <DialogFooter><Button type="button" variant="outline" onClick={() => setDialog(null)}>Cancel</Button><Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Record transaction'}</Button></DialogFooter>
+            <DialogFooter><Button type="button" variant="outline" onClick={() => setDialog(null)}>Cancel</Button><Button type="submit" disabled={saving || floatShort}>{saving ? 'Saving…' : floatShort ? 'Insufficient float' : 'Record transaction'}</Button></DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
@@ -423,10 +744,11 @@ export default function FinancialServicesPage() {
 
 // ─── Section components ───
 
-function OverviewSection({ overview, totals, pendingCount, records, canManageAccounts, onPostPending, postingAll, onPostRecord }: any) {
+function OverviewSection({ overview, pendingCount, records, floats = [], livePending = 0, canCreateRecord, onNewTransaction, canManageAccounts, onPostPending, postingAll, onPostRecord, onSyncExecution, onReverse }: any) {
   const o = overview || {}
   const byKind = new Map<string, number>()
   const customerFunds = new Map<string, number>()
+  const todayTotals = new Map<string, number>()
   for (const t of o.totals || []) {
     byKind.set(t.kind + '|' + t.currency, Number(t.amount))
     if (CUSTOMER_FUNDS_KINDS.has(t.kind)) {
@@ -434,6 +756,16 @@ function OverviewSection({ overview, totals, pendingCount, records, canManageAcc
       customerFunds.set(t.currency, (customerFunds.get(t.currency) || 0) + sign * Number(t.amount))
     }
   }
+  for (const d of o.byDay || []) {
+    if (d.day !== today()) continue
+    const amt = Number(d.amount) || 0
+    todayTotals.set(d.kind + '|' + d.currency, (todayTotals.get(d.kind + '|' + d.currency) || 0) + amt)
+  }
+  const todayList = (kinds: string[]) => [...todayTotals.entries()]
+    .filter(([k]) => kinds.includes(k.split('|')[0]))
+    .map(([k, v]) => ({ currency: k.split('|')[1], amount: v }))
+  const activeFloats = (floats as FloatAccount[]).filter(f => f.active !== false)
+  const quickActions: [string, string][] = [['deposit', 'Cash In'], ['withdrawal', 'Cash Out'], ['transfer', 'Send Money'], ['bill_payment', 'Pay Bill']]
   const commission = [...byKind.entries()].filter(([k]) => k.startsWith('commission|')).map(([k, v]) => ({ currency: k.split('|')[1], amount: v }))
   const income = [...byKind.entries()].filter(([k]) => k.startsWith('income|')).map(([k, v]) => ({ currency: k.split('|')[1], amount: v }))
   const expenses = [...byKind.entries()].filter(([k]) => k.startsWith('expense|')).map(([k, v]) => ({ currency: k.split('|')[1], amount: v }))
@@ -461,6 +793,45 @@ function OverviewSection({ overview, totals, pendingCount, records, canManageAcc
           <Button size="sm" variant="outline" onClick={onPostPending} disabled={postingAll}>{postingAll ? 'Posting…' : 'Post all to ledger'}</Button>
         </div>
       )}
+      {livePending > 0 && (
+        <div className="flex flex-col gap-2 rounded-lg border border-sky-500/30 bg-sky-500/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2 text-sm text-sky-700 dark:text-sky-400">
+            <Clock className="h-4 w-4" />
+            {livePending} live payment{livePending === 1 ? '' : 's'} awaiting provider confirmation.
+          </div>
+        </div>
+      )}
+      {activeFloats.length > 0 && (
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {activeFloats.map(f => (
+            <Card key={f.id} className="border-l-4" >
+              <CardHeader className="pb-1"><CardTitle className="flex items-center justify-between text-sm font-medium text-muted-foreground"><span className="truncate">{f.name}</span><Badge variant="outline" className="text-[10px]">{title(f.network)}</Badge></CardTitle></CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">{formatCurrency(Number(f.balance), f.currency)}</div>
+                <div className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
+                  <span>{f.merchantAccountId ? 'Linked · live' : 'Manual float'}</span>
+                  <span>opened {formatCurrency(Number(f.openingBalance), f.currency)}</span>
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
+      {canCreateRecord && (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {quickActions.map(([kind, label]) => (
+            <Button key={kind} variant="outline" className="h-auto flex-col gap-1 py-3" onClick={() => onNewTransaction(kind)}>
+              <span className="text-sm font-semibold">{label}</span>
+              <span className="text-[11px] font-normal text-muted-foreground">{KIND_HINTS[kind]}</span>
+            </Button>
+          ))}
+        </div>
+      )}
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Today's deposits</CardTitle></CardHeader><CardContent className="space-y-1">{todayList(['deposit']).length ? todayList(['deposit']).map(v => <div key={v.currency} className="text-xl font-bold">{formatCurrency(v.amount, v.currency)}</div>) : <div className="text-xl font-bold text-muted-foreground">—</div>}</CardContent></Card>
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Today's withdrawals</CardTitle></CardHeader><CardContent className="space-y-1">{todayList(['withdrawal']).length ? todayList(['withdrawal']).map(v => <div key={v.currency} className="text-xl font-bold">{formatCurrency(v.amount, v.currency)}</div>) : <div className="text-xl font-bold text-muted-foreground">—</div>}</CardContent></Card>
+        <Card><CardHeader className="pb-2"><CardTitle className="text-sm text-muted-foreground">Today's commissions</CardTitle></CardHeader><CardContent className="space-y-1">{todayList(['commission']).length ? todayList(['commission']).map(v => <div key={v.currency} className="text-xl font-bold">{formatCurrency(v.amount, v.currency)}</div>) : <div className="text-xl font-bold text-muted-foreground">—</div>}</CardContent></Card>
+      </div>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {kpi('Customer Float Held', [...customerFunds.entries()].map(([currency, amount]) => ({ currency, amount })), Wallet, 'good')}
         {kpi('Commission Earned', commission, TrendingUp, 'good')}
@@ -475,14 +846,14 @@ function OverviewSection({ overview, totals, pendingCount, records, canManageAcc
       <Card>
         <CardHeader><CardTitle className="text-base">Recent transactions</CardTitle></CardHeader>
         <CardContent className="p-0">
-          <RecordsTable records={records} showPosting onPostRecord={onPostRecord} />
+          <RecordsTable records={records} showPosting onPostRecord={onPostRecord} onSyncExecution={onSyncExecution} onReverse={onReverse} />
         </CardContent>
       </Card>
     </div>
   )
 }
 
-function ProvidersSection({ providers, canCreate, onAdd, onEdit }: any) {
+function ProvidersSection({ providers, canCreate, canEdit, onAdd, onEdit, onViewActivity }: any) {
   const feeLabel = (type?: string | null, value?: string | null) => {
     if (!type || !value) return '—'
     return type === 'percent' ? `${value}%` : Number(value).toLocaleString()
@@ -495,19 +866,33 @@ function ProvidersSection({ providers, canCreate, onAdd, onEdit }: any) {
       </CardHeader>
       <CardContent className="p-0">
         <Table>
-          <TableHeader><TableRow><TableHead>Provider</TableHead><TableHead>Category</TableHead><TableHead>Country</TableHead><TableHead>Commission</TableHead><TableHead>Charge</TableHead><TableHead>Reference</TableHead><TableHead>Status</TableHead>{canCreate && <TableHead>{" "}</TableHead>}</TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead>Provider</TableHead><TableHead>Category</TableHead><TableHead>Country</TableHead><TableHead>Commission</TableHead><TableHead>Charge</TableHead><TableHead className="text-right">Transactions</TableHead><TableHead className="text-right">Volume</TableHead><TableHead className="text-right">Floats</TableHead><TableHead>Status</TableHead><TableHead>{" "}</TableHead></TableRow></TableHeader>
           <TableBody>
-            {providers.length === 0 && <TableRow><TableCell colSpan={canCreate ? 8 : 7} className="py-10 text-center text-muted-foreground">No providers yet — add your first mobile money or bank provider.</TableCell></TableRow>}
+            {providers.length === 0 && <TableRow><TableCell colSpan={10} className="py-10 text-center text-muted-foreground">No providers yet — add your first mobile money or bank provider.</TableCell></TableRow>}
             {providers.map((p: Provider) => (
               <TableRow key={p.id}>
-                <TableCell className="font-medium">{p.name}</TableCell>
-                <TableCell>{title(p.category)}</TableCell>
+                <TableCell className="font-medium">{p.name}{p.reference && <div className="text-xs text-muted-foreground">{p.reference}</div>}</TableCell>
+                <TableCell>{title(p.category)}{p.network && <div className="text-xs text-muted-foreground">{title(p.network)}</div>}</TableCell>
                 <TableCell>{p.country}</TableCell>
                 <TableCell>{feeLabel(p.commissionType, p.commissionValue)}</TableCell>
                 <TableCell>{feeLabel(p.chargeType, p.chargeValue)}</TableCell>
-                <TableCell className="text-muted-foreground">{p.reference || '—'}</TableCell>
+                <TableCell className="text-right">
+                  {p.transactionCount ?? 0}
+                  {p.lastActivity && <div className="text-xs text-muted-foreground">last {fmtDate(p.lastActivity)}</div>}
+                </TableCell>
+                <TableCell className="text-right">
+                  {(p.volumes || []).length
+                    ? p.volumes!.map(v => <div key={v.currency}>{formatCurrency(v.amount, v.currency)}</div>)
+                    : <span className="text-muted-foreground">—</span>}
+                </TableCell>
+                <TableCell className="text-right">{p.floatCount ?? 0}</TableCell>
                 <TableCell>{p.active === false ? <Badge variant="secondary">Inactive</Badge> : <Badge className="bg-emerald-600 hover:bg-emerald-600">Active</Badge>}</TableCell>
-                {canCreate && <TableCell><Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => onEdit(p)}>Edit</Button></TableCell>}
+                <TableCell>
+                  <div className="flex gap-1">
+                    <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => onViewActivity(p)}>Activity</Button>
+                    {canEdit && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => onEdit(p)}>Edit</Button>}
+                  </div>
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -517,7 +902,7 @@ function ProvidersSection({ providers, canCreate, onAdd, onEdit }: any) {
   )
 }
 
-function RecordsTable({ records, showPosting, onPostRecord }: any) {
+function RecordsTable({ records, showPosting, onPostRecord, onSyncExecution, onReverse }: any) {
   return (
     <Table>
       <TableHeader><TableRow>
@@ -528,16 +913,22 @@ function RecordsTable({ records, showPosting, onPostRecord }: any) {
       <TableBody>
         {records.length === 0 && <TableRow><TableCell colSpan={showPosting ? 7 : 6} className="py-10 text-center text-muted-foreground">No transactions found.</TableCell></TableRow>}
         {records.map((r: RecordRow) => (
-          <TableRow key={r.id}>
+          <TableRow key={r.id} className={r.reversedAt ? 'opacity-60' : undefined}>
             <TableCell className="whitespace-nowrap">{fmtDate(r.businessDate)}</TableCell>
-            <TableCell><div className="font-medium">{r.reference}</div>{r.description && <div className="max-w-48 truncate text-xs text-muted-foreground">{r.description}</div>}</TableCell>
+            <TableCell><div className="font-medium">{r.reference}</div>{r.counterpartyRef && <div className="text-xs text-muted-foreground">{r.counterpartyRef}</div>}{r.description && <div className="max-w-48 truncate text-xs text-muted-foreground">{r.description}</div>}{r.reversedAt && <Badge variant="outline" className="mt-1 border-rose-500/30 bg-rose-500/10 text-[10px] text-rose-600">Reversed</Badge>}{r.reversalOfId && <Badge variant="outline" className="mt-1 border-sky-500/30 bg-sky-500/10 text-[10px] text-sky-600">Reversal</Badge>}</TableCell>
             <TableCell>{kindBadge(r.kind)}</TableCell>
             <TableCell>{r.providerName || '—'}</TableCell>
             <TableCell className="text-right font-medium">{formatCurrency(Number(r.amount), r.currency)}</TableCell>
             <TableCell className="text-right">{formatCurrency(Number(r.reportAmount), r.reportCurrency)}</TableCell>
             {showPosting && <TableCell>
-              <div className="flex items-center gap-2">{postingBadge(r.postingStatus)}
-                {r.postingStatus === 'unposted' && onPostRecord && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => onPostRecord(r.id)}>Post</Button>}
+              <div className="flex flex-wrap items-center gap-2">
+                {postingBadge(r.postingStatus)}
+                {executionBadge(r.executionStatus)}
+                {r.executionMode === 'live' && ['initiating', 'pending'].includes(r.executionStatus || '') && onSyncExecution &&
+                  <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => onSyncExecution(r.id)}>Sync</Button>}
+                {r.postingStatus === 'unposted' && !r.paymentId && onPostRecord && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => onPostRecord(r.id)}>Post</Button>}
+                {onReverse && !r.reversedAt && !r.reversalOfId &&
+                  <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-rose-600" onClick={() => onReverse(r)}>Reverse</Button>}
               </div>
             </TableCell>}
           </TableRow>
@@ -547,7 +938,7 @@ function RecordsTable({ records, showPosting, onPostRecord }: any) {
   )
 }
 
-function TransactionsSection({ records, providers, filters, setFilters, pendingCount, canManageAccounts, onPostPending, postingAll, onPostRecord }: any) {
+function TransactionsSection({ records, providers, filters, setFilters, pendingCount, canManageAccounts, onPostPending, postingAll, onPostRecord, onSyncExecution, onReverse }: any) {
   return (
     <Card>
       <CardHeader className="space-y-3">
@@ -574,13 +965,13 @@ function TransactionsSection({ records, providers, filters, setFilters, pendingC
         </div>
       </CardHeader>
       <CardContent className="p-0">
-        <RecordsTable records={records} showPosting onPostRecord={onPostRecord} />
+        <RecordsTable records={records} showPosting onPostRecord={onPostRecord} onSyncExecution={onSyncExecution} onReverse={onReverse} />
       </CardContent>
     </Card>
   )
 }
 
-function CustomersSection({ customers, canCreate, onAdd, onEdit, onView }: any) {
+function CustomersSection({ customers, canCreate, canEdit, onAdd, onEdit, onView }: any) {
   const totalBalance = customers.reduce((sum: number, c: Customer) => sum + Number(c.walletBalance || 0), 0)
   return (
     <Card>
@@ -590,9 +981,9 @@ function CustomersSection({ customers, canCreate, onAdd, onEdit, onView }: any) 
       </CardHeader>
       <CardContent className="p-0">
         <Table>
-          <TableHeader><TableRow><TableHead>Customer</TableHead><TableHead>Phone</TableHead><TableHead>ID</TableHead><TableHead className="text-right">Wallet Balance</TableHead><TableHead className="text-right">Transactions</TableHead><TableHead>Status</TableHead>{canCreate && <TableHead>{" "}</TableHead>}</TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead>Customer</TableHead><TableHead>Phone</TableHead><TableHead>ID</TableHead><TableHead className="text-right">Wallet Balance</TableHead><TableHead className="text-right">Transactions</TableHead><TableHead>Status</TableHead><TableHead>{" "}</TableHead></TableRow></TableHeader>
           <TableBody>
-            {customers.length === 0 && <TableRow><TableCell colSpan={canCreate ? 7 : 6} className="py-10 text-center text-muted-foreground">No customers yet — add your first wallet customer.</TableCell></TableRow>}
+            {customers.length === 0 && <TableRow><TableCell colSpan={7} className="py-10 text-center text-muted-foreground">No customers yet — add your first wallet customer.</TableCell></TableRow>}
             {customers.map((c: Customer) => (
               <TableRow key={c.id}>
                 <TableCell className="font-medium">{c.name}</TableCell>
@@ -603,7 +994,7 @@ function CustomersSection({ customers, canCreate, onAdd, onEdit, onView }: any) 
                 <TableCell>{c.active === false ? <Badge variant="secondary">Inactive</Badge> : <Badge className="bg-emerald-600 hover:bg-emerald-600">Active</Badge>}</TableCell>
                 <TableCell className="space-x-1 text-right">
                   <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => onView(c)}>View</Button>
-                  {canCreate && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => onEdit(c)}>Edit</Button>}
+                  {canEdit && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => onEdit(c)}>Edit</Button>}
                 </TableCell>
               </TableRow>
             ))}
@@ -654,6 +1045,157 @@ function ReconciliationSection({ reconciliations, providers, recon, setRecon, sa
                   <TableCell className="text-right">{formatCurrency(Number(r.statementTotal), 'UGX')}</TableCell>
                   <TableCell className={cn('text-right font-medium', Math.abs(Number(r.difference)) > 0.01 && 'text-rose-600')}>{formatCurrency(Number(r.difference), 'UGX')}</TableCell>
                   <TableCell>{r.status === 'matched' ? <Badge className="bg-emerald-600 hover:bg-emerald-600">Matched</Badge> : <Badge variant="outline" className="border-amber-500/30 bg-amber-500/10 text-amber-600">Variance</Badge>}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
+function FloatAccountsSection({ floats, canCreate, canEdit, onAdd, onEdit, onStatement }: any) {
+  const { toast } = useToast()
+  const showActions = canEdit || Boolean(onStatement) || floats.some((f: FloatAccount) => f.merchantAccountId)
+  const [checking, setChecking] = useState<string | null>(null)
+
+  async function checkProviderBalance(f: FloatAccount) {
+    setChecking(f.id)
+    try {
+      const r = await request(`/float-accounts/${f.id}/provider-balance`)
+      toast({ title: `${f.name}: ${formatCurrency(Number(r.balance), r.currency || f.currency)}`, description: 'Live balance from the connected payment account.' })
+    } catch (e) { toast({ variant: 'destructive', title: 'Balance check failed', description: e instanceof Error ? e.message : undefined }) }
+    finally { setChecking(null) }
+  }
+
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-center justify-between">
+        <div><CardTitle className="text-base">Float Accounts</CardTitle><p className="text-sm text-muted-foreground">Pools of agent money — MoMo merchant wallets, bank accounts, tills and cash floats. Balance = opening float plus register movement.</p></div>
+        {canCreate && <Button size="sm" onClick={onAdd}><Plus className="mr-1.5 h-4 w-4" />Register float</Button>}
+      </CardHeader>
+      <CardContent className="p-0">
+        <Table>
+          <TableHeader><TableRow><TableHead>Float</TableHead><TableHead>Network</TableHead><TableHead>Account No.</TableHead><TableHead>Provider</TableHead><TableHead>Live link</TableHead><TableHead className="text-right">Opening</TableHead><TableHead className="text-right">Balance</TableHead><TableHead>Status</TableHead>{showActions && <TableHead>{' '}</TableHead>}</TableRow></TableHeader>
+          <TableBody>
+            {floats.length === 0 && <TableRow><TableCell colSpan={showActions ? 9 : 8} className="py-10 text-center text-muted-foreground">No float accounts yet — register the MoMo wallets, bank accounts or tills you operate.</TableCell></TableRow>}
+            {floats.map((f: FloatAccount) => (
+              <TableRow key={f.id}>
+                <TableCell className="font-medium">{f.name}{f.notes && <div className="max-w-48 truncate text-xs text-muted-foreground">{f.notes}</div>}</TableCell>
+                <TableCell>{title(f.network)}</TableCell>
+                <TableCell className="text-muted-foreground">{f.accountNo || '—'}</TableCell>
+                <TableCell>{f.providerName || '—'}</TableCell>
+                <TableCell>
+                  {f.merchantAccountId
+                    ? <Badge variant="outline" className={f.merchantAccountStatus === 'active' ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600' : 'border-amber-500/30 bg-amber-500/10 text-amber-600'}>{f.merchantAccountLabel || 'Linked'}{f.merchantAccountStatus !== 'active' ? ' (inactive)' : ''}</Badge>
+                    : <span className="text-muted-foreground">—</span>}
+                </TableCell>
+                <TableCell className="text-right">{formatCurrency(Number(f.openingBalance), f.currency)}</TableCell>
+                <TableCell className="text-right font-medium">{formatCurrency(Number(f.balance), f.currency)}</TableCell>
+                <TableCell>{f.active === false ? <Badge variant="secondary">Inactive</Badge> : <Badge className="bg-emerald-600 hover:bg-emerald-600">Active</Badge>}</TableCell>
+                {showActions && <TableCell>
+                  <div className="flex gap-1">
+                    {onStatement && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => onStatement(f)}>Statement</Button>}
+                    {f.merchantAccountId && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={checking === f.id} onClick={() => void checkProviderBalance(f)}>{checking === f.id ? 'Checking…' : 'Balance'}</Button>}
+                    {canEdit && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => onEdit(f)}>Edit</Button>}
+                  </div>
+                </TableCell>}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </CardContent>
+    </Card>
+  )
+}
+function DayCloseSection({ preview, counts, setCounts, closes, date, onDateChange, saving, canClose, onClose }: any) {
+  return (
+    <div className="grid gap-4 lg:grid-cols-3">
+      <Card className="lg:col-span-1">
+        <CardHeader><CardTitle className="text-base">Close the day</CardTitle><p className="text-sm text-muted-foreground">Count each float against its expected end-of-day balance. Variances flag mismatches to investigate before closing.</p></CardHeader>
+        <CardContent className="space-y-3">
+          <div className="space-y-1.5"><Label>Business date</Label><Input type="date" value={date} onChange={e => onDateChange(e.target.value)} /></div>
+          {preview === null ? <p className="text-sm text-muted-foreground">Pick a date to load expected float balances.</p> : preview.length === 0 ? <p className="text-sm text-muted-foreground">No float accounts registered for this branch.</p> : (
+            <div className="space-y-2">
+              {preview.map((f: any) => {
+                const counted = counts[f.id]
+                const variance = counted === undefined || counted === '' ? null : Math.round((Number(counted) - f.expected) * 100) / 100
+                return (
+                  <div key={f.id} className="rounded-lg border p-3">
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="font-medium">{f.name}</span>
+                      <Badge variant="outline" className="text-[10px]">{title(f.network)}</Badge>
+                    </div>
+                    <div className="mt-1 text-xs text-muted-foreground">Expected {formatCurrency(f.expected, f.currency)}</div>
+                    <Input className="mt-2 h-8" type="number" min="0" step="any" placeholder="Counted balance" value={counted ?? ''} onChange={e => setCounts((c: any) => ({ ...c, [f.id]: e.target.value }))} />
+                    {variance !== null && <div className={cn('mt-1 text-xs font-medium', Math.abs(variance) > 0.005 ? 'text-rose-600' : 'text-emerald-600')}>{variance === 0 ? 'Matches' : `Variance ${formatCurrency(variance, f.currency)}`}</div>}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+          {canClose && preview !== null && preview.length > 0 && <Button className="w-full" onClick={onClose} disabled={saving}>{saving ? 'Closing…' : 'Close this day'}</Button>}
+          {!canClose && <p className="text-xs text-muted-foreground">Closing requires the accounts permission and the day-close feature.</p>}
+        </CardContent>
+      </Card>
+      <Card className="lg:col-span-2">
+        <CardHeader><CardTitle className="text-base">Closed days</CardTitle></CardHeader>
+        <CardContent className="p-0">
+          <Table>
+            <TableHeader><TableRow><TableHead>Date</TableHead><TableHead>Status</TableHead><TableHead>Variances</TableHead><TableHead>Notes</TableHead><TableHead>Closed</TableHead></TableRow></TableHeader>
+            <TableBody>
+              {closes.length === 0 && <TableRow><TableCell colSpan={5} className="py-10 text-center text-muted-foreground">No days closed yet.</TableCell></TableRow>}
+              {closes.map((c: DayClose) => {
+                const vs = (c.variances || []).filter(v => v.variance !== null && Math.abs(v.variance) > 0.005)
+                return (
+                  <TableRow key={c.id}>
+                    <TableCell className="font-medium">{fmtDate(c.businessDate)}</TableCell>
+                    <TableCell><Badge className="bg-emerald-600 hover:bg-emerald-600">{title(c.status)}</Badge></TableCell>
+                    <TableCell>{vs.length ? <span className="text-rose-600">{vs.length} float{vs.length === 1 ? '' : 's'} off</span> : <span className="text-emerald-600">All matched</span>}</TableCell>
+                    <TableCell className="max-w-40 truncate text-muted-foreground">{c.notes || '—'}</TableCell>
+                    <TableCell className="text-muted-foreground">{fmtDate(c.createdAt)}</TableCell>
+                  </TableRow>
+                )
+              })}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
+function CommissionsSection({ rows, saving, canSettle, onSettle }: any) {
+  const pending = rows.reduce((s: number, r: CommissionRow) => s + r.pending, 0)
+  const settled = rows.reduce((s: number, r: CommissionRow) => s + r.settled, 0)
+  return (
+    <div className="grid gap-4 lg:grid-cols-3">
+      <Card className="lg:col-span-1">
+        <CardHeader><CardTitle className="text-base">Settle commissions</CardTitle><p className="text-sm text-muted-foreground">Mark pending commission earnings as paid out to each agent.</p></CardHeader>
+        <CardContent className="space-y-3">
+          <div className="grid grid-cols-2 gap-2">
+            <Card><CardContent className="pt-4"><div className="text-xs text-muted-foreground">Pending</div><div className="text-lg font-bold">{formatCurrency(pending, 'UGX')}</div></CardContent></Card>
+            <Card><CardContent className="pt-4"><div className="text-xs text-muted-foreground">Settled</div><div className="text-lg font-bold text-emerald-600">{formatCurrency(settled, 'UGX')}</div></CardContent></Card>
+          </div>
+          {canSettle
+            ? <Button className="w-full" onClick={onSettle} disabled={saving || pending <= 0}>{saving ? 'Settling…' : 'Settle all pending'}</Button>
+            : <p className="text-xs text-muted-foreground">Settling requires the accounts permission and the commission-settlement feature.</p>}
+        </CardContent>
+      </Card>
+      <Card className="lg:col-span-2">
+        <CardHeader><CardTitle className="text-base">Per-agent commissions</CardTitle></CardHeader>
+        <CardContent className="p-0">
+          <Table>
+            <TableHeader><TableRow><TableHead>Agent</TableHead><TableHead className="text-right">Entries</TableHead><TableHead className="text-right">Pending</TableHead><TableHead className="text-right">Settled</TableHead></TableRow></TableHeader>
+            <TableBody>
+              {rows.length === 0 && <TableRow><TableCell colSpan={4} className="py-10 text-center text-muted-foreground">No commission entries yet.</TableCell></TableRow>}
+              {rows.map((r: CommissionRow) => (
+                <TableRow key={r.userId || 'unknown'}>
+                  <TableCell className="font-medium">{r.userName}</TableCell>
+                  <TableCell className="text-right">{r.recordCount}</TableCell>
+                  <TableCell className="text-right">{formatCurrency(r.pending, 'UGX')}</TableCell>
+                  <TableCell className="text-right text-emerald-600">{formatCurrency(r.settled, 'UGX')}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

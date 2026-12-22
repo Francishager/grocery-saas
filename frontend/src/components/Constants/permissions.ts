@@ -492,10 +492,17 @@ export const permissions: Permission[] = [
   { id: 'canEditChartOfAccounts', name: 'Edit Chart of Accounts', description: 'Edit or deactivate normal ledger accounts and account categories', category: 'accounting', accessesBusinessData: true },
 
   // Financial Services (agent banking / mobile money)
-  { id: 'canViewFinancialServices', name: 'View Financial Services', description: 'Open the agent banking register, providers, transactions, and reports', category: 'financial_services', accessesBusinessData: true },
+  { id: 'canViewFinancialServices', name: 'View Financial Services', description: 'Open the agent banking register, providers, transactions, float accounts, and reports', category: 'financial_services', accessesBusinessData: true },
   { id: 'canCreateFinancialProvider', name: 'Add Financial Services Providers', description: 'Register banks, mobile money operators, and other providers', category: 'financial_services', accessesBusinessData: true },
+  { id: 'canEditFinancialProvider', name: 'Edit Financial Services Providers', description: 'Update provider details, fees, references, and active status', category: 'financial_services', accessesBusinessData: true },
   { id: 'canCreateFinancialServiceRecord', name: 'Record Financial Services Transactions', description: 'Record deposits, withdrawals, transfers, bill payments, commissions, income, and expenses', category: 'financial_services', accessesBusinessData: true },
-  { id: 'canManageFinancialServicesAccounts', name: 'Manage Financial Services Accounts', description: 'Map ledger accounts for auto-posting and post records to the books', category: 'financial_services', accessesBusinessData: true },
+  { id: 'canEditFinancialServiceRecord', name: 'Update Financial Services Transactions', description: 'Sync live payment execution status on Financial Services records', category: 'financial_services', accessesBusinessData: true },
+  { id: 'canCreateFinancialServiceCustomer', name: 'Add Financial Services Customers', description: 'Register customers and open their agent-banking wallets', category: 'financial_services', accessesBusinessData: true },
+  { id: 'canEditFinancialServiceCustomer', name: 'Edit Financial Services Customers', description: 'Update customer contact details and wallet status', category: 'financial_services', accessesBusinessData: true },
+  { id: 'canCreateFinancialServiceFloat', name: 'Register Financial Services Float', description: 'Register MoMo wallets, bank accounts, tills, and cash floats with opening balances', category: 'financial_services', accessesBusinessData: true },
+  { id: 'canEditFinancialServiceFloat', name: 'Edit Financial Services Float', description: 'Update float account details, links, notes, and active status', category: 'financial_services', accessesBusinessData: true },
+  { id: 'canCreateFinancialServiceReconciliation', name: 'Create Financial Services Reconciliations', description: 'Match register activity against provider statements for a period', category: 'financial_services', accessesBusinessData: true },
+  { id: 'canEditFinancialServicesAccounts', name: 'Manage Financial Services Ledger Accounts', description: 'Map ledger accounts for auto-posting and post records to the books', category: 'financial_services', accessesBusinessData: true },
 
   // Transaction Accounts & Cash Movements
   { id: 'canViewTransactionAccount', name: 'View Transaction Accounts', description: 'View cash, safe, bank, mobile money, and card transaction accounts', category: 'transactions', accessesBusinessData: true },

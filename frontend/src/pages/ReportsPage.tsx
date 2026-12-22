@@ -822,7 +822,13 @@ const CATEGORIES: ReportCategory[] = [
           const data = await reportsApiV2.financialServicesReports(params)
           return (data?.floatByDay || []).map((d: any) => ({ ...d, net: Number(d.net) || 0 }))
         },
-        columns: [dateCol('day', 'Date'), textCol('provider', 'Provider'), textCol('currency', 'Currency'), currencyCol('deposits', 'Deposits In'), currencyCol('payouts', 'Payouts Out'), currencyCol('commissions', 'Commissions'), currencyCol('net', 'Net Float')] },
+        columns: [dateCol('day', 'Date'), textCol('provider', 'Provider'), textCol('currency', 'Currency'), currencyCol('deposits', 'Customer Deposits'), currencyCol('withdrawals', 'Customer Withdrawals'), currencyCol('bill_payments', 'Bill Payments'), currencyCol('earnings', 'Earnings'), currencyCol('expenses', 'Expenses'), currencyCol('net', 'Net Wallet Movement')] },
+      { id: 'fsFloatBalances', label: 'Float Account Balances', renderType: 'table', showBranchFilter: true,
+        apiFn: async (params) => {
+          const data = await reportsApiV2.financialServicesReports(params)
+          return (data?.floats || []).map((f: any) => ({ name: f.name, network: f.network, provider: f.providerName || '—', linked: f.merchantAccountLabel || '—', currency: f.currency, opening: Number(f.openingBalance) || 0, balance: Number(f.balance) || 0 }))
+        },
+        columns: [textCol('name', 'Float Account'), textCol('network', 'Network'), textCol('provider', 'Provider'), textCol('linked', 'Live Link'), textCol('currency', 'Currency'), currencyCol('opening', 'Opening'), currencyCol('balance', 'Balance')] },
       { id: 'fsWallets', label: 'Customer Wallet Balances', renderType: 'table', showBranchFilter: true,
         apiFn: async (params) => {
           const data = await reportsApiV2.financialServicesReports(params)

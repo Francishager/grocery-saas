@@ -1,7 +1,7 @@
 import { Router } from "express";
 import prisma from "../src/db.js";
 import { authenticateToken, requirePermission, loadUserPermissions } from "../middleware/auth.js";
-import { requireFeature } from "../middleware/featureCheck.js";
+import { requireFeature, requireAnyFeature } from "../middleware/featureCheck.js";
 import { notifyOwnerOfDailySalesSummary, notifyOwnerOfExpiringProducts } from "../src/utils/notifications.js";
 import { sendNotificationToUser, sendNotificationToTenant } from "../src/services/fcm.js";
 import { canViewPropertyNotification, filterPropertyManagementNotifications, isPropertyManagementNotification, tenantHasPropertyManagement } from "../src/utils/propertyFeatureAccess.js";
@@ -44,7 +44,7 @@ router.get("/advisor-tips", authenticateToken, requirePermission("canUseBusiness
 });
 
 // Create notification (internal use)
-router.post("/", authenticateToken, requirePermission("canCreateCommunication"), requireFeature("communication"), async (req, res) => {
+router.post("/", authenticateToken, requirePermission("canCreateCommunication"), requireAnyFeature(["communication", "communication.notifications"]), async (req, res) => {
   try {
     const tenantId = req.user.tenantId || req.user.tenant_id;
     const { userId, channel = "in_app", title, message, type = "info", metadata } = req.body;

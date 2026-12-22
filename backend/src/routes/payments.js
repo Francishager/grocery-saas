@@ -6,25 +6,18 @@ import { handleBranchError, resolveBranchScope } from '../utils/branchAccess.js'
 import { auditLog } from '../utils/audit.js';
 import {
   applyMobilePaymentCallback,
-  applyProviderWebhook,
   buildQrPayload,
-  cancelPayment,
   createMerchantAccount,
   expireStalePayments,
-  getPayment,
-  initiatePayment,
   listDevices,
   listMerchantAccounts,
-  listPayments,
   listAdapters,
-  paymentSummary,
   reconciliationData,
-  refreshPaymentStatus,
-  refundPayment,
   registerDevice,
   updateMerchantAccount,
   validateMerchantAccount,
 } from '../services/payments/orchestrator.js';
+import * as pay from '../services/payments/payService.js';
 import { PUBLIC_PAYMENT_STATUSES } from '../services/payments/orchestrator.js';
 import {
   createPaymentInvoice,
@@ -48,7 +41,7 @@ const asyncHandler = (fn) => (req, res, next) => Promise.resolve(fn(req, res, ne
 // Mounted BEFORE tenant auth — providers call this directly. The tenant-scoped
 // URL is the one merchants should configure in their gateway dashboard.
 const handleProviderWebhook = asyncHandler(async (req, res) => {
-  const result = await applyProviderWebhook({
+  const result = await pay.handleProviderWebhook({
     provider: req.params.provider,
     payload: req.body,
     headers: req.headers,
@@ -206,7 +199,7 @@ async function initiateInvoicePayment(req, res, { forceSoftPos = false } = {}) {
   const body = req.body || {};
   const capacity = await invoiceCollectionCapacity(prisma, invoice);
   const amount = body.amount ?? body.amountToCollect ?? capacity.remaining;
-  const { payment, deduplicated } = await initiatePayment({
+  const { payment, deduplicated } = await pay.collect({
     tenantId: scope?.tenantId || req.tenantId,
     branchId: scope?.branchId || body.branchId || invoice.branchId || null,
     userId: req.user?.id,
@@ -281,7 +274,7 @@ router.post('/devices', requireAnyPermission(['canCreatePaymentAccount', 'canEdi
 // ---------- Payments ----------
 router.get('/payments', requirePermission('canViewPayments'), asyncHandler(async (req, res) => {
   const scope = await resolveBranchScope(prisma, req, { source: 'query' }).catch(() => null);
-  const result = await listPayments(scope?.tenantId || req.tenantId, {
+  const result = await pay.searchPayments(scope?.tenantId || req.tenantId, {
     status: req.query.status,
     method: req.query.method,
     provider: req.query.provider,
@@ -296,13 +289,13 @@ router.get('/payments', requirePermission('canViewPayments'), asyncHandler(async
 }));
 
 router.get('/payments/summary', requirePermission('canViewPayments'), asyncHandler(async (req, res) => {
-  res.json(await paymentSummary(req.tenantId, { from: req.query.from || null, to: req.query.to || null }));
+  res.json(await pay.summarize(req.tenantId, { from: req.query.from || null, to: req.query.to || null }));
 }));
 
 router.post('/payments/initiate', initiateLimiter, requirePermission('canCreatePayments'), asyncHandler(async (req, res) => {
   const scope = await resolveBranchScope(prisma, req, { source: 'body' }).catch(() => null);
   const body = req.body || {};
-  const { payment, deduplicated } = await initiatePayment({
+  const { payment, deduplicated } = await pay.collect({
     tenantId: scope?.tenantId || req.tenantId,
     branchId: scope?.branchId || body.branchId || null,
     userId: req.user?.id,
@@ -335,11 +328,11 @@ router.post('/payments/initiate', initiateLimiter, requirePermission('canCreateP
 }));
 
 router.get('/payments/:id', requirePermission('canViewPayments'), asyncHandler(async (req, res) => {
-  let payment = await getPayment(req.tenantId, req.params.id);
+  let payment = await pay.findPayment(req.tenantId, req.params.id);
   if (!payment) return res.status(404).json({ error: 'Payment not found' });
   // Opportunistic status refresh for non-terminal payments.
   if (!['SUCCESSFUL', 'SETTLED', 'FAILED', 'EXPIRED', 'CANCELLED', 'REVERSED', 'REFUNDED'].includes(payment.status)) {
-    payment = await refreshPaymentStatus(req.tenantId, req.params.id) || payment;
+    payment = await pay.syncStatus(req.tenantId, req.params.id) || payment;
   }
   const events = await prisma.paymentEvent.findMany({
     where: { paymentId: payment.id },
@@ -351,7 +344,7 @@ router.get('/payments/:id', requirePermission('canViewPayments'), asyncHandler(a
 }));
 
 router.get('/payments/:id/status', requirePermission('canViewPayments'), asyncHandler(async (req, res) => {
-  const payment = await refreshPaymentStatus(req.tenantId, req.params.id);
+  const payment = await pay.syncStatus(req.tenantId, req.params.id);
   if (!payment) return res.status(404).json({ error: 'Payment not found' });
   res.json({
     id: payment.id,
@@ -368,14 +361,14 @@ router.get('/payments/:id/status', requirePermission('canViewPayments'), asyncHa
 }));
 
 router.post('/payments/:id/cancel', requirePermission('canCreatePayments'), asyncHandler(async (req, res) => {
-  const payment = await cancelPayment(req.tenantId, req.params.id, { userId: req.user?.id, reason: req.body?.reason || null });
+  const payment = await pay.cancel(req.tenantId, req.params.id, { userId: req.user?.id, reason: req.body?.reason || null });
   if (!payment) return res.status(404).json({ error: 'Payment not found' });
   res.json({ payment });
 }));
 
 router.post('/payments/:id/refund', requirePermission('canRefundPayments'), asyncHandler(async (req, res) => {
   try {
-    const result = await refundPayment(req.tenantId, req.params.id, {
+    const result = await pay.refund(req.tenantId, req.params.id, {
       amount: req.body?.amount ?? null,
       reason: req.body?.reason || null,
       userId: req.user?.id,
@@ -393,7 +386,7 @@ router.post('/payments/:id/refund', requirePermission('canRefundPayments'), asyn
 
 // QR payload for merchant-presented QR payments
 router.get('/payments/:id/qr', requirePermission('canViewPayments'), asyncHandler(async (req, res) => {
-  const payment = await getPayment(req.tenantId, req.params.id);
+  const payment = await pay.findPayment(req.tenantId, req.params.id);
   if (!payment) return res.status(404).json({ error: 'Payment not found' });
   const payload = payment.qrPayload || buildQrPayload(payment);
   res.json({
@@ -429,10 +422,10 @@ router.post('/payments/:id/simulate', requirePermission('canCreatePayments'), as
   if (process.env.NODE_ENV === 'production' && process.env.PAYMENTS_ENABLE_MOCK !== 'true') {
     return res.status(404).json({ error: 'Not found' });
   }
-  const payment = await getPayment(req.tenantId, req.params.id);
+  const payment = await pay.findPayment(req.tenantId, req.params.id);
   if (!payment) return res.status(404).json({ error: 'Payment not found' });
   if (payment.adapter !== 'mock') return res.status(400).json({ error: 'Only sandbox payments can be simulated' });
-  const result = await applyProviderWebhook({
+  const result = await pay.handleProviderWebhook({
     provider: 'mock',
     payload: {
       reference: payment.reference,

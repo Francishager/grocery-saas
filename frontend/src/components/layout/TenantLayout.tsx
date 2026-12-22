@@ -191,7 +191,8 @@ const navItems = [
   { to: '/tenant/hr', label: 'HR Management', icon: Users, feature: 'hr', permission: 'canViewHR', isHR: true },
   { to: '/tenant/communication', label: 'Communication', icon: Bell, feature: 'communication', permission: 'canViewCommunication' },
   { to: '/tenant/integrations', label: 'Integrations', icon: Plug, feature: 'integrations', permission: 'canViewSettings' },
-  { to: '/tenant/payments', label: 'JibuSales Pay', icon: CreditCard, feature: 'jibusales_pay', permission: 'canViewPayments' },
+  // JibuSales Pay is invisible infrastructure — it powers live Financial Services
+  // execution but has no tenant-facing navigation entry.
   { to: '/tenant/reports', label: 'Reports', icon: TrendingUp, feature: ['reports', 'restaurant.reports', 'bar.reports'], permission: GRANULAR_REPORT_PERMISSION_KEYS, isReports: true },
   { to: '/tenant/audit', label: 'Audit Log', icon: ClipboardList, feature: 'audit', permission: 'canViewAuditReport' },
   { to: '/tenant/settings', label: 'Business Settings', icon: Settings, permission: 'canViewSettings', feature: 'settings', isSettings: true },
@@ -417,10 +418,13 @@ const accountingSubItems = [
 
 const financialServicesSubItems = [
   { to: '/tenant/financial-services/overview', label: 'Dashboard', icon: LayoutDashboard, feature: 'financial_services', permission: 'canViewFinancialServices' },
-  { to: '/tenant/financial-services/providers', label: 'Providers', icon: Building2, feature: 'financial_services.providers', permission: ['canViewFinancialServices', 'canCreateFinancialProvider'] },
-  { to: '/tenant/financial-services/transactions', label: 'Transactions', icon: ArrowRightLeft, feature: 'financial_services.transactions', permission: 'canViewFinancialServices' },
-  { to: '/tenant/financial-services/customers', label: 'Customers', icon: Users, feature: 'financial_services.customers', permission: 'canViewFinancialServices' },
-  { to: '/tenant/financial-services/reconciliation', label: 'Reconciliation', icon: ClipboardCheck, feature: 'financial_services.reconciliation', permission: ['canViewFinancialServices', 'canManageFinancialServicesAccounts'] },
+  { to: '/tenant/financial-services/providers', label: 'Providers', icon: Building2, feature: 'financial_services.providers', permission: ['canViewFinancialServices', 'canCreateFinancialProvider', 'canEditFinancialProvider'] },
+  { to: '/tenant/financial-services/transactions', label: 'Transactions', icon: ArrowRightLeft, feature: 'financial_services.transactions', permission: ['canViewFinancialServices', 'canCreateFinancialServiceRecord', 'canEditFinancialServiceRecord'] },
+  { to: '/tenant/financial-services/customers', label: 'Customers', icon: Users, feature: 'financial_services.customers', permission: ['canViewFinancialServices', 'canCreateFinancialServiceCustomer', 'canEditFinancialServiceCustomer'] },
+  { to: '/tenant/financial-services/reconciliation', label: 'Reconciliation', icon: ClipboardCheck, feature: 'financial_services.reconciliation', permission: ['canViewFinancialServices', 'canCreateFinancialServiceReconciliation', 'canEditFinancialServicesAccounts'] },
+  { to: '/tenant/financial-services/float', label: 'Float Accounts', icon: Wallet, feature: 'financial_services.float_accounts', permission: ['canViewFinancialServices', 'canCreateFinancialServiceFloat', 'canEditFinancialServiceFloat'] },
+  { to: '/tenant/financial-services/dayclose', label: 'Day Close', icon: ClipboardCheck, feature: 'financial_services.day_close', permission: ['canViewFinancialServices', 'canEditFinancialServicesAccounts'] },
+  { to: '/tenant/financial-services/commissions', label: 'Commissions', icon: BadgeDollarSign, feature: 'financial_services.commissions', permission: ['canViewFinancialServices', 'canEditFinancialServicesAccounts'] },
 ]
 
 const hrAccountingSubItems = [

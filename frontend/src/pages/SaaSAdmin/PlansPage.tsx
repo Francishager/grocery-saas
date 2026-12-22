@@ -3,7 +3,7 @@ import { apiFetch } from '../../lib/api'
 import React, { useState, useEffect } from 'react'
 import { usePagination } from '@/hooks/usePagination'
 import { Pagination } from '@/components/Pagination'
-import { applyFeatureBranchSelection, buildFeatureEntitlementTree, FeatureEntitlementTree } from '@/components/FeatureEntitlementTree'
+import { applyFeatureBranchSelection, buildFeatureEntitlementTree, isStandaloneFeatureBranch, FeatureEntitlementTree } from '@/components/FeatureEntitlementTree'
 import { CreditCard, Plus, Edit, Trash2, Loader2, RefreshCw, Save, X, LayoutDashboard, ShoppingCart, Package, Users, Building2, DollarSign, FileText, Briefcase, BarChart3, Clock, Wrench, GitBranch, MessageSquare, Settings, ClipboardList, UtensilsCrossed } from 'lucide-react'
 
 interface PlanFeatureRow {
@@ -472,7 +472,7 @@ export const PlansPage: React.FC = () => {
       const allowedNames = featureOptions
         .filter(feature => !isLegacyFeature(feature.name) || (editingId && selected.has(feature.name)))
         .map(feature => feature.name)
-      const next = applyFeatureBranchSelection(allowedNames, selected, names, checked)
+      const next = applyFeatureBranchSelection(allowedNames, selected, names, checked, { cascadeAncestors: !isStandaloneFeatureBranch(names) })
       return { ...current, features: Array.from(next).join(', ') }
     })
   }

@@ -1,6 +1,6 @@
 import { appNotify, appConfirm } from '@/lib/appFeedback'
 import { apiFetch } from '../../lib/api'
-import { applyFeatureBranchSelection, buildFeatureEntitlementTree, FeatureEntitlementTree } from '@/components/FeatureEntitlementTree'
+import { applyFeatureBranchSelection, buildFeatureEntitlementTree, isStandaloneFeatureBranch, FeatureEntitlementTree } from '@/components/FeatureEntitlementTree'
 import React, { useState, useEffect, useCallback } from 'react'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import {
@@ -206,6 +206,7 @@ export const TenantDetailPage: React.FC = () => {
       allNames.filter(name => detail.allFeatures[name]?.enabled),
       names,
       enabled,
+      { cascadeAncestors: !isStandaloneFeatureBranch(names) },
     )
     const changed = allNames.filter(name => selected.has(name) !== Boolean(detail.allFeatures[name]?.enabled))
     if (!changed.length) return

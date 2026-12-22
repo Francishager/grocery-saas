@@ -1591,8 +1591,15 @@ model UserPermission {
   // Financial Services
   canViewFinancialServices               Boolean  @default(false)
   canCreateFinancialProvider             Boolean  @default(false)
+  canEditFinancialProvider               Boolean  @default(false)
   canCreateFinancialServiceRecord        Boolean  @default(false)
-  canManageFinancialServicesAccounts     Boolean  @default(false)
+  canEditFinancialServiceRecord          Boolean  @default(false)
+  canCreateFinancialServiceCustomer      Boolean  @default(false)
+  canEditFinancialServiceCustomer        Boolean  @default(false)
+  canCreateFinancialServiceFloat         Boolean  @default(false)
+  canEditFinancialServiceFloat           Boolean  @default(false)
+  canCreateFinancialServiceReconciliation Boolean @default(false)
+  canEditFinancialServicesAccounts       Boolean  @default(false)
   // Accounting
   canViewAccounting                      Boolean  @default(false)
   canCreateAccounting                    Boolean  @default(false)

@@ -4,6 +4,7 @@ import { getAdapter, listAdapters, adapterSupports } from './registry.js';
 import { decryptCredentials, encryptCredentials } from './credentialCrypto.js';
 import { invoiceCollectionCapacity, settlePaymentInvoice } from './paymentInvoices.js';
 import { postPaymentIntentJournal, retryPaymentLedger } from './paymentAccounting.js';
+import { syncFinancialServiceRecordExecution } from '../financialServiceExecutionService.js';
 
 // =====================================================
 // JibuSales Pay — payment orchestrator
@@ -117,13 +118,21 @@ async function afterSuccessfulTransition(client, payment, { source = 'system', p
   await applySaleCollection(client, current, { source }).catch((error) => {
     console.error('Failed to apply sale collection for payment', current?.id, error?.message || error);
   });
-  await postPaymentIntentJournal(client, {
-    tenantId: current.tenantId,
-    branchId: current.branchId,
-    userId: current.createdByUserId,
-    payment: current,
-    providerLabel: current.provider || current.adapter,
-  });
+  if (current.metadata?.financialServiceRecordId) {
+    // Agent-banking records post their own journal (agent float / customer
+    // funds) — the generic payment-collection journal must not double-post.
+    await syncFinancialServiceRecordExecution(current, { userId: current.createdByUserId }).catch((error) => {
+      console.error('Financial Services execution sync failed', current?.id, error?.message || error);
+    });
+  } else {
+    await postPaymentIntentJournal(client, {
+      tenantId: current.tenantId,
+      branchId: current.branchId,
+      userId: current.createdByUserId,
+      payment: current,
+      providerLabel: current.provider || current.adapter,
+    });
+  }
   return current;
 }
 
@@ -494,6 +503,121 @@ export async function initiatePayment({
     const { payment: transitioned } = await transitionStatus(failed, 'FAILED', {
       source: 'api',
       payload: { reason: String(error?.message || 'Payment initiation failed').slice(0, 300) },
+    });
+    transitioned._initiationError = error?.message;
+    return { payment: transitioned, deduplicated: false };
+  }
+}
+
+// Disbursement rail — sends money OUT to a customer (agent-banking payouts,
+// refunds to wallets). Mirrors initiatePayment but has no invoice/sale linkage
+// and calls the adapter's payout capability instead of a collection charge.
+export async function initiatePayout({
+  tenantId, branchId = null, userId = null, accountId = null,
+  amount, currency = null, country = null,
+  msisdn = null, customerName = null, customerPhone = null,
+  description = null, customerId = null, idempotencyKey = null, metadata = {},
+}) {
+  const normalizedAmount = Number(amount);
+  if (!Number.isFinite(normalizedAmount) || normalizedAmount <= 0) {
+    const error = new Error('A valid payout amount is required');
+    error.code = 'INVALID_AMOUNT';
+    throw error;
+  }
+  if (!msisdn && !customerPhone) {
+    const error = new Error('A destination phone number is required for mobile money payouts');
+    error.code = 'MSISDN_REQUIRED';
+    throw error;
+  }
+  if (idempotencyKey) {
+    const existing = await prisma.paymentTransaction.findFirst({
+      where: { tenantId, idempotencyKey: String(idempotencyKey) },
+    });
+    if (existing) return { payment: existing, deduplicated: true };
+  }
+
+  const probeAccount = accountId
+    ? await prisma.merchantPaymentAccount.findFirst({ where: { id: accountId, tenantId } })
+    : null;
+  const effectiveCountry = country || probeAccount?.country || null;
+  const effectiveCurrency = currency || probeAccount?.currency || null;
+  const account = await resolvePaymentAccount({
+    tenantId, accountId, method: 'mobile_money', country: effectiveCountry, currency: effectiveCurrency,
+  });
+  const adapter = getAdapter(account.adapter);
+  if (typeof adapter.payout !== 'function') {
+    const error = new Error(`${adapter.name || account.adapter} does not support payouts yet`);
+    error.code = 'PAYOUT_NOT_SUPPORTED';
+    throw error;
+  }
+  const resolvedCountry = effectiveCountry || account.country || 'UG';
+  const resolvedCurrency = effectiveCurrency || account.currency || 'UGX';
+  customerPhone = customerPhone || msisdn || null;
+
+  const payment = await prisma.paymentTransaction.create({
+    data: {
+      tenantId,
+      branchId: branchId || account.branchId || null,
+      accountId: account.id,
+      createdByUserId: userId || null,
+      reference: newReference(),
+      idempotencyKey: idempotencyKey ? String(idempotencyKey) : null,
+      provider: account.provider,
+      adapter: account.adapter,
+      method: 'mobile_money',
+      channel: 'api',
+      railType: 'payout',
+      country: String(resolvedCountry).toUpperCase(),
+      currency: String(resolvedCurrency).toUpperCase(),
+      amount: normalizedAmount,
+      status: 'CREATED',
+      msisdn: msisdn ? String(msisdn) : (customerPhone ? String(customerPhone) : null),
+      customerName,
+      customerPhone,
+      description,
+      customerId,
+      metadata: metadata || {},
+      nextPollAt: new Date(Date.now() + 15_000),
+    },
+  });
+  await recordEvent(payment, { type: 'status_change', toStatus: 'CREATED', source: 'api', payload: { railType: 'payout' } });
+
+  const credentials = decryptAccountCredentials(account);
+  try {
+    const result = await adapter.payout({ payment, account, credentials });
+    const mappedStatus = ['PENDING', 'CUSTOMER_ACTION_REQUIRED', 'PROCESSING', 'AUTHORIZED', 'SUCCESSFUL', 'FAILED'].includes(result?.status)
+      ? result.status
+      : 'PENDING';
+    const updated = await prisma.paymentTransaction.update({
+      where: { id: payment.id },
+      data: {
+        providerPaymentId: result?.providerPaymentId ? String(result.providerPaymentId) : null,
+        providerRef: result?.providerRef ? String(result.providerRef) : payment.reference,
+        feeAmount: result?.feeAmount != null ? Number(result.feeAmount) : null,
+        gatewayFeeAmount: result?.gatewayFeeAmount ?? (result?.feeAmount != null ? Number(result.feeAmount) : null),
+        metadata: {
+          ...(payment.metadata || {}),
+          ...(result?.raw != null ? { providerResponse: result.raw } : {}),
+        },
+      },
+    });
+    const { payment: transitioned } = await transitionStatus(updated, mappedStatus, {
+      source: 'api',
+      payload: {
+        provider: account.provider,
+        providerPaymentId: updated.providerPaymentId,
+        railType: 'payout',
+      },
+    });
+    return { payment: transitioned, deduplicated: false };
+  } catch (error) {
+    const failed = await prisma.paymentTransaction.update({
+      where: { id: payment.id },
+      data: { failureReason: String(error?.message || 'Payout initiation failed').slice(0, 500) },
+    });
+    const { payment: transitioned } = await transitionStatus(failed, 'FAILED', {
+      source: 'api',
+      payload: { reason: String(error?.message || 'Payout initiation failed').slice(0, 300), railType: 'payout' },
     });
     transitioned._initiationError = error?.message;
     return { payment: transitioned, deduplicated: false };

@@ -15,7 +15,7 @@ import { allocateSaleTaxToItems } from "../utils/saleTaxAllocation.js";
 import { computeSaleTax } from "../utils/taxEngine.js";
 import { loadActivePromotions, applyPromotionsToItems } from "../utils/promotionEngine.js";
 import { cashSaleRecognitionLines, saleRecognitionLines, getReceivablesAccountingConfig, postReceivablesJournal } from '../services/receivablesAccountingService.js';
-import { initiatePayment, resolvePaymentAccount } from '../services/payments/orchestrator.js';
+import * as pay from '../services/payments/payService.js';
 import { customerProfileAccess, customerProfilePayload } from '../utils/customerProfileAccess.js';
 import { customerPaymentDisplayReference } from '../utils/customerPaymentReference.js';
 import { getRateToBase, normalizeCurrencyCode } from '../services/currencyRates.js';
@@ -747,7 +747,7 @@ router.post("/checkout", authenticateToken, blockPlatformStaffFromTenantData, re
         return res.status(400).json({ error: 'Customer phone number is required for mobile money collection.' });
       }
       try {
-        const account = await resolvePaymentAccount({ tenantId: scope.tenantId, accountId: gw.accountId || null, method: gwMethod, channel: gwChannel, currency: fx.baseCurrency });
+        const account = await pay.resolveAccount({ tenantId: scope.tenantId, accountId: gw.accountId || null, method: gwMethod, channel: gwChannel, currency: fx.baseCurrency });
         gatewayPlan = { method: gwMethod, channel: gwChannel, msisdn: gwMsisdn || null, accountId: account.id };
       } catch (err) {
         return res.status(409).json({ error: err?.message || 'No active payment provider can collect this sale.', code: err?.code || 'NO_PAYMENT_ACCOUNT' });
@@ -902,7 +902,7 @@ router.post("/checkout", authenticateToken, blockPlatformStaffFromTenantData, re
     let paymentError = null;
     if (isGatewaySale && gatewayPlan) {
       try {
-        const result = await initiatePayment({
+        const result = await pay.collect({
           tenantId: scope.tenantId,
           branchId: scope.branchId || null,
           userId,

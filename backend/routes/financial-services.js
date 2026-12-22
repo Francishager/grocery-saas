@@ -9,16 +9,19 @@ import {
   getFinancialServicesAccountingConfig,
   saveFinancialServicesAccountingConfig,
   ensureFinancialServicesLedgerSetup,
-  financialServiceRecordLines,
-  postFinancialServiceJournal,
   autoPostFinancialServiceRecord,
+  postFinancialServiceFloatOpening,
 } from '../src/services/financialServicesAccountingService.js';
 import { openCustomerWallet, getCustomerWalletBalance } from '../src/services/customerWalletService.js';
+import * as pay from '../src/services/payments/payService.js';
+import { syncFinancialServiceRecordExecution, postFinancialServiceRecordCore } from '../src/services/financialServiceExecutionService.js';
 
 const router = Router();
 router.use(authenticateToken, requireFeature('financial_services'));
 const fail = (res, error) => res.status(error.statusCode || 500).json({ error: error.statusCode ? error.message : 'Financial Services request could not be completed.' });
 const bad = message => Object.assign(new Error(message), { statusCode: 400 });
+const notifyAgent = (tenantId, userId, title, message, type = 'success', metadata = {}) =>
+  prisma.notification.create({ data: { tenantId, userId, channel: 'in_app', title, message, type, metadata } }).catch(() => {});
 const categories = ['bank', 'mobile_money', 'transfer', 'bill_payment', 'other'];
 const kinds = ['deposit', 'withdrawal', 'transfer', 'bill_payment', 'commission', 'income', 'expense'];
 const currency = value => {
@@ -50,6 +53,10 @@ const branchCond = (alias, scope) => Prisma.sql`(${scope.branchId}::text IS NULL
 const recordSelect = `r.*, p.name AS "providerName"`;
 const recordFrom = `financial_service_records r LEFT JOIN financial_service_providers p ON p.id = r."providerId" AND p."tenantId" = r."tenantId"`;
 const customerFundsKinds = new Set(['deposit', 'withdrawal', 'bill_payment']);
+const optionalAmount = value => {
+  if (value === undefined || value === null || value === '') return null;
+  return amount(value).toFixed(6);
+};
 const feeTypes = ['percent', 'fixed'];
 
 const providerFees = (body = {}) => {
@@ -80,38 +87,67 @@ const computeFees = (provider, base) => {
 router.get('/providers', requirePermission('canViewFinancialServices'), async (req, res) => {
   try {
     const s = await branchScope(req);
-    const rows = await prisma.$queryRaw`SELECT * FROM financial_service_providers WHERE "tenantId" = ${s.tenantId} AND ${branchCond('', s)} ORDER BY name`;
-    res.json(rows);
+    const [rows, activity, volumes, floats] = await Promise.all([
+      prisma.$queryRaw`SELECT * FROM financial_service_providers WHERE "tenantId" = ${s.tenantId} AND ${branchCond('', s)} ORDER BY name`,
+      prisma.$queryRaw`SELECT "providerId", COUNT(*)::int AS "transactionCount", MAX("businessDate")::text AS "lastActivity"
+        FROM financial_service_records WHERE "tenantId" = ${s.tenantId} AND ${branchCond('', s)} GROUP BY "providerId"`,
+      prisma.$queryRaw`SELECT "providerId", "reportCurrency" AS currency, COALESCE(SUM("reportAmount"),0)::float AS amount
+        FROM financial_service_records WHERE "tenantId" = ${s.tenantId} AND ${branchCond('', s)} GROUP BY "providerId", "reportCurrency"`,
+      prisma.$queryRaw`SELECT f."providerId", COUNT(*)::int AS count FROM financial_service_float_accounts f
+        WHERE f."tenantId" = ${s.tenantId} AND ${branchCond('f', s)} AND f."providerId" IS NOT NULL GROUP BY f."providerId"`,
+    ]);
+    const actMap = new Map(activity.map(a => [a.providerId, a]));
+    const volMap = new Map();
+    for (const v of volumes) {
+      const list = volMap.get(v.providerId) || [];
+      list.push({ currency: v.currency, amount: Number(v.amount) || 0 });
+      volMap.set(v.providerId, list);
+    }
+    const floatMap = new Map(floats.map(f => [f.providerId, f.count]));
+    res.json(rows.map(p => ({
+      ...p,
+      transactionCount: actMap.get(p.id)?.transactionCount || 0,
+      lastActivity: actMap.get(p.id)?.lastActivity || null,
+      volumes: volMap.get(p.id) || [],
+      floatCount: floatMap.get(p.id) || 0,
+    })));
   } catch (e) { fail(res, e); }
 });
 
 router.post('/providers', requireFeature('financial_services.providers'), requirePermission('canCreateFinancialProvider'), async (req, res) => {
   try {
     const s = await branchScope(req);
-    const { name, category, country, reference, notes } = req.body;
+    const { name, category, country, network, reference, notes, dailyLimit } = req.body;
     if (!String(name || '').trim() || !categories.includes(category) || !/^[A-Z]{2}$/.test(String(country || ''))) throw bad('Enter a provider name, category and two-letter country code.');
+    if (network && !floatNetworks.includes(network)) throw bad('Choose a valid provider network.');
     const fees = providerFees(req.body);
+    const limit = optionalAmount(dailyLimit);
     const id = randomUUID();
-    await prisma.$executeRaw`INSERT INTO financial_service_providers (id,"tenantId","branchId",name,category,country,reference,notes,"commissionType","commissionValue","chargeType","chargeValue") VALUES (${id},${s.tenantId},${s.branchId},${String(name).trim()},${category},${country},${reference || null},${notes || null},${fees.commissionType},${fees.commissionValue},${fees.chargeType},${fees.chargeValue})`;
+    await prisma.$executeRaw`INSERT INTO financial_service_providers (id,"tenantId","branchId",name,category,country,network,reference,notes,"commissionType","commissionValue","chargeType","chargeValue","dailyLimit") VALUES (${id},${s.tenantId},${s.branchId},${String(name).trim()},${category},${country},${network || null},${reference || null},${notes || null},${fees.commissionType},${fees.commissionValue},${fees.chargeType},${fees.chargeValue},${limit}::numeric)`;
     res.status(201).json({ id });
   } catch (e) { fail(res, e); }
 });
 
-router.patch('/providers/:id', requireFeature('financial_services.providers'), requirePermission('canCreateFinancialProvider'), async (req, res) => {
+router.patch('/providers/:id', requireFeature('financial_services.providers'), requirePermission('canEditFinancialProvider'), async (req, res) => {
   try {
     const s = await branchScope(req);
     const rows = await prisma.$queryRaw`SELECT id FROM financial_service_providers WHERE id = ${req.params.id} AND "tenantId" = ${s.tenantId} AND ${branchCond('', s)}`;
     if (!rows.length) throw Object.assign(new Error('Provider not found.'), { statusCode: 404 });
-    const { name, category, country, reference, notes, active } = req.body;
+    const { name, category, country, network, reference, notes, active, dailyLimit } = req.body;
+    if (network && !floatNetworks.includes(network)) throw bad('Choose a valid provider network.');
     const hasFees = ['commissionType', 'commissionValue', 'chargeType', 'chargeValue'].some((k) => k in req.body);
     const fees = hasFees ? providerFees(req.body) : null;
+    const hasLimit = dailyLimit !== undefined;
+    const limit = hasLimit ? optionalAmount(dailyLimit) : null;
     await prisma.$executeRaw`UPDATE financial_service_providers SET
       name = COALESCE(${name ? String(name).trim() : null}, name),
       category = COALESCE(${category || null}, category),
       country = COALESCE(${country || null}, country),
+      network = COALESCE(${network || null}, network),
       reference = COALESCE(${reference ?? null}, reference),
       notes = COALESCE(${notes ?? null}, notes),
       active = COALESCE(${active === undefined ? null : Boolean(active)}, active),
+      "dailyLimit" = ${hasLimit ? Prisma.sql`${limit}::numeric` : Prisma.sql`"dailyLimit"`},
       "commissionType" = ${fees ? fees.commissionType : Prisma.sql`"commissionType"`},
       "commissionValue" = ${fees ? fees.commissionValue : Prisma.sql`"commissionValue"`},
       "chargeType" = ${fees ? fees.chargeType : Prisma.sql`"chargeType"`},
@@ -160,7 +196,7 @@ router.get('/customers', requirePermission('canViewFinancialServices'), async (r
   } catch (e) { fail(res, e); }
 });
 
-router.post('/customers', requireFeature('financial_services.customers'), requirePermission('canCreateFinancialServiceRecord'), async (req, res) => {
+router.post('/customers', requireFeature('financial_services.customers'), requirePermission('canCreateFinancialServiceCustomer'), async (req, res) => {
   try {
     const s = await branchScope(req);
     const { name, phone, email, idNumber, address, notes } = req.body;
@@ -174,7 +210,7 @@ router.post('/customers', requireFeature('financial_services.customers'), requir
   } catch (e) { fail(res, e); }
 });
 
-router.patch('/customers/:id', requireFeature('financial_services.customers'), requirePermission('canCreateFinancialServiceRecord'), async (req, res) => {
+router.patch('/customers/:id', requireFeature('financial_services.customers'), requirePermission('canEditFinancialServiceCustomer'), async (req, res) => {
   try {
     const s = await branchScope(req);
     const existing = await prisma.customer.findFirst({ where: { id: req.params.id, tenantId: s.tenantId } });
@@ -217,7 +253,7 @@ router.get('/reconciliations', requireFeature('financial_services.reconciliation
   } catch (e) { fail(res, e); }
 });
 
-router.post('/reconciliations', requireFeature('financial_services.reconciliation'), requirePermission('canManageFinancialServicesAccounts'), async (req, res) => {
+router.post('/reconciliations', requireFeature('financial_services.reconciliation'), requirePermission('canCreateFinancialServiceReconciliation'), async (req, res) => {
   try {
     const s = await branchScope(req);
     const { providerId } = req.body;
@@ -227,12 +263,13 @@ router.post('/reconciliations', requireFeature('financial_services.reconciliatio
     if (!providerId) throw bad('Select a provider to reconcile.');
     const provider = await prisma.$queryRaw`SELECT id FROM financial_service_providers WHERE id = ${providerId} AND "tenantId" = ${s.tenantId} AND active = TRUE`;
     if (!provider.length) throw bad('Select an active provider for this business.');
+    const signed = Prisma.sql`CASE WHEN "reversalOfId" IS NOT NULL THEN -"reportAmount" ELSE "reportAmount" END`;
     const totals = await prisma.$queryRaw`SELECT
-      COALESCE(SUM(CASE WHEN kind = 'deposit' THEN "reportAmount" ELSE 0 END),0)::float AS deposits,
-      COALESCE(SUM(CASE WHEN kind IN ('withdrawal','bill_payment') THEN "reportAmount" ELSE 0 END),0)::float AS payouts,
-      COALESCE(SUM(CASE WHEN kind = 'commission' THEN "reportAmount" ELSE 0 END),0)::float AS commissions,
-      COALESCE(SUM(CASE WHEN kind = 'income' THEN "reportAmount" ELSE 0 END),0)::float AS otherIncome,
-      COALESCE(SUM(CASE WHEN kind = 'expense' THEN "reportAmount" ELSE 0 END),0)::float AS expenses
+      COALESCE(SUM(CASE WHEN kind = 'deposit' THEN ${signed} ELSE 0 END),0)::float AS deposits,
+      COALESCE(SUM(CASE WHEN kind IN ('withdrawal','bill_payment') THEN ${signed} ELSE 0 END),0)::float AS payouts,
+      COALESCE(SUM(CASE WHEN kind = 'commission' THEN ${signed} ELSE 0 END),0)::float AS commissions,
+      COALESCE(SUM(CASE WHEN kind = 'income' THEN ${signed} ELSE 0 END),0)::float AS otherIncome,
+      COALESCE(SUM(CASE WHEN kind = 'expense' THEN ${signed} ELSE 0 END),0)::float AS expenses
       FROM financial_service_records WHERE "tenantId" = ${s.tenantId} AND "providerId" = ${providerId} AND "businessDate" >= ${start}::date AND "businessDate" <= ${end}::date`;
     const t = totals[0] || {};
     const netFloat = (Number(t.deposits) || 0) - (Number(t.payouts) || 0);
@@ -243,6 +280,149 @@ router.post('/reconciliations', requireFeature('financial_services.reconciliatio
     const id = randomUUID();
     await prisma.$executeRaw`INSERT INTO financial_service_reconciliations (id,"tenantId","branchId","providerId","periodStart","periodEnd","registerTotal","statementTotal","difference",status,notes,"createdBy") VALUES (${id},${s.tenantId},${s.branchId},${providerId},${start}::date,${end}::date,${registerTotal.toFixed(6)}::numeric,${statement.toFixed(6)}::numeric,${difference.toFixed(6)}::numeric,${status},${req.body.notes || null},${req.user.id})`;
     res.status(201).json({ id, registerTotal: registerTotal.toFixed(6), difference: difference.toFixed(6), status });
+  } catch (e) { fail(res, e); }
+});
+
+const floatNetworks = ['mtn_momo', 'airtel_money', 'bank', 'cash', 'other'];
+const floatSelect = `f.*, p.name AS "providerName", p.category AS "providerCategory", ma.label AS "merchantAccountLabel", ma.status AS "merchantAccountStatus"`;
+const floatFrom = `financial_service_float_accounts f LEFT JOIN financial_service_providers p ON p.id = f."providerId" AND p."tenantId" = f."tenantId" LEFT JOIN merchant_payment_accounts ma ON ma.id = f."merchantAccountId" AND ma."tenantId" = f."tenantId"`;
+
+// Agent float moves opposite to the customer wallet on digital rails: a customer
+// cash-in (deposit) makes the agent disburse e-money (float down); a cash-out
+// (withdrawal) makes the agent collect e-money (float up). Live execution flips
+// deposit/withdrawal because the provider moves the money itself. Cash tills
+// always move with physical cash. Returns +1 (float in), -1 (float out), 0.
+const floatMovementSign = (kind, network, executionMode) => {
+  const digital = network !== 'cash';
+  const live = executionMode === 'live';
+  if (kind === 'deposit') return digital ? (live ? 1 : -1) : 1;
+  if (kind === 'withdrawal') return digital ? (live ? -1 : 1) : -1;
+  if (kind === 'bill_payment' || kind === 'expense') return -1;
+  if (kind === 'commission' || kind === 'income') return 1;
+  return 0;
+};
+
+// Signed float movement per account, grouped per kind + execution mode so the
+// sign can be applied per record (live vs manual flips deposit/withdrawal).
+const floatMovementQuery = (scope) => prisma.$queryRaw`
+  SELECT "floatAccountId", kind, "executionMode", COALESCE(SUM(CASE WHEN "reversalOfId" IS NOT NULL THEN -"reportAmount" ELSE "reportAmount" END),0)::float AS amount
+    FROM financial_service_records
+    WHERE "tenantId" = ${scope.tenantId} AND "floatAccountId" IS NOT NULL AND ${branchCond('', scope)}
+    GROUP BY "floatAccountId", kind, "executionMode"`;
+
+const withFloatBalances = async (scope, rows) => {
+  const movements = await floatMovementQuery(scope);
+  const floatById = new Map((rows || []).map(f => [f.id, f]));
+  const moveMap = new Map();
+  for (const m of movements) {
+    const f = floatById.get(m.floatAccountId);
+    const sign = f ? floatMovementSign(m.kind, f.network, m.executionMode) : 0;
+    moveMap.set(m.floatAccountId, (moveMap.get(m.floatAccountId) || 0) + sign * (Number(m.amount) || 0));
+  }
+  return (rows || []).map(f => ({ ...f, openingBalance: Number(f.openingBalance) || 0, balance: Math.round(((Number(f.openingBalance) || 0) + (moveMap.get(f.id) || 0)) * 100) / 100 }));
+};
+
+router.get('/float-accounts', requirePermission('canViewFinancialServices'), async (req, res) => {
+  try {
+    const s = await branchScope(req);
+    const rows = await prisma.$queryRaw`SELECT ${Prisma.raw(floatSelect)} FROM ${Prisma.raw(floatFrom)} WHERE f."tenantId" = ${s.tenantId} AND ${branchCond('f', s)} ORDER BY f.name`;
+    res.json(await withFloatBalances(s, rows));
+  } catch (e) { fail(res, e); }
+});
+
+router.post('/float-accounts', requireFeature('financial_services.float_accounts'), requirePermission('canCreateFinancialServiceFloat'), async (req, res) => {
+  try {
+    const s = await branchScope(req);
+    const { name, network, accountNo, currency: ccy, providerId, merchantAccountId, openingBalance, openingDate, notes, dailyLimit } = req.body;
+    if (!String(name || '').trim()) throw bad('Float account name is required.');
+    if (!floatNetworks.includes(network)) throw bad('Choose a valid float network.');
+    const walletCurrency = ccy ? currency(ccy) : 'UGX';
+    const opening = openingBalance === undefined || openingBalance === null || openingBalance === '' ? new Prisma.Decimal(0) : new Prisma.Decimal(String(openingBalance));
+    if (!opening.isFinite() || opening.isNegative() || opening.decimalPlaces() > 6) throw bad('Opening balance must be zero or positive.');
+    if (providerId) {
+      const providers = await prisma.$queryRaw`SELECT id FROM financial_service_providers WHERE id = ${providerId} AND "tenantId" = ${s.tenantId} AND ${branchCond('', s)}`;
+      if (!providers.length) throw bad('Select a provider for this branch.');
+    }
+    if (merchantAccountId) {
+      const accounts = await prisma.merchantPaymentAccount.findFirst({ where: { id: merchantAccountId, tenantId: s.tenantId, isActive: true, status: 'active' } });
+      if (!accounts) throw bad('Select an active connected payment account for live execution.');
+      if (String(accounts.currency).toUpperCase() !== walletCurrency) throw bad(`The linked payment account uses ${accounts.currency}; match the float currency.`);
+    }
+    const id = randomUUID();
+    const created = await prisma.$transaction(async tx => {
+      await tx.$executeRaw`INSERT INTO financial_service_float_accounts (id,"tenantId","branchId","providerId",name,network,"accountNo",currency,"merchantAccountId","openingBalance","openingDate",notes,"dailyLimit","createdBy") VALUES (${id},${s.tenantId},${s.branchId},${providerId || null},${String(name).trim()},${network},${accountNo || null},${walletCurrency},${merchantAccountId || null},${opening.toFixed(6)}::numeric,${openingDate ? date(openingDate) : null}::date,${notes || null},${optionalAmount(dailyLimit)}::numeric,${req.user.id})`;
+      const config = await ensureFinancialServicesLedgerSetup(tx, s.tenantId, req.user.id);
+      if (opening.gt(0)) {
+        await postFinancialServiceFloatOpening(tx, {
+          tenantId: s.tenantId, branchId: s.branchId, userId: req.user.id,
+          floatAccount: { id, name: String(name).trim(), currency: walletCurrency, accountNo: accountNo || null, openingBalance: opening.toNumber(), openingDate: openingDate || null },
+          config,
+        });
+      }
+      return { id };
+    });
+    res.status(201).json(created);
+  } catch (e) { fail(res, e); }
+});
+
+router.patch('/float-accounts/:id', requireFeature('financial_services.float_accounts'), requirePermission('canEditFinancialServiceFloat'), async (req, res) => {
+  try {
+    const s = await branchScope(req);
+    const rows = await prisma.$queryRaw`SELECT * FROM financial_service_float_accounts WHERE id = ${req.params.id} AND "tenantId" = ${s.tenantId}`;
+    if (!rows.length) throw Object.assign(new Error('Float account not found.'), { statusCode: 404 });
+    const { name, network, accountNo, providerId, merchantAccountId, notes, active, dailyLimit } = req.body;
+    if (network && !floatNetworks.includes(network)) throw bad('Choose a valid float network.');
+    const hasLimit = dailyLimit !== undefined;
+    const limit = hasLimit ? optionalAmount(dailyLimit) : null;
+    if (merchantAccountId) {
+      const accounts = await prisma.merchantPaymentAccount.findFirst({ where: { id: merchantAccountId, tenantId: s.tenantId, isActive: true, status: 'active' } });
+      if (!accounts) throw bad('Select an active connected payment account for live execution.');
+      if (String(accounts.currency).toUpperCase() !== String(rows[0].currency).toUpperCase()) throw bad(`The linked payment account uses ${accounts.currency}; match the float currency.`);
+    }
+    await prisma.$executeRaw`UPDATE financial_service_float_accounts SET
+      name = COALESCE(${name ? String(name).trim() : null}, name),
+      network = COALESCE(${network || null}, network),
+      "accountNo" = COALESCE(${accountNo ?? null}, "accountNo"),
+      "providerId" = COALESCE(${providerId ?? null}, "providerId"),
+      "merchantAccountId" = ${merchantAccountId === undefined ? rows[0].merchantAccountId : merchantAccountId},
+      notes = COALESCE(${notes ?? null}, notes),
+      "dailyLimit" = ${hasLimit ? Prisma.sql`${limit}::numeric` : Prisma.sql`"dailyLimit"`},
+      active = COALESCE(${active === undefined ? null : Boolean(active)}, active),
+      "updatedAt" = CURRENT_TIMESTAMP
+      WHERE id = ${req.params.id}`;
+    res.json({ ok: true });
+  } catch (e) { fail(res, e); }
+});
+
+router.get('/float-accounts/:id/transactions', requirePermission('canViewFinancialServices'), async (req, res) => {
+  try {
+    const s = await branchScope(req);
+    const rows = await prisma.$queryRaw`SELECT ${Prisma.raw(recordSelect)} FROM ${Prisma.raw(recordFrom)} WHERE r."tenantId" = ${s.tenantId} AND r."floatAccountId" = ${req.params.id} ORDER BY r."businessDate" DESC, r."createdAt" DESC LIMIT 200`;
+    res.json(rows.map(r => ({ ...r, amount: String(r.amount), exchangeRate: String(r.exchangeRate), reportAmount: String(r.reportAmount) })));
+  } catch (e) { fail(res, e); }
+});
+
+// Live float balance on the linked payment account (provider-side truth).
+router.get('/float-accounts/:id/provider-balance', requirePermission('canViewFinancialServices'), async (req, res) => {
+  try {
+    const s = await branchScope(req);
+    const rows = await prisma.$queryRaw`SELECT * FROM financial_service_float_accounts WHERE id = ${req.params.id} AND "tenantId" = ${s.tenantId}`;
+    if (!rows.length) throw Object.assign(new Error('Float account not found.'), { statusCode: 404 });
+    const float = rows[0];
+    if (!float.merchantAccountId) throw bad('This float is not linked to a connected payment account.');
+    const account = await prisma.merchantPaymentAccount.findFirst({ where: { id: float.merchantAccountId, tenantId: s.tenantId } });
+    if (!account) throw bad('The linked payment account no longer exists.');
+    const result = await pay.getConnectedAccountBalance(s.tenantId, account.id, float.currency);
+    res.json(result);
+  } catch (e) { fail(res, e); }
+});
+
+// Connected payment accounts an agent float can link to for live execution.
+// Exposes only non-secret metadata — credentials stay in the payments vault.
+router.get('/payment-accounts', requirePermission('canViewFinancialServices'), async (req, res) => {
+  try {
+    const s = await branchScope(req);
+    res.json(await pay.listConnectedAccounts(s.tenantId));
   } catch (e) { fail(res, e); }
 });
 
@@ -264,7 +444,7 @@ router.get('/accounting-config', requirePermission('canViewFinancialServices'), 
   } catch (e) { fail(res, e); }
 });
 
-router.put('/accounting-config', requireFeature('financial_services.reports'), requirePermission('canManageFinancialServicesAccounts'), async (req, res) => {
+router.put('/accounting-config', requireFeature('financial_services.reports'), requirePermission('canEditFinancialServicesAccounts'), async (req, res) => {
   try {
     const s = await branchScope(req);
     const config = await saveFinancialServicesAccountingConfig(prisma, s.tenantId, req.user.id, req.body || {});
@@ -320,20 +500,43 @@ router.get('/reports', requireFeature('financial_services.reports'), requirePerm
     if (kind) conditions.push(Prisma.sql`r.kind = ${kind}`);
     const where = Prisma.join(conditions, ' AND ');
     const fromSql = Prisma.raw(recordFrom);
-    const [summary, byDay, byProvider, floatByDay, walletGroups, fees, tenant] = await Promise.all([
+    const [summary, byDay, byProvider, floatByDay, walletGroups, fees, tenant, floatRows] = await Promise.all([
       prisma.$queryRaw`SELECT r.kind, r."reportCurrency" AS currency, COUNT(*)::int AS count, COALESCE(SUM(r."reportAmount"),0)::float AS amount FROM ${fromSql} WHERE ${where} GROUP BY r.kind, r."reportCurrency" ORDER BY r.kind, r."reportCurrency"`,
       prisma.$queryRaw`SELECT r."businessDate"::text AS day, r.kind, r."reportCurrency" AS currency, COUNT(*)::int AS count, COALESCE(SUM(r."reportAmount"),0)::float AS amount FROM ${fromSql} WHERE ${where} GROUP BY r."businessDate", r.kind, r."reportCurrency" ORDER BY r."businessDate"`,
       prisma.$queryRaw`SELECT COALESCE(p.name, 'Unassigned') AS provider, r."reportCurrency" AS currency, COUNT(*)::int AS count, COALESCE(SUM(r."reportAmount"),0)::float AS amount FROM ${fromSql} WHERE ${where} GROUP BY p.name, r."reportCurrency" ORDER BY amount DESC`,
+      // Provider rails are digital, so wallet movement is the mirror of the
+      // register: customer deposits disburse e-money (wallet down), withdrawals
+      // collect it (wallet up); bill payments and expenses draw the wallet down.
       prisma.$queryRaw`SELECT p.id AS "providerId", COALESCE(p.name, 'Unassigned') AS provider, r."businessDate"::text AS day, r."reportCurrency" AS currency,
         COALESCE(SUM(CASE WHEN r.kind = 'deposit' THEN r."reportAmount" ELSE 0 END),0)::float AS deposits,
-        COALESCE(SUM(CASE WHEN r.kind IN ('withdrawal','bill_payment') THEN r."reportAmount" ELSE 0 END),0)::float AS payouts,
-        COALESCE(SUM(CASE WHEN r.kind = 'commission' THEN r."reportAmount" ELSE 0 END),0)::float AS commissions,
-        COALESCE(SUM(CASE WHEN r.kind IN ('deposit','commission','income') THEN r."reportAmount" WHEN r.kind IN ('withdrawal','bill_payment','expense') THEN -r."reportAmount" ELSE 0 END),0)::float AS net
+        COALESCE(SUM(CASE WHEN r.kind = 'withdrawal' THEN r."reportAmount" ELSE 0 END),0)::float AS withdrawals,
+        COALESCE(SUM(CASE WHEN r.kind = 'bill_payment' THEN r."reportAmount" ELSE 0 END),0)::float AS bill_payments,
+        COALESCE(SUM(CASE WHEN r.kind IN ('commission','income') THEN r."reportAmount" ELSE 0 END),0)::float AS earnings,
+        COALESCE(SUM(CASE WHEN r.kind = 'expense' THEN r."reportAmount" ELSE 0 END),0)::float AS expenses,
+        COALESCE(SUM(CASE WHEN r."reversalOfId" IS NOT NULL THEN -(
+          CASE
+            WHEN r.kind = 'deposit' AND r."executionMode" = 'live' THEN r."reportAmount"
+            WHEN r.kind = 'deposit' THEN -r."reportAmount"
+            WHEN r.kind = 'withdrawal' AND r."executionMode" = 'live' THEN -r."reportAmount"
+            WHEN r.kind = 'withdrawal' THEN r."reportAmount"
+            WHEN r.kind IN ('bill_payment','expense') THEN -r."reportAmount"
+            WHEN r.kind IN ('commission','income') THEN r."reportAmount"
+            ELSE 0 END) ELSE (
+          CASE
+            WHEN r.kind = 'deposit' AND r."executionMode" = 'live' THEN r."reportAmount"
+            WHEN r.kind = 'deposit' THEN -r."reportAmount"
+            WHEN r.kind = 'withdrawal' AND r."executionMode" = 'live' THEN -r."reportAmount"
+            WHEN r.kind = 'withdrawal' THEN r."reportAmount"
+            WHEN r.kind IN ('bill_payment','expense') THEN -r."reportAmount"
+            WHEN r.kind IN ('commission','income') THEN r."reportAmount"
+            ELSE 0 END) END),0)::float AS net
         FROM ${fromSql} WHERE ${where} GROUP BY p.id, p.name, r."businessDate", r."reportCurrency" ORDER BY r."businessDate" DESC`,
       prisma.customerWalletTransaction.groupBy({ by: ['direction'], where: { tenantId: s.tenantId, ...(s.branchId ? { branchId: s.branchId } : {}) }, _sum: { amount: true } }),
       prisma.$queryRaw`SELECT COALESCE(SUM(r."commissionAmount"),0)::float AS commissions, COALESCE(SUM(r."chargeAmount"),0)::float AS charges, r."reportCurrency" AS currency FROM ${fromSql} WHERE ${where} GROUP BY r."reportCurrency"`,
       prisma.tenant.findUnique({ where: { id: s.tenantId }, select: { currency: true } }),
+      prisma.$queryRaw`SELECT ${Prisma.raw(floatSelect)} FROM ${Prisma.raw(floatFrom)} WHERE f."tenantId" = ${s.tenantId} AND ${branchCond('f', s)} ORDER BY f.name`,
     ]);
+    const floats = await withFloatBalances(s, floatRows);
     const walletBalance = roundMoney((walletGroups || []).reduce((sum, g) => sum + (g.direction === 'in' ? 1 : -1) * Number(g._sum.amount || 0), 0));
     const walletCustomers = await prisma.customer.count({ where: { tenantId: s.tenantId, walletEnabled: true, ...customerBranchWhere(s) } });
     const wallets = [{ customers: walletCustomers, active: walletCustomers, totalBalance: walletBalance, currency: String(tenant?.currency || 'UGX').toUpperCase() }];
@@ -341,7 +544,8 @@ router.get('/reports', requireFeature('financial_services.reports'), requirePerm
       summary: summary.map(r => ({ ...r, amount: Number(r.amount) })),
       byDay,
       byProvider: byProvider.map(r => ({ ...r, amount: Number(r.amount) })),
-      floatByDay,
+      floatByDay: floatByDay.map(d => ({ ...d, net: Math.round((Number(d.net) || 0) * 100) / 100 })),
+      floats,
       wallets,
       fees: fees.map(f => ({ ...f, commissions: Number(f.commissions), charges: Number(f.charges) })),
     });
@@ -363,9 +567,16 @@ router.get('/records', requirePermission('canViewFinancialServices'), async (req
 router.post('/records', requirePermission('canCreateFinancialServiceRecord'), async (req, res) => {
   try {
     const s = await branchScope(req);
-    const { reference, kind, businessDate, providerId, description, sourceReference, rateDate } = req.body;
+    const { reference, kind, businessDate, providerId, description, sourceReference, counterpartyRef, rateDate, floatAccountId } = req.body;
+    const counterparty = String(counterpartyRef || '').trim().slice(0, 80) || null;
     if (!kinds.includes(kind)) throw bad('Choose a valid record type.');
     if (kind === 'expense') throw bad('Record expenses under Accounting → Expenses so they post through the standard expense journal.');
+    const executionMode = req.body.executionMode === 'live' ? 'live' : 'manual';
+    const liveAllowed = customerFundsKinds.has(kind) && Boolean(req.body.customerId);
+    if (executionMode === 'live') {
+      if (!liveAllowed) throw bad('Live execution is only available for deposits, withdrawals and bill payments linked to a customer.');
+      if (!req.tenantFeatures?.has('financial_services.live')) throw Object.assign(new Error('Live provider execution is not enabled for this business.'), { statusCode: 403 });
+    }
     if (!String(reference || '').trim()) throw bad('A unique reference is required.');
     const value = amount(req.body.amount), rate = amount(req.body.exchangeRate || 1);
     const original = currency(req.body.currency), reporting = currency(req.body.reportCurrency);
@@ -375,6 +586,12 @@ router.post('/records', requirePermission('canCreateFinancialServiceRecord'), as
     const converted = value.mul(rate).toDecimalPlaces(6, Prisma.Decimal.ROUND_HALF_UP);
     const customerId = req.body.customerId || null;
     if (customerId && !customerFundsKinds.has(kind)) throw bad('Customers can only be linked to deposits, withdrawals and bill payments.');
+    let floatAccount = null;
+    if (floatAccountId) {
+      const floats = await prisma.$queryRaw`SELECT * FROM financial_service_float_accounts WHERE id = ${floatAccountId} AND "tenantId" = ${s.tenantId} AND ${branchCond('', s)} AND active = TRUE`;
+      if (!floats.length) throw bad('Select an active float account for this branch.');
+      floatAccount = floats[0];
+    }
     const id = randomUUID();
     const result = await prisma.$transaction(async tx => {
       let provider = null;
@@ -389,6 +606,7 @@ router.post('/records', requirePermission('canCreateFinancialServiceRecord'), as
           where: { id: customerId, tenantId: s.tenantId, status: 'active', ...customerBranchWhere(s) },
         });
         if (!customer) throw bad('Select an active customer for this branch.');
+        if (executionMode === 'live' && !customer.phone && !counterparty) throw bad('The customer needs a MoMo number (on their profile or as the counterparty reference) for live execution.');
         const opened = await openCustomerWallet(tx, { scope: { tenantId: s.tenantId, branchId: s.branchId }, customerId, userId: req.user.id, branchId: s.branchId, allowLegacyMigration: false });
         wallet = opened.wallet;
         walletBalanceBefore = await getCustomerWalletBalance(tx, s.tenantId, wallet.id);
@@ -396,9 +614,49 @@ router.post('/records', requirePermission('canCreateFinancialServiceRecord'), as
         const delta = kind === 'deposit' ? walletAmount.toNumber() : -walletAmount.toNumber();
         if (delta < 0 && roundMoney(walletBalanceBefore + delta) < -0.005) throw bad(`${customer.name} has insufficient wallet balance (${walletBalanceBefore}).`);
       }
+      // Float guard: any movement that takes money OUT of a registered float
+      // must not exceed its balance — opening float plus signed register
+      // movement. On digital rails that is mostly customer deposits (the agent
+      // disburses e-money); live payouts and cash-till withdrawals also draw
+      // the float down. The row lock serializes concurrent postings.
+      if (floatAccount) {
+        const locked = await tx.$queryRaw`SELECT network, "openingBalance" FROM financial_service_float_accounts WHERE id = ${floatAccount.id} FOR UPDATE`;
+        const fnet = locked[0]?.network || floatAccount.network;
+        if (floatMovementSign(kind, fnet, executionMode) < 0) {
+          const move = await tx.$queryRaw`SELECT kind, "executionMode", COALESCE(SUM(CASE WHEN "reversalOfId" IS NOT NULL THEN -"reportAmount" ELSE "reportAmount" END),0)::float AS amount
+            FROM financial_service_records
+            WHERE "tenantId" = ${s.tenantId} AND "floatAccountId" = ${floatAccount.id}
+            GROUP BY kind, "executionMode"`;
+          let balance = Number(locked[0]?.openingBalance || 0);
+          for (const m of move) balance += floatMovementSign(m.kind, fnet, m.executionMode) * (Number(m.amount) || 0);
+          const available = roundMoney(balance);
+          const required = roundMoney(converted.toNumber());
+          if (required > available + 0.005) {
+            throw bad(`${floatAccount.name} has insufficient float — available ${available}, required ${required}. Top it up or choose another float.`);
+          }
+        }
+      }
+      // Daily limits: provider and float caps bound the day's register volume
+      // in reporting currency; reversals net out of the total.
+      if (req.tenantFeatures?.has('financial_services.limits')) {
+        for (const [column, idValue, label, cap] of [
+          ['"providerId"', provider?.id, provider?.name, provider?.dailyLimit],
+          ['"floatAccountId"', floatAccount?.id, floatAccount?.name, floatAccount?.dailyLimit],
+        ]) {
+          const capNum = Number(cap);
+          if (!idValue || !Number.isFinite(capNum) || capNum <= 0) continue;
+          const usedRows = await tx.$queryRaw`SELECT COALESCE(SUM(CASE WHEN "reversalOfId" IS NOT NULL THEN -"reportAmount" ELSE "reportAmount" END),0)::float AS total
+            FROM financial_service_records
+            WHERE "tenantId" = ${s.tenantId} AND "businessDate" = ${day}::date AND ${Prisma.raw(column)} = ${idValue}`;
+          const projected = roundMoney((Number(usedRows[0]?.total) || 0) + converted.toNumber());
+          if (projected > capNum + 0.005) {
+            throw bad(`${label} has reached its daily limit — ${capNum} ${reporting} allowed, ${roundMoney(Number(usedRows[0]?.total) || 0)} already used today.`);
+          }
+        }
+      }
       const fees = computeFees(provider, converted.toNumber());
       const hasFees = provider && customerFundsKinds.has(kind) && (fees.commissionAmount > 0 || fees.chargeAmount > 0);
-      await tx.$executeRaw`INSERT INTO financial_service_records (id,"tenantId","branchId","providerId","userId",reference,kind,"businessDate",currency,amount,"reportCurrency","exchangeRate","rateDate","reportAmount",description,"sourceReference","customerId","customerName","commissionAmount","chargeAmount") VALUES (${id},${s.tenantId},${s.branchId},${providerId || null},${req.user.id},${String(reference).trim()},${kind},${day}::date,${original},${value.toFixed(6)}::numeric,${reporting},${rate.toFixed(6)}::numeric,${rateDay}::date,${converted.toFixed(6)}::numeric,${description || null},${sourceReference || null},${customerId},${customer ? String(customer.name) : null},${hasFees ? fees.commissionAmount.toFixed(6) : null}::numeric,${hasFees ? fees.chargeAmount.toFixed(6) : null}::numeric)`;
+      await tx.$executeRaw`INSERT INTO financial_service_records (id,"tenantId","branchId","providerId","userId",reference,kind,"businessDate",currency,amount,"reportCurrency","exchangeRate","rateDate","reportAmount",description,"sourceReference","counterpartyRef","customerId","customerName","commissionAmount","chargeAmount","floatAccountId","executionMode","executionStatus") VALUES (${id},${s.tenantId},${s.branchId},${providerId || null},${req.user.id},${String(reference).trim()},${kind},${day}::date,${original},${value.toFixed(6)}::numeric,${reporting},${rate.toFixed(6)}::numeric,${rateDay}::date,${converted.toFixed(6)}::numeric,${description || null},${sourceReference || null},${counterparty},${customerId},${customer ? String(customer.name) : null},${hasFees ? fees.commissionAmount.toFixed(6) : null}::numeric,${hasFees ? fees.chargeAmount.toFixed(6) : null}::numeric,${floatAccount?.id || null},${executionMode},${executionMode === 'live' ? 'initiating' : null})`;
       if (wallet) {
         await tx.customerWalletTransaction.create({ data: {
           tenantId: s.tenantId,
@@ -420,42 +678,87 @@ router.post('/records', requirePermission('canCreateFinancialServiceRecord'), as
         id, kind, businessDate: day, reportCurrency: reporting,
         reportAmount: converted.toNumber(), reference: String(reference).trim(), description: description || null,
       };
+      // Live records post their journal only after the provider confirms —
+      // the execution sync calls postFinancialServiceRecordCore on success.
+      if (executionMode === 'live') {
+        return { postingStatus: 'unposted', live: true, record, customer, floatAccount, converted };
+      }
       const posting = await autoPostFinancialServiceRecord(tx, { tenantId: s.tenantId, branchId: s.branchId, userId: req.user.id, record });
       if (posting.journalId || posting.postingStatus !== 'unposted') {
         await tx.$executeRaw`UPDATE financial_service_records SET "postingStatus" = ${posting.postingStatus}, "journalId" = ${posting.journalId}, "postedAt" = ${posting.postingStatus === 'posted' ? new Date() : null}, "postedBy" = ${posting.postingStatus === 'posted' ? req.user.id : null} WHERE id = ${id}`;
       }
       return posting;
     });
+    if (result.live) {
+      try {
+        const payArgs = {
+          tenantId: s.tenantId, branchId: s.branchId, userId: req.user.id,
+          accountId: result.floatAccount?.merchantAccountId || null,
+          amount: result.converted.toNumber(), currency: reporting,
+          msisdn: counterparty || result.customer?.phone, customerName: result.customer?.name,
+          customerPhone: counterparty || result.customer?.phone, customerId,
+          description: description || null,
+          idempotencyKey: `fs-${id}`,
+          metadata: { financialServiceRecordId: id, financialServiceKind: kind },
+        };
+        if (kind !== 'deposit' && result.floatAccount?.merchantAccountId) {
+          const capacity = await pay.checkPayoutCapacity(s.tenantId, result.floatAccount.merchantAccountId, payArgs.amount, reporting);
+          if (capacity.supported && capacity.sufficient === false) {
+            await prisma.$executeRaw`UPDATE financial_service_records SET "executionStatus" = 'failed' WHERE id = ${id}`;
+            return res.status(201).json({ id, postingStatus: 'unposted', executionStatus: 'failed', warning: `Connected wallet balance (${capacity.balance} ${reporting}) is below the payout amount.` });
+          }
+        }
+        const initiated = kind === 'deposit'
+          ? await pay.collect(payArgs)
+          : await pay.disburse(payArgs);
+        const p = initiated.payment;
+        const execStatus = ['SUCCESSFUL', 'SETTLED'].includes(p.status) ? 'successful' : ['FAILED', 'EXPIRED', 'CANCELLED', 'REVERSED', 'REFUNDED'].includes(p.status) ? 'failed' : 'pending';
+        await prisma.$executeRaw`UPDATE financial_service_records SET "paymentId" = ${p.id}, "executionStatus" = ${execStatus} WHERE id = ${id}`;
+        await syncFinancialServiceRecordExecution(p, { userId: req.user.id }).catch(() => {});
+        const fresh = await prisma.$queryRaw`SELECT "executionStatus","postingStatus" FROM financial_service_records WHERE id = ${id}`;
+        if (fresh[0]?.executionStatus === 'successful' && req.tenantFeatures?.has('financial_services.notifications')) {
+          notifyAgent(s.tenantId, req.user.id, 'Live transaction confirmed', `${kind === 'deposit' ? 'Collection' : 'Payout'} of ${reporting} ${result.converted.toNumber()} (${reference}) was confirmed by the provider.`, 'success', { financialServiceRecordId: id, paymentId: p.id });
+        }
+        return res.status(201).json({ id, postingStatus: fresh[0]?.postingStatus || 'unposted', executionStatus: fresh[0]?.executionStatus || execStatus, paymentId: p.id });
+      } catch (e) {
+        await prisma.$executeRaw`UPDATE financial_service_records SET "executionStatus" = 'failed' WHERE id = ${id}`.catch(() => {});
+        return res.status(201).json({ id, postingStatus: 'unposted', executionStatus: 'failed', warning: e?.message || 'Live execution could not be started.' });
+      }
+    }
+    if (result.postingStatus === 'posted' && req.tenantFeatures?.has('financial_services.notifications')) {
+      notifyAgent(s.tenantId, req.user.id, 'Transaction posted', `${kind} of ${reporting} ${converted.toNumber()} (${String(reference).trim()}) was recorded.`, 'success', { financialServiceRecordId: id });
+    }
     res.status(201).json({ id, postingStatus: result.postingStatus });
   } catch (e) { if (e.code === 'P2010' && e.meta?.code === '23505') return res.status(409).json({ error: 'This reference already exists.' }); fail(res, e); }
 });
 
+// Manual status refresh for live records — polls the provider and posts the
+// journal once the provider confirms success.
+router.post('/records/:id/sync-execution', requirePermission('canEditFinancialServiceRecord'), async (req, res) => {
+  try {
+    const s = await branchScope(req);
+    const rows = await prisma.$queryRaw`SELECT "paymentId" FROM financial_service_records WHERE id = ${req.params.id} AND "tenantId" = ${s.tenantId} AND ${branchCond('', s)}`;
+    if (!rows.length) throw Object.assign(new Error('Record not found.'), { statusCode: 404 });
+    if (!rows[0].paymentId) throw bad('This record has no live payment to sync.');
+    const payment = await pay.syncStatus(s.tenantId, rows[0].paymentId);
+    if (payment) await syncFinancialServiceRecordExecution(payment, { userId: req.user.id });
+    const fresh = await prisma.$queryRaw`SELECT "executionStatus","postingStatus" FROM financial_service_records WHERE id = ${req.params.id}`;
+    res.json({ executionStatus: fresh[0]?.executionStatus || null, postingStatus: fresh[0]?.postingStatus || null });
+  } catch (e) { fail(res, e); }
+});
+
 async function postRecordById(recordId, scope, userId) {
-  return prisma.$transaction(async tx => {
-    const rows = await tx.$queryRaw`SELECT * FROM financial_service_records WHERE id = ${recordId} AND "tenantId" = ${scope.tenantId} AND ${branchCond('', scope)} FOR UPDATE`;
-    const record = rows[0];
-    if (!record) throw Object.assign(new Error('Record not found.'), { statusCode: 404 });
-    if (record.postingStatus === 'posted') throw Object.assign(new Error('This record is already posted.'), { statusCode: 409 });
-    if (record.postingStatus === 'not_applicable') throw Object.assign(new Error('Internal transfers are not posted to the ledger.'), { statusCode: 409 });
-    const config = await ensureFinancialServicesLedgerSetup(tx, scope.tenantId, userId);
-    if (!config?.isEnabled) throw Object.assign(new Error('Financial Services posting is disabled.'), { statusCode: 409 });
-    const lines = financialServiceRecordLines(config, record);
-    if (!lines) {
-      await tx.$executeRaw`UPDATE financial_service_records SET "postingStatus" = 'not_applicable' WHERE id = ${recordId}`;
-      return { postingStatus: 'not_applicable' };
-    }
-    const recordDate = record.businessDate instanceof Date ? record.businessDate : new Date(`${String(record.businessDate).slice(0, 10)}T00:00:00.000Z`)
-    const result = await postFinancialServiceJournal(tx, {
-      tenantId: scope.tenantId, branchId: scope.branchId, userId,
-      record, config, date: recordDate,
-    });
-    if (!result.posted) throw Object.assign(new Error(result.duplicate ? 'This record is already posted.' : 'Record could not be posted.'), { statusCode: 409 });
-    await tx.$executeRaw`UPDATE financial_service_records SET "postingStatus" = 'posted', "journalId" = ${result.entry.id}, "postedAt" = ${new Date()}, "postedBy" = ${userId} WHERE id = ${recordId}`;
-    return { postingStatus: 'posted', journalId: result.entry.id };
-  });
+  const rows = await prisma.$queryRaw`SELECT id, "postingStatus" FROM financial_service_records WHERE id = ${recordId} AND "tenantId" = ${scope.tenantId} AND ${branchCond('', scope)}`;
+  const record = rows[0];
+  if (!record) throw Object.assign(new Error('Record not found.'), { statusCode: 404 });
+  if (record.postingStatus === 'posted') throw Object.assign(new Error('This record is already posted.'), { statusCode: 409 });
+  if (record.postingStatus === 'not_applicable') throw Object.assign(new Error('Internal transfers are not posted to the ledger.'), { statusCode: 409 });
+  const result = await postFinancialServiceRecordCore(recordId, { tenantId: scope.tenantId, branchId: scope.branchId }, userId);
+  if (result?.duplicate) throw Object.assign(new Error('This record is already posted.'), { statusCode: 409 });
+  return result;
 }
 
-router.post('/records/:id/post', requireFeature('financial_services.reports'), requirePermission('canManageFinancialServicesAccounts'), async (req, res) => {
+router.post('/records/:id/post', requireFeature('financial_services.reports'), requirePermission('canEditFinancialServicesAccounts'), async (req, res) => {
   try {
     const s = await branchScope(req);
     const result = await postRecordById(req.params.id, s, req.user.id);
@@ -463,7 +766,7 @@ router.post('/records/:id/post', requireFeature('financial_services.reports'), r
   } catch (e) { fail(res, e); }
 });
 
-router.post('/records/post-pending', requireFeature('financial_services.reports'), requirePermission('canManageFinancialServicesAccounts'), async (req, res) => {
+router.post('/records/post-pending', requireFeature('financial_services.reports'), requirePermission('canEditFinancialServicesAccounts'), async (req, res) => {
   try {
     const s = await branchScope(req);
     const pending = await prisma.$queryRaw`SELECT id FROM financial_service_records WHERE "tenantId" = ${s.tenantId} AND ${branchCond('', s)} AND "postingStatus" = 'unposted' ORDER BY "businessDate" LIMIT 200`;
@@ -478,6 +781,259 @@ router.post('/records/post-pending', requireFeature('financial_services.reports'
       }
     }
     res.json(results);
+  } catch (e) { fail(res, e); }
+});
+
+// ---------- Transaction reversal ----------
+
+// Reverses a register entry: mirrors the wallet movement, float movement and
+// journal (debit/credit swapped), and marks the original as reversed. Live
+// records may only be reversed after the provider confirms success — the
+// provider-side refund is a separate payments operation.
+router.post('/records/:id/reverse', requireFeature('financial_services.reversals'), requirePermission('canEditFinancialServiceRecord'), async (req, res) => {
+  try {
+    const s = await branchScope(req);
+    const reason = String(req.body?.reason || '').trim().slice(0, 300) || null;
+    const reversalDay = date(req.body?.businessDate || new Date().toISOString().slice(0, 10));
+    const result = await prisma.$transaction(async tx => {
+      const rows = await tx.$queryRaw`SELECT * FROM financial_service_records WHERE id = ${req.params.id} AND "tenantId" = ${s.tenantId} AND ${branchCond('', s)} FOR UPDATE`;
+      const orig = rows[0];
+      if (!orig) throw Object.assign(new Error('Record not found.'), { statusCode: 404 });
+      if (orig.reversedAt) throw bad('This record has already been reversed.');
+      if (orig.reversalOfId) throw bad('A reversal entry cannot itself be reversed — post a correcting entry instead.');
+      if (orig.executionMode === 'live' && orig.executionStatus !== 'successful') {
+        throw bad('Only successfully executed live records can be reversed — sync the payment status first.');
+      }
+      let reference = `REV-${orig.reference}`.slice(0, 80);
+      const dup = await tx.$queryRaw`SELECT id FROM financial_service_records WHERE "tenantId" = ${s.tenantId} AND reference = ${reference}`;
+      if (dup.length) reference = `${reference}-${randomUUID().slice(0, 8)}`.slice(0, 80);
+      const rid = randomUUID();
+      let walletAfter = null;
+      if (orig.customerId && customerFundsKinds.has(orig.kind)) {
+        const customer = await tx.customer.findFirst({ where: { id: orig.customerId, tenantId: s.tenantId } });
+        if (customer) {
+          const opened = await openCustomerWallet(tx, { scope: { tenantId: s.tenantId, branchId: s.branchId }, customerId: orig.customerId, userId: req.user.id, branchId: s.branchId || orig.branchId, allowLegacyMigration: false });
+          const wallet = opened.wallet;
+          const before = await getCustomerWalletBalance(tx, s.tenantId, wallet.id);
+          const walletAmount = new Prisma.Decimal(String(orig.amount)).mul(String(orig.exchangeRate || 1)).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+          const direction = orig.kind === 'deposit' ? 'out' : 'in';
+          const delta = direction === 'in' ? walletAmount.toNumber() : -walletAmount.toNumber();
+          if (delta < 0 && roundMoney(before + delta) < -0.005) throw bad(`${customer.name} has insufficient wallet balance (${before}) to reverse this record.`);
+          await tx.customerWalletTransaction.create({ data: {
+            tenantId: s.tenantId,
+            branchId: s.branchId || wallet.branchId || customer.branchId || null,
+            walletId: wallet.id,
+            userId: req.user.id,
+            kind: `financial_service_${orig.kind}_reversal`,
+            direction,
+            amount: walletAmount.toFixed(2),
+            reference,
+            sourceType: 'financial_service_record',
+            sourceId: rid,
+            notes: `Reversal of ${orig.reference}${reason ? ` — ${reason}` : ''}`,
+          } });
+          walletAfter = await getCustomerWalletBalance(tx, s.tenantId, wallet.id);
+        }
+      }
+      // The reversal's effective float movement is the mirror of the original;
+      // when that draws the float down it must not overdraw it.
+      if (orig.floatAccountId) {
+        const locked = await tx.$queryRaw`SELECT network, "openingBalance" FROM financial_service_float_accounts WHERE id = ${orig.floatAccountId} FOR UPDATE`;
+        const fnet = locked[0]?.network;
+        if (fnet && -floatMovementSign(orig.kind, fnet, orig.executionMode) < 0) {
+          const move = await tx.$queryRaw`SELECT kind, "executionMode", COALESCE(SUM(CASE WHEN "reversalOfId" IS NOT NULL THEN -"reportAmount" ELSE "reportAmount" END),0)::float AS amount
+            FROM financial_service_records
+            WHERE "tenantId" = ${s.tenantId} AND "floatAccountId" = ${orig.floatAccountId}
+            GROUP BY kind, "executionMode"`;
+          let balance = Number(locked[0]?.openingBalance || 0);
+          for (const m of move) balance += floatMovementSign(m.kind, fnet, m.executionMode) * (Number(m.amount) || 0);
+          const required = roundMoney(Number(orig.reportAmount));
+          if (required > roundMoney(balance) + 0.005) {
+            throw bad(`Reversing this record would overdraw the linked float — available ${roundMoney(balance)}, required ${required}.`);
+          }
+        }
+      }
+      await tx.$executeRaw`INSERT INTO financial_service_records (id,"tenantId","branchId","providerId","userId",reference,kind,"businessDate",currency,amount,"reportCurrency","exchangeRate","rateDate","reportAmount",description,"sourceReference","counterpartyRef","customerId","customerName","commissionAmount","chargeAmount","floatAccountId","executionMode","executionStatus","reversalOfId","reversalReason","walletBalanceAfter") VALUES (${rid},${s.tenantId},${s.branchId},${orig.providerId},${req.user.id},${reference},${orig.kind},${reversalDay}::date,${orig.currency},${orig.amount}::numeric,${orig.reportCurrency},${orig.exchangeRate}::numeric,${orig.rateDate}::date,${orig.reportAmount}::numeric,${`Reversal${reason ? `: ${reason}` : ''}`},${orig.sourceReference},${orig.counterpartyRef},${orig.customerId},${orig.customerName},${orig.commissionAmount === null ? null : (-Number(orig.commissionAmount)).toFixed(6)}::numeric,${orig.chargeAmount === null ? null : (-Number(orig.chargeAmount)).toFixed(6)}::numeric,${orig.floatAccountId},${orig.executionMode},NULL,${orig.id},${reason},${walletAfter === null ? null : walletAfter}::numeric)`;
+      await tx.$executeRaw`UPDATE financial_service_records SET "reversedAt" = CURRENT_TIMESTAMP, "reversedBy" = ${req.user.id} WHERE id = ${orig.id}`;
+      // Post the original first when it was never posted, then the mirrored
+      // reversal — the ledger nets to zero either way. Failures leave the
+      // entries unposted for the manual post-pending flow.
+      try {
+        if (orig.postingStatus === 'unposted') {
+          await postFinancialServiceRecordCore(orig.id, { tenantId: s.tenantId, branchId: s.branchId }, req.user.id);
+        }
+        await postFinancialServiceRecordCore(rid, { tenantId: s.tenantId, branchId: s.branchId }, req.user.id);
+      } catch { /* posting stays 'unposted' — retry via Post Pending */ }
+      return { id: rid, reference };
+    });
+    res.status(201).json(result);
+  } catch (e) { if (e.code === 'P2010' && e.meta?.code === '23505') return res.status(409).json({ error: 'This reference already exists.' }); fail(res, e); }
+});
+
+// ---------- End-of-day closing ----------
+
+// Expected float balances at the end of a business date: opening float plus
+// all signed register movement up to and including that date.
+const expectedFloatBalances = async (scope, day) => {
+  const floats = await prisma.$queryRaw`SELECT f.* FROM financial_service_float_accounts f WHERE f."tenantId" = ${scope.tenantId} AND ${branchCond('f', scope)} ORDER BY f.name`;
+  const moves = await prisma.$queryRaw`SELECT "floatAccountId", kind, "executionMode", COALESCE(SUM(CASE WHEN "reversalOfId" IS NOT NULL THEN -"reportAmount" ELSE "reportAmount" END),0)::float AS amount
+    FROM financial_service_records
+    WHERE "tenantId" = ${scope.tenantId} AND "floatAccountId" IS NOT NULL AND "businessDate" <= ${day}::date AND ${branchCond('', scope)}
+    GROUP BY "floatAccountId", kind, "executionMode"`;
+  const byFloat = new Map(floats.map(f => [f.id, f]));
+  const totals = new Map();
+  for (const m of moves) {
+    const f = byFloat.get(m.floatAccountId);
+    if (!f) continue;
+    totals.set(m.floatAccountId, (totals.get(m.floatAccountId) || 0) + floatMovementSign(m.kind, f.network, m.executionMode) * (Number(m.amount) || 0));
+  }
+  return floats.map(f => ({
+    id: f.id, name: f.name, network: f.network, currency: f.currency, active: f.active,
+    openingBalance: Number(f.openingBalance) || 0,
+    expected: roundMoney((Number(f.openingBalance) || 0) + (totals.get(f.id) || 0)),
+  }));
+};
+
+router.get('/day-close', requireFeature('financial_services.day_close'), requirePermission('canViewFinancialServices'), async (req, res) => {
+  try {
+    const s = await branchScope(req);
+    const from = req.query.from ? date(req.query.from) : null;
+    const to = req.query.to ? date(req.query.to) : null;
+    const conditions = [Prisma.sql`"tenantId" = ${s.tenantId}`, branchCond('', s)];
+    if (from) conditions.push(Prisma.sql`"businessDate" >= ${from}::date`);
+    if (to) conditions.push(Prisma.sql`"businessDate" <= ${to}::date`);
+    const rows = await prisma.$queryRaw`SELECT * FROM financial_service_day_closes WHERE ${Prisma.join(conditions, ' AND ')} ORDER BY "businessDate" DESC LIMIT 100`;
+    res.json(rows);
+  } catch (e) { fail(res, e); }
+});
+
+router.get('/day-close/preview', requireFeature('financial_services.day_close'), requirePermission('canViewFinancialServices'), async (req, res) => {
+  try {
+    const s = await branchScope(req);
+    const day = date(req.query.date || new Date().toISOString().slice(0, 10));
+    res.json({ businessDate: day, floats: await expectedFloatBalances(s, day) });
+  } catch (e) { fail(res, e); }
+});
+
+const nonNegativeAmount = value => {
+  let number;
+  try { number = new Prisma.Decimal(String(value)); } catch { throw bad('Enter a valid counted balance.'); }
+  if (!number.isFinite() || number.isNegative() || number.decimalPlaces() > 6) throw bad('Counted balance must be zero or positive.');
+  return number.toFixed(6);
+};
+
+router.post('/day-close', requireFeature('financial_services.day_close'), requirePermission('canEditFinancialServicesAccounts'), async (req, res) => {
+  try {
+    const s = await branchScope(req);
+    const day = date(req.body?.businessDate || new Date().toISOString().slice(0, 10));
+    const existing = await prisma.$queryRaw`SELECT id FROM financial_service_day_closes WHERE "tenantId" = ${s.tenantId} AND "businessDate" = ${day}::date AND ("branchId" = ${s.branchId} OR ("branchId" IS NULL AND ${s.branchId}::text IS NULL))`;
+    if (existing.length) throw Object.assign(new Error('This business date is already closed.'), { statusCode: 409 });
+    const expected = await expectedFloatBalances(s, day);
+    const counts = Array.isArray(req.body?.counts) ? req.body.counts : [];
+    const countMap = new Map(counts.map(c => [String(c?.floatAccountId || ''), c?.countedBalance]));
+    const expectedMap = new Map(expected.map(f => [f.id, f.expected]));
+    const variances = expected.map(f => {
+      const countedRaw = countMap.get(f.id);
+      const counted = countedRaw === undefined || countedRaw === null || countedRaw === '' ? null : Number(nonNegativeAmount(countedRaw));
+      return { floatAccountId: f.id, name: f.name, expected: f.expected, counted, variance: counted === null ? null : roundMoney(counted - f.expected) };
+    });
+    const id = randomUUID();
+    await prisma.$executeRaw`INSERT INTO financial_service_day_closes (id,"tenantId","branchId","businessDate",status,counts,expected,variances,notes,"createdBy") VALUES (${id},${s.tenantId},${s.branchId},${day}::date,'closed',${JSON.stringify(counts)}::jsonb,${JSON.stringify(expected)}::jsonb,${JSON.stringify(variances)}::jsonb,${req.body?.notes || null},${req.user.id})`;
+    res.status(201).json({ id, businessDate: day, variances });
+  } catch (e) { fail(res, e); }
+});
+
+// ---------- Float statements ----------
+
+router.get('/float-accounts/:id/statement', requireFeature('financial_services.statements'), requirePermission('canViewFinancialServices'), async (req, res) => {
+  try {
+    const s = await branchScope(req);
+    const floats = await prisma.$queryRaw`SELECT * FROM financial_service_float_accounts WHERE id = ${req.params.id} AND "tenantId" = ${s.tenantId}`;
+    if (!floats.length) throw Object.assign(new Error('Float account not found.'), { statusCode: 404 });
+    const float = floats[0];
+    const from = req.query.from ? date(req.query.from) : null;
+    const to = req.query.to ? date(req.query.to) : null;
+    const conditions = [
+      Prisma.sql`r."tenantId" = ${s.tenantId}`,
+      Prisma.sql`r."floatAccountId" = ${float.id}`,
+      branchCond('r', s),
+    ];
+    if (from) conditions.push(Prisma.sql`r."businessDate" >= ${from}::date`);
+    if (to) conditions.push(Prisma.sql`r."businessDate" <= ${to}::date`);
+    const where = Prisma.join(conditions, ' AND ');
+    const [openingMoves, rows] = await Promise.all([
+      from
+        ? prisma.$queryRaw`SELECT kind, "executionMode", COALESCE(SUM(CASE WHEN "reversalOfId" IS NOT NULL THEN -"reportAmount" ELSE "reportAmount" END),0)::float AS amount
+            FROM financial_service_records
+            WHERE "tenantId" = ${s.tenantId} AND "floatAccountId" = ${float.id} AND "businessDate" < ${from}::date AND ${branchCond('', s)}
+            GROUP BY kind, "executionMode"`
+        : Promise.resolve([]),
+      prisma.$queryRaw`SELECT ${Prisma.raw(recordSelect)} FROM ${Prisma.raw(recordFrom)} WHERE ${where} ORDER BY r."businessDate", r."createdAt"`,
+    ]);
+    let opening = Number(float.openingBalance) || 0;
+    for (const m of openingMoves) opening += floatMovementSign(m.kind, float.network, m.executionMode) * (Number(m.amount) || 0);
+    let running = opening;
+    const lines = rows.map(r => {
+      const sign = floatMovementSign(r.kind, float.network, r.executionMode) * (r.reversalOfId ? -1 : 1);
+      const movement = roundMoney(sign * (Number(r.reportAmount) || 0));
+      running = roundMoney(running + movement);
+      return {
+        id: r.id, businessDate: r.businessDate, reference: r.reference, kind: r.kind,
+        description: r.description, counterpartyRef: r.counterpartyRef, providerName: r.providerName,
+        reversalOfId: r.reversalOfId || null, amount: movement, balance: running,
+      };
+    });
+    const statement = {
+      float: { id: float.id, name: float.name, network: float.network, accountNo: float.accountNo, currency: float.currency },
+      from, to, openingBalance: roundMoney(opening), closingBalance: running, lines,
+    };
+    if (req.query.format === 'csv') {
+      const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const csv = [
+        `Float Statement,${esc(float.name)}`, `Account,${esc(float.accountNo || float.id)}`, `Currency,${float.currency}`, `From,${from || ''}`, `To,${to || ''}`, '',
+        ['Date', 'Reference', 'Type', 'Description', 'Counterparty', 'Provider', 'Amount', 'Balance'].join(','),
+        ...lines.map(l => [l.businessDate instanceof Date ? l.businessDate.toISOString().slice(0, 10) : String(l.businessDate).slice(0, 10), l.reference, l.kind, l.description, l.counterpartyRef, l.providerName, l.amount.toFixed(2), l.balance.toFixed(2)].map(esc).join(',')),
+        '', ['Opening Balance', '', '', '', '', '', '', statement.openingBalance.toFixed(2)].map(esc).join(','),
+        ['Closing Balance', '', '', '', '', '', '', statement.closingBalance.toFixed(2)].map(esc).join(','),
+      ].join('\n');
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', `attachment; filename="float-statement-${float.id}.csv"`);
+      return res.send(csv);
+    }
+    res.json(statement);
+  } catch (e) { fail(res, e); }
+});
+
+// ---------- Commission settlement ----------
+
+router.get('/commissions', requireFeature('financial_services.commissions'), requirePermission('canViewFinancialServices'), async (req, res) => {
+  try {
+    const s = await branchScope(req);
+    const conditions = [Prisma.sql`"tenantId" = ${s.tenantId}`, branchCond('', s), Prisma.sql`"commissionAmount" IS NOT NULL`, Prisma.sql`"commissionAmount" <> 0`];
+    if (req.query.from) conditions.push(Prisma.sql`"businessDate" >= ${date(req.query.from)}::date`);
+    if (req.query.to) conditions.push(Prisma.sql`"businessDate" <= ${date(req.query.to)}::date`);
+    const rows = await prisma.$queryRaw`SELECT "userId",
+        COUNT(*)::int AS "recordCount",
+        COALESCE(SUM(COALESCE("commissionAmount",0)) FILTER (WHERE "commissionSettledAt" IS NULL),0)::float AS pending,
+        COALESCE(SUM(COALESCE("commissionAmount",0)) FILTER (WHERE "commissionSettledAt" IS NOT NULL),0)::float AS settled
+      FROM financial_service_records WHERE ${Prisma.join(conditions, ' AND ')} GROUP BY "userId" ORDER BY pending DESC`;
+    const users = await prisma.user.findMany({ where: { id: { in: rows.map(r => r.userId).filter(Boolean) } }, select: { id: true, name: true, email: true } });
+    const nameMap = new Map(users.map(u => [u.id, u.name || u.email]));
+    res.json(rows.map(r => ({ userId: r.userId, userName: nameMap.get(r.userId) || 'Unknown', recordCount: r.recordCount, pending: Number(r.pending) || 0, settled: Number(r.settled) || 0 })));
+  } catch (e) { fail(res, e); }
+});
+
+router.post('/commissions/settle', requireFeature('financial_services.settlements'), requirePermission('canEditFinancialServicesAccounts'), async (req, res) => {
+  try {
+    const s = await branchScope(req);
+    const conditions = [Prisma.sql`"tenantId" = ${s.tenantId}`, branchCond('', s), Prisma.sql`"commissionAmount" IS NOT NULL`, Prisma.sql`"commissionAmount" <> 0`, Prisma.sql`"commissionSettledAt" IS NULL`];
+    if (req.body?.from) conditions.push(Prisma.sql`"businessDate" >= ${date(req.body.from)}::date`);
+    if (req.body?.to) conditions.push(Prisma.sql`"businessDate" <= ${date(req.body.to)}::date`);
+    if (req.body?.userId) conditions.push(Prisma.sql`"userId" = ${String(req.body.userId)}`);
+    const where = Prisma.join(conditions, ' AND ');
+    const totals = await prisma.$queryRaw`SELECT COUNT(*)::int AS count, COALESCE(SUM("commissionAmount"),0)::float AS amount FROM financial_service_records WHERE ${where}`;
+    const updated = await prisma.$executeRaw`UPDATE financial_service_records SET "commissionSettledAt" = CURRENT_TIMESTAMP, "commissionSettledBy" = ${req.user.id} WHERE ${where}`;
+    res.json({ settledCount: totals[0]?.count || 0, settledAmount: Number(totals[0]?.amount) || 0, updated });
   } catch (e) { fail(res, e); }
 });
 

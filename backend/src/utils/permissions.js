@@ -416,8 +416,15 @@ const PERMISSION_TO_FEATURES = {
   canEditAccounting: ['accounting'],
   canViewFinancialServices: ['financial_services'],
   canCreateFinancialProvider: ['financial_services', 'financial_services.providers'],
+  canEditFinancialProvider: ['financial_services', 'financial_services.providers'],
   canCreateFinancialServiceRecord: ['financial_services', 'financial_services.transactions'],
-  canManageFinancialServicesAccounts: ['financial_services', 'financial_services.reports'],
+  canEditFinancialServiceRecord: ['financial_services', 'financial_services.transactions'],
+  canCreateFinancialServiceCustomer: ['financial_services', 'financial_services.customers'],
+  canEditFinancialServiceCustomer: ['financial_services', 'financial_services.customers'],
+  canCreateFinancialServiceFloat: ['financial_services', 'financial_services.float_accounts'],
+  canEditFinancialServiceFloat: ['financial_services', 'financial_services.float_accounts'],
+  canCreateFinancialServiceReconciliation: ['financial_services', 'financial_services.reconciliation'],
+  canEditFinancialServicesAccounts: ['financial_services', 'financial_services.reports'],
   canManageFinancialYearClose: ['accounting'],
   canSignOffFinancialYearClose: ['accounting'],
   canReopenFinancialYearClose: ['accounting'],
@@ -671,7 +678,7 @@ export const ALL_PERMISSION_KEYS = [
   // Accounting
   "canViewAccounting", "canCreateAccounting", "canEditAccounting", "canViewFinancialYearClose", "canManageFinancialYearClose", "canCreateFinancialYearClose", "canSignOffFinancialYearClose", "canReopenFinancialYearClose", "canDeleteAccounting", "canReverseAccountingEntry", "canPostToProtectedAccounts", "canViewChartOfAccounts", "canCreateChartOfAccounts", "canEditChartOfAccounts",
   // Financial Services (agent banking / mobile money)
-  "canViewFinancialServices", "canCreateFinancialProvider", "canCreateFinancialServiceRecord", "canManageFinancialServicesAccounts",
+  "canViewFinancialServices", "canCreateFinancialProvider", "canEditFinancialProvider", "canCreateFinancialServiceRecord", "canEditFinancialServiceRecord", "canCreateFinancialServiceCustomer", "canEditFinancialServiceCustomer", "canCreateFinancialServiceFloat", "canEditFinancialServiceFloat", "canCreateFinancialServiceReconciliation", "canEditFinancialServicesAccounts",
   // Transaction Accounts & Cash Movements
   "canViewTransactionAccount", "canUseAnyTransactionAccount", "canUseOtherCashAccount", "canUseOwnCashAccount", "canUseOtherStaffCashAccount",
   "canUseSafeAccount", "canUseBankAccount", "canUseMobileMoneyAccount", "canUseCardAccount",
@@ -1602,18 +1609,46 @@ const PERMISSION_DETAIL_OVERRIDES = {
   },
   canViewFinancialServices: {
     name: 'View Financial Services',
-    description: 'Open the agent banking register, providers, transactions, and Financial Services reports.',
+    description: 'Open the agent banking register, providers, transactions, float accounts, and Financial Services reports.',
   },
   canCreateFinancialProvider: {
     name: 'Add Financial Services providers',
     description: 'Register banks, mobile money operators, and other financial service providers.',
   },
+  canEditFinancialProvider: {
+    name: 'Edit Financial Services providers',
+    description: 'Update provider details, fees, references, and active status.',
+  },
   canCreateFinancialServiceRecord: {
     name: 'Record Financial Services transactions',
     description: 'Record deposits, withdrawals, transfers, bill payments, commissions, income, and expenses.',
   },
-  canManageFinancialServicesAccounts: {
-    name: 'Manage Financial Services accounts',
+  canEditFinancialServiceRecord: {
+    name: 'Update Financial Services transactions',
+    description: 'Sync live payment execution status on Financial Services records.',
+  },
+  canCreateFinancialServiceCustomer: {
+    name: 'Add Financial Services customers',
+    description: 'Register customers and open their agent-banking wallets.',
+  },
+  canEditFinancialServiceCustomer: {
+    name: 'Edit Financial Services customers',
+    description: 'Update customer contact details and wallet status.',
+  },
+  canCreateFinancialServiceFloat: {
+    name: 'Register Financial Services float',
+    description: 'Register MoMo wallets, bank accounts, tills, and cash floats with opening balances.',
+  },
+  canEditFinancialServiceFloat: {
+    name: 'Edit Financial Services float',
+    description: 'Update float account details, links, notes, and active status.',
+  },
+  canCreateFinancialServiceReconciliation: {
+    name: 'Create Financial Services reconciliations',
+    description: 'Match register activity against provider statements for a period.',
+  },
+  canEditFinancialServicesAccounts: {
+    name: 'Manage Financial Services ledger accounts',
     description: 'Map ledger accounts for auto-posting and post Financial Services records to the books.',
   },
   canDeleteAccounting: {
@@ -1748,8 +1783,15 @@ const PERMISSION_CATEGORY_OVERRIDES = {
   canDeleteRentLateFee: 'property_management',
   canViewFinancialServices: 'financial_services',
   canCreateFinancialProvider: 'financial_services',
+  canEditFinancialProvider: 'financial_services',
   canCreateFinancialServiceRecord: 'financial_services',
-  canManageFinancialServicesAccounts: 'financial_services',
+  canEditFinancialServiceRecord: 'financial_services',
+  canCreateFinancialServiceCustomer: 'financial_services',
+  canEditFinancialServiceCustomer: 'financial_services',
+  canCreateFinancialServiceFloat: 'financial_services',
+  canEditFinancialServiceFloat: 'financial_services',
+  canCreateFinancialServiceReconciliation: 'financial_services',
+  canEditFinancialServicesAccounts: 'financial_services',
 };
 
 function permissionCategoryForKey(key) {

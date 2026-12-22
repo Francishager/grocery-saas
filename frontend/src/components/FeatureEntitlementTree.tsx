@@ -18,6 +18,7 @@ export function applyFeatureBranchSelection(
   currentNames: Iterable<string>,
   targetNames: string[],
   enabled: boolean,
+  { cascadeAncestors = true }: { cascadeAncestors?: boolean } = {},
 ): Set<string> {
   const available = new Set(allNames)
   const selected = new Set(currentNames)
@@ -28,14 +29,16 @@ export function applyFeatureBranchSelection(
   }
 
   if (enabled) {
-    for (const name of targetNames) {
-      const parts = name.split('.')
-      for (let index = 1; index < parts.length; index++) {
-        const ancestor = parts.slice(0, index).join('.')
-        if (available.has(ancestor)) selected.add(ancestor)
+    if (cascadeAncestors) {
+      for (const name of targetNames) {
+        const parts = name.split('.')
+        for (let index = 1; index < parts.length; index++) {
+          const ancestor = parts.slice(0, index).join('.')
+          if (available.has(ancestor)) selected.add(ancestor)
+        }
       }
     }
-  } else {
+  } else if (cascadeAncestors) {
     for (const name of targetNames) {
       const parts = name.split('.')
       for (let index = parts.length - 1; index > 0; index--) {
@@ -48,6 +51,13 @@ export function applyFeatureBranchSelection(
   }
 
   return selected
+}
+
+// Communication sub-features (notifications, SMS, team messaging…) are
+// standalone capabilities — toggling one must not switch the whole
+// Communication module on or off for the tenant.
+export function isStandaloneFeatureBranch(targetNames: string[]): boolean {
+  return targetNames.length > 0 && targetNames.every(name => name.startsWith('communication.'))
 }
 
 export function buildFeatureEntitlementTree(items: FeatureEntitlementItem[]): FeatureEntitlementNode[] {
