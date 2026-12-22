@@ -39,6 +39,6 @@ test('Bar waiter reports expose an individual waiter filter backed by the scoped
   assert.match(reportsPage, /<Label className="text-xs">Waiter \/ Server<\/Label>[\s\S]*waiterList\.map/);
   assert.match(reportsPage, /currencyCol\('amountDue', 'Outstanding with Waiter'\)/);
   assert.match(restaurantRoutes, /\.\.\.\(waiterId \? \{ waiterId \} : \{\}\)/);
-  assert.match(restaurantRoutes, /waiterDueGroups[\s\S]*status: 'served', saleId: \{ not: null \}/);
+  assert.match(restaurantRoutes, /waiterDueGroups[\s\S]*status: 'served', paymentStatus: \{ not: 'paid' \}/);
   assert.match(restaurantPage, /o\.status === 'served' && o\.paymentStatus === 'unpaid' && o\.saleId && <Badge variant="outline">Waiter balance due<\/Badge>/);
 });
