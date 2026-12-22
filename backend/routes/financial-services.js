@@ -283,7 +283,7 @@ router.post('/reconciliations', requireFeature('financial_services.reconciliatio
   } catch (e) { fail(res, e); }
 });
 
-const floatNetworks = ['mtn_momo', 'airtel_money', 'bank', 'cash', 'other'];
+const floatNetworks = ['mtn_momo', 'airtel_money', 'mpesa', 'mixx', 'halopesa', 'orange_money', 'bank', 'cash', 'other'];
 const floatSelect = `f.*, p.name AS "providerName", p.category AS "providerCategory", ma.label AS "merchantAccountLabel", ma.status AS "merchantAccountStatus"`;
 const floatFrom = `financial_service_float_accounts f LEFT JOIN financial_service_providers p ON p.id = f."providerId" AND p."tenantId" = f."tenantId" LEFT JOIN merchant_payment_accounts ma ON ma.id = f."merchantAccountId" AND ma."tenantId" = f."tenantId"`;
 

@@ -54,7 +54,13 @@ const KIND_HINTS: Record<string, string> = {
   income: 'Other money earned',
   expense: 'Operating cost paid from float',
 }
-const PROVIDER_NETWORKS = ['mtn_momo', 'airtel_money', 'bank', 'other']
+const NETWORK_LABELS: Record<string, string> = {
+  mtn_momo: 'MTN MoMo', airtel_money: 'Airtel Money', mpesa: 'M-Pesa',
+  mixx: 'Mixx by Yas', halopesa: 'Halo Pesa', orange_money: 'Orange Money',
+  bank: 'Bank', cash: 'Cash', other: 'Other',
+}
+const NETWORKS = Object.keys(NETWORK_LABELS)
+const netLabel = (n?: string | null) => (n && NETWORK_LABELS[n]) || title(n || '')
 const CUSTOMER_FUNDS_KINDS = new Set(['deposit', 'withdrawal', 'bill_payment'])
 // Agent-facing action names — the register keeps the accounting labels.
 const AGENT_KIND_LABELS: Record<string, string> = {
@@ -528,7 +534,7 @@ export default function FinancialServicesPage() {
         {section === 'transactions' && <TransactionsSection records={filteredRecords} providers={providers} filters={filters} setFilters={setFilters} pendingCount={pendingCount} canManageAccounts={canManageAccounts} onPostPending={postAllPending} postingAll={postingAll} onPostRecord={canManageAccounts ? postRecord : undefined} onSyncExecution={canEditRecord ? syncExecution : undefined} onReverse={canEditRecord && canAccessFeature('financial_services.reversals') ? askReverse : undefined} />}
         {section === 'customers' && <CustomersSection customers={customers} canCreate={canCreateCustomer} canEdit={canEditCustomer} onAdd={() => openCustomerDialog()} onEdit={openCustomerDialog} onView={viewCustomerTransactions} />}
         {section === 'reconciliation' && <ReconciliationSection reconciliations={reconciliations} providers={providers} recon={recon} setRecon={setRecon} saving={saving} canManage={canCreateRecon} onSave={saveReconciliation} />}
-        {section === 'float' && <FloatAccountsSection floats={floatAccounts} canCreate={canCreateFloat} canEdit={canEditFloat} onAdd={() => openFloatDialog()} onEdit={openFloatDialog} onStatement={canAccessFeature('financial_services.statements') ? downloadStatement : undefined} />}
+        {section === 'float' && <FloatAccountsSection floats={floatAccounts} canEdit={canEditFloat} onEdit={openFloatDialog} onStatement={canAccessFeature('financial_services.statements') ? downloadStatement : undefined} />}
         {section === 'dayclose' && <DayCloseSection preview={dayClosePreview} counts={dayCloseCounts} setCounts={setDayCloseCounts} closes={dayCloses} date={dayCloseDate} onDateChange={previewDayClose} saving={saving} canClose={canManageAccounts && canAccessFeature('financial_services.day_close')} onClose={closeDay} />}
         {section === 'commissions' && <CommissionsSection rows={commissions} saving={saving} canSettle={canManageAccounts && canAccessFeature('financial_services.settlements')} onSettle={settleCommissions} />}
       </>}
@@ -550,7 +556,7 @@ export default function FinancialServicesPage() {
             <div className="space-y-1.5"><Label>Network</Label>
               <Select value={provider.network || 'none'} onValueChange={v => setProvider(p => ({ ...p, network: v === 'none' ? '' : v }))}>
                 <SelectTrigger><SelectValue placeholder="Any / not specified" /></SelectTrigger>
-                <SelectContent><SelectItem value="none">Any / not specified</SelectItem>{PROVIDER_NETWORKS.map(n => <SelectItem key={n} value={n}>{title(n)}</SelectItem>)}</SelectContent>
+                <SelectContent><SelectItem value="none">Any / not specified</SelectItem>{NETWORKS.map(n => <SelectItem key={n} value={n}>{netLabel(n)}</SelectItem>)}</SelectContent>
               </Select>
               <p className="text-xs text-muted-foreground">Set this when the provider is a specific network (e.g. MTN vs Airtel) — it powers cross-network agent transactions.</p>
             </div>
@@ -608,7 +614,7 @@ export default function FinancialServicesPage() {
               <div className="space-y-1.5"><Label>Network</Label>
                 <Select value={floatForm.network} onValueChange={v => setFloatForm(f => ({ ...f, network: v }))}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>{['mtn_momo', 'airtel_money', 'bank', 'cash', 'other'].map(n => <SelectItem key={n} value={n}>{title(n)}</SelectItem>)}</SelectContent>
+                  <SelectContent>{NETWORKS.map(n => <SelectItem key={n} value={n}>{netLabel(n)}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
               <div className="space-y-1.5"><Label htmlFor="facct">Account / till / wallet no.</Label><Input id="facct" value={floatForm.accountNo} onChange={e => setFloatForm(f => ({ ...f, accountNo: e.target.value }))} placeholder="2567…" /></div>
@@ -733,7 +739,7 @@ export default function FinancialServicesPage() {
                   ? `Available: ${formatCurrency(Number(selectedFloat.balance), selectedFloat.currency)} → after this: ${formatCurrency(Number(selectedFloat.balance) + (selectedFloat.currency === record.reportCurrency ? floatDelta : 0), selectedFloat.currency)}`
                   : 'The MoMo/bank/cash pool this movement hits — powers per-float balances and daily float reports.'}
                 {floatShort && ' Insufficient float — this would overdraw the pool.'}
-                {crossNetwork && ` Cross-network: customer on ${title(selectedProvider!.network!)} rail, funded from your ${title(selectedFloat!.network!)} float.`}
+                {crossNetwork && ` Cross-network: customer on ${netLabel(selectedProvider!.network)} rail, funded from your ${netLabel(selectedFloat!.network)} float.`}
               </p>
             </div>
             {record.customerId && CUSTOMER_FUNDS_KINDS.has(record.kind) && canAccessLive && (
@@ -836,7 +842,7 @@ function OverviewSection({ overview, pendingCount, records, floats = [], livePen
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {activeFloats.map(f => (
             <Card key={f.id} className="border-l-4" >
-              <CardHeader className="pb-1"><CardTitle className="flex items-center justify-between text-sm font-medium text-muted-foreground"><span className="truncate">{f.name}</span><Badge variant="outline" className="text-[10px]">{title(f.network)}</Badge></CardTitle></CardHeader>
+              <CardHeader className="pb-1"><CardTitle className="flex items-center justify-between text-sm font-medium text-muted-foreground"><span className="truncate">{f.name}</span><Badge variant="outline" className="text-[10px]">{netLabel(f.network)}</Badge></CardTitle></CardHeader>
               <CardContent>
                 <div className="text-2xl font-bold">{formatCurrency(Number(f.balance), f.currency)}</div>
                 <div className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
@@ -903,7 +909,7 @@ function ProvidersSection({ providers, canCreate, canEdit, onAdd, onEdit, onView
             {providers.map((p: Provider) => (
               <TableRow key={p.id}>
                 <TableCell className="font-medium">{p.name}{p.reference && <div className="text-xs text-muted-foreground">{p.reference}</div>}</TableCell>
-                <TableCell>{title(p.category)}{p.network && <div className="text-xs text-muted-foreground">{title(p.network)}</div>}</TableCell>
+                <TableCell>{title(p.category)}{p.network && <div className="text-xs text-muted-foreground">{netLabel(p.network)}</div>}</TableCell>
                 <TableCell>{p.country}</TableCell>
                 <TableCell>{feeLabel(p.commissionType, p.commissionValue)}</TableCell>
                 <TableCell>{feeLabel(p.chargeType, p.chargeValue)}</TableCell>
@@ -1086,7 +1092,7 @@ function ReconciliationSection({ reconciliations, providers, recon, setRecon, sa
   )
 }
 
-function FloatAccountsSection({ floats, canCreate, canEdit, onAdd, onEdit, onStatement }: any) {
+function FloatAccountsSection({ floats, canEdit, onEdit, onStatement }: any) {
   const { toast } = useToast()
   const showActions = canEdit || Boolean(onStatement) || floats.some((f: FloatAccount) => f.merchantAccountId)
   const [checking, setChecking] = useState<string | null>(null)
@@ -1103,8 +1109,7 @@ function FloatAccountsSection({ floats, canCreate, canEdit, onAdd, onEdit, onSta
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between">
-        <div><CardTitle className="text-base">Float Accounts</CardTitle><p className="text-sm text-muted-foreground">Pools of agent money — MoMo merchant wallets, bank accounts, tills and cash floats. Balance = opening float plus register movement.</p></div>
-        {canCreate && <Button size="sm" onClick={onAdd}><Plus className="mr-1.5 h-4 w-4" />Register float</Button>}
+        <div><CardTitle className="text-base">Float Accounts</CardTitle><p className="text-sm text-muted-foreground">Pools of agent money — mobile money wallets, bank accounts, tills and cash floats. Balance = opening float plus register movement.</p></div>
       </CardHeader>
       <CardContent className="p-0">
         <Table>
@@ -1114,7 +1119,7 @@ function FloatAccountsSection({ floats, canCreate, canEdit, onAdd, onEdit, onSta
             {floats.map((f: FloatAccount) => (
               <TableRow key={f.id}>
                 <TableCell className="font-medium">{f.name}{f.notes && <div className="max-w-48 truncate text-xs text-muted-foreground">{f.notes}</div>}</TableCell>
-                <TableCell>{title(f.network)}</TableCell>
+                <TableCell>{netLabel(f.network)}</TableCell>
                 <TableCell className="text-muted-foreground">{f.accountNo || '—'}</TableCell>
                 <TableCell>{f.providerName || '—'}</TableCell>
                 <TableCell>
@@ -1156,7 +1161,7 @@ function DayCloseSection({ preview, counts, setCounts, closes, date, onDateChang
                   <div key={f.id} className="rounded-lg border p-3">
                     <div className="flex items-center justify-between text-sm">
                       <span className="font-medium">{f.name}</span>
-                      <Badge variant="outline" className="text-[10px]">{title(f.network)}</Badge>
+                      <Badge variant="outline" className="text-[10px]">{netLabel(f.network)}</Badge>
                     </div>
                     <div className="mt-1 text-xs text-muted-foreground">Expected {formatCurrency(f.expected, f.currency)}</div>
                     <Input className="mt-2 h-8" type="number" min="0" step="any" placeholder="Counted balance" value={counted ?? ''} onChange={e => setCounts((c: any) => ({ ...c, [f.id]: e.target.value }))} />
