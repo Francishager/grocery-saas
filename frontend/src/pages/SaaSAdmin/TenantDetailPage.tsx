@@ -30,7 +30,7 @@ interface TenantBranch {
 interface TenantDetail {
   id: string; name: string; slug: string; email: string; phone: string | null
   address: string | null; logo: string | null; status: string; businessType: string | null
-  currency: string; timezone: string; taxRate: number; taxEnabled: boolean; taxId: string | null
+  currency: string; timezone: string; country?: string | null; taxRate: number; taxEnabled: boolean; taxId: string | null
   subscriptionStart: string | null; subscriptionEnd: string | null; trialEndsAt: string | null
   createdAt: string; updatedAt: string
   businessProfile: Record<string, boolean>
@@ -71,7 +71,8 @@ export const TenantDetailPage: React.FC = () => {
   const [savingBusinessProfile, setSavingBusinessProfile] = useState(false)
   const [businessProfileForm, setBusinessProfileForm] = useState<Record<string, boolean>>({})
   const [editInfo, setEditInfo] = useState(searchParams.get('edit') === '1')
-  const [infoForm, setInfoForm] = useState({ name: '', email: '', phone: '', address: '', businessType: '', status: '', currency: 'UGX', timezone: 'Africa/Kampala', taxRate: 0, taxEnabled: false, taxId: '' })
+  const [infoForm, setInfoForm] = useState({ name: '', email: '', phone: '', address: '', businessType: '', status: '', country: 'UG', currency: 'UGX', timezone: 'Africa/Kampala', taxRate: 0, taxEnabled: false, taxId: '' })
+  const [countries, setCountries] = useState<{ code: string; name: string; currency: string; timezone: string }[]>([])
   const [limitsForm, setLimitsForm] = useState({ maxProducts: 100, maxUsers: 5, maxBranches: 1, maxCustomers: 100, maxSuppliers: 50, maxTransactionAccounts: 10 })
   const [savingFeatures, setSavingFeatures] = useState(false)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
@@ -118,6 +119,7 @@ export const TenantDetailPage: React.FC = () => {
           address: normalizedTenant.address || '',
           businessType: normalizedTenant.businessType || '',
           status: normalizedTenant.status || 'active',
+          country: normalizedTenant.country || 'UG',
           currency: normalizedTenant.currency || 'UGX',
           timezone: normalizedTenant.timezone || 'Africa/Kampala',
           taxRate: normalizedTenant.taxRate || 0,
@@ -135,6 +137,22 @@ export const TenantDetailPage: React.FC = () => {
   }, [tenantId])
 
   useEffect(() => { fetchDetail() }, [fetchDetail])
+
+  useEffect(() => {
+    apiFetch('/api/admin/country-presets', {})
+      .then(r => r.ok ? r.json() : { countries: [] })
+      .then(data => setCountries(Array.isArray(data?.countries) ? data.countries : []))
+      .catch(() => {})
+  }, [])
+
+  const handleCountryChange = (code: string) => {
+    const preset = countries.find((c) => c.code === code)
+    setInfoForm((p) => ({
+      ...p,
+      country: code,
+      ...(preset ? { currency: preset.currency, timezone: preset.timezone } : {}),
+    }))
+  }
 
 
   const handleSaveLimits = async () => {
@@ -377,6 +395,7 @@ export const TenantDetailPage: React.FC = () => {
                 <div className="flex items-center gap-2"><Phone size={16} className="text-gray-400" /><div><span className="text-gray-500">Phone: </span><span>{detail.phone || '-'}</span></div></div>
                 <div className="flex items-center gap-2"><MapPin size={16} className="text-gray-400" /><div><span className="text-gray-500">Address: </span><span>{detail.address || '-'}</span></div></div>
                 <div className="flex items-center gap-2"><Building size={16} className="text-gray-400" /><div><span className="text-gray-500">Type: </span><span>{(() => { const types: Record<string,string> = { retail:'Retail Store', pharmacy:'Pharmacy', hardware:'Hardware Store', supermarket:'Supermarket', wholesale:'Wholesale', restaurant:'Restaurant', bar:'Bar', restaurant_bar:'Restaurant & Bar', cafe:'Cafe', coffee_shop:'Coffee Shop', fast_food:'Fast Food', hotel_restaurant:'Hotel Restaurant', bakery:'Bakery', service:'Service Business', salon_spa:'Salon & Spa', repair_shop:'Repair Shop', manufacturing:'Manufacturing', property_management:'Property Management', education:'Education Institute', other:'Other' }; return types[detail.businessType || ''] || detail.businessType || '-'; })()}</span></div></div>
+                <div className="flex items-center gap-2"><Globe size={16} className="text-gray-400" /><div><span className="text-gray-500">Country: </span><span>{detail.country || '-'}</span></div></div>
                 <div className="flex items-center gap-2"><DollarSign size={16} className="text-gray-400" /><div><span className="text-gray-500">Currency: </span><span>{detail.currency}</span></div></div>
                 <div className="flex items-center gap-2"><Globe size={16} className="text-gray-400" /><div><span className="text-gray-500">Timezone: </span><span>{detail.timezone}</span></div></div>
                 <div className="flex items-center gap-2"><Calendar size={16} className="text-gray-400" /><div><span className="text-gray-500">Created: </span><span>{fmtDate(detail.createdAt)}</span></div></div>
@@ -393,6 +412,7 @@ export const TenantDetailPage: React.FC = () => {
                 <div><label className="block text-xs font-medium text-gray-500 mb-1">Address</label><input value={infoForm.address} onChange={e => setInfoForm(p => ({ ...p, address: e.target.value }))} className="w-full px-3 py-2 border rounded-lg text-sm" /></div>
                 <div><label className="block text-xs font-medium text-gray-500 mb-1">Business Type</label><select value={infoForm.businessType} onChange={e => setInfoForm(p => ({ ...p, businessType: e.target.value }))} className="w-full px-3 py-2 border rounded-lg text-sm"><option value="">Select type...</option><option value="retail">Retail Store</option><option value="pharmacy">Pharmacy</option><option value="hardware">Hardware Store</option><option value="supermarket">Supermarket</option><option value="wholesale">Wholesale</option><option value="restaurant">Restaurant</option><option value="bar">Bar</option><option value="restaurant_bar">Restaurant & Bar</option><option value="cafe">Cafe</option><option value="coffee_shop">Coffee Shop</option><option value="fast_food">Fast Food</option><option value="hotel_restaurant">Hotel Restaurant</option><option value="bakery">Bakery</option><option value="service">Service Business</option><option value="salon_spa">Salon & Spa</option><option value="repair_shop">Repair Shop</option><option value="manufacturing">Manufacturing</option><option value="property_management">Property Management</option><option value="education">Education Institute</option><option value="other">Other</option></select></div>
                 <div><label className="block text-xs font-medium text-gray-500 mb-1">Status</label><select value={infoForm.status} onChange={e => setInfoForm(p => ({ ...p, status: e.target.value }))} className="w-full px-3 py-2 border rounded-lg text-sm"><option value="active">Active</option><option value="suspended">Suspended</option><option value="trial">Trial</option><option value="cancelled">Cancelled</option></select></div>
+                <div><label className="block text-xs font-medium text-gray-500 mb-1">Country</label><select value={infoForm.country} onChange={e => handleCountryChange(e.target.value)} className="w-full px-3 py-2 border rounded-lg text-sm"><option value="">Select country...</option>{countries.length === 0 && infoForm.country && <option value={infoForm.country}>{infoForm.country}</option>}{countries.map((c) => <option key={c.code} value={c.code}>{c.name} ({c.code})</option>)}</select></div>
                 <div><label className="block text-xs font-medium text-gray-500 mb-1">Currency</label><input value={infoForm.currency} onChange={e => setInfoForm(p => ({ ...p, currency: e.target.value }))} className="w-full px-3 py-2 border rounded-lg text-sm" /></div>
                 <div><label className="block text-xs font-medium text-gray-500 mb-1">Timezone</label><input value={infoForm.timezone} onChange={e => setInfoForm(p => ({ ...p, timezone: e.target.value }))} className="w-full px-3 py-2 border rounded-lg text-sm" /></div>
                 <div><label className="block text-xs font-medium text-gray-500 mb-1">Tax Rate (%)</label><input type="number" value={infoForm.taxRate} onChange={e => setInfoForm(p => ({ ...p, taxRate: Number(e.target.value) }))} className="w-full px-3 py-2 border rounded-lg text-sm" /></div>

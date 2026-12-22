@@ -9,6 +9,7 @@ import { attributeAuditBranches, normalizeHRAuditEvent } from '../src/utils/plat
 import { getTenantUsageStats } from '../src/utils/usageLimits.js'
 import { BUSINESS_CAPABILITIES, resolveBusinessProfile } from '../src/utils/businessProfile.js'
 import { auditLog } from '../src/utils/audit.js'
+import { getCountryPreset } from '../src/utils/countryPresets.js'
 
 const router = express.Router()
 const VALID_TENANT_STATUSES = new Set(['active', 'suspended', 'cancelled', 'trial'])
@@ -920,6 +921,7 @@ router.get('/tenants/:tenantId/detail', authenticateToken, requirePlatformAdmin,
         status: tenant.status,
         businessType: tenant.businessType,
         businessProfile: resolveBusinessProfile(tenant),
+        country: tenant.country,
         currency: tenant.currency,
         timezone: tenant.timezone,
         taxRate: tenant.taxRate,
@@ -1063,13 +1065,20 @@ router.get('/tenants/:tenantId/audit', authenticateToken, requirePlatformAdmin, 
 router.put('/tenants/:tenantId', authenticateToken, requirePlatformAdmin, async (req, res) => {
   try {
     const { tenantId } = req.params
-    const { name, email, phone, address, businessType, status, currency, timezone, taxRate, taxEnabled, taxId, businessProfile } = req.body
+    const { name, email, phone, address, businessType, status, country, currency, timezone, taxRate, taxEnabled, taxId, businessProfile } = req.body
 
     if (name !== undefined && !name.trim()) return res.status(400).json({ error: 'Business name cannot be empty' })
     if (email !== undefined && !email.trim()) return res.status(400).json({ error: 'Business email cannot be empty' })
     if (currency !== undefined && !currency.trim()) return res.status(400).json({ error: 'Currency cannot be empty' })
     if (timezone !== undefined && !timezone.trim()) return res.status(400).json({ error: 'Timezone cannot be empty' })
     if (status !== undefined && !VALID_TENANT_STATUSES.has(String(status).trim().toLowerCase())) return res.status(400).json({ error: 'Invalid status value' })
+
+    let countryPreset = null
+    if (country !== undefined) {
+      const code = String(country || '').trim().toUpperCase().slice(0, 2)
+      countryPreset = getCountryPreset(code)
+      if (!countryPreset) return res.status(400).json({ error: 'Unknown country. Pick a supported African country.' })
+    }
 
     if (String(status || '').trim().toLowerCase() === 'trial') {
       const existing = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { trialEndsAt: true } })
@@ -1084,6 +1093,16 @@ router.put('/tenants/:tenantId', authenticateToken, requirePlatformAdmin, async 
     if (address !== undefined) data.address = address?.trim() || null
     if (businessType !== undefined) data.businessType = businessType?.trim() || null
     if (status !== undefined) data.status = String(status).trim().toLowerCase()
+    if (countryPreset) {
+      data.country = String(country).trim().toUpperCase().slice(0, 2)
+      // When the country changes, default currency and timezone to the country
+      // preset unless the admin explicitly overrides them in the same request.
+      const current = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { country: true } })
+      if ((current?.country || '').toUpperCase() !== data.country) {
+        if (currency === undefined) data.currency = countryPreset.currency
+        if (timezone === undefined) data.timezone = countryPreset.timezone
+      }
+    }
     if (currency !== undefined) data.currency = currency
     if (timezone !== undefined) data.timezone = timezone
     if (taxRate !== undefined) data.taxRate = taxRate

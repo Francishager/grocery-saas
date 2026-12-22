@@ -27,7 +27,9 @@ const AcceptInvitation: React.FC = () => {
     phone: '',
     businessName: '',
     businessType: '',
+    country: 'UG',
   })
+  const [countries, setCountries] = useState<{ code: string; name: string; currency: string; timezone: string }[]>([])
 
   const [formErrors, setFormErrors] = useState<Record<string, string>>({})
 
@@ -56,7 +58,12 @@ const AcceptInvitation: React.FC = () => {
     }
 
     fetchInvitation()
+    InviteService.getCountryPresets()
+      .then(setCountries)
+      .catch(() => {})
   }, [token])
+
+  const countryPreset = countries.find((c) => c.code === formData.country)
 
   const handleChange = (field: string, value: string) => {
     setFormData((prev) => ({ ...prev, [field]: value }))
@@ -108,6 +115,7 @@ const AcceptInvitation: React.FC = () => {
         phone: formData.phone || undefined,
         businessName: formData.businessName || invitation?.businessName || undefined,
         businessType: formData.businessType || undefined,
+        country: formData.country || undefined,
       })
 
       setSuccess(true)
@@ -412,6 +420,28 @@ const AcceptInvitation: React.FC = () => {
                   <option value="education">Education Institute</option>
                   <option value="other">Other</option>
                 </select>
+              </div>
+
+              {/* Country */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Country
+                </label>
+                <select
+                  value={formData.country}
+                  onChange={(e) => handleChange('country', e.target.value)}
+                  className="w-full px-4 py-2 border border-gray-300 rounded-md focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                >
+                  {countries.length === 0 && <option value={formData.country}>{formData.country}</option>}
+                  {countries.map((c) => (
+                    <option key={c.code} value={c.code}>{c.name} ({c.code})</option>
+                  ))}
+                </select>
+                {countryPreset && (
+                  <p className="mt-1 text-xs text-gray-500">
+                    Auto-fills currency {countryPreset.currency} and timezone {countryPreset.timezone}.
+                  </p>
+                )}
               </div>
             </div>
           </div>

@@ -221,6 +221,17 @@ class InviteService {
   }
 
   /**
+   * Country presets for the acceptance page (public endpoint). Selecting a
+   * country auto-fills the tenant's currency and timezone on the backend.
+   */
+  async getCountryPresets(): Promise<{ code: string; name: string; currency: string; timezone: string; phoneCode?: string }[]> {
+    const response = await fetch(`${this.apiEndpoint}/country-presets`)
+    if (!response.ok) return []
+    const data = await response.json()
+    return Array.isArray(data?.countries) ? data.countries : []
+  }
+
+  /**
    * Accept invitation and create account
    */
   async accept(token: string, data: {
@@ -231,6 +242,9 @@ class InviteService {
     businessName?: string
     businessLocation?: string
     businessType?: string
+    country?: string
+    currency?: string
+    timezone?: string
   }): Promise<{ user: any; tokens: any; tenant: any }> {
     const response = await fetch(`${this.apiEndpoint}/accept`, {
       method: 'POST',

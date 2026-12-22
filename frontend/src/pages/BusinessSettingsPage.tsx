@@ -18,6 +18,7 @@ import { CurrencyRatesPanel } from '@/components/CurrencyRatesPanel'
 import TwoFactorSettings from '@/components/TwoFactorSettings'
 import { useFeatureAccess } from '@/services/featureAccessService'
 import EmailSenderSettings from '@/components/EmailSenderSettings'
+import { currencyOptions } from '@/components/Constants/currency-codes'
 
 export default function BusinessSettingsPage() {
   const [settings, setSettings] = useState<any>(null)
@@ -46,6 +47,16 @@ export default function BusinessSettingsPage() {
   const canViewBusinessSettings = user?.role === 'owner' || hasPermission('canViewSettings')
   const canPaySubscriptionInvoice = user?.role === 'owner' || hasPermission('canPaySubscriptionInvoice')
   const canManageHours = user?.role === 'owner' || user?.role === 'saas_admin' || hasPermission(['canEditWorkingHours'])
+
+  const currentCurrency = settings?.currency || getTenantCurrency()
+  const currencyChoices = currencyOptions.some((o) => o.value === currentCurrency)
+    ? currencyOptions
+    : [{ value: currentCurrency, label: currentCurrency }, ...currencyOptions]
+  const timezoneChoices = Array.from(new Set([
+    ...countries.map((c: any) => c.timezone).filter(Boolean),
+    'UTC', 'Europe/London', 'America/New_York',
+    settings?.timezone,
+  ].filter(Boolean))).sort() as string[]
 
   useEffect(() => { loadSettings() }, [online, canViewBusinessSettings])
   useEffect(() => {
@@ -370,26 +381,16 @@ export default function BusinessSettingsPage() {
               </div>
               <div className="space-y-2">
                 <Label>Currency</Label>
-                <select value={settings.currency || getTenantCurrency()} onChange={e => setSettings((s: any) => ({ ...s, currency: e.target.value }))}
+                <select value={currentCurrency} onChange={e => setSettings((s: any) => ({ ...s, currency: e.target.value }))}
                   className="h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
-                  <option value="UGX">UGX - Ugandan Shilling</option>
-                  <option value="KES">KES - Kenyan Shilling</option>
-                  <option value="TZS">TZS - Tanzanian Shilling</option>
-                  <option value="RWF">RWF - Rwandan Franc</option>
-                  <option value="USD">USD - US Dollar</option>
-                  <option value="GBP">GBP - British Pound</option>
+                  {currencyChoices.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                 </select>
               </div>
               <div className="space-y-2">
                 <Label>Timezone</Label>
                 <select disabled={!canManageHours} value={settings.timezone || 'Africa/Kampala'} onChange={e => setSettings((s: any) => ({ ...s, timezone: e.target.value }))}
                   className="h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
-                  <option value="Africa/Kampala">Africa/Kampala</option>
-                  <option value="Africa/Nairobi">Africa/Nairobi</option>
-                  <option value="Africa/Dar_es_Salaam">Africa/Dar_es_Salaam</option>
-                  <option value="Africa/Kigali">Africa/Kigali</option>
-                  <option value="Europe/London">Europe/London</option>
-                  <option value="America/New_York">America/New_York</option>
+                  {timezoneChoices.map((tz) => <option key={tz} value={tz}>{tz}</option>)}
                 </select>
               </div>
               <FeatureGate feature="settings.currencies">

@@ -8,6 +8,7 @@ import { ensureTenantAccountingSetup } from "../services/tenantAccountingSetupSe
 import { getJwtSecret } from "../utils/jwtSecret.js";
 import { createRateLimiter } from "../middleware/rateLimit.js";
 import { createSessionTokens } from "../utils/sessionTokens.js";
+import { listCountryPresets, resolveTenantLocale } from "../utils/countryPresets.js";
 
 const router = Router();
 const invitationAttemptLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 12, keyGenerator: (req) => req.headers?.['cf-connecting-ip'] || req.ip || req.socket?.remoteAddress || 'unknown' });
@@ -151,6 +152,12 @@ router.post("/", authenticateToken, requirePlatformAdmin, async (req, res) => {
   }
 });
 
+// Country presets (public) - lets the invitation acceptance page offer every
+// supported country and preview the currency/timezone it will auto-fill.
+router.get("/country-presets", async (req, res) => {
+  res.json({ countries: listCountryPresets() });
+});
+
 // Cancel invitation
 router.post("/:id/cancel", authenticateToken, requirePlatformAdmin, async (req, res) => {
   try {
@@ -204,7 +211,7 @@ router.post("/:id/resend", authenticateToken, requirePlatformAdmin, async (req, 
 // Accept invitation (public - token based)
 router.post("/accept", invitationAttemptLimiter, async (req, res) => {
   try {
-    const { token, otp, password, name, fname, lname, phone, businessName } = req.body;
+    const { token, otp, password, name, fname, lname, phone, businessName, country, currency, timezone } = req.body;
     if (!token || !otp || !password) return res.status(400).json({ error: "token, otp and password required" });
     if (String(password).length < 12) return res.status(400).json({ error: "Password must be at least 12 characters" });
 
@@ -221,9 +228,15 @@ router.post("/accept", invitationAttemptLimiter, async (req, res) => {
     let tenantId = inv.tenantId;
     if (!tenantId && finalBusinessName) {
       const slug = finalBusinessName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+      let locale;
+      try {
+        locale = resolveTenantLocale({ country, currency, timezone });
+      } catch (e) {
+        return res.status(400).json({ error: e.message });
+      }
       const tenant = await prisma.$transaction(async (tx) => {
         const created = await tx.tenant.create({
-          data: { name: finalBusinessName, slug, email: inv.email, phone: phone || inv.phone || businessDetail(inv.message, "Business phone"), address: businessDetail(inv.message, "Business location") || undefined, status: "active", planId: inv.planId, dateFormat: "DD/MM/YY" },
+          data: { name: finalBusinessName, slug, email: inv.email, phone: phone || inv.phone || businessDetail(inv.message, "Business phone"), address: businessDetail(inv.message, "Business location") || undefined, status: "active", planId: inv.planId, dateFormat: "DD/MM/YY", ...locale },
         });
         await ensureTenantAccountingSetup(tx, { tenantId: created.id, userId: null, enableNewSetups: true });
         return created;
