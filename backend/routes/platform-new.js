@@ -327,7 +327,7 @@ router.post('/plans', authenticateToken, requirePlatformAdmin, async (req, res) 
     if (!name || !name.trim()) return res.status(400).json({ error: 'Plan name is required' })
     if (!slug || !slug.trim()) return res.status(400).json({ error: 'Plan slug is required' })
     if (price === undefined || price === null || price < 0) return res.status(400).json({ error: 'Price is required and cannot be negative' })
-    if (!currency || !currency.trim()) return res.status(400).json({ error: 'Currency is required' })
+    if (!currency || !String(currency).trim()) return res.status(400).json({ error: 'Currency is required' })
     if (!billingCycle || !billingCycle.trim()) return res.status(400).json({ error: 'Billing cycle is required' })
     if (maxUsers < 1) return res.status(400).json({ error: 'Max users must be at least 1' })
     if (maxProducts < 1) return res.status(400).json({ error: 'Max products must be at least 1' })
@@ -348,7 +348,7 @@ router.post('/plans', authenticateToken, requirePlatformAdmin, async (req, res) 
         name,
         slug,
         price,
-        currency,
+        currency: String(currency).trim().toUpperCase(),
         billingCycle,
         maxUsers,
         maxProducts,
@@ -415,7 +415,7 @@ router.put('/plans/:id', authenticateToken, requirePlatformAdmin, async (req, re
         name,
         ...(slug !== undefined ? { slug: String(slug).trim() } : {}),
         price,
-        currency,
+        ...(currency !== undefined ? { currency: String(currency).trim().toUpperCase() } : {}),
         billingCycle,
         maxUsers,
         maxProducts,
