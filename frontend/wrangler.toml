@@ -8,5 +8,5 @@ API_ORIGIN = "https://grocery-saas-production-e339.up.railway.app"
 [assets]
 directory = "./dist"
 binding = "ASSETS"
-not_found_handling = "single-page-application"
+not_found_handling = "none"
 run_worker_first = ["/*", "!/assets/*", "!/img/*", "!/favicon.ico", "!/manifest.webmanifest", "!/sw.js", "!/registerSW.js", "!/robots.txt", "!/sitemap.xml", "!/jibusales_logo.svg"]

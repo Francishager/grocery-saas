@@ -896,7 +896,7 @@ function OverviewSection({ overview, pendingCount, records, floats = [], livePen
       {quickActions.length > 0 && (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {quickActions.map(([kind, label]) => (
-            <Button key={kind} variant="outline" className="h-auto min-w-0 flex-col gap-1 py-3 text-center" onClick={() => onNewTransaction(kind)}>
+            <Button key={kind} variant="outline" className="h-auto min-w-0 flex-col gap-1 py-3 text-center shadow-sm transition-all hover:-translate-y-0.5 hover:border-primary/50 hover:bg-primary/5 hover:shadow-md" onClick={() => onNewTransaction(kind)}>
               <span className="text-sm font-semibold leading-tight">{label}</span>
               <span className="line-clamp-2 break-words text-[11px] font-normal leading-snug text-muted-foreground">{KIND_HINTS[kind]}</span>
             </Button>
