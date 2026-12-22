@@ -332,14 +332,25 @@ export default function FinancialServicesPage() {
     } catch (e) { toast({ variant: 'destructive', title: 'Sync failed', description: e instanceof Error ? e.message : undefined }) }
   }
 
-  async function reverseRecord(r: RecordRow) {
-    const reason = window.prompt(`Reverse ${r.reference} (${KIND_LABELS[r.kind] || r.kind} ${r.reportAmount} ${r.reportCurrency})?\n\nThis mirrors the wallet, float and ledger entries. Enter a reason (optional):`)
-    if (reason === null) return
+  const [reverseTarget, setReverseTarget] = useState<RecordRow | null>(null)
+  const [reverseReason, setReverseReason] = useState('')
+
+  function askReverse(r: RecordRow) {
+    setReverseReason('')
+    setReverseTarget(r)
+  }
+
+  async function confirmReverse() {
+    if (!reverseTarget) return
+    setSaving(true)
+    setError('')
     try {
-      await request(`/records/${r.id}/reverse`, post({ reason: reason || undefined }))
+      await request(`/records/${reverseTarget.id}/reverse`, post({ reason: reverseReason || undefined }))
+      setReverseTarget(null)
       await load()
-      toast({ title: 'Transaction reversed', description: `${r.reference} was mirrored by a reversal entry.` })
-    } catch (e) { toast({ variant: 'destructive', title: 'Reversal failed', description: e instanceof Error ? e.message : undefined }) }
+      toast({ title: 'Transaction reversed', description: `${reverseTarget.reference} was mirrored by a reversal entry.` })
+    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to reverse.') }
+    finally { setSaving(false) }
   }
 
   async function previewDayClose(day: string) {
@@ -512,9 +523,9 @@ export default function FinancialServicesPage() {
       {error && <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">{error}</div>}
 
       {loading && !overview ? <div className="flex h-48 items-center justify-center text-muted-foreground">Loading…</div> : <>
-        {section === 'overview' && <OverviewSection overview={overview} pendingCount={pendingCount} records={filteredRecords.slice(0, 8)} floats={floatAccounts} livePending={records.filter(r => r.executionMode === 'live' && ['initiating', 'pending'].includes(r.executionStatus || '')).length} canCreateRecord={canCreateRecord} onNewTransaction={openRecordDialog} canManageAccounts={canManageAccounts} onPostPending={postAllPending} postingAll={postingAll} onPostRecord={canManageAccounts ? postRecord : undefined} onSyncExecution={canEditRecord ? syncExecution : undefined} onReverse={canEditRecord && canAccessFeature('financial_services.reversals') ? reverseRecord : undefined} />}
+        {section === 'overview' && <OverviewSection overview={overview} pendingCount={pendingCount} records={filteredRecords.slice(0, 8)} floats={floatAccounts} livePending={records.filter(r => r.executionMode === 'live' && ['initiating', 'pending'].includes(r.executionStatus || '')).length} canCreateRecord={canCreateRecord} onNewTransaction={openRecordDialog} canManageAccounts={canManageAccounts} onPostPending={postAllPending} postingAll={postingAll} onPostRecord={canManageAccounts ? postRecord : undefined} onSyncExecution={canEditRecord ? syncExecution : undefined} onReverse={canEditRecord && canAccessFeature('financial_services.reversals') ? askReverse : undefined} />}
         {section === 'providers' && <ProvidersSection providers={providers} canCreate={canCreateProvider} canEdit={canEditProvider} onAdd={() => openProviderDialog()} onEdit={openProviderDialog} onViewActivity={(p: Provider) => navigate(`/tenant/financial-services/transactions?providerId=${p.id}`)} />}
-        {section === 'transactions' && <TransactionsSection records={filteredRecords} providers={providers} filters={filters} setFilters={setFilters} pendingCount={pendingCount} canManageAccounts={canManageAccounts} onPostPending={postAllPending} postingAll={postingAll} onPostRecord={canManageAccounts ? postRecord : undefined} onSyncExecution={canEditRecord ? syncExecution : undefined} onReverse={canEditRecord && canAccessFeature('financial_services.reversals') ? reverseRecord : undefined} />}
+        {section === 'transactions' && <TransactionsSection records={filteredRecords} providers={providers} filters={filters} setFilters={setFilters} pendingCount={pendingCount} canManageAccounts={canManageAccounts} onPostPending={postAllPending} postingAll={postingAll} onPostRecord={canManageAccounts ? postRecord : undefined} onSyncExecution={canEditRecord ? syncExecution : undefined} onReverse={canEditRecord && canAccessFeature('financial_services.reversals') ? askReverse : undefined} />}
         {section === 'customers' && <CustomersSection customers={customers} canCreate={canCreateCustomer} canEdit={canEditCustomer} onAdd={() => openCustomerDialog()} onEdit={openCustomerDialog} onView={viewCustomerTransactions} />}
         {section === 'reconciliation' && <ReconciliationSection reconciliations={reconciliations} providers={providers} recon={recon} setRecon={setRecon} saving={saving} canManage={canCreateRecon} onSave={saveReconciliation} />}
         {section === 'float' && <FloatAccountsSection floats={floatAccounts} canCreate={canCreateFloat} canEdit={canEditFloat} onAdd={() => openFloatDialog()} onEdit={openFloatDialog} onStatement={canAccessFeature('financial_services.statements') ? downloadStatement : undefined} />}
@@ -640,6 +651,26 @@ export default function FinancialServicesPage() {
         <DialogContent className="max-w-2xl">
           <DialogHeader><DialogTitle>{viewCustomer?.name} — Wallet</DialogTitle><DialogDescription>Balance {viewCustomer ? formatCurrency(Number(viewCustomer.walletBalance), viewCustomer.currency) : ''} · recent transactions</DialogDescription></DialogHeader>
           <RecordsTable records={customerTxns} showPosting={false} />
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(reverseTarget)} onOpenChange={o => !o && setReverseTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Reverse transaction</DialogTitle>
+            <DialogDescription>
+              {reverseTarget ? `${reverseTarget.reference} — ${KIND_LABELS[reverseTarget.kind] || reverseTarget.kind} ${formatCurrency(Number(reverseTarget.reportAmount), reverseTarget.reportCurrency)}` : ''}
+              {' '}This mirrors the customer wallet, float and ledger entries. Live records can only be reversed after the provider confirms.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5">
+            <Label htmlFor="reversal-reason">Reason (optional)</Label>
+            <Input id="reversal-reason" value={reverseReason} onChange={e => setReverseReason(e.target.value)} placeholder="e.g. Wrong amount keyed in" />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setReverseTarget(null)}>Cancel</Button>
+            <Button type="button" variant="destructive" onClick={confirmReverse} disabled={saving}>{saving ? 'Reversing…' : 'Reverse transaction'}</Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

@@ -46,7 +46,6 @@ try {
   await prisma.$executeRawUnsafe(`ALTER TABLE financial_service_records ADD COLUMN IF NOT EXISTS "commissionSettledAt" TIMESTAMP(3)`);
   await prisma.$executeRawUnsafe(`ALTER TABLE financial_service_records ADD COLUMN IF NOT EXISTS "commissionSettledBy" TEXT`);
   await prisma.$executeRawUnsafe(`ALTER TABLE financial_service_providers ADD COLUMN IF NOT EXISTS "dailyLimit" NUMERIC(24,6)`);
-  await prisma.$executeRawUnsafe(`ALTER TABLE financial_service_float_accounts ADD COLUMN IF NOT EXISTS "dailyLimit" NUMERIC(24,6)`);
   await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS financial_service_day_closes (
     id TEXT PRIMARY KEY, "tenantId" TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
     "branchId" TEXT REFERENCES branches(id) ON DELETE SET NULL,
@@ -64,6 +63,7 @@ try {
     "createdBy" TEXT, "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP)`);
   await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS financial_service_float_scope_idx ON financial_service_float_accounts ("tenantId", "branchId")`);
+  await prisma.$executeRawUnsafe(`ALTER TABLE financial_service_float_accounts ADD COLUMN IF NOT EXISTS "dailyLimit" NUMERIC(24,6)`);
   await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS financial_service_reconciliations (
     id TEXT PRIMARY KEY, "tenantId" TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
     "branchId" TEXT REFERENCES branches(id) ON DELETE SET NULL,
