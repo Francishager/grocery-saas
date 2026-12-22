@@ -894,11 +894,11 @@ function OverviewSection({ overview, pendingCount, records, floats = [], livePen
         </div>
       )}
       {quickActions.length > 0 && (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2 lg:grid-cols-4">
           {quickActions.map(([kind, label]) => (
-            <Button key={kind} variant="outline" className="h-auto min-w-0 flex-col gap-1 py-3 text-center shadow-sm transition-all hover:-translate-y-0.5 hover:border-primary/50 hover:bg-primary/5 hover:shadow-md" onClick={() => onNewTransaction(kind)}>
-              <span className="text-sm font-semibold leading-tight">{label}</span>
-              <span className="break-words text-[11px] font-normal leading-snug text-muted-foreground">{KIND_HINTS[kind]}</span>
+            <Button key={kind} variant="outline" className="h-auto min-h-20 min-w-0 flex-col items-start justify-start gap-1 whitespace-normal px-3 py-3 text-left shadow-sm transition-colors hover:border-primary/50 hover:bg-primary/5" onClick={() => onNewTransaction(kind)}>
+              <span className="w-full break-words text-sm font-semibold leading-tight">{label}</span>
+              <span className="w-full break-words text-xs font-normal leading-relaxed text-muted-foreground">{KIND_HINTS[kind]}</span>
             </Button>
           ))}
         </div>
