@@ -39,7 +39,7 @@ test('served Bar orders recognize the sale and consume stock once, with payment 
   assert.match(completion, /settleWaiterDue: waiterDueJournalPosted/);
   assert.match(completion, /if \(settlingWaiterDue\)[\s\S]*?else if \(!order\.stockDeductedAt\) \{\s*await deductRestaurantOrderInventory/);
   assert.match(collection, /sourceType: 'BAR_WAITER_DUE_SETTLEMENT'/);
-  assert.match(status, /already been served and recorded as a sale/);
+  assert.match(status, /already been served and its stock or sale recorded/);
 });
 
 test('waiter Serve checks and records stock inside the locked transaction', async () => {

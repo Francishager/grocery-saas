@@ -92,6 +92,9 @@ function getRoleDefaults(role) {
     canViewServiceBusiness: false, canCreateServiceBusiness: false, canEditServiceBusiness: false, canDeleteServiceBusiness: false, canViewServiceBusinessReport: false,
     // Communication
     canViewCommunication: false, canCreateCommunication: false, canEditCommunication: false, canDeleteCommunication: false,
+    canViewSMS: false, canSendSMS: false, canCreateSMS: false, canEditSMS: false, canCancelSMS: false, canDeleteSMS: false,
+    canViewSMSMessages: false, canViewSMSTemplates: false, canViewSMSCampaigns: false, canViewSMSReports: false, canRetrySMS: false, canLaunchSMSCampaign: false,
+    canCreateSMSTemplate: false, canCreateSMSCampaign: false, canEditSMSTemplate: false, canCancelSMSMessage: false, canCancelSMSCampaign: false, canDeleteSMSTemplate: false,
     // Accounting
     canViewAccounting: false, canCreateAccounting: false, canEditAccounting: false, canDeleteAccounting: false, canReverseAccountingEntry: false, canViewChartOfAccounts: false, canCreateChartOfAccounts: false, canEditChartOfAccounts: false,
     // Payment Methods

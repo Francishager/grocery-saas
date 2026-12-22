@@ -313,7 +313,7 @@ test('each explicit Bar action permission remains isolated from other Bar action
   const barFeature = new Set(['bar', 'bar.tables', 'bar.waiters', 'bar.reservations', 'bar.happy_hour', 'bar.recipes', 'bar.combos', 'bar.split_bills', 'bar.delivery', 'bar.tips']);
   const isolatedCases = [
     ['canCreateBarTables', ['canEditBarTables', 'canDeleteBarTables', 'canMergeBarTables', 'canCreateBarOrders']],
-    ['canCreateBarServers', ['canEditBarServers', 'canDeleteBarServers', 'canCreateBarOrders']],
+    ['canCreateBarServers', ['canEditBarServers', 'canDeleteBarServers', 'canDeactivateBarServer', 'canReactivateBarServer', 'canCreateBarOrders']],
     ['canCreateBarReservations', ['canEditBarReservations', 'canCancelBarReservations', 'canDeleteBarReservations']],
     ['canCreateBarPromotions', ['canEditBarPromotions', 'canDeleteBarPromotions', 'canCreateBarMenu']],
     ['canCreateBarRecipes', ['canEditBarRecipes', 'canDeleteBarRecipes']],
@@ -325,6 +325,13 @@ test('each explicit Bar action permission remains isolated from other Bar action
     assert.ok(granted.includes(permission), `${permission} is granted`);
     for (const denied of forbidden) assert.ok(!granted.includes(denied), `${permission} must not grant ${denied}`);
   }
+});
+
+test('legacy Bar server delete grant expands to server deactivation only', () => {
+  const granted = resolveEffectivePermissions({ role: 'attendant' }, { canDeleteBarServers: true }, [], new Set(['bar.waiters']));
+  assert.ok(granted.includes('canDeactivateBarServer'), 'legacy delete grant expands to deactivate');
+  assert.ok(!granted.includes('canReactivateBarServer'), 'deactivate does not imply reactivate');
+  assert.ok(!granted.includes('canEditBarServers'), 'deactivate does not imply edit');
 });
 
 test('recording receivables stays unavailable when the SaaS tenant lacks the receivables feature', () => {

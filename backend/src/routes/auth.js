@@ -225,7 +225,7 @@ router.post("/login", loginIpLimiter, loginIdentityLimiter, async (req, res) => 
         branches: { orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }] },
       },
     });
-    if (!user || !user.isActive) {
+    if (!user || !user.isActive || user.isSystemUser) {
       await logLogin(req, user, false, "Invalid credentials or inactive account");
       return res.status(401).json({ message: "Invalid credentials" });
     }

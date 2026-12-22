@@ -35,7 +35,7 @@ export async function getTenantUsageStats(tenantId, client = prisma) {
 
   const [branchCount, userCount, productCount, customerCount, supplierCount, transactionAccountCount] = await Promise.all([
     client.branch.count({ where: { tenantId } }),
-    client.user.count({ where: { tenantId, isActive: true } }),
+    client.user.count({ where: { tenantId, isActive: true, isSystemUser: false } }),
     client.product.count({ where: { tenantId, isActive: { not: false } } }),
     client.customer.count({ where: { tenantId } }),
     client.supplier.count({ where: { tenantId } }),
@@ -79,7 +79,7 @@ export async function checkUsageLimit(tenantId, resource, client = prisma) {
   let count
   switch (normalized) {
     case 'users':
-      count = await client.user.count({ where: { tenantId, isActive: true } })
+      count = await client.user.count({ where: { tenantId, isActive: true, isSystemUser: false } })
       break
     case 'products':
       count = await client.product.count({ where: { tenantId, isActive: { not: false } } })

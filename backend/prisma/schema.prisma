@@ -644,6 +644,7 @@ model User {
   authTokenVersion             Int                     @default(0)
 
   isActive                            Boolean                       @default(true)
+  isSystemUser                        Boolean                       @default(false) // Internal identity (e.g. waiter PIN-session owner) — hidden from staff lists, pickers, and seat counts; cannot sign in
   workingHours                        Json?
   lastLogin                           DateTime?
   teamMessagingLastSeenAt             DateTime?
@@ -1549,6 +1550,8 @@ model UserPermission {
   canCreateBarServers                    Boolean  @default(false)
   canEditBarServers                      Boolean  @default(false)
   canDeleteBarServers                    Boolean  @default(false)
+  canDeactivateBarServer                 Boolean  @default(false)
+  canReactivateBarServer                 Boolean  @default(false)
   canViewBarReservations                 Boolean  @default(false)
   canCreateBarReservations               Boolean  @default(false)
   canEditBarReservations                 Boolean  @default(false)
@@ -1588,6 +1591,25 @@ model UserPermission {
   canDeleteCommunication                 Boolean  @default(false)
   canViewTeamMessaging                   Boolean  @default(false)
   canSendTeamMessages                    Boolean  @default(false)
+  // SMS Orchestrator — legacy combined grants (expand to granular keys, hidden from editor)
+  canViewSMS                             Boolean  @default(false)
+  canCreateSMS                           Boolean  @default(false)
+  canEditSMS                             Boolean  @default(false)
+  canCancelSMS                           Boolean  @default(false)
+  canDeleteSMS                           Boolean  @default(false)
+  canSendSMS                             Boolean  @default(false)
+  canViewSMSMessages                     Boolean  @default(false)
+  canViewSMSTemplates                    Boolean  @default(false)
+  canViewSMSCampaigns                    Boolean  @default(false)
+  canViewSMSReports                      Boolean  @default(false)
+  canRetrySMS                            Boolean  @default(false)
+  canLaunchSMSCampaign                   Boolean  @default(false)
+  canCreateSMSTemplate                   Boolean  @default(false)
+  canCreateSMSCampaign                   Boolean  @default(false)
+  canEditSMSTemplate                     Boolean  @default(false)
+  canCancelSMSMessage                    Boolean  @default(false)
+  canCancelSMSCampaign                   Boolean  @default(false)
+  canDeleteSMSTemplate                   Boolean  @default(false)
   // Financial Services
   canViewFinancialServices               Boolean  @default(false)
   canCreateFinancialProvider             Boolean  @default(false)
@@ -1600,6 +1622,22 @@ model UserPermission {
   canEditFinancialServiceFloat           Boolean  @default(false)
   canCreateFinancialServiceReconciliation Boolean @default(false)
   canEditFinancialServicesAccounts       Boolean  @default(false)
+  canViewFinancialServiceRecords         Boolean  @default(false)
+  canViewFinancialServiceProviders       Boolean  @default(false)
+  canViewFinancialServiceCustomers       Boolean  @default(false)
+  canViewFinancialServiceFloatAccounts   Boolean  @default(false)
+  canViewFinancialServiceReports         Boolean  @default(false)
+  canViewFinancialServicesAccounts       Boolean  @default(false)
+  canCreateFinancialServiceDeposit       Boolean  @default(false)
+  canCreateFinancialServiceWithdrawal    Boolean  @default(false)
+  canCreateFinancialServiceTransfer      Boolean  @default(false)
+  canCreateFinancialServiceBillPayment   Boolean  @default(false)
+  canCreateFinancialServiceCommission    Boolean  @default(false)
+  canCreateFinancialServiceIncome        Boolean  @default(false)
+  canReverseFinancialServiceRecord       Boolean  @default(false)
+  canPostFinancialServiceRecords         Boolean  @default(false)
+  canCloseFinancialServiceDay            Boolean  @default(false)
+  canSettleFinancialServiceCommissions   Boolean  @default(false)
   // Accounting
   canViewAccounting                      Boolean  @default(false)
   canCreateAccounting                    Boolean  @default(false)
@@ -5507,6 +5545,7 @@ model Waiter {
   pinUpdatedAt    DateTime?
   cashAccountId   String?
   cashAccount     CashAccount? @relation(fields: [cashAccountId], references: [id], onDelete: SetNull)
+  userId          String? // staff account that owns sales recorded from this waiter's PIN session
   canManageTables Boolean      @default(false)
   isActive        Boolean      @default(true)
   createdAt       DateTime     @default(now())

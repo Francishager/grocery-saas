@@ -2231,3 +2231,44 @@ export const platformPaymentsApi = {
   validateTenantAccount: (tenantId: string, accountId: string) =>
     api.post<{ account: MerchantPaymentAccountRecord; valid: boolean; configured?: boolean; missing?: string[] }>(`/api/platform/payments/tenants/${tenantId}/accounts/${accountId}/validate`, { body: {} }),
 }
+
+export const smsApi = {
+  listMessages: (params?: { status?: string; source?: string; from?: string; to?: string; page?: number; pageSize?: number }) =>
+    api.get<any>('/api/sms/messages', { params }),
+  getMessage: (id: string) =>
+    api.get<any>(`/api/sms/messages/${id}`),
+  sendMessage: (data: { to: string; body?: string; templateId?: string; variables?: Record<string, string>; scheduledAt?: string; source?: string; customerId?: string }) =>
+    api.post<any>('/api/sms/messages', { body: data }),
+  sendBulk: (data: { recipients: Array<string | { to: string; variables?: Record<string, string>; customerId?: string }>; body?: string; templateId?: string; variables?: Record<string, string>; scheduledAt?: string; source?: string }) =>
+    api.post<any>('/api/sms/messages/bulk', { body: data }),
+  cancelMessage: (id: string) =>
+    api.post<any>(`/api/sms/messages/${id}/cancel`),
+  retryMessage: (id: string) =>
+    api.post<any>(`/api/sms/messages/${id}/retry`),
+  listTemplates: (params?: { category?: string }) =>
+    api.get<any>('/api/sms/templates', { params }),
+  createTemplate: (data: { name: string; body: string; category?: string }) =>
+    api.post<any>('/api/sms/templates', { body: data }),
+  updateTemplate: (id: string, data: { name?: string; body?: string; category?: string; isActive?: boolean }) =>
+    api.patch<any>(`/api/sms/templates/${id}`, { body: data }),
+  deleteTemplate: (id: string) =>
+    api.delete<any>(`/api/sms/templates/${id}`),
+  previewTemplate: (id: string, variables?: Record<string, string>) =>
+    api.post<any>(`/api/sms/templates/${id}/preview`, { body: { variables } }),
+  listCampaigns: () =>
+    api.get<any>('/api/sms/campaigns'),
+  getCampaign: (id: string) =>
+    api.get<any>(`/api/sms/campaigns/${id}`),
+  createCampaign: (data: { name: string; templateId?: string; body?: string; audience: any; scheduledAt?: string }) =>
+    api.post<any>('/api/sms/campaigns', { body: data }),
+  launchCampaign: (id: string, scheduledAt?: string) =>
+    api.post<any>(`/api/sms/campaigns/${id}/launch`, { body: { scheduledAt } }),
+  cancelCampaign: (id: string) =>
+    api.post<any>(`/api/sms/campaigns/${id}/cancel`),
+  getCredits: (params?: { page?: number; pageSize?: number }) =>
+    api.get<any>('/api/sms/credits', { params }),
+  getUsage: (params?: { from?: string; to?: string }) =>
+    api.get<any>('/api/sms/usage', { params }),
+  listAdapters: () =>
+    api.get<any>('/api/sms/adapters'),
+}

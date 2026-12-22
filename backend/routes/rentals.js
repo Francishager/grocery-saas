@@ -250,7 +250,7 @@ router.get("/payment-accounts", authenticateToken, requirePermission("canViewRen
     const method = String(req.query.paymentMethod || "cash").toLowerCase();
     if (!rentalMethodTypes[method]) return res.status(400).json({ error: "Unsupported rental payment method." });
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
-    const accounts = await prisma.cashAccount.findMany({ where: { tenantId: scope.tenantId, isActive: true, ...(scope.branchId ? { OR: [{ branchId: scope.branchId }, { branchId: null }] } : {}) }, orderBy: [{ type: "asc" }, { name: "asc" }] });
+    const accounts = await prisma.cashAccount.findMany({ where: { tenantId: scope.tenantId, isActive: true, isSystemUser: false, ...(scope.branchId ? { OR: [{ branchId: scope.branchId }, { branchId: null }] } : {}) }, orderBy: [{ type: "asc" }, { name: "asc" }] });
     res.json({ accounts: accounts.filter(account => rentalMethodTypes[method].includes(String(account.type).toLowerCase()) && canUseTransactionAccountForPayment(req, account, method)).map(({ id, name, type, balance, currency, branchId }) => ({ id, name, type, balance, currency, branchId })) });
   } catch (err) {
     if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });

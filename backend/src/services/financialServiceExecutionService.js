@@ -6,6 +6,7 @@ import {
   financialServiceRecordLines,
   postFinancialServiceJournal,
 } from './financialServicesAccountingService.js'
+import { notifyFsCustomerBySms } from './financialServiceSms.js'
 
 const fail = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode })
 
@@ -63,7 +64,7 @@ export async function syncFinancialServiceRecordExecution(payment, { userId = nu
   const succeeded = ['SUCCESSFUL', 'SETTLED'].includes(payment.status)
   const failed = ['FAILED', 'EXPIRED', 'CANCELLED', 'REVERSED', 'REFUNDED'].includes(payment.status)
 
-  const record = await prisma.$queryRaw`SELECT id, "tenantId", "branchId", "userId", "postingStatus" FROM financial_service_records WHERE id = ${fsRecordId}`
+  const record = await prisma.$queryRaw`SELECT id, "tenantId", "branchId", "userId", "postingStatus", "customerId", "counterpartyRef", kind, amount, "reportAmount", "reportCurrency", currency, reference, "walletBalanceAfter" FROM financial_service_records WHERE id = ${fsRecordId}`
   if (!record.length) return null
   const rec = record[0]
 
@@ -98,6 +99,23 @@ export async function syncFinancialServiceRecordExecution(payment, { userId = nu
     } catch (error) {
       console.error('FS live record journal posting failed', fsRecordId, error?.message || error)
     }
+  }
+
+  // Customer SMS receipt once the provider confirms — covers both the
+  // synchronous collect/disburse response and async webhook confirmations.
+  if (succeeded) {
+    try {
+      const custRows = rec.customerId
+        ? await prisma.$queryRaw`SELECT phone FROM customers WHERE id = ${rec.customerId} AND "tenantId" = ${rec.tenantId}`
+        : []
+      const features = await getTenantFeatures(rec.tenantId)
+      await notifyFsCustomerBySms({
+        tenantId: rec.tenantId, customerId: rec.customerId, phone: custRows[0]?.phone || rec.counterpartyRef || null,
+        kind: rec.kind, amount: rec.reportAmount ?? rec.amount, currency: rec.reportCurrency || rec.currency,
+        reference: rec.reference, walletBalanceAfter: rec.walletBalanceAfter, branchId: rec.branchId,
+        createdBy: userId || payment.createdByUserId || rec.userId, features,
+      })
+    } catch { /* SMS is best-effort */ }
   }
   return { recordId: fsRecordId, executionStatus: mapped }
 }

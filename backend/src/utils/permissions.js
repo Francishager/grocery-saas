@@ -363,6 +363,8 @@ const PERMISSION_TO_FEATURES = {
   canCreateBarServers: ['bar.waiters'],
   canEditBarServers: ['bar.waiters'],
   canDeleteBarServers: ['bar.waiters'],
+  canDeactivateBarServer: ['bar.waiters', 'restaurant.waiters'],
+  canReactivateBarServer: ['bar.waiters', 'restaurant.waiters'],
   canViewBarReservations: ['bar.reservations'],
   canCreateBarReservations: ['bar.reservations'],
   canEditBarReservations: ['bar.reservations'],
@@ -411,6 +413,24 @@ const PERMISSION_TO_FEATURES = {
   canSendTeamMessages: ['communication.team_messaging'],
   canEditCommunication: ['communication'],
   canDeleteCommunication: ['communication'],
+  canViewSMS: ['communication.sms'],
+  canCreateSMS: ['communication.sms'],
+  canEditSMS: ['communication.sms'],
+  canCancelSMS: ['communication.sms'],
+  canDeleteSMS: ['communication.sms'],
+  canSendSMS: ['communication.sms'],
+  canViewSMSMessages: ['communication.sms'],
+  canViewSMSTemplates: ['communication.sms'],
+  canViewSMSCampaigns: ['communication.sms'],
+  canViewSMSReports: ['communication.sms'],
+  canRetrySMS: ['communication.sms'],
+  canLaunchSMSCampaign: ['communication.sms'],
+  canCreateSMSTemplate: ['communication.sms'],
+  canCreateSMSCampaign: ['communication.sms'],
+  canEditSMSTemplate: ['communication.sms'],
+  canCancelSMSMessage: ['communication.sms'],
+  canCancelSMSCampaign: ['communication.sms'],
+  canDeleteSMSTemplate: ['communication.sms'],
   canViewAccounting: ['accounting'],
   canCreateAccounting: ['accounting'],
   canEditAccounting: ['accounting'],
@@ -425,6 +445,22 @@ const PERMISSION_TO_FEATURES = {
   canEditFinancialServiceFloat: ['financial_services', 'financial_services.float_accounts'],
   canCreateFinancialServiceReconciliation: ['financial_services', 'financial_services.reconciliation'],
   canEditFinancialServicesAccounts: ['financial_services', 'financial_services.reports'],
+  canViewFinancialServiceRecords: ['financial_services', 'financial_services.transactions'],
+  canViewFinancialServiceProviders: ['financial_services', 'financial_services.providers'],
+  canViewFinancialServiceCustomers: ['financial_services', 'financial_services.customers'],
+  canViewFinancialServiceFloatAccounts: ['financial_services', 'financial_services.float_accounts'],
+  canViewFinancialServiceReports: ['financial_services', 'financial_services.reports', 'financial_services.reconciliation', 'financial_services.day_close', 'financial_services.commissions', 'financial_services.statements'],
+  canViewFinancialServicesAccounts: ['financial_services', 'financial_services.reports'],
+  canCreateFinancialServiceDeposit: ['financial_services', 'financial_services.transactions'],
+  canCreateFinancialServiceWithdrawal: ['financial_services', 'financial_services.transactions'],
+  canCreateFinancialServiceTransfer: ['financial_services', 'financial_services.transactions'],
+  canCreateFinancialServiceBillPayment: ['financial_services', 'financial_services.transactions'],
+  canCreateFinancialServiceCommission: ['financial_services', 'financial_services.transactions'],
+  canCreateFinancialServiceIncome: ['financial_services', 'financial_services.transactions'],
+  canReverseFinancialServiceRecord: ['financial_services', 'financial_services.transactions', 'financial_services.reversals'],
+  canPostFinancialServiceRecords: ['financial_services', 'financial_services.reports', 'financial_services.transactions'],
+  canCloseFinancialServiceDay: ['financial_services', 'financial_services.day_close'],
+  canSettleFinancialServiceCommissions: ['financial_services', 'financial_services.commissions', 'financial_services.settlements'],
   canManageFinancialYearClose: ['accounting'],
   canSignOffFinancialYearClose: ['accounting'],
   canReopenFinancialYearClose: ['accounting'],
@@ -568,6 +604,18 @@ export const LEGACY_COMBINED_PERMISSION_GRANTS = {
   canUseAnyTransactionAccount: ['canUseOwnCashAccount', 'canUseSafeAccount', 'canUseBankAccount', 'canUseMobileMoneyAccount', 'canUseCardAccount'],
   canUseOtherCashAccount: ['canUseOtherStaffCashAccount'],
   canManageSalonPackages: ['canViewSalonPackages', 'canCreateSalonPackages', 'canEditSalonPackages', 'canRecordSalonPackagePurchase', 'canCancelSalonPackagePurchase'],
+  // SMS orchestrator — legacy combined grants expand to granular keys
+  canViewSMS: ['canViewSMSMessages', 'canViewSMSTemplates', 'canViewSMSCampaigns', 'canViewSMSReports'],
+  canCreateSMS: ['canCreateSMSTemplate', 'canCreateSMSCampaign'],
+  canEditSMS: ['canEditSMSTemplate'],
+  canCancelSMS: ['canCancelSMSMessage', 'canCancelSMSCampaign'],
+  canDeleteSMS: ['canDeleteSMSTemplate'],
+  // Server lifecycle — "delete" was replaced by deactivate/reactivate; old
+  // delete grants expand so existing staff keep the ability.
+  canDeleteBarServers: ['canDeactivateBarServer'],
+  // Financial Services — legacy combined grants expand to granular keys
+  canViewFinancialServices: ['canViewFinancialServiceRecords', 'canViewFinancialServiceProviders', 'canViewFinancialServiceCustomers', 'canViewFinancialServiceFloatAccounts', 'canViewFinancialServiceReports', 'canViewFinancialServicesAccounts'],
+  canCreateFinancialServiceRecord: ['canCreateFinancialServiceDeposit', 'canCreateFinancialServiceWithdrawal', 'canCreateFinancialServiceTransfer', 'canCreateFinancialServiceBillPayment', 'canCreateFinancialServiceCommission', 'canCreateFinancialServiceIncome'],
 };
 export const LEGACY_COMBINED_PERMISSION_KEYS = Object.keys(LEGACY_COMBINED_PERMISSION_GRANTS);
 for (const [legacyKey, granularKeys] of Object.entries(LEGACY_COMBINED_PERMISSION_GRANTS)) {
@@ -653,6 +701,7 @@ export const ALL_PERMISSION_KEYS = [
   "canViewRestaurant", "canCreateRestaurant", "canEditRestaurant", "canDeleteRestaurant", "canCancelRestaurantOrders", "canViewBarMenu", "canCreateBarMenu", "canEditBarMenu", "canDeleteBarMenu", "canViewBarOrders", "canCreateBarOrders", "canEditBarOrders", "canCancelBarOrders", "canCollectBarPayments", "canViewBarQueue", "canUpdateBarQueue",
   "canViewBarTables", "canCreateBarTables", "canEditBarTables", "canDeleteBarTables", "canMergeBarTables",
   "canViewBarServers", "canCreateBarServers", "canEditBarServers", "canDeleteBarServers",
+  "canDeactivateBarServer", "canReactivateBarServer",
   "canViewBarReservations", "canCreateBarReservations", "canEditBarReservations", "canCancelBarReservations", "canDeleteBarReservations",
   "canViewBarPromotions", "canCreateBarPromotions", "canEditBarPromotions", "canDeleteBarPromotions",
   "canViewBarRecipes", "canCreateBarRecipes", "canEditBarRecipes", "canDeleteBarRecipes",
@@ -675,10 +724,14 @@ export const ALL_PERMISSION_KEYS = [
   // Communication and team messaging
   "canViewCommunication", "canCreateCommunication", "canEditCommunication", "canDeleteCommunication",
   "canViewTeamMessaging", "canSendTeamMessages",
+  // SMS orchestrator
+  "canViewSMS", "canSendSMS", "canCreateSMS", "canEditSMS", "canCancelSMS", "canDeleteSMS",
+  "canViewSMSMessages", "canViewSMSTemplates", "canViewSMSCampaigns", "canViewSMSReports", "canRetrySMS", "canLaunchSMSCampaign", "canCreateSMSTemplate", "canCreateSMSCampaign", "canEditSMSTemplate", "canCancelSMSMessage", "canCancelSMSCampaign", "canDeleteSMSTemplate",
   // Accounting
   "canViewAccounting", "canCreateAccounting", "canEditAccounting", "canViewFinancialYearClose", "canManageFinancialYearClose", "canCreateFinancialYearClose", "canSignOffFinancialYearClose", "canReopenFinancialYearClose", "canDeleteAccounting", "canReverseAccountingEntry", "canPostToProtectedAccounts", "canViewChartOfAccounts", "canCreateChartOfAccounts", "canEditChartOfAccounts",
   // Financial Services (agent banking / mobile money)
   "canViewFinancialServices", "canCreateFinancialProvider", "canEditFinancialProvider", "canCreateFinancialServiceRecord", "canEditFinancialServiceRecord", "canCreateFinancialServiceCustomer", "canEditFinancialServiceCustomer", "canCreateFinancialServiceFloat", "canEditFinancialServiceFloat", "canCreateFinancialServiceReconciliation", "canEditFinancialServicesAccounts",
+  "canViewFinancialServiceRecords", "canViewFinancialServiceProviders", "canViewFinancialServiceCustomers", "canViewFinancialServiceFloatAccounts", "canViewFinancialServiceReports", "canViewFinancialServicesAccounts", "canCreateFinancialServiceDeposit", "canCreateFinancialServiceWithdrawal", "canCreateFinancialServiceTransfer", "canCreateFinancialServiceBillPayment", "canCreateFinancialServiceCommission", "canCreateFinancialServiceIncome", "canReverseFinancialServiceRecord", "canPostFinancialServiceRecords", "canCloseFinancialServiceDay", "canSettleFinancialServiceCommissions",
   // Transaction Accounts & Cash Movements
   "canViewTransactionAccount", "canUseAnyTransactionAccount", "canUseOtherCashAccount", "canUseOwnCashAccount", "canUseOtherStaffCashAccount",
   "canUseSafeAccount", "canUseBankAccount", "canUseMobileMoneyAccount", "canUseCardAccount",
@@ -799,7 +852,7 @@ const PERMISSION_DETAIL_OVERRIDES = {
     canViewBarOrders: 'View bar orders and order details', canCreateBarOrders: 'Create bar orders', canEditBarOrders: 'Update bar orders and service status', canCancelBarOrders: 'Cancel open bar orders',
     canCollectBarPayments: 'Collect payment for served, unpaid bar orders using the cashier’s assigned transaction account',
     canViewBarTables: 'View Bar floor tables', canCreateBarTables: 'Create Bar floor tables', canEditBarTables: 'Edit Bar floor tables and service status', canDeleteBarTables: 'Delete Bar floor tables', canMergeBarTables: 'Merge and separate Bar floor tables',
-    canViewBarServers: 'View Bar server profiles', canCreateBarServers: 'Create Bar server accounts', canEditBarServers: 'Edit Bar server profiles and collection-account assignments', canDeleteBarServers: 'Deactivate Bar server accounts',
+    canViewBarServers: 'View Bar server profiles', canCreateBarServers: 'Create Bar server accounts', canEditBarServers: 'Edit Bar server profiles and collection-account assignments', canDeleteBarServers: 'Deactivate Bar server accounts', canDeactivateBarServer: 'Deactivate Bar server accounts', canReactivateBarServer: 'Reactivate deactivated Bar server accounts',
     canViewBarReservations: 'View Bar reservations', canCreateBarReservations: 'Create Bar reservations', canEditBarReservations: 'Update Bar reservation details and check-in status', canCancelBarReservations: 'Cancel Bar reservations', canDeleteBarReservations: 'Delete Bar reservations',
     canViewBarPromotions: 'View Bar promotions and happy-hour rules', canCreateBarPromotions: 'Create Bar promotions and happy-hour rules', canEditBarPromotions: 'Edit Bar promotions and happy-hour rules', canDeleteBarPromotions: 'Delete Bar promotions and happy-hour rules',
     canViewBarRecipes: 'View Bar recipes and pour-cost details', canCreateBarRecipes: 'Create Bar recipes', canEditBarRecipes: 'Edit Bar recipes', canDeleteBarRecipes: 'Delete Bar recipes',
@@ -1571,6 +1624,78 @@ const PERMISSION_DETAIL_OVERRIDES = {
     name: 'Delete communication',
     description: 'Remove communication records where allowed.',
   },
+  canViewSMS: {
+    name: 'View SMS (legacy combined grant)',
+    description: 'Legacy combined grant — expands to view messages, templates, campaigns and reports.',
+  },
+  canViewSMSMessages: {
+    name: 'View SMS messages',
+    description: 'View the SMS message log, delivery status, and message detail.',
+  },
+  canViewSMSTemplates: {
+    name: 'View SMS templates',
+    description: 'View and preview SMS templates.',
+  },
+  canViewSMSCampaigns: {
+    name: 'View SMS campaigns',
+    description: 'View SMS campaigns and their delivery progress.',
+  },
+  canViewSMSReports: {
+    name: 'View SMS reports',
+    description: 'View SMS credit balance, usage reports, and provider adapters.',
+  },
+  canSendSMS: {
+    name: 'Send SMS',
+    description: 'Send single and bulk SMS messages.',
+  },
+  canRetrySMS: {
+    name: 'Retry SMS messages',
+    description: 'Retry failed or cancelled SMS messages.',
+  },
+  canLaunchSMSCampaign: {
+    name: 'Launch SMS campaigns',
+    description: 'Launch or schedule SMS campaigns for dispatch.',
+  },
+  canCreateSMS: {
+    name: 'Create SMS content (legacy combined grant)',
+    description: 'Legacy combined grant — expands to create templates and campaigns.',
+  },
+  canCreateSMSTemplate: {
+    name: 'Create SMS templates',
+    description: 'Create new SMS message templates.',
+  },
+  canCreateSMSCampaign: {
+    name: 'Create SMS campaigns',
+    description: 'Create SMS campaign drafts.',
+  },
+  canEditSMS: {
+    name: 'Edit SMS (legacy combined grant)',
+    description: 'Legacy combined grant — expands to edit SMS templates.',
+  },
+  canEditSMSTemplate: {
+    name: 'Edit SMS templates',
+    description: 'Edit existing SMS templates.',
+  },
+  canCancelSMS: {
+    name: 'Cancel SMS (legacy combined grant)',
+    description: 'Legacy combined grant — expands to cancel messages and campaigns.',
+  },
+  canCancelSMSMessage: {
+    name: 'Cancel SMS messages',
+    description: 'Cancel queued or scheduled SMS messages before dispatch.',
+  },
+  canCancelSMSCampaign: {
+    name: 'Cancel SMS campaigns',
+    description: 'Cancel SMS campaigns before or during dispatch.',
+  },
+  canDeleteSMS: {
+    name: 'Delete SMS templates (legacy combined grant)',
+    description: 'Legacy combined grant — expands to delete SMS templates.',
+  },
+  canDeleteSMSTemplate: {
+    name: 'Delete SMS templates',
+    description: 'Delete SMS templates.',
+  },
   canViewTeamMessaging: {
     name: 'View Team Messaging',
     description: 'Open team chats, view conversations, and see active business-user contacts.',
@@ -1608,8 +1733,32 @@ const PERMISSION_DETAIL_OVERRIDES = {
     description: 'Reopen a closed period with a documented reason when an authorized correction is required.',
   },
   canViewFinancialServices: {
-    name: 'View Financial Services',
-    description: 'Open the agent banking register, providers, transactions, float accounts, and Financial Services reports.',
+    name: 'View Financial Services (legacy combined grant)',
+    description: 'Legacy combined grant — expands to view records, providers, customers, float accounts, reports, and ledger accounts.',
+  },
+  canViewFinancialServiceRecords: {
+    name: 'View Financial Services transactions',
+    description: 'View the agent-banking transaction register, record detail, customer and float transaction history.',
+  },
+  canViewFinancialServiceProviders: {
+    name: 'View Financial Services providers',
+    description: 'View banks, mobile money operators, and other financial service providers.',
+  },
+  canViewFinancialServiceCustomers: {
+    name: 'View Financial Services customers',
+    description: 'View agent-banking customer wallets and their details.',
+  },
+  canViewFinancialServiceFloatAccounts: {
+    name: 'View Financial Services float accounts',
+    description: 'View float accounts, balances, live payment links, and float statements.',
+  },
+  canViewFinancialServiceReports: {
+    name: 'View Financial Services reports',
+    description: 'View Financial Services overview, reports, reconciliations, day-close history, and commissions.',
+  },
+  canViewFinancialServicesAccounts: {
+    name: 'View Financial Services ledger accounts',
+    description: 'View the Financial Services ledger account mapping used for auto-posting.',
   },
   canCreateFinancialProvider: {
     name: 'Add Financial Services providers',
@@ -1620,12 +1769,52 @@ const PERMISSION_DETAIL_OVERRIDES = {
     description: 'Update provider details, fees, references, and active status.',
   },
   canCreateFinancialServiceRecord: {
-    name: 'Record Financial Services transactions',
-    description: 'Record deposits, withdrawals, transfers, bill payments, commissions, income, and expenses.',
+    name: 'Record Financial Services transactions (legacy combined grant)',
+    description: 'Legacy combined grant — expands to create deposits, withdrawals, transfers, bill payments, commissions, and income.',
+  },
+  canCreateFinancialServiceDeposit: {
+    name: 'Record Financial Services deposits',
+    description: 'Record customer deposits into agent-banking wallets.',
+  },
+  canCreateFinancialServiceWithdrawal: {
+    name: 'Record Financial Services withdrawals',
+    description: 'Record withdrawals from agent-banking wallets.',
+  },
+  canCreateFinancialServiceTransfer: {
+    name: 'Record Financial Services transfers',
+    description: 'Record transfers between agent-banking wallets or float accounts.',
+  },
+  canCreateFinancialServiceBillPayment: {
+    name: 'Record Financial Services bill payments',
+    description: 'Record utility and bill payments through financial service providers.',
+  },
+  canCreateFinancialServiceCommission: {
+    name: 'Record Financial Services commissions',
+    description: 'Record commission earnings from financial service transactions.',
+  },
+  canCreateFinancialServiceIncome: {
+    name: 'Record Financial Services income',
+    description: 'Record other income received through financial services.',
   },
   canEditFinancialServiceRecord: {
     name: 'Update Financial Services transactions',
     description: 'Sync live payment execution status on Financial Services records.',
+  },
+  canReverseFinancialServiceRecord: {
+    name: 'Reverse Financial Services transactions',
+    description: 'Reverse posted Financial Services records with an auditable opposite entry.',
+  },
+  canPostFinancialServiceRecords: {
+    name: 'Post Financial Services transactions',
+    description: 'Post unposted Financial Services records to the ledger, individually or in bulk.',
+  },
+  canCloseFinancialServiceDay: {
+    name: 'Close Financial Services day',
+    description: 'Run end-of-day float counts and close the business day.',
+  },
+  canSettleFinancialServiceCommissions: {
+    name: 'Settle Financial Services commissions',
+    description: 'Mark pending agent commissions as settled and paid out.',
   },
   canCreateFinancialServiceCustomer: {
     name: 'Add Financial Services customers',
@@ -1649,7 +1838,7 @@ const PERMISSION_DETAIL_OVERRIDES = {
   },
   canEditFinancialServicesAccounts: {
     name: 'Manage Financial Services ledger accounts',
-    description: 'Map ledger accounts for auto-posting and post Financial Services records to the books.',
+    description: 'Map ledger accounts for auto-posting and update Financial Services account configuration.',
   },
   canDeleteAccounting: {
     name: 'Delete accounting entries',
@@ -1770,7 +1959,7 @@ const JIBUSALES_PAY_PERMISSION_KEYS = new Set([
 const PERMISSION_CATEGORY_OVERRIDES = {
   canCollectBarPayments: 'bar_orders',
   canViewBarTables: 'bar_tables', canCreateBarTables: 'bar_tables', canEditBarTables: 'bar_tables', canDeleteBarTables: 'bar_tables', canMergeBarTables: 'bar_tables',
-  canViewBarServers: 'bar_servers', canCreateBarServers: 'bar_servers', canEditBarServers: 'bar_servers', canDeleteBarServers: 'bar_servers',
+  canViewBarServers: 'bar_servers', canCreateBarServers: 'bar_servers', canEditBarServers: 'bar_servers', canDeleteBarServers: 'bar_servers', canDeactivateBarServer: 'bar_servers', canReactivateBarServer: 'bar_servers',
   canViewBarReservations: 'bar_reservations', canCreateBarReservations: 'bar_reservations', canEditBarReservations: 'bar_reservations', canCancelBarReservations: 'bar_reservations', canDeleteBarReservations: 'bar_reservations',
   canViewBarPromotions: 'bar_promotions', canCreateBarPromotions: 'bar_promotions', canEditBarPromotions: 'bar_promotions', canDeleteBarPromotions: 'bar_promotions',
   canViewBarRecipes: 'bar_recipes', canCreateBarRecipes: 'bar_recipes', canEditBarRecipes: 'bar_recipes', canDeleteBarRecipes: 'bar_recipes',
@@ -1792,6 +1981,26 @@ const PERMISSION_CATEGORY_OVERRIDES = {
   canEditFinancialServiceFloat: 'financial_services',
   canCreateFinancialServiceReconciliation: 'financial_services',
   canEditFinancialServicesAccounts: 'financial_services',
+  canViewFinancialServiceRecords: 'financial_services',
+  canViewFinancialServiceProviders: 'financial_services',
+  canViewFinancialServiceCustomers: 'financial_services',
+  canViewFinancialServiceFloatAccounts: 'financial_services',
+  canViewFinancialServiceReports: 'financial_services',
+  canViewFinancialServicesAccounts: 'financial_services',
+  canCreateFinancialServiceDeposit: 'financial_services',
+  canCreateFinancialServiceWithdrawal: 'financial_services',
+  canCreateFinancialServiceTransfer: 'financial_services',
+  canCreateFinancialServiceBillPayment: 'financial_services',
+  canCreateFinancialServiceCommission: 'financial_services',
+  canCreateFinancialServiceIncome: 'financial_services',
+  canReverseFinancialServiceRecord: 'financial_services',
+  canPostFinancialServiceRecords: 'financial_services',
+  canCloseFinancialServiceDay: 'financial_services',
+  canSettleFinancialServiceCommissions: 'financial_services',
+  canViewSMS: 'communication', canSendSMS: 'communication', canCreateSMS: 'communication', canEditSMS: 'communication', canCancelSMS: 'communication', canDeleteSMS: 'communication',
+  canViewSMSMessages: 'communication', canViewSMSTemplates: 'communication', canViewSMSCampaigns: 'communication', canViewSMSReports: 'communication',
+  canRetrySMS: 'communication', canLaunchSMSCampaign: 'communication', canCreateSMSTemplate: 'communication', canCreateSMSCampaign: 'communication',
+  canEditSMSTemplate: 'communication', canCancelSMSMessage: 'communication', canCancelSMSCampaign: 'communication', canDeleteSMSTemplate: 'communication',
 };
 
 function permissionCategoryForKey(key) {
@@ -1880,7 +2089,7 @@ function permissionCategoryForKey(key) {
   if (key.includes('FuelStation')) return 'fuel_station';
   if (key.includes('Manufacturing')) return 'manufacturing';
   if (key.includes('Agriculture')) return 'agriculture';
-  if (key.includes('Communication')) return 'communication';
+  if (key.includes('Communication') || key.includes('SMS')) return 'communication';
   if (key.includes('TransactionAccount') || key === 'canUseOtherCashAccount') return 'transactions';
   if (key.includes('FinancialYearClose')) return 'accounting';
   if (key.includes('Accounting') || key.includes('ChartOfAccounts') || key === 'canPostToProtectedAccounts') return 'accounting';

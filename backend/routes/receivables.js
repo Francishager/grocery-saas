@@ -2516,6 +2516,7 @@ router.post('/sales', authenticateToken, requireTenant, loadUserPermissions, (re
         return res.status(403).json({ error: 'Restaurant or Bar orders are not enabled for this business.' })
       }
       if (linkedRestaurantOrder.status !== 'served') return res.status(409).json({ error: 'Only served restaurant/bar orders can be invoiced.' })
+      if (linkedRestaurantOrder.saleId) return res.status(409).json({ error: 'This order is already recorded as a sale. Settle the existing sale instead of invoicing it again.' })
       if (linkedRestaurantOrder.customerId && linkedRestaurantOrder.customerId !== customerId) return res.status(400).json({ error: 'The selected customer does not match this order.' })
       if (!linkedRestaurantOrder.items.length) return res.status(400).json({ error: 'This order has no billable items.' })
       items = linkedRestaurantOrder.items.map(item => ({ productId: item.productId, quantity: item.quantity, price: item.price, discount: item.discount }))
@@ -2774,6 +2775,7 @@ router.post('/sales', authenticateToken, requireTenant, loadUserPermissions, (re
           include: { items: { include: { product: true } } },
         })
         if (!transactionRestaurantOrder || transactionRestaurantOrder.status !== 'served') throw Object.assign(new Error('Only served restaurant/bar orders can be invoiced.'), { statusCode: 409 })
+        if (transactionRestaurantOrder.saleId) throw Object.assign(new Error('This order is already recorded as a sale. Settle the existing sale instead of invoicing it again.'), { statusCode: 409 })
         if (transactionRestaurantOrder.customerId && transactionRestaurantOrder.customerId !== customerId) throw Object.assign(new Error('The selected customer does not match this order.'), { statusCode: 409 })
         const lockedTotal = transactionRestaurantOrder.items.reduce((sum, item) => sum + toMoney(item.total), 0)
         if (Math.abs(lockedTotal - computedTotal) > 0.01) throw Object.assign(new Error('The saved order total changed. Refresh the order and try again.'), { statusCode: 409 })
@@ -2887,7 +2889,12 @@ router.post('/sales', authenticateToken, requireTenant, loadUserPermissions, (re
       }
 
       if (sourceType === 'restaurant_order' && transactionRestaurantOrder) {
-        await deductRestaurantOrderInventory(tx, scope.tenantId, transactionRestaurantOrder.items)
+        // Served bar/waiter orders may already have relieved stock at service
+        // time; only deduct when it has not happened yet, then record the flag.
+        if (!transactionRestaurantOrder.stockDeductedAt) {
+          await deductRestaurantOrderInventory(tx, scope.tenantId, transactionRestaurantOrder.items)
+          await tx.restaurantOrder.update({ where: { id: transactionRestaurantOrder.id }, data: { stockDeductedAt: new Date() } })
+        }
       } else {
         for (const item of saleItems) {
           if (!item.productId) continue

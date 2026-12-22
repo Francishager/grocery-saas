@@ -25,7 +25,9 @@ export function summarizeBarOrders(orders, timeZone = 'UTC') {
       summary.cancelledValue += revenue;
       continue;
     }
-    if (order.status !== 'completed' && !(order.status === 'served' && order.saleId)) continue;
+    // Served orders count once a sale exists or stock was relieved at serve
+    // time; waiter-app serves only create the Sale row at checkout.
+    if (order.status !== 'completed' && !(order.status === 'served' && (order.saleId || order.stockDeductedAt))) continue;
     summary.completedOrders++;
     summary.revenue += revenue;
     summary.covers += Number(order.guestCount || 0);

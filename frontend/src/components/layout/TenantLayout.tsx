@@ -152,7 +152,7 @@ const barSubItems = [
   { to: '/tenant/bar/queue', label: 'Bar Queue', icon: Wine, permission: ['canViewBarQueue', 'canUpdateBarQueue'], feature: 'bar' },
   { to: '/tenant/bar/menu', label: 'Bar Menu', icon: UtensilsCrossed, permission: ['canViewBarMenu', 'canCreateBarMenu', 'canEditBarMenu', 'canDeleteBarMenu'], feature: 'bar' },
   { to: '/tenant/bar/tables', label: 'Floor & Tables', icon: Table2, permission: ['canViewBarTables', 'canCreateBarTables', 'canEditBarTables', 'canDeleteBarTables', 'canMergeBarTables'], feature: 'bar.tables' },
-  { to: '/tenant/bar/waiters', label: 'Servers', icon: Users, permission: ['canViewBarServers', 'canCreateBarServers', 'canEditBarServers', 'canDeleteBarServers'], feature: 'bar.waiters' },
+  { to: '/tenant/bar/waiters', label: 'Servers', icon: Users, permission: ['canViewBarServers', 'canCreateBarServers', 'canEditBarServers', 'canDeactivateBarServer', 'canReactivateBarServer'], feature: 'bar.waiters' },
   { to: '/tenant/bar/reservations', label: 'Reservations', icon: CalendarClock, permission: ['canViewBarReservations', 'canCreateBarReservations', 'canEditBarReservations', 'canCancelBarReservations', 'canDeleteBarReservations'], feature: 'bar.reservations' },
   { to: '/tenant/bar/happy-hour', label: 'Promotions & Happy Hour', icon: Tags, permission: ['canViewBarPromotions', 'canCreateBarPromotions', 'canEditBarPromotions', 'canDeleteBarPromotions'], feature: 'bar.happy_hour' },
   { to: '/tenant/bar/recipes', label: 'Drink Recipes', icon: Beaker, permission: ['canViewBarRecipes', 'canCreateBarRecipes', 'canEditBarRecipes', 'canDeleteBarRecipes'], feature: 'bar.recipes' },
@@ -170,14 +170,14 @@ const navItems = [
   { to: '/tenant/inventory', label: 'Inventory', icon: Package, feature: 'inventory', permission: 'canViewProduct', isInventory: true },
   { to: '/tenant/receivables', label: 'Receivables', icon: CreditCard, feature: 'receivables', permission: 'canViewReceivable', isReceivables: true },
   { to: '/tenant/payables', label: 'Payables', icon: Building2, feature: 'payables', permission: 'canViewPayable' },
-  { to: '/tenant/financial-services/overview', label: 'Financial Services', icon: BadgeDollarSign, feature: 'financial_services', permission: 'canViewFinancialServices', isFinancialServices: true },
+  { to: '/tenant/financial-services/overview', label: 'Financial Services', icon: BadgeDollarSign, feature: 'financial_services', permission: ['canViewFinancialServiceRecords', 'canViewFinancialServiceProviders', 'canViewFinancialServiceCustomers', 'canViewFinancialServiceFloatAccounts', 'canViewFinancialServiceReports', 'canViewFinancialServicesAccounts'], isFinancialServices: true },
   { to: '/tenant/procurement', label: 'Procurement Network', icon: Truck, permission: 'canViewProcurement', isProcurement: true },
   { to: '/tenant/rentals/bookings', label: 'Rentals', icon: Clock, permission: 'canViewRental', feature: 'rentals', isRentals: true },
   { to: '/tenant/rentals/planner', label: 'Planner', icon: CalendarClock, permission: ['canViewPlanner', 'canCreatePlannerEntry', 'canEditPlannerEntry', 'canDeletePlannerEntry'], feature: 'planner', isStandalonePlanner: true },
   { to: '/tenant/rentals/crm', label: 'CRM', icon: Users, permission: 'canViewCRM', feature: 'crm', isStandaloneCRM: true },
   { to: '/tenant/property-management/portfolio', label: 'Property Management', icon: Building2, isPropertyManagement: true },
   { to: '/tenant/restaurant', label: 'Restaurant & Bar', icon: UtensilsCrossed, feature: 'restaurant', permission: 'canViewRestaurant', isRestaurant: true },
-  { to: '/tenant/bar/dashboard', label: 'Bar', icon: Wine, feature: 'bar', permission: ['canViewBarMenu', 'canCreateBarMenu', 'canEditBarMenu', 'canDeleteBarMenu', 'canViewBarOrders', 'canCreateBarOrders', 'canEditBarOrders', 'canCancelBarOrders', 'canViewBarQueue', 'canUpdateBarQueue', 'canCollectBarPayments', 'canViewBarTables', 'canCreateBarTables', 'canEditBarTables', 'canDeleteBarTables', 'canMergeBarTables', 'canViewBarServers', 'canCreateBarServers', 'canEditBarServers', 'canDeleteBarServers', 'canViewBarReservations', 'canCreateBarReservations', 'canEditBarReservations', 'canCancelBarReservations', 'canDeleteBarReservations', 'canViewBarPromotions', 'canCreateBarPromotions', 'canEditBarPromotions', 'canDeleteBarPromotions', 'canViewBarRecipes', 'canCreateBarRecipes', 'canEditBarRecipes', 'canDeleteBarRecipes', 'canViewBarCombos', 'canCreateBarCombos', 'canEditBarCombos', 'canDeleteBarCombos', 'canSplitBarBills', 'canViewBarDeliveries', 'canCreateBarDeliveries', 'canEditBarDeliveries', 'canViewBarTips'], isBar: true },
+  { to: '/tenant/bar/dashboard', label: 'Bar', icon: Wine, feature: 'bar', permission: ['canViewBarMenu', 'canCreateBarMenu', 'canEditBarMenu', 'canDeleteBarMenu', 'canViewBarOrders', 'canCreateBarOrders', 'canEditBarOrders', 'canCancelBarOrders', 'canViewBarQueue', 'canUpdateBarQueue', 'canCollectBarPayments', 'canViewBarTables', 'canCreateBarTables', 'canEditBarTables', 'canDeleteBarTables', 'canMergeBarTables', 'canViewBarServers', 'canCreateBarServers', 'canEditBarServers', 'canDeactivateBarServer', 'canReactivateBarServer', 'canViewBarReservations', 'canCreateBarReservations', 'canEditBarReservations', 'canCancelBarReservations', 'canDeleteBarReservations', 'canViewBarPromotions', 'canCreateBarPromotions', 'canEditBarPromotions', 'canDeleteBarPromotions', 'canViewBarRecipes', 'canCreateBarRecipes', 'canEditBarRecipes', 'canDeleteBarRecipes', 'canViewBarCombos', 'canCreateBarCombos', 'canEditBarCombos', 'canDeleteBarCombos', 'canSplitBarBills', 'canViewBarDeliveries', 'canCreateBarDeliveries', 'canEditBarDeliveries', 'canViewBarTips'], isBar: true },
   { to: '/tenant/clinic/patients', label: 'Clinic Management', icon: Activity, feature: 'clinic_management', isClinic: true },
   { to: '/tenant/pharmacy/catalogue', label: 'Pharmacy Management', icon: Package, feature: 'pharmacy_management', isPharmacy: true },
   { to: '/tenant/school/overview', label: 'Education Institute', icon: GraduationCap, feature: 'education_management', isSchool: true },
@@ -190,6 +190,7 @@ const navItems = [
   { to: '/tenant/accounting', label: 'Accounting', icon: Calculator, feature: 'accounting', permission: 'canViewAccounting', isAccounting: true },
   { to: '/tenant/hr', label: 'HR Management', icon: Users, feature: 'hr', permission: 'canViewHR', isHR: true },
   { to: '/tenant/communication', label: 'Communication', icon: Bell, feature: 'communication', permission: 'canViewCommunication' },
+  { to: '/tenant/communication/sms', label: 'SMS', icon: MessageSquare, feature: 'communication.sms', permission: ['canViewSMSMessages', 'canViewSMSTemplates', 'canViewSMSCampaigns', 'canViewSMSReports', 'canSendSMS'] },
   { to: '/tenant/integrations', label: 'Integrations', icon: Plug, feature: 'integrations', permission: 'canViewSettings' },
   // JibuSales Pay is invisible infrastructure — it powers live Financial Services
   // execution but has no tenant-facing navigation entry.
@@ -417,14 +418,14 @@ const accountingSubItems = [
 ]
 
 const financialServicesSubItems = [
-  { to: '/tenant/financial-services/overview', label: 'Dashboard', icon: LayoutDashboard, feature: 'financial_services', permission: 'canViewFinancialServices' },
-  { to: '/tenant/financial-services/providers', label: 'Providers', icon: Building2, feature: 'financial_services.providers', permission: ['canViewFinancialServices', 'canCreateFinancialProvider', 'canEditFinancialProvider'] },
-  { to: '/tenant/financial-services/transactions', label: 'Transactions', icon: ArrowRightLeft, feature: 'financial_services.transactions', permission: ['canViewFinancialServices', 'canCreateFinancialServiceRecord', 'canEditFinancialServiceRecord'] },
-  { to: '/tenant/financial-services/customers', label: 'Customers', icon: Users, feature: 'financial_services.customers', permission: ['canViewFinancialServices', 'canCreateFinancialServiceCustomer', 'canEditFinancialServiceCustomer'] },
-  { to: '/tenant/financial-services/reconciliation', label: 'Reconciliation', icon: ClipboardCheck, feature: 'financial_services.reconciliation', permission: ['canViewFinancialServices', 'canCreateFinancialServiceReconciliation', 'canEditFinancialServicesAccounts'] },
-  { to: '/tenant/financial-services/float', label: 'Float Accounts', icon: Wallet, feature: 'financial_services.float_accounts', permission: ['canViewFinancialServices', 'canCreateFinancialServiceFloat', 'canEditFinancialServiceFloat'] },
-  { to: '/tenant/financial-services/dayclose', label: 'Day Close', icon: ClipboardCheck, feature: 'financial_services.day_close', permission: ['canViewFinancialServices', 'canEditFinancialServicesAccounts'] },
-  { to: '/tenant/financial-services/commissions', label: 'Commissions', icon: BadgeDollarSign, feature: 'financial_services.commissions', permission: ['canViewFinancialServices', 'canEditFinancialServicesAccounts'] },
+  { to: '/tenant/financial-services/overview', label: 'Dashboard', icon: LayoutDashboard, feature: 'financial_services', permission: ['canViewFinancialServiceReports', 'canViewFinancialServiceRecords', 'canViewFinancialServiceFloatAccounts'] },
+  { to: '/tenant/financial-services/providers', label: 'Providers', icon: Building2, feature: 'financial_services.providers', permission: ['canViewFinancialServiceProviders', 'canCreateFinancialProvider', 'canEditFinancialProvider'] },
+  { to: '/tenant/financial-services/transactions', label: 'Transactions', icon: ArrowRightLeft, feature: 'financial_services.transactions', permission: ['canViewFinancialServiceRecords', 'canCreateFinancialServiceDeposit', 'canCreateFinancialServiceWithdrawal', 'canCreateFinancialServiceTransfer', 'canCreateFinancialServiceBillPayment', 'canCreateFinancialServiceCommission', 'canCreateFinancialServiceIncome', 'canEditFinancialServiceRecord', 'canReverseFinancialServiceRecord', 'canPostFinancialServiceRecords'] },
+  { to: '/tenant/financial-services/customers', label: 'Customers', icon: Users, feature: 'financial_services.customers', permission: ['canViewFinancialServiceCustomers', 'canCreateFinancialServiceCustomer', 'canEditFinancialServiceCustomer'] },
+  { to: '/tenant/financial-services/reconciliation', label: 'Reconciliation', icon: ClipboardCheck, feature: 'financial_services.reconciliation', permission: ['canViewFinancialServiceReports', 'canCreateFinancialServiceReconciliation', 'canViewFinancialServicesAccounts'] },
+  { to: '/tenant/financial-services/float', label: 'Float Accounts', icon: Wallet, feature: 'financial_services.float_accounts', permission: ['canViewFinancialServiceFloatAccounts', 'canCreateFinancialServiceFloat', 'canEditFinancialServiceFloat'] },
+  { to: '/tenant/financial-services/dayclose', label: 'Day Close', icon: ClipboardCheck, feature: 'financial_services.day_close', permission: ['canViewFinancialServiceReports', 'canCloseFinancialServiceDay'] },
+  { to: '/tenant/financial-services/commissions', label: 'Commissions', icon: BadgeDollarSign, feature: 'financial_services.commissions', permission: ['canViewFinancialServiceReports', 'canSettleFinancialServiceCommissions'] },
 ]
 
 const hrAccountingSubItems = [

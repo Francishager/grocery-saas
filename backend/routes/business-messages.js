@@ -49,7 +49,7 @@ router.post('/presence', requirePermission('canViewTeamMessaging'), async (req, 
 router.get('/people', requirePermission('canViewTeamMessaging'), requirePermission('canSendTeamMessages'), async (req, res) => {
   const tenantId = req.user.tenantId || req.user.tenant_id || req.user.business_id;
   const people = await prisma.user.findMany({
-    where: { tenantId, isActive: true, id: { not: req.user.id } },
+    where: { tenantId, isActive: true, isSystemUser: false, id: { not: req.user.id } },
     select: userFields,
     orderBy: [{ fname: 'asc' }, { lname: 'asc' }],
   });

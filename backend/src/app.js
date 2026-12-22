@@ -72,6 +72,9 @@ import procurementRouter from "./routes/procurement.js";
 import currenciesRouter from "./routes/currencies.js";
 import paymentsRouter from "./routes/payments.js";
 import platformPaymentsRouter from "./routes/platformPayments.js";
+import smsRouter from "../routes/sms.js";
+import platformSmsRouter from "./routes/platformSms.js";
+import { dispatchDueSms, pollSmsDeliveryStatuses } from "./services/sms/smsService.js";
 import { runScheduledPaymentMaintenance } from "./services/payments/orchestrator.js";
 import emailMarketingRouter, { processDueEmailCampaigns } from "./routes/emailMarketing.js";
 import emailSenderRouter from "./routes/emailSender.js";
@@ -307,6 +310,20 @@ paymentMaintenanceTimer.unref();
 const paymentMaintenanceInitialTimeout = setTimeout(() => {
   void runSingletonScheduledTask('Initial payment maintenance', 73110409, () => runScheduledPaymentMaintenance({ olderThanMinutes: 10, pollLimit: 50 }));
 }, 20_000).unref();
+const smsDispatchTimer = setInterval(() => {
+  void runSingletonScheduledTask('SMS dispatch', 73110410, () => dispatchDueSms({ limit: 50 }));
+}, 30 * 1000);
+smsDispatchTimer.unref();
+const smsDispatchInitialTimeout = setTimeout(() => {
+  void runSingletonScheduledTask('Initial SMS dispatch', 73110410, () => dispatchDueSms({ limit: 50 }));
+}, 25_000).unref();
+const smsStatusTimer = setInterval(() => {
+  void runSingletonScheduledTask('SMS delivery polling', 73110411, () => pollSmsDeliveryStatuses({ limit: 50 }));
+}, 60 * 1000);
+smsStatusTimer.unref();
+const smsStatusInitialTimeout = setTimeout(() => {
+  void runSingletonScheduledTask('Initial SMS delivery polling', 73110411, () => pollSmsDeliveryStatuses({ limit: 50 }));
+}, 45_000).unref();
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/ai", businessAdvisorRoutes);
 app.use("/api/ai-writing", aiWritingAssistRoutes);
@@ -381,6 +398,8 @@ app.use("/api/procurement", procurementRouter);
 app.use("/api/currencies", currenciesRouter);
 app.use("/api/payments", paymentsRouter);
 app.use("/api/platform/payments", platformPaymentsRouter);
+app.use("/api/sms", smsRouter);
+app.use("/api/platform/sms", platformSmsRouter);
 app.use("/api/email-marketing", emailMarketingRouter);
 app.use("/api/email-sender", emailSenderRouter);
 

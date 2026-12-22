@@ -146,7 +146,7 @@ router.post('/planner/entry', authenticateToken, requireTenant, requireAnyFeatur
 router.get('/planner/share-users', authenticateToken, requireTenant, requireAnyFeature(['planner', 'rentals']), requirePlannerPermission('canViewPlanner'), async (req, res) => {
   try {
     const tenantId = req.user.tenantId || req.user.tenant_id
-    const users = await prisma.user.findMany({ where: { tenantId, isActive: true, id: { not: req.user.id } }, select: { id: true, fname: true, lname: true }, orderBy: [{ fname: 'asc' }, { lname: 'asc' }] })
+    const users = await prisma.user.findMany({ where: { tenantId, isActive: true, isSystemUser: false, id: { not: req.user.id } }, select: { id: true, fname: true, lname: true }, orderBy: [{ fname: 'asc' }, { lname: 'asc' }] })
     res.json({ users: users.map(user => ({ id: user.id, name: [user.fname, user.lname].filter(Boolean).join(' ') || 'Team member' })) })
   } catch (error) {
     console.error('Get planner sharing users error:', error)

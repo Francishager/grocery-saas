@@ -74,6 +74,15 @@ const AGENT_KIND_LABELS: Record<string, string> = {
 // Expenses are recorded through Accounting → Expenses so they post through the
 // standard expense journal; the register only accepts agent-banking movements.
 const RECORD_KIND_OPTIONS = Object.entries(KIND_LABELS).filter(([k]) => k !== 'expense')
+// Each record kind maps to its own create permission — no bundled grant.
+const RECORD_KIND_PERMISSION: Record<string, string> = {
+  deposit: 'canCreateFinancialServiceDeposit',
+  withdrawal: 'canCreateFinancialServiceWithdrawal',
+  transfer: 'canCreateFinancialServiceTransfer',
+  bill_payment: 'canCreateFinancialServiceBillPayment',
+  commission: 'canCreateFinancialServiceCommission',
+  income: 'canCreateFinancialServiceIncome',
+}
 const title = (s: string) => s.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
 const today = () => new Date().toLocaleDateString('en-CA')
 const fmtDate = (d?: string | null) => d ? new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—'
@@ -134,17 +143,27 @@ export default function FinancialServicesPage() {
   const { hasPermission } = useAuth()
   const { canAccessFeature } = useFeatureAccess()
   const { toast } = useToast()
+  const canViewProviders = hasPermission('canViewFinancialServiceProviders')
+  const canViewRecords = hasPermission('canViewFinancialServiceRecords')
+  const canViewCustomers = hasPermission('canViewFinancialServiceCustomers')
+  const canViewFloats = hasPermission('canViewFinancialServiceFloatAccounts')
+  const canViewReports = hasPermission('canViewFinancialServiceReports')
   const canCreateProvider = hasPermission('canCreateFinancialProvider')
   const canEditProvider = hasPermission('canEditFinancialProvider')
-  const canCreateRecord = hasPermission('canCreateFinancialServiceRecord')
   const canEditRecord = hasPermission('canEditFinancialServiceRecord')
+  const canReverseRecord = hasPermission('canReverseFinancialServiceRecord')
+  const canPostRecords = hasPermission('canPostFinancialServiceRecords')
+  const canCloseDay = hasPermission('canCloseFinancialServiceDay')
+  const canSettleCommissions = hasPermission('canSettleFinancialServiceCommissions')
   const canCreateCustomer = hasPermission('canCreateFinancialServiceCustomer')
   const canEditCustomer = hasPermission('canEditFinancialServiceCustomer')
   const canCreateFloat = hasPermission('canCreateFinancialServiceFloat')
   const canEditFloat = hasPermission('canEditFinancialServiceFloat')
   const canCreateRecon = hasPermission('canCreateFinancialServiceReconciliation')
-  const canManageAccounts = hasPermission('canEditFinancialServicesAccounts')
   const canAccessLive = canAccessFeature('financial_services.live')
+  const permittedRecordKinds = RECORD_KIND_OPTIONS.filter(([k]) => hasPermission(RECORD_KIND_PERMISSION[k]))
+  const canCreateAnyRecord = permittedRecordKinds.length > 0
+  const canCreateKind = (kind: string) => permittedRecordKinds.some(([k]) => k === kind)
 
   const [providers, setProviders] = useState<Provider[]>([])
   const [records, setRecords] = useState<RecordRow[]>([])
@@ -178,22 +197,20 @@ export default function FinancialServicesPage() {
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
-    try {
-      const [p, r, o, c, f] = await Promise.all([
-        request('/providers'),
-        request('/records'),
-        request('/overview'),
-        request('/customers'),
-        request('/float-accounts'),
-      ])
-      setProviders(Array.isArray(p) ? p : [])
-      setRecords(Array.isArray(r) ? r : [])
-      setOverview(o || null)
-      setCustomers(Array.isArray(c) ? c : [])
-      setFloatAccounts(Array.isArray(f) ? f : [])
-    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to load records.') }
-    finally { setLoading(false) }
-  }, [])
+    let failed = false
+    const jobs: Promise<unknown>[] = []
+    const loadInto = (promise: Promise<any>, apply: (data: any) => void, empty: any) => {
+      jobs.push(promise.then(apply).catch(() => { failed = true; apply(empty) }))
+    }
+    if (canViewProviders) loadInto(request('/providers'), d => setProviders(Array.isArray(d) ? d : []), [])
+    if (canViewRecords) loadInto(request('/records'), d => setRecords(Array.isArray(d) ? d : []), [])
+    if (canViewReports) loadInto(request('/overview'), d => setOverview(d || null), null)
+    if (canViewCustomers) loadInto(request('/customers'), d => setCustomers(Array.isArray(d) ? d : []), [])
+    if (canViewFloats) loadInto(request('/float-accounts'), d => setFloatAccounts(Array.isArray(d) ? d : []), [])
+    await Promise.all(jobs)
+    if (failed) setError('Some Financial Services data could not be loaded — check your permissions.')
+    setLoading(false)
+  }, [canViewProviders, canViewRecords, canViewReports, canViewCustomers, canViewFloats])
 
   const loadReconciliations = useCallback(async () => {
     try { setReconciliations(await request('/reconciliations') || []) } catch { setReconciliations([]) }
@@ -208,9 +225,16 @@ export default function FinancialServicesPage() {
   }, [])
 
   useEffect(() => { void load() }, [load])
-  useEffect(() => { if (section === 'reconciliation') void loadReconciliations() }, [section, loadReconciliations])
-  useEffect(() => { if (section === 'dayclose') { void loadDayCloses(); void previewDayClose(dayCloseDate) } }, [section, loadDayCloses]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (section === 'commissions') void loadCommissions() }, [section, loadCommissions])
+  useEffect(() => { if (section === 'reconciliation' && canViewReports) void loadReconciliations() }, [section, canViewReports, loadReconciliations])
+  useEffect(() => { if (section === 'dayclose' && canViewReports) { void loadDayCloses(); void previewDayClose(dayCloseDate) } }, [section, canViewReports, loadDayCloses]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (section === 'commissions' && canViewReports) void loadCommissions() }, [section, canViewReports, loadCommissions])
+  // Live payment executions and ledger posting change asynchronously — refresh
+  // the register and dashboard automatically instead of relying on manual reloads.
+  useEffect(() => {
+    if (section !== 'transactions' && section !== 'overview') return
+    const id = setInterval(() => { void load() }, 30000)
+    return () => clearInterval(id)
+  }, [section, load])
 
   function openProviderDialog(p?: Provider) {
     setEditingProvider(p || null)
@@ -290,13 +314,15 @@ export default function FinancialServicesPage() {
   const [customerQuery, setCustomerQuery] = useState('')
 
   function openRecordDialog(kind?: string) {
-    if (kind) setRecord(r => ({ ...r, kind }))
+    const nextKind = kind || (canCreateKind(record.kind) ? record.kind : permittedRecordKinds[0]?.[0])
+    if (nextKind) setRecord(r => ({ ...r, kind: nextKind }))
     setCustomerQuery('')
     setDialog('record')
   }
 
   async function saveRecord(e: FormEvent) {
     e.preventDefault()
+    if (!canCreateKind(record.kind)) return
     setSaving(true)
     setError('')
     try {
@@ -514,6 +540,17 @@ export default function FinancialServicesPage() {
     commissions: { title: 'Commission Settlement', subtitle: 'Track commissions earned per agent and mark them settled' },
   }
   const heading = titles[section]
+  const sectionCanView: Record<string, boolean> = {
+    overview: canViewReports || canViewRecords || canViewFloats,
+    providers: canViewProviders,
+    transactions: canViewRecords,
+    customers: canViewCustomers,
+    reconciliation: canViewReports,
+    float: canViewFloats,
+    dayclose: canViewReports,
+    commissions: canViewReports,
+  }
+  const canReverse = canReverseRecord && canAccessFeature('financial_services.reversals')
 
   return (
     <div className="space-y-5 p-3 md:p-6">
@@ -522,21 +559,23 @@ export default function FinancialServicesPage() {
           <h1 className="text-2xl font-bold tracking-tight">{heading.title}</h1>
           <p className="text-sm text-muted-foreground">{heading.subtitle}</p>
         </div>
-        {section === 'transactions' && canCreateRecord && <Button size="sm" onClick={() => openRecordDialog()}><Plus className="mr-1.5 h-4 w-4" />New Transaction</Button>}
+        {section === 'transactions' && canCreateAnyRecord && <Button size="sm" onClick={() => openRecordDialog()}><Plus className="mr-1.5 h-4 w-4" />New Transaction</Button>}
         {section === 'float' && canCreateFloat && <Button size="sm" onClick={() => openFloatDialog()}><Plus className="mr-1.5 h-4 w-4" />Register float</Button>}
       </header>
 
       {error && <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">{error}</div>}
 
-      {loading && !overview ? <div className="flex h-48 items-center justify-center text-muted-foreground">Loading…</div> : <>
-        {section === 'overview' && <OverviewSection overview={overview} pendingCount={pendingCount} records={filteredRecords.slice(0, 8)} floats={floatAccounts} livePending={records.filter(r => r.executionMode === 'live' && ['initiating', 'pending'].includes(r.executionStatus || '')).length} canCreateRecord={canCreateRecord} onNewTransaction={openRecordDialog} canManageAccounts={canManageAccounts} onPostPending={postAllPending} postingAll={postingAll} onPostRecord={canManageAccounts ? postRecord : undefined} onSyncExecution={canEditRecord ? syncExecution : undefined} onReverse={canEditRecord && canAccessFeature('financial_services.reversals') ? askReverse : undefined} />}
+      {!sectionCanView[section] ? (
+        <Card><CardContent className="py-10 text-center text-sm text-muted-foreground">You don't have permission to view this section. Contact your administrator.</CardContent></Card>
+      ) : loading && !overview ? <div className="flex h-48 items-center justify-center text-muted-foreground">Loading…</div> : <>
+        {section === 'overview' && <OverviewSection overview={overview} pendingCount={pendingCount} records={filteredRecords.slice(0, 8)} floats={floatAccounts} livePending={records.filter(r => r.executionMode === 'live' && ['initiating', 'pending'].includes(r.executionStatus || '')).length} canCreateKinds={permittedRecordKinds.map(([k]) => k)} onNewTransaction={openRecordDialog} canPostRecords={canPostRecords} onPostPending={postAllPending} postingAll={postingAll} onPostRecord={canPostRecords ? postRecord : undefined} onSyncExecution={canEditRecord ? syncExecution : undefined} onReverse={canReverse ? askReverse : undefined} />}
         {section === 'providers' && <ProvidersSection providers={providers} canCreate={canCreateProvider} canEdit={canEditProvider} onAdd={() => openProviderDialog()} onEdit={openProviderDialog} onViewActivity={(p: Provider) => navigate(`/tenant/financial-services/transactions?providerId=${p.id}`)} />}
-        {section === 'transactions' && <TransactionsSection records={filteredRecords} providers={providers} filters={filters} setFilters={setFilters} pendingCount={pendingCount} canManageAccounts={canManageAccounts} onPostPending={postAllPending} postingAll={postingAll} onPostRecord={canManageAccounts ? postRecord : undefined} onSyncExecution={canEditRecord ? syncExecution : undefined} onReverse={canEditRecord && canAccessFeature('financial_services.reversals') ? askReverse : undefined} />}
+        {section === 'transactions' && <TransactionsSection records={filteredRecords} providers={providers} filters={filters} setFilters={setFilters} pendingCount={pendingCount} canPostRecords={canPostRecords} onPostPending={postAllPending} postingAll={postingAll} onPostRecord={canPostRecords ? postRecord : undefined} onSyncExecution={canEditRecord ? syncExecution : undefined} onReverse={canReverse ? askReverse : undefined} />}
         {section === 'customers' && <CustomersSection customers={customers} canCreate={canCreateCustomer} canEdit={canEditCustomer} onAdd={() => openCustomerDialog()} onEdit={openCustomerDialog} onView={viewCustomerTransactions} />}
         {section === 'reconciliation' && <ReconciliationSection reconciliations={reconciliations} providers={providers} recon={recon} setRecon={setRecon} saving={saving} canManage={canCreateRecon} onSave={saveReconciliation} />}
-        {section === 'float' && <FloatAccountsSection floats={floatAccounts} canEdit={canEditFloat} onEdit={openFloatDialog} onStatement={canAccessFeature('financial_services.statements') ? downloadStatement : undefined} />}
-        {section === 'dayclose' && <DayCloseSection preview={dayClosePreview} counts={dayCloseCounts} setCounts={setDayCloseCounts} closes={dayCloses} date={dayCloseDate} onDateChange={previewDayClose} saving={saving} canClose={canManageAccounts && canAccessFeature('financial_services.day_close')} onClose={closeDay} />}
-        {section === 'commissions' && <CommissionsSection rows={commissions} saving={saving} canSettle={canManageAccounts && canAccessFeature('financial_services.settlements')} onSettle={settleCommissions} />}
+        {section === 'float' && <FloatAccountsSection floats={floatAccounts} canEdit={canEditFloat} onEdit={openFloatDialog} onStatement={canViewFloats && canAccessFeature('financial_services.statements') ? downloadStatement : undefined} />}
+        {section === 'dayclose' && <DayCloseSection preview={dayClosePreview} counts={dayCloseCounts} setCounts={setDayCloseCounts} closes={dayCloses} date={dayCloseDate} onDateChange={previewDayClose} saving={saving} canClose={canCloseDay && canAccessFeature('financial_services.day_close')} onClose={closeDay} />}
+        {section === 'commissions' && <CommissionsSection rows={commissions} saving={saving} canSettle={canSettleCommissions && canAccessFeature('financial_services.settlements')} onSettle={settleCommissions} />}
       </>}
 
       <Dialog open={dialog === 'provider'} onOpenChange={o => !o && setDialog(null)}>
@@ -685,8 +724,8 @@ export default function FinancialServicesPage() {
           <DialogHeader><DialogTitle>New Transaction</DialogTitle><DialogDescription>{KIND_HINTS[record.kind]}</DialogDescription></DialogHeader>
           <form onSubmit={saveRecord} className="space-y-4">
             <div className="space-y-1.5"><Label>Action</Label>
-              <div className="grid grid-cols-3 gap-2">
-                {RECORD_KIND_OPTIONS.map(([k, l]) => (
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {RECORD_KIND_OPTIONS.filter(([k]) => canCreateKind(k)).map(([k, l]) => (
                   <button type="button" key={k} onClick={() => setRecord(r => ({ ...r, kind: k }))}
                     className={cn('rounded-lg border px-2 py-2.5 text-sm font-medium transition-colors', record.kind === k ? 'border-primary bg-primary/10 text-primary' : 'hover:bg-muted')}>
                     {AGENT_KIND_LABELS[k] || l}
@@ -781,7 +820,7 @@ export default function FinancialServicesPage() {
 
 // ─── Section components ───
 
-function OverviewSection({ overview, pendingCount, records, floats = [], livePending = 0, canCreateRecord, onNewTransaction, canManageAccounts, onPostPending, postingAll, onPostRecord, onSyncExecution, onReverse }: any) {
+function OverviewSection({ overview, pendingCount, records, floats = [], livePending = 0, canCreateKinds = [], onNewTransaction, canPostRecords, onPostPending, postingAll, onPostRecord, onSyncExecution, onReverse }: any) {
   const o = overview || {}
   const byKind = new Map<string, number>()
   const customerFunds = new Map<string, number>()
@@ -802,7 +841,7 @@ function OverviewSection({ overview, pendingCount, records, floats = [], livePen
     .filter(([k]) => kinds.includes(k.split('|')[0]))
     .map(([k, v]) => ({ currency: k.split('|')[1], amount: v }))
   const activeFloats = (floats as FloatAccount[]).filter(f => f.active !== false)
-  const quickActions: [string, string][] = [['deposit', 'Cash In'], ['withdrawal', 'Cash Out'], ['transfer', 'Send Money'], ['bill_payment', 'Pay Bill']]
+  const quickActions: [string, string][] = ([['deposit', 'Cash In'], ['withdrawal', 'Cash Out'], ['transfer', 'Send Money'], ['bill_payment', 'Pay Bill']] as [string, string][]).filter(([k]) => canCreateKinds.includes(k))
   const commission = [...byKind.entries()].filter(([k]) => k.startsWith('commission|')).map(([k, v]) => ({ currency: k.split('|')[1], amount: v }))
   const income = [...byKind.entries()].filter(([k]) => k.startsWith('income|')).map(([k, v]) => ({ currency: k.split('|')[1], amount: v }))
   const expenses = [...byKind.entries()].filter(([k]) => k.startsWith('expense|')).map(([k, v]) => ({ currency: k.split('|')[1], amount: v }))
@@ -821,7 +860,7 @@ function OverviewSection({ overview, pendingCount, records, floats = [], livePen
 
   return (
     <div className="space-y-5">
-      {pendingCount > 0 && canManageAccounts && (
+      {pendingCount > 0 && canPostRecords && (
         <div className="flex flex-col gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2 text-sm text-amber-700 dark:text-amber-400">
             <AlertTriangle className="h-4 w-4" />
@@ -854,7 +893,7 @@ function OverviewSection({ overview, pendingCount, records, floats = [], livePen
           ))}
         </div>
       )}
-      {canCreateRecord && (
+      {quickActions.length > 0 && (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {quickActions.map(([kind, label]) => (
             <Button key={kind} variant="outline" className="h-auto flex-col gap-1 py-3" onClick={() => onNewTransaction(kind)}>
@@ -902,6 +941,7 @@ function ProvidersSection({ providers, canCreate, canEdit, onAdd, onEdit, onView
         {canCreate && <Button size="sm" onClick={onAdd}><Plus className="mr-1.5 h-4 w-4" />Add provider</Button>}
       </CardHeader>
       <CardContent className="p-0">
+        <div className="overflow-x-auto">
         <Table>
           <TableHeader><TableRow><TableHead>Provider</TableHead><TableHead>Category</TableHead><TableHead>Country</TableHead><TableHead>Commission</TableHead><TableHead>Charge</TableHead><TableHead className="text-right">Transactions</TableHead><TableHead className="text-right">Volume</TableHead><TableHead className="text-right">Floats</TableHead><TableHead>Status</TableHead><TableHead>{" "}</TableHead></TableRow></TableHeader>
           <TableBody>
@@ -934,6 +974,7 @@ function ProvidersSection({ providers, canCreate, canEdit, onAdd, onEdit, onView
             ))}
           </TableBody>
         </Table>
+        </div>
       </CardContent>
     </Card>
   )
@@ -941,6 +982,7 @@ function ProvidersSection({ providers, canCreate, canEdit, onAdd, onEdit, onView
 
 function RecordsTable({ records, showPosting, onPostRecord, onSyncExecution, onReverse }: any) {
   return (
+    <div className="overflow-x-auto">
     <Table>
       <TableHeader><TableRow>
         <TableHead>Date</TableHead><TableHead>Reference</TableHead><TableHead>Type</TableHead><TableHead>Provider</TableHead>
@@ -972,17 +1014,18 @@ function RecordsTable({ records, showPosting, onPostRecord, onSyncExecution, onR
         ))}
       </TableBody>
     </Table>
+    </div>
   )
 }
 
-function TransactionsSection({ records, providers, filters, setFilters, pendingCount, canManageAccounts, onPostPending, postingAll, onPostRecord, onSyncExecution, onReverse }: any) {
+function TransactionsSection({ records, providers, filters, setFilters, pendingCount, canPostRecords, onPostPending, postingAll, onPostRecord, onSyncExecution, onReverse }: any) {
   return (
     <Card>
       <CardHeader className="space-y-3">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div><CardTitle className="text-base">Transaction Register</CardTitle><p className="text-sm text-muted-foreground">Every agent banking movement, in transaction and reporting currency.</p></div>
           <div className="flex gap-2">
-            {canManageAccounts && pendingCount > 0 && <Button variant="outline" size="sm" onClick={onPostPending} disabled={postingAll}><Landmark className="mr-1.5 h-4 w-4" />{postingAll ? 'Posting…' : `Post ${pendingCount} pending`}</Button>}
+            {canPostRecords && pendingCount > 0 && <Button variant="outline" size="sm" onClick={onPostPending} disabled={postingAll}><Landmark className="mr-1.5 h-4 w-4" />{postingAll ? 'Posting…' : `Post ${pendingCount} pending`}</Button>}
           </div>
         </div>
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -1017,6 +1060,7 @@ function CustomersSection({ customers, canCreate, canEdit, onAdd, onEdit, onView
         {canCreate && <Button size="sm" onClick={onAdd}><Plus className="mr-1.5 h-4 w-4" />Add customer</Button>}
       </CardHeader>
       <CardContent className="p-0">
+        <div className="overflow-x-auto">
         <Table>
           <TableHeader><TableRow><TableHead>Customer</TableHead><TableHead>Phone</TableHead><TableHead>ID</TableHead><TableHead className="text-right">Wallet Balance</TableHead><TableHead className="text-right">Transactions</TableHead><TableHead>Status</TableHead><TableHead>{" "}</TableHead></TableRow></TableHeader>
           <TableBody>
@@ -1037,6 +1081,7 @@ function CustomersSection({ customers, canCreate, canEdit, onAdd, onEdit, onView
             ))}
           </TableBody>
         </Table>
+        </div>
       </CardContent>
     </Card>
   )
@@ -1070,6 +1115,7 @@ function ReconciliationSection({ reconciliations, providers, recon, setRecon, sa
       <Card className="lg:col-span-2">
         <CardHeader><CardTitle className="text-base">Reconciliation history</CardTitle></CardHeader>
         <CardContent className="p-0">
+          <div className="overflow-x-auto">
           <Table>
             <TableHeader><TableRow><TableHead>Provider</TableHead><TableHead>Period</TableHead><TableHead className="text-right">Register</TableHead><TableHead className="text-right">Statement</TableHead><TableHead className="text-right">Difference</TableHead><TableHead>Status</TableHead></TableRow></TableHeader>
             <TableBody>
@@ -1086,6 +1132,7 @@ function ReconciliationSection({ reconciliations, providers, recon, setRecon, sa
               ))}
             </TableBody>
           </Table>
+          </div>
         </CardContent>
       </Card>
     </div>
@@ -1112,6 +1159,7 @@ function FloatAccountsSection({ floats, canEdit, onEdit, onStatement }: any) {
         <div><CardTitle className="text-base">Float Accounts</CardTitle><p className="text-sm text-muted-foreground">Pools of agent money — mobile money wallets, bank accounts, tills and cash floats. Balance = opening float plus register movement.</p></div>
       </CardHeader>
       <CardContent className="p-0">
+        <div className="overflow-x-auto">
         <Table>
           <TableHeader><TableRow><TableHead>Float</TableHead><TableHead>Network</TableHead><TableHead>Account No.</TableHead><TableHead>Provider</TableHead><TableHead>Live link</TableHead><TableHead className="text-right">Opening</TableHead><TableHead className="text-right">Balance</TableHead><TableHead>Status</TableHead>{showActions && <TableHead>{' '}</TableHead>}</TableRow></TableHeader>
           <TableBody>
@@ -1141,6 +1189,7 @@ function FloatAccountsSection({ floats, canEdit, onEdit, onStatement }: any) {
             ))}
           </TableBody>
         </Table>
+        </div>
       </CardContent>
     </Card>
   )
@@ -1178,6 +1227,7 @@ function DayCloseSection({ preview, counts, setCounts, closes, date, onDateChang
       <Card className="lg:col-span-2">
         <CardHeader><CardTitle className="text-base">Closed days</CardTitle></CardHeader>
         <CardContent className="p-0">
+          <div className="overflow-x-auto">
           <Table>
             <TableHeader><TableRow><TableHead>Date</TableHead><TableHead>Status</TableHead><TableHead>Variances</TableHead><TableHead>Notes</TableHead><TableHead>Closed</TableHead></TableRow></TableHeader>
             <TableBody>
@@ -1196,6 +1246,7 @@ function DayCloseSection({ preview, counts, setCounts, closes, date, onDateChang
               })}
             </TableBody>
           </Table>
+          </div>
         </CardContent>
       </Card>
     </div>
@@ -1222,6 +1273,7 @@ function CommissionsSection({ rows, saving, canSettle, onSettle }: any) {
       <Card className="lg:col-span-2">
         <CardHeader><CardTitle className="text-base">Per-agent commissions</CardTitle></CardHeader>
         <CardContent className="p-0">
+          <div className="overflow-x-auto">
           <Table>
             <TableHeader><TableRow><TableHead>Agent</TableHead><TableHead className="text-right">Entries</TableHead><TableHead className="text-right">Pending</TableHead><TableHead className="text-right">Settled</TableHead></TableRow></TableHeader>
             <TableBody>
@@ -1236,6 +1288,7 @@ function CommissionsSection({ rows, saving, canSettle, onSettle }: any) {
               ))}
             </TableBody>
           </Table>
+          </div>
         </CardContent>
       </Card>
     </div>

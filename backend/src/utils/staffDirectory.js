@@ -1,6 +1,7 @@
 export function buildStaffDirectoryWhere(tenantId, excludedUserIds, staffRoles) {
   return {
     id: { notIn: excludedUserIds },
+    isSystemUser: false,
     OR: [
       { tenantId, role: { in: staffRoles } },
       { role: "owner", ownedTenants: { some: { id: tenantId } } },

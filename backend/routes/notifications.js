@@ -180,7 +180,7 @@ router.post("/broadcast", authenticateToken, requirePermission("canCreateCommuni
 
     if (targetAll) {
       // Create notification for all tenant users
-      const users = await prisma.user.findMany({ where: { tenantId, isActive: true } });
+      const users = await prisma.user.findMany({ where: { tenantId, isActive: true, isSystemUser: false } });
       const notifs = await Promise.all(
         users.map((u) =>
           prisma.notification.create({

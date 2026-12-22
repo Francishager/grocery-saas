@@ -74,6 +74,7 @@ const LeaveRequestPage = lazy(() => import('@/pages/hr/LeaveRequestPage'))
 const LeaveApprovalPage = lazy(() => import('@/pages/hr/LeaveApprovalPage'))
 const TransfersPage = lazy(() => import('@/pages/TransfersPage'))
 const CommunicationPage = lazy(() => import('@/pages/CommunicationPage'))
+const SmsPage = lazy(() => import('@/pages/SmsPage'))
 const IntegrationsPage = lazy(() => import('@/pages/IntegrationsPage'))
 const PaymentsPage = lazy(() => import('@/pages/PaymentsPage'))
 const RestaurantPage = lazy(() => import('@/pages/RestaurantPage'))
@@ -355,7 +356,7 @@ function App() {
           <Route path="inventory/:tab" element={<FeatureGuard feature="inventory"><InventoryPage /></FeatureGuard>} />
           <Route path="purchases" element={<Navigate to="/tenant/payables" replace />} />
           <Route path="receivables" element={<Navigate to="/tenant/receivables/customers" replace />} />
-          <Route path="financial-services/:section" element={<FeatureGuard feature="financial_services" permission="canViewFinancialServices"><FinancialServicesPage /></FeatureGuard>} />
+          <Route path="financial-services/:section" element={<FeatureGuard feature="financial_services" permission={['canViewFinancialServiceRecords', 'canViewFinancialServiceProviders', 'canViewFinancialServiceCustomers', 'canViewFinancialServiceFloatAccounts', 'canViewFinancialServiceReports', 'canViewFinancialServicesAccounts']}><FinancialServicesPage /></FeatureGuard>} />
           <Route path="receivables/rentals" element={<FeatureGuard feature="rentals" permission="canViewRental"><RentalsPage section="receivables" /></FeatureGuard>} />
           <Route path="receivables/reconciliation" element={<FeatureGuard feature="receivables" permission="canViewReceivableReconciliation"><ReceivableReconciliationPage /></FeatureGuard>} />
           <Route path="receivables/customers/:customerId" element={<FeatureGuard feature="receivables"><CustomerProfilePage /></FeatureGuard>} />
@@ -418,6 +419,7 @@ function App() {
           <Route path="hr/leaves/approval" element={<FeatureGuard feature="hr" permission="canApproveHRLeave"><LeaveApprovalPage /></FeatureGuard>} />
           <Route path="transfers" element={<FeatureGuard feature="inventory.transfers"><TransfersPage /></FeatureGuard>} />
           <Route path="communication" element={<FeatureGuard feature="communication"><CommunicationPage /></FeatureGuard>} />
+          <Route path="communication/sms" element={<FeatureGuard feature="communication.sms" permission={['canViewSMSMessages', 'canViewSMSTemplates', 'canViewSMSCampaigns', 'canViewSMSReports', 'canSendSMS']}><SmsPage /></FeatureGuard>} />
           <Route path="network" element={<Navigate to="/tenant/communication" replace />} />
           <Route path="integrations" element={<FeatureGuard feature="integrations"><IntegrationsPage /></FeatureGuard>} />
           <Route path="payments" element={<FeatureGuard feature="jibusales_pay" permission="canViewPayments"><PaymentsPage /></FeatureGuard>} />
@@ -426,7 +428,7 @@ function App() {
           <Route path="restaurant/bar" element={<FeatureGuard feature="restaurant.bar" permission={['canViewRestaurant', 'canViewBarOrders', 'canViewBarQueue']}><RestaurantPage /></FeatureGuard>} />
           <Route path="restaurant/:tab" element={<FeatureGuard feature="restaurant" permission="canViewRestaurant"><RestaurantPage /></FeatureGuard>} />
           <Route path="bar" element={<Navigate to="/tenant/bar/dashboard" replace />} />
-          <Route path="bar/:tab" element={<FeatureGuard feature="bar" permission={['canViewBarMenu', 'canCreateBarMenu', 'canEditBarMenu', 'canDeleteBarMenu', 'canViewBarOrders', 'canCreateBarOrders', 'canEditBarOrders', 'canCancelBarOrders', 'canViewBarQueue', 'canUpdateBarQueue', 'canCollectBarPayments', 'canViewBarTables', 'canCreateBarTables', 'canEditBarTables', 'canDeleteBarTables', 'canMergeBarTables', 'canViewBarServers', 'canCreateBarServers', 'canEditBarServers', 'canDeleteBarServers', 'canViewBarReservations', 'canCreateBarReservations', 'canEditBarReservations', 'canCancelBarReservations', 'canDeleteBarReservations', 'canViewBarPromotions', 'canCreateBarPromotions', 'canEditBarPromotions', 'canDeleteBarPromotions', 'canViewBarRecipes', 'canCreateBarRecipes', 'canEditBarRecipes', 'canDeleteBarRecipes', 'canViewBarCombos', 'canCreateBarCombos', 'canEditBarCombos', 'canDeleteBarCombos', 'canSplitBarBills', 'canViewBarDeliveries', 'canCreateBarDeliveries', 'canEditBarDeliveries', 'canViewBarTips']}><RestaurantPage /></FeatureGuard>} />
+          <Route path="bar/:tab" element={<FeatureGuard feature="bar" permission={['canViewBarMenu', 'canCreateBarMenu', 'canEditBarMenu', 'canDeleteBarMenu', 'canViewBarOrders', 'canCreateBarOrders', 'canEditBarOrders', 'canCancelBarOrders', 'canViewBarQueue', 'canUpdateBarQueue', 'canCollectBarPayments', 'canViewBarTables', 'canCreateBarTables', 'canEditBarTables', 'canDeleteBarTables', 'canMergeBarTables', 'canViewBarServers', 'canCreateBarServers', 'canEditBarServers', 'canDeactivateBarServer', 'canReactivateBarServer', 'canViewBarReservations', 'canCreateBarReservations', 'canEditBarReservations', 'canCancelBarReservations', 'canDeleteBarReservations', 'canViewBarPromotions', 'canCreateBarPromotions', 'canEditBarPromotions', 'canDeleteBarPromotions', 'canViewBarRecipes', 'canCreateBarRecipes', 'canEditBarRecipes', 'canDeleteBarRecipes', 'canViewBarCombos', 'canCreateBarCombos', 'canEditBarCombos', 'canDeleteBarCombos', 'canSplitBarBills', 'canViewBarDeliveries', 'canCreateBarDeliveries', 'canEditBarDeliveries', 'canViewBarTips']}><RestaurantPage /></FeatureGuard>} />
           <Route path="fuel-station" element={<Navigate to="/tenant/fuel-station/tanks" replace />} />
           <Route path="fuel-station/:tab" element={<FeatureGuard feature="fuel_station" permission="canViewFuelStation"><FuelStationPage /></FeatureGuard>} />
           <Route path="manufacturing" element={<FeatureGuard feature="manufacturing"><ManufacturingPage /></FeatureGuard>} />

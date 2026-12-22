@@ -764,7 +764,7 @@ const CATEGORIES: ReportCategory[] = [
   },
   {
     id: 'financialServices', label: 'Financial Services Reports', icon: Wallet,
-    permission: 'canViewFinancialServices', feature: 'financial_services',
+    permission: 'canViewFinancialServiceReports', feature: 'financial_services',
     items: [
       { id: 'fsSummary', label: 'Agent Banking Summary', renderType: 'summary', showBranchFilter: true,
         apiFn: async (params) => {

@@ -923,6 +923,7 @@ router.get('/staff-till-sheets', authenticateToken, requirePermission('canViewSt
     const users = await prisma.user.findMany({
       where: {
         isActive: true,
+        isSystemUser: false,
         OR: [
           { tenantId, cashAccountId: { not: null } },
           ...(ownerIds.length ? [{ id: { in: ownerIds } }] : []),
