@@ -15,7 +15,7 @@ import { cn, formatCurrency } from '@/lib/utils'
 import { useToast } from '@/hooks/use-toast'
 import {
   Plus, Wallet, TrendingUp, TrendingDown, Landmark,
-  CheckCircle2, Clock, AlertTriangle, Search,
+  CheckCircle2, Clock, AlertTriangle, Search, ArrowRight, ArrowDownLeft, ArrowUpRight, ArrowLeftRight, ReceiptText,
 } from 'lucide-react'
 
 type Provider = { id: string; name: string; category: string; network?: string | null; country: string; reference?: string | null; notes?: string | null; active?: boolean; dailyLimit?: string | number | null; commissionType?: string | null; commissionValue?: string | null; chargeType?: string | null; chargeValue?: string | null; transactionCount?: number; lastActivity?: string | null; volumes?: { currency: string; amount: number }[]; floatCount?: number }
@@ -896,9 +896,13 @@ function OverviewSection({ overview, pendingCount, records, floats = [], livePen
       {quickActions.length > 0 && (
         <div className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2 lg:grid-cols-4">
           {quickActions.map(([kind, label]) => (
-            <Button key={kind} variant="outline" className="h-auto min-h-20 min-w-0 flex-col items-start justify-start gap-1 whitespace-normal px-3 py-3 text-left shadow-sm transition-colors hover:border-primary/50 hover:bg-primary/5" onClick={() => onNewTransaction(kind)}>
-              <span className="w-full break-words text-sm font-semibold leading-tight">{label}</span>
-              <span className="w-full break-words text-xs font-normal leading-relaxed text-muted-foreground">{KIND_HINTS[kind]}</span>
+            <Button key={kind} variant="default" className="h-auto min-h-24 min-w-0 flex-col items-start justify-start gap-2 whitespace-normal rounded-lg px-4 py-3 text-left shadow-sm transition-colors" onClick={() => onNewTransaction(kind)}>
+              <span className="flex w-full items-center gap-2">
+                {kind === 'deposit' ? <ArrowDownLeft className="h-5 w-5 shrink-0" /> : kind === 'withdrawal' ? <ArrowUpRight className="h-5 w-5 shrink-0" /> : kind === 'transfer' ? <ArrowLeftRight className="h-5 w-5 shrink-0" /> : <ReceiptText className="h-5 w-5 shrink-0" />}
+                <span className="min-w-0 break-words text-sm font-semibold">{label}</span>
+                <ArrowRight className="ml-auto h-4 w-4 shrink-0" />
+              </span>
+              <span className="w-full break-words text-xs font-normal leading-relaxed text-primary-foreground/85">{KIND_HINTS[kind]}</span>
             </Button>
           ))}
         </div>
