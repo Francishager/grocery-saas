@@ -398,13 +398,15 @@ export default function DashboardPage() {
         <p className="rounded-md border border-slate-200 bg-white p-4 text-sm text-slate-600">Your dashboard is ready. Ask your business admin to grant the module viewing permissions for the insights you need.</p>
       )}
 
-      {billingReminder && !billingReminder.isTrial && billingReminder.paymentStatus !== 'paid' && (!billingReminder.isAnnualPartialPayment || billingReminder.isAnnualPartialReminderWindow) && (billingReminder.isPartiallyPaid || billingReminder.isDueSoon || billingReminder.isGracePeriodActive || billingReminder.isOverdue) && (
+      {billingReminder && (!billingReminder.isTrial || billingReminder.isTrialExpired) && billingReminder.paymentStatus !== 'paid' && (!billingReminder.isAnnualPartialPayment || billingReminder.isAnnualPartialReminderWindow) && (billingReminder.isPartiallyPaid || billingReminder.isDueSoon || billingReminder.isGracePeriodActive || billingReminder.isOverdue) && (
         <div className={`rounded-xl border p-4 ${billingReminder.isOverdue ? 'border-red-300 bg-red-50 text-red-900' : billingReminder.isTrialActive ? 'border-blue-200 bg-blue-50 text-blue-950' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
           <div className="flex items-center justify-between gap-4">
             <div>
-              <p className="text-sm font-semibold">{billingReminder.isTrialActive ? 'Business trial' : billingReminder.isPartiallyPaid ? 'Subscription partially paid' : billingReminder.isOverdue ? 'Subscription payment overdue' : 'Subscription payment reminder'}</p>
-              <p className={`text-sm ${billingReminder.isOverdue ? 'text-red-800' : billingReminder.isTrialActive ? 'text-blue-800' : 'text-amber-800'}`}>
-                {billingReminder.isTrialActive
+              <p className="text-sm font-semibold">{billingReminder.isTrialExpired ? 'Business trial ended' : billingReminder.isTrialActive ? 'Business trial' : billingReminder.isPartiallyPaid ? 'Subscription partially paid' : billingReminder.isOverdue ? 'Subscription payment overdue' : 'Subscription payment reminder'}</p>
+              <p className={`text-sm ${billingReminder.isOverdue ? 'text-red-800' : billingReminder.isTrialActive || billingReminder.isTrialExpired ? 'text-blue-800' : 'text-amber-800'}`}>
+                {billingReminder.isTrialExpired
+                  ? `Your business trial ended${billingReminder.trialEndsAt ? ` on ${formatDisplayDate(billingReminder.trialEndsAt)}` : ''}. Contact the JibuSales Support Team to activate a subscription and continue using your account.`
+                  : billingReminder.isTrialActive
                   ? `Your business trial ends in ${billingReminder.daysRemaining} day${billingReminder.daysRemaining === 1 ? '' : 's'} on ${formatDisplayDate(billingReminder.trialEndsAt)}.`
                   : billingReminder.isPartiallyPaid
                   ? `Received ${formatCurrency(billingReminder.paidToDate)} of ${formatCurrency(billingReminder.subscriptionAmount)}. ${formatCurrency(billingReminder.amountDue)} remains${billingReminder.dueDate ? ` by ${formatDisplayDate(billingReminder.dueDate)}` : ''}.`

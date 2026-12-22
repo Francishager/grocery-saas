@@ -18,7 +18,9 @@ type BillingReminder = {
   daysRemaining?: number | null
   dueDate?: string | null
   trialEndsAt?: string | null
+  isTrial?: boolean
   isTrialActive?: boolean
+  isTrialExpired?: boolean
   isTrialEndingSoon?: boolean
   trialReminderDays?: number | null
   isPartiallyPaid?: boolean
@@ -75,7 +77,7 @@ export function SubscriptionBillingReminder() {
         const data = await response.json() as BillingReminder
         if (!active) return
         const needsAttention = Boolean(
-          data.isTrialEndingSoon || (canPay && data.paymentStatus !== 'paid' &&
+          data.isTrialExpired || data.isTrialEndingSoon || (canPay && data.paymentStatus !== 'paid' &&
           (!data.isAnnualPartialPayment || data.isAnnualPartialReminderWindow) && (
             data.isPartiallyPaid || data.isDueSoon || data.isGracePeriodActive || data.isOverdue
           ))
@@ -114,7 +116,9 @@ export function SubscriptionBillingReminder() {
 
   const isReadOnly = reminder.accessMode === 'read_only'
   const readOnlyDate = formatDate(reminder.readOnlyUntil)
-  const title = reminder.isTrialActive
+  const title = reminder.isTrialExpired
+    ? 'Your business trial has ended'
+    : reminder.isTrialActive
     ? 'Your business trial is ending soon'
     : isReadOnly
       ? 'Subscription overdue — account is read-only'
@@ -123,11 +127,13 @@ export function SubscriptionBillingReminder() {
         : reminder.isOverdue
           ? 'Subscription payment is overdue'
           : 'Subscription renewal is approaching'
-  const date = formatDate(reminder.isTrialActive ? reminder.trialEndsAt : reminder.dueDate)
+  const date = formatDate(reminder.isTrialActive || reminder.isTrialExpired ? reminder.trialEndsAt : reminder.dueDate)
   const amountDue = formatAmount(reminder.amountDue, reminder.currency || 'UGX')
   const paidAmount = formatAmount(reminder.paidToDate, reminder.currency || 'UGX')
   const totalAmount = formatAmount(reminder.subscriptionAmount, reminder.currency || 'UGX')
-  const description = reminder.isTrialActive
+  const description = reminder.isTrialExpired
+    ? `Your ${reminder.planName || 'business'} trial ended${date ? ` on ${date}` : ''}. Your account access is paused until a subscription is activated — contact the JibuSales Support Team to continue using JibuSales.`
+    : reminder.isTrialActive
     ? `Your ${reminder.planName || 'business'} trial ends in ${reminder.daysRemaining} day${reminder.daysRemaining === 1 ? '' : 's'}${date ? `, on ${date}` : ''}. Contact the JibuSales Support Team to discuss upgrading; no payment is required during the trial.`
     : reminder.isPartiallyPaid
       ? `${paidAmount || 'A partial amount'} has been received${totalAmount ? ` against ${totalAmount}` : ''}. ${amountDue || 'The remaining balance'} is still due${date ? ` by ${date}` : ''}.`
@@ -139,6 +145,21 @@ export function SubscriptionBillingReminder() {
 
   return (
     <>
+      {reminder.isTrialExpired && (
+        <div className="mb-4 flex flex-col gap-3 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-red-900 sm:flex-row sm:items-center sm:justify-between dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-200">
+          <div className="flex items-start gap-3">
+            <CreditCard className="mt-0.5 h-5 w-5 shrink-0" />
+            <div>
+              <p className="text-sm font-semibold">Your business trial has ended</p>
+              <p className="mt-0.5 text-xs">
+                Your account access is paused until a subscription is activated.
+                {date ? ` Trial ended on ${date}.` : ''} Contact the JibuSales Support Team to continue.
+              </p>
+            </div>
+          </div>
+          <SupportContactLinks compact message="Hello JibuSales Support Team, my business trial has ended and I would like to activate a subscription." />
+        </div>
+      )}
       {isReadOnly && (
         <div className="mb-4 flex flex-col gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900 sm:flex-row sm:items-center sm:justify-between dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200">
           <div className="flex items-start gap-3">
@@ -171,7 +192,7 @@ export function SubscriptionBillingReminder() {
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
-        {!reminder.isTrialActive && amountDue && (
+        {!(reminder.isTrialActive || reminder.isTrialExpired) && amountDue && (
           <div className="rounded-md border bg-muted/40 px-4 py-3">
             <p className="text-xs text-muted-foreground">Amount due</p>
             <p className="mt-1 text-xl font-semibold tabular-nums">{amountDue}</p>
@@ -179,7 +200,7 @@ export function SubscriptionBillingReminder() {
         )}
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)}>Later</Button>
-          {reminder.isTrialActive ? <SupportContactLinks compact message="Hello JibuSales Support Team, I would like to discuss upgrading my business account." /> : <Button onClick={() => { setOpen(false); navigate('/tenant/settings') }}>
+          {reminder.isTrialActive || reminder.isTrialExpired ? <SupportContactLinks compact message="Hello JibuSales Support Team, I would like to discuss activating or upgrading my business account." /> : <Button onClick={() => { setOpen(false); navigate('/tenant/settings') }}>
             <CreditCard className="mr-2 h-4 w-4" />
             Review and pay
           </Button>}

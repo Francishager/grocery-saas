@@ -988,10 +988,15 @@ export const SubscriptionsPage: React.FC = () => {
                   <div>
                     <label className="block text-xs font-medium text-gray-500 mb-1">Trial End Date (optional)</label>
                     <input type="date" value={trialEnd} onChange={e => { setTrialEnd(e.target.value); setTrialDays('') }} className="w-full px-3 py-2 border rounded-lg text-sm" />
+                    {trialEnd && (() => {
+                      const days = Math.ceil((new Date(`${trialEnd}T00:00:00`).getTime() - Date.now()) / 86400000)
+                      return <p className={`mt-1 text-xs ${days < 0 ? 'text-red-600' : 'text-gray-500'}`}>{days < 0 ? 'This date is in the past — trial will be rejected.' : `≈ ${days} day${days === 1 ? '' : 's'} from today`}</p>
+                    })()}
                   </div>
                   {tenantStatus === 'trial' && <div>
                     <label className="block text-xs font-medium text-gray-500 mb-1">Trial duration (days from today)</label>
                     <input type="number" min="1" max="3650" step="1" inputMode="numeric" value={trialDays} onChange={e => { setTrialDays(e.target.value); if (e.target.value) setTrialEnd('') }} className="w-full px-3 py-2 border rounded-lg text-sm" placeholder="14" />
+                    {trialDays && Number(trialDays) > 0 && <p className="mt-1 text-xs text-gray-500">Trial ends on {new Date(Date.now() + Number(trialDays) * 86400000).toLocaleDateString('en-GB')}</p>}
                   </div>}
                   <label className="flex items-center gap-2 text-sm text-gray-600">
                     <input type="checkbox" checked={autoEnd} onChange={e => { setAutoEnd(e.target.checked); if (e.target.checked) setSubEnd('') }} />

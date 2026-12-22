@@ -211,6 +211,9 @@ async function changeTenantStatus(req, res, forcedStatus = null) {
       data: { status, paymentReminderStatus: status === 'suspended' ? 'admin_suspended' : null },
       include: { plan: true },
     });
+    invalidateFeatureCache(tenant.id);
+    const linkedBilling = await prisma.tenant.findMany({ where: { subscriptionBillingTenantId: tenant.id }, select: { id: true } });
+    linkedBilling.forEach(({ id }) => invalidateFeatureCache(id));
     const blockPayload = tenantAccountAccessPayload(tenant, { role: "owner" });
 
     res.json({
