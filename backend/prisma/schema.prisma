@@ -351,6 +351,7 @@ model Tenant {
   country               String    @default("UG") // ISO-3166 alpha-2 country code set at provisioning (e.g. "UG", "KE")
   timezone              String    @default("Africa/Kampala")
   workingHours          Json?
+  tradingHours          Json?
   dateFormat            String    @default("DD/MM/YY")
   taxRate               Float     @default(0) // e.g. 18 for 18% VAT
   taxEnabled            Boolean   @default(false) // toggle tax on/off

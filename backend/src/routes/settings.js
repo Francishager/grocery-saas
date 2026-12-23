@@ -10,6 +10,7 @@ import { validCoordinates } from "../utils/attendanceLocation.js";
 import { getCountryPreset, listCountryPresets } from "../utils/countryPresets.js";
 import { resolveTaxConfig } from "../utils/taxEngine.js";
 import { resolveBusinessProfile } from "../utils/businessProfile.js";
+import { validateTradingHours } from "../utils/tradingHours.js";
 
 const router = Router();
 const SYSTEM_DATE_FORMAT = "DD/MM/YY";
@@ -36,7 +37,7 @@ router.get("/", authenticateToken, requirePermission("canViewSettings"), async (
         id: true, name: true, slug: true, email: true, phone: true, address: true, businessType: true, businessProfile: true, attendanceLatitude: true, attendanceLongitude: true, attendanceRadiusMeters: true,
         logo: true, status: true, country: true, currency: true, timezone: true, dateFormat: true, taxRate: true,
         taxEnabled: true, taxId: true, receiptHeader: true, receiptFooter: true,
-        createdAt: true, updatedAt: true, workingHours: true,
+        createdAt: true, updatedAt: true, workingHours: true, tradingHours: true,
       },
     });
     if (!tenant) return res.status(404).json({ error: "Tenant not found" });
@@ -59,7 +60,7 @@ router.get("/business-profile", authenticateToken, async (req, res) => {
       select: {
         id: true, name: true, slug: true, email: true, phone: true, address: true, businessType: true, businessProfile: true, attendanceLatitude: true, attendanceLongitude: true, attendanceRadiusMeters: true,
         logo: true, currency: true, country: true, timezone: true, dateFormat: true, taxRate: true, taxEnabled: true, taxId: true,
-        receiptHeader: true, receiptFooter: true,
+        receiptHeader: true, receiptFooter: true, tradingHours: true,
       },
     });
     if (!tenant) return res.status(404).json({ error: "Tenant not found" });
@@ -87,6 +88,13 @@ router.put("/", authenticateToken, requirePermission("canEditSettings"), async (
         return res.status(403).json({ error: 'Staff access management permission is required to change working hours.' });
       }
       data.workingHours = validateWorkingHours(req.body.workingHours) ?? Prisma.DbNull;
+    }
+    if (req.body.tradingHours !== undefined) {
+      try {
+        data.tradingHours = validateTradingHours(req.body.tradingHours) ?? Prisma.DbNull;
+      } catch (validationError) {
+        return res.status(400).json({ error: validationError.message });
+      }
     }
     if (name !== undefined) data.name = name;
     if (email !== undefined) data.email = email;
@@ -153,7 +161,7 @@ router.put("/", authenticateToken, requirePermission("canEditSettings"), async (
         id: true, name: true, slug: true, email: true, phone: true, address: true, attendanceLatitude: true, attendanceLongitude: true, attendanceRadiusMeters: true,
         logo: true, status: true, country: true, currency: true, timezone: true, dateFormat: true, taxRate: true,
         taxEnabled: true, taxId: true, receiptHeader: true, receiptFooter: true, businessProfile: true,
-        createdAt: true, updatedAt: true, workingHours: true,
+        createdAt: true, updatedAt: true, workingHours: true, tradingHours: true,
       },
     });
     res.json({ message: "Settings updated", tenant: { ...withSystemDateFormat(tenant), businessProfile: resolveBusinessProfile(tenant) } });

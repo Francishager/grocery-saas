@@ -12,7 +12,7 @@ export function currentWeekRange(today) {
   return { from, to: date.toISOString().slice(0, 10) };
 }
 
-export function buildWeeklySalesTrend(sales, { from, to, timeZone = 'Africa/Kampala' }) {
+export function buildWeeklySalesTrend(sales, { from, to, timeZone = 'Africa/Kampala', resolveDayKey = null }) {
   const buckets = new Map();
   const start = new Date(`${from}T00:00:00.000Z`);
   const end = new Date(`${to}T00:00:00.000Z`);
@@ -24,7 +24,7 @@ export function buildWeeklySalesTrend(sales, { from, to, timeZone = 'Africa/Kamp
 
   const dateFormatter = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
   for (const sale of sales || []) {
-    const key = dateFormatter.format(new Date(sale.createdAt));
+    const key = resolveDayKey ? resolveDayKey(new Date(sale.createdAt)) : dateFormatter.format(new Date(sale.createdAt));
     const row = buckets.get(key);
     if (!row) continue;
     const total = amount(sale.total);

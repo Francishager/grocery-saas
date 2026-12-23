@@ -10,7 +10,8 @@ import { loadOutstandingReceivableRows } from '../utils/outstandingReceivables.j
 import { buildWeeklySalesTrend, currentWeekRange, percentageChange } from '../utils/weeklySalesReport.js';
 import { buildAgingReport } from '../utils/agingReport.js';
 import { authenticateToken, requirePermission } from "../../middleware/auth.js";
-import { handleBranchError, resolveBranchScope, salesUserWhere, scopedWhere, visibleSalesUserId } from "../utils/branchAccess.js";
+import { handleBranchError, resolveBranchScope, salesUserWhere, scopedWhere, visibleSalesUserId, tenantIdFromUser } from "../utils/branchAccess.js";
+import { businessDayKey, businessTradingDateRange, normalizeTradingHours } from '../utils/tradingHours.js';
 import { buildDecisionSupportSummary, buildSupplierStatementData } from "../utils/reportingHelpers.js";
 import { attachCustomerReceivableBalances, calculateCustomerReceivableBalance, effectiveCreditNoteRows, receivableSaleNetTotal } from "../utils/customerBalance.js";
 import {
@@ -134,6 +135,26 @@ function requireReportPermission(req, res, next) {
 
 // Apply granular report permission check to all routes
 router.use(authenticateToken, requireReportPermission);
+
+// Resolve the tenant's business-day context once per request so every report
+// buckets sales into trading-hour days (e.g. bar nights) instead of calendar
+// midnights. req.businessDayRange holds { from, toExclusive } instants.
+router.use(async (req, res, next) => {
+  try {
+    const tenantId = tenantIdFromUser(req.user);
+    const tenant = tenantId
+      ? await prisma.tenant.findUnique({ where: { id: tenantId }, select: { timezone: true, tradingHours: true } })
+      : null;
+    const timeZone = tenant?.timezone || 'Africa/Kampala';
+    const tradingHours = normalizeTradingHours(tenant?.tradingHours);
+    req.businessDay = { timeZone, tradingHours };
+    req.businessDayRange = businessTradingDateRange(req.query.from, req.query.to, timeZone, tradingHours);
+  } catch (err) {
+    req.businessDay = null;
+    req.businessDayRange = null;
+  }
+  next();
+});
 router.use((req, res, next) => {
   const permissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
   const permissionRecord = req.userPermissions || {};
@@ -160,16 +181,27 @@ router.use('/rentals', requireFeature('reports.rentals'));
 router.use('/financial', requireFeature('reports.financial'));
 router.use('/audit', requireFeature('reports.audit'));
 
+const REPORT_DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
 function df(req, field = "createdAt") {
   const { from, to } = req.query;
   const f = {};
-  if (from) f.gte = new Date(from);
+  const bd = req.businessDayRange;
+  if (from) f.gte = bd?.from || new Date(from);
   if (to) {
-    const end = new Date(to);
-    if (!Number.isNaN(end.getTime()) && String(to).length <= 10) {
-      end.setHours(23, 59, 59, 999);
+    if (bd?.toExclusive) {
+      // Date-only `to` resolves to the end of that business date's trading
+      // window (exclusive); datetime inputs stay exact instants.
+      f.lte = REPORT_DATE_ONLY.test(String(to))
+        ? new Date(bd.toExclusive.getTime() - 1)
+        : bd.toExclusive;
+    } else {
+      const end = new Date(to);
+      if (!Number.isNaN(end.getTime()) && String(to).length <= 10) {
+        end.setHours(23, 59, 59, 999);
+      }
+      f.lte = end;
     }
-    f.lte = end;
   }
   return Object.keys(f).length ? { [field]: f } : {};
 }
@@ -335,6 +367,23 @@ function toEndOfDay(value) {
     date.setHours(23, 59, 59, 999);
   }
   return date;
+}
+
+// End-of-business-day bound honoring tenant trading hours. Falls back to the
+// legacy server-local end-of-day when no business-day range was resolved.
+function reportEndOfDay(req, value) {
+  const bd = req.businessDayRange;
+  if (value && REPORT_DATE_ONLY.test(String(value)) && bd?.toExclusive) {
+    return new Date(bd.toExclusive.getTime() - 1);
+  }
+  return toEndOfDay(value);
+}
+
+// Start-of-business-day bound honoring tenant trading hours.
+function reportStartOfDay(req, value) {
+  const bd = req.businessDayRange;
+  if (value && REPORT_DATE_ONLY.test(String(value)) && bd?.from) return bd.from;
+  return value ? new Date(value) : null;
 }
 
 function saleLineCogs(item) {
@@ -1235,7 +1284,7 @@ function zonedMidnight(dateValue, timeZone) {
   return new Date(candidate);
 }
 
-function dayRange(from, to, timeZone = "Africa/Kampala") {
+function dayRange(from, to, timeZone = "Africa/Kampala", tradingHours = null) {
   try {
     new Intl.DateTimeFormat("en", { timeZone }).format();
   } catch {
@@ -1244,6 +1293,12 @@ function dayRange(from, to, timeZone = "Africa/Kampala") {
   const today = localDateAt(new Date(), timeZone);
   const fromDate = from || today;
   const toDate = to || fromDate;
+  if (normalizeTradingHours(tradingHours)) {
+    const range = businessTradingDateRange(fromDate, toDate, timeZone, tradingHours);
+    if (range.from && range.toExclusive) {
+      return { start: range.from, end: new Date(range.toExclusive.getTime() - 1) };
+    }
+  }
   const nextDate = new Date(`${toDate}T00:00:00.000Z`);
   nextDate.setUTCDate(nextDate.getUTCDate() + 1);
   const nextDateLabel = nextDate.toISOString().slice(0, 10);
@@ -1361,10 +1416,10 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
     const scope = await getScope(req);
     const tenant = await prisma.tenant.findUnique({
       where: { id: scope.tenantId },
-      select: { id: true, name: true, email: true, phone: true, address: true, logo: true, timezone: true },
+      select: { id: true, name: true, email: true, phone: true, address: true, logo: true, timezone: true, tradingHours: true },
     });
     const timeZone = tenant?.timezone || "Africa/Kampala";
-    const { start, end } = dayRange(req.query.from, req.query.to, timeZone);
+    const { start, end } = dayRange(req.query.from, req.query.to, timeZone, tenant?.tradingHours);
     const userId = visibleSalesUserId(req, requestedSalesUserId(req));
     const customerId = req.query.customerId || null;
     const normalizedRequestedMethod = req.query.paymentMethod ? normalizedPaymentMethod(req.query.paymentMethod) : null;
@@ -2215,10 +2270,10 @@ router.get("/sales/summary", authenticateToken, async (req, res) => {
     const s = await getScope(req);
     const dateFilter = {};
     if (req.query.from || req.query.to) {
-      const tenant = await prisma.tenant.findUnique({ where: { id: s.tenantId }, select: { timezone: true } });
+      const tenant = await prisma.tenant.findUnique({ where: { id: s.tenantId }, select: { timezone: true, tradingHours: true } });
       const fromDate = req.query.from || req.query.to;
       const toDate = req.query.to || req.query.from;
-      const { start, end } = dayRange(fromDate, toDate, tenant?.timezone || "Africa/Kampala");
+      const { start, end } = dayRange(fromDate, toDate, tenant?.timezone || "Africa/Kampala", tenant?.tradingHours);
       dateFilter.createdAt = {
         ...(req.query.from ? { gte: start } : {}),
         ...(req.query.to ? { lte: end } : {}),
@@ -2289,12 +2344,12 @@ router.get("/sales/daily", authenticateToken, async (req, res) => {
 router.get("/sales/weekly", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const tenant = await prisma.tenant.findUnique({ where: { id: s.tenantId }, select: { timezone: true } });
+    const tenant = await prisma.tenant.findUnique({ where: { id: s.tenantId }, select: { timezone: true, tradingHours: true } });
     const timeZone = tenant?.timezone || "Africa/Kampala";
     const defaults = currentWeekRange(localDateAt(new Date(), timeZone));
     const from = req.query.from || defaults.from;
     const to = req.query.to || (req.query.from ? req.query.from : defaults.to);
-    const { start, end } = dayRange(from, to, timeZone);
+    const { start, end } = dayRange(from, to, timeZone, tenant?.tradingHours);
     const duration = end.getTime() - start.getTime() + 1;
     const previousWhere = { gte: new Date(start.getTime() - duration), lte: new Date(start.getTime() - 1) };
     const where = scopedSaleWhere(req, s, { createdAt: { gte: start, lte: end } });
@@ -2320,7 +2375,7 @@ router.get("/sales/weekly", authenticateToken, async (req, res) => {
       return {
         ...transaction,
         details: null,
-        businessDate: localDateAt(new Date(sale.createdAt), timeZone),
+        businessDate: businessDayKey(sale.createdAt, req.businessDay?.tradingHours, timeZone) || localDateAt(new Date(sale.createdAt), timeZone),
         customer: sale.customer?.name || sale.customerName || 'Walk-in',
         customerId: sale.customerId || null,
         staff: userLabel(sale.user || sale.User),
@@ -2357,7 +2412,10 @@ router.get("/sales/weekly", authenticateToken, async (req, res) => {
     const previousRevenue = aggregateNetRevenue(previousSales) + aggregateNetRevenue(previousSaleRecords);
     const previousCount = Number(previousSales?._count || 0) + Number(previousSaleRecords?._count || 0);
     const currentWeekSales = [...sales, ...saleRecords];
-    const weeklyTrend = buildWeeklySalesTrend(currentWeekSales, { from, to, timeZone });
+    const weeklyTrend = buildWeeklySalesTrend(currentWeekSales, {
+      from, to, timeZone,
+      resolveDayKey: (date) => businessDayKey(date, tenant?.tradingHours, timeZone) || localDateAt(date, timeZone),
+    });
     const byBranch = new Map();
     const byStaff = new Map();
     currentWeekSales.forEach((sale) => {
@@ -2544,7 +2602,7 @@ router.get("/sales/discounts", authenticateToken, async (req, res) => {
     const data = discountedRecords.map((sale) => {
       const userName = `${sale.user?.fname || sale.User?.fname || ""} ${sale.user?.lname || sale.User?.lname || ""}`.trim() || "Unknown";
       const branchName = sale.branch?.name || "Unassigned";
-      const date = new Date(sale.createdAt).toISOString().slice(0, 10);
+      const date = businessDayKey(sale.createdAt, req.businessDay?.tradingHours, req.businessDay?.timeZone) || new Date(sale.createdAt).toISOString().slice(0, 10);
       const invoiceDiscount = Number(sale.discount || 0) + Number(sale.cashDiscount || 0);
       const lineDiscount = (sale.items || []).reduce((sum, item) => sum + Number(item.discount || 0) + Number(item.cashDiscount || 0), 0);
       const totalDiscount = invoiceDiscount + lineDiscount;
@@ -2984,8 +3042,8 @@ router.get("/financial/profit-loss", authenticateToken, async (req, res) => {
     const { from, to } = req.query;
     let curStart, curEnd, prevStart, prevEnd;
     if (from && to) {
-      curStart = new Date(from);
-      curEnd = toEndOfDay(to);
+      curStart = reportStartOfDay(req, from);
+      curEnd = reportEndOfDay(req, to);
       const duration = curEnd - curStart;
       prevEnd = new Date(curStart.getTime() - 1);
       prevStart = new Date(prevEnd.getTime() - duration);
@@ -3179,7 +3237,7 @@ router.get("/financial/cash-flow", authenticateToken, async (req, res) => {
 router.get("/financial/trial-balance", authenticateToken, async (req, res) => {
   try {
     const scope = await getScope(req);
-    const asOf = toEndOfDay(req.query.to);
+    const asOf = reportEndOfDay(req, req.query.to);
     const accounts = await loadLedgerBalances(prisma, scope, asOf);
     const totalDebit = sumFinancialRows(accounts, "debit");
     const totalCredit = sumFinancialRows(accounts, "credit");
@@ -3195,7 +3253,7 @@ router.get("/financial/trial-balance", authenticateToken, async (req, res) => {
 router.get("/financial/balance-sheet", authenticateToken, async (req, res) => {
   try {
     const scope = await getScope(req);
-    const asOf = toEndOfDay(req.query.to);
+    const asOf = reportEndOfDay(req, req.query.to);
     const accounts = await loadLedgerBalances(prisma, scope, asOf);
     const sheet = ledgerBalanceSheet(accounts);
     const line = (account) => ({ key: account.id, label: account.code + " - " + account.name, amount: account.balance });
@@ -3274,8 +3332,8 @@ router.get("/financial/general-ledger", authenticateToken, async (req, res) => {
         debit: Number(line.debit), credit: Number(line.credit),
       })));
     const { from, to } = req.query;
-    const fromDate = from ? new Date(from) : null;
-    const toDate = toEndOfDay(to);
+    const fromDate = reportStartOfDay(req, from);
+    const toDate = reportEndOfDay(req, to);
     const effectiveCreditNotes = effectiveCreditNoteRows(creditNotes).filter((x) => x.effectiveAmount > 0);
     const entries = [
       ...journalEntries,
@@ -3374,7 +3432,7 @@ router.get("/financial/general-ledger", authenticateToken, async (req, res) => {
 router.get("/financial/bank-transactions", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const end = toEndOfDay(req.query.to) || new Date();
+    const end = reportEndOfDay(req, req.query.to) || new Date();
     const accountWhere = { tenantId: s.tenantId, type: "bank", createdAt: { lte: end },
       ...(s.branchId ? { OR: [{ branchId: s.branchId }, { branchId: null }] } : {}) };
     const [accounts, transactions, laterMovements] = await Promise.all([
@@ -3763,8 +3821,8 @@ router.get("/customers/statement", authenticateToken, async (req, res) => {
       balance + (group.direction === 'in' ? 1 : -1) * toMoney(group._sum.amount), 0);
     let openingWalletBalance = 0;
     if (walletStatementEnabled && req.query.from) {
-      const fromDate = new Date(req.query.from);
-      if (!Number.isNaN(fromDate.getTime())) {
+      const fromDate = reportStartOfDay(req, req.query.from);
+      if (fromDate && !Number.isNaN(fromDate.getTime())) {
         const beforeGroups = await prisma.customerWalletTransaction.groupBy({
           by: ['direction'],
           where: scopedWhere(s, { ...walletScopeFilter, createdAt: { lt: fromDate } }),
@@ -4761,9 +4819,8 @@ router.get("/inventory/product-ledger", authenticateToken, async (req, res) => {
     ]);
 
     const { from, to } = req.query;
-    const fromDate = from ? new Date(from) : null;
-    const toDate = to ? new Date(to) : null;
-    if (toDate && String(to).length <= 10) toDate.setHours(23, 59, 59, 999);
+    const fromDate = reportStartOfDay(req, from);
+    const toDate = to ? reportEndOfDay(req, to) : null;
     const inReportRange = (date) => (!fromDate || new Date(date) >= fromDate) && (!toDate || new Date(date) <= toDate);
     const sumQtyBefore = (records, dateField = "createdAt", convertSalesUnit = false) =>
       records.reduce((a, r) => a + (new Date(r[dateField]) < fromDate ? r.items.reduce((sum, item) => {
@@ -5819,12 +5876,12 @@ router.get("/rentals/returns", authenticateToken, async (req, res) => {
 router.get("/rentals/daily", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const tenant = await prisma.tenant.findUnique({ where: { id: s.tenantId }, select: { timezone: true } });
+    const tenant = await prisma.tenant.findUnique({ where: { id: s.tenantId }, select: { timezone: true, tradingHours: true } });
     const timeZone = tenant?.timezone || "Africa/Kampala";
     const defaultDay = localDateAt(new Date(), timeZone);
     const from = req.query.from || req.query.to || defaultDay;
     const to = req.query.to || from;
-    const { start, end } = dayRange(from, to, timeZone);
+    const { start, end } = dayRange(from, to, timeZone, tenant?.tradingHours);
     const hireRange = { hireDate: { gte: start, lte: end } };
     const paymentRange = { paymentDate: { gte: start, lte: end } };
     const returnDateRange = { gte: start, lte: end };
@@ -5895,7 +5952,7 @@ router.get("/rentals/daily", authenticateToken, async (req, res) => {
     };
     const dailyMap = new Map();
     for (const transaction of transactions) {
-      const day = localDateAt(new Date(transaction.date), timeZone);
+      const day = businessDayKey(transaction.date, req.businessDay?.tradingHours, timeZone) || localDateAt(new Date(transaction.date), timeZone);
       const point = dailyMap.get(day) || { date: day, rentals: 0, rentalCharges: 0, payments: 0, deposits: 0, refunds: 0, returns: 0 };
       if (transaction.type === "Rental Started" || transaction.type === "Reservation") { point.rentals += 1; point.rentalCharges += transaction.amount; }
       if (["Rental Payment", "Rental Advance"].includes(transaction.type)) point.payments += transaction.amount;

@@ -1,12 +1,14 @@
+import { businessDayKey, normalizeTradingHours } from './tradingHours.js';
+
 // Allocate order-level adjustments proportionally to each line's net value.
-export function summarizeBarOrders(orders, timeZone = 'UTC') {
+export function summarizeBarOrders(orders, timeZone = 'UTC', tradingHours = null) {
   const summary = { completedOrders: 0, revenue: 0, averageBill: 0, covers: 0, subtotal: 0, tax: 0, tips: 0, discounts: 0, cancelledOrders: 0, cancelledValue: 0 };
   const days = new Map(), types = new Map(), statuses = new Map(), methods = new Map(), products = new Map();
   const dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
-  const dayKey = date => {
-    const parts = Object.fromEntries(dayFormat.formatToParts(new Date(date)).map(p => [p.type, p.value]));
-    return `${parts.year}-${parts.month}-${parts.day}`;
-  };
+  const hours = normalizeTradingHours(tradingHours);
+  const dayKey = date => hours
+    ? (businessDayKey(date, hours, timeZone) || dayFormat.format(new Date(date)))
+    : dayFormat.format(new Date(date));
   const add = (map, key, initial, values) => {
     const row = map.get(key) || initial;
     for (const [field, value] of Object.entries(values)) row[field] += value;

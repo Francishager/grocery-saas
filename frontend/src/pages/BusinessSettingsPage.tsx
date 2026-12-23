@@ -11,6 +11,7 @@ import { useOnlineStatus } from '@/db/hooks'
 import { getLocalSettings } from '@/db/hybrid'
 import { db } from '@/db/index'
 import WorkingHoursEditor, { defaultWorkingHours } from '@/components/WorkingHoursEditor'
+import TradingHoursEditor from '@/components/TradingHoursEditor'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { SupportContactLinks } from '@/components/SupportContactLinks'
 import { FeatureGate } from '@/components/FeatureGuard'
@@ -398,6 +399,7 @@ export default function BusinessSettingsPage() {
               </FeatureGate>
             </div>
             <WorkingHoursEditor value={settings.workingHours || defaultWorkingHours()} timezone={settings.timezone || 'Africa/Kampala'} onChange={(workingHours) => setSettings((previous: any) => ({ ...previous, workingHours }))} disabled={!canManageHours || saving || !online} />
+            <TradingHoursEditor value={settings.tradingHours || null} onChange={(tradingHours) => setSettings((previous: any) => ({ ...previous, tradingHours }))} disabled={saving || !online} />
             <p className="text-xs text-muted-foreground">Business owner access remains unrestricted.</p>
             <Button onClick={handleSave} disabled={saving || !online}>{saving ? 'Saving...' : 'Save Changes'}</Button>
           </CardContent>

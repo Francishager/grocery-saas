@@ -18,7 +18,7 @@ import { deductRestaurantOrderInventory } from '../src/services/restaurantOrderI
 import { createTenantNotification, notifyOwnerOfSale } from '../src/utils/notifications.js'
 import { summarizeBarOrders } from '../src/utils/barReportSummary.js'
 import { annotateHappyHourEntries, applyHappyHourToItems, loadActiveHappyHourRules } from '../src/utils/happyHourPricing.js'
-import { businessDateRange } from '../src/utils/businessDateRange.js'
+import { businessTradingDateRange, businessDayKey, normalizeTradingHours } from '../src/utils/tradingHours.js'
 
 const router = express.Router()
 const ACTIVE_TABLE_ORDER_STATUSES = ['pending', 'preparing', 'ready', 'served']
@@ -2297,10 +2297,14 @@ router.get('/tips', authenticateToken, requireRestaurantOrBarPermission(['canVie
 router.get('/dashboard', authenticateToken, requireRestaurantOrBarPermission(['canViewRestaurant'], ['canViewBarOrders']), requireModuleFeature('restaurant', 'bar'), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
-    const tenant = await prisma.tenant.findFirst({ where: { id: scope.tenantId }, select: { timezone: true } })
+    const tenant = await prisma.tenant.findFirst({ where: { id: scope.tenantId }, select: { timezone: true, tradingHours: true } })
     const timeZone = tenant?.timezone || 'Africa/Kampala'
-    const todayKey = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
-    const todayRange = businessDateRange(todayKey, todayKey, timeZone)
+    const tradingHours = normalizeTradingHours(tenant?.tradingHours)
+    const calendarTodayKey = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+    // "Today" means the current business day: late-night sales before close
+    // still count toward the day that opened the previous evening.
+    const todayKey = businessDayKey(new Date(), tradingHours, timeZone) || calendarTodayKey
+    const todayRange = businessTradingDateRange(todayKey, todayKey, timeZone, tradingHours)
     const where = scopedWhere(scope)
     const orderWhere = orderScopeWhere(scope)
     const barWorkspace = String(req.headers['x-jibusales-module'] || '').toLowerCase() === 'bar'
@@ -2350,8 +2354,8 @@ router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission
   try {
     const scope = await resolveBranchScope(prisma, req)
     const baseWhere = scopedWhere(scope)
-    const tenant = await prisma.tenant.findFirst({ where: { id: scope.tenantId }, select: { timezone: true } })
-    const range = businessDateRange(req.query.from, req.query.to, tenant?.timezone)
+    const tenant = await prisma.tenant.findFirst({ where: { id: scope.tenantId }, select: { timezone: true, tradingHours: true } })
+    const range = businessTradingDateRange(req.query.from, req.query.to, tenant?.timezone, tenant?.tradingHours)
     if ((req.query.from && !range.from) || (req.query.to && !range.toExclusive)) return res.status(400).json({ message: 'Select valid report dates.' })
     const validFrom = range.from
     const validToExclusive = range.toExclusive
@@ -2385,7 +2389,7 @@ router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission
           items: { select: { productId: true, station: true, quantity: true, price: true, total: true, discount: true, product: { select: { name: true } } } },
         },
       })
-      const result = summarizeBarOrders(orders, range.timeZone)
+      const result = summarizeBarOrders(orders, range.timeZone, tenant?.tradingHours)
       for (const key of ['revenue', 'averageBill', 'subtotal', 'tax', 'tips', 'discounts', 'cancelledValue']) result.summary[key] = money(result.summary[key])
       for (const group of ['byDay', 'byOrderType', 'byPaymentStatus', 'byPaymentMethod', 'topItems']) {
         result[group] = result[group].map(row => ({ ...row, revenue: money(row.revenue) }))
@@ -2411,14 +2415,10 @@ router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission
           AND ${recognizedOrderSql} ${validFrom ? Prisma.sql`AND "createdAt" >= ${validFrom}` : Prisma.empty}
           ${validToExclusive ? Prisma.sql`AND "createdAt" < ${validToExclusive}` : Prisma.empty} ${barItemExistsSql}
         GROUP BY 1 ORDER BY revenue DESC`,
-      prisma.$queryRaw`
-        SELECT to_char(("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE ${range.timeZone}, 'YYYY-MM-DD') AS day, COUNT(*)::int AS orders,
-          COALESCE(SUM(total), 0)::float AS revenue, COALESCE(SUM("guestCount"), 0)::int AS covers
-        FROM restaurant_orders
-        WHERE "tenantId" = ${scope.tenantId} ${scope.branchId ? Prisma.sql`AND "branchId" = ${scope.branchId}` : Prisma.empty}
-          AND ${recognizedOrderSql} ${validFrom ? Prisma.sql`AND "createdAt" >= ${validFrom}` : Prisma.empty}
-          ${validToExclusive ? Prisma.sql`AND "createdAt" < ${validToExclusive}` : Prisma.empty} ${barItemExistsSql}
-        GROUP BY 1 ORDER BY 1 DESC LIMIT 62`,
+      prisma.restaurantOrder.findMany({
+        where: completedWhere,
+        select: { createdAt: true, total: true, guestCount: true },
+      }),
       prisma.$queryRaw`
         SELECT p.name AS product, SUM(i.quantity)::int AS quantity, COALESCE(SUM(i.total), 0)::float AS revenue,
           COUNT(DISTINCT o.id)::int AS orders
@@ -2433,6 +2433,19 @@ router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission
 
     const orderCount = totals._count?._all || 0
     const revenue = Number(totals._sum?.total || 0)
+    // Group by business day so overnight trading hours keep late-night sales
+    // on the day the business actually opened.
+    const byDayMap = new Map()
+    for (const order of byDay) {
+      const day = businessDayKey(order.createdAt, tenant?.tradingHours, range.timeZone)
+      if (!day) continue
+      const row = byDayMap.get(day) || { day, orders: 0, revenue: 0, covers: 0 }
+      row.orders += 1
+      row.revenue += Number(order.total || 0)
+      row.covers += Number(order.guestCount || 0)
+      byDayMap.set(day, row)
+    }
+    const byDayRows = [...byDayMap.values()].sort((a, b) => b.day.localeCompare(a.day)).slice(0, 62)
     res.json({
       summary: {
         completedOrders: orderCount,
@@ -2446,7 +2459,7 @@ router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission
         cancelledOrders: cancelled._count?._all || 0,
         cancelledValue: money(Number(cancelled._sum?.total || 0)),
       },
-      byDay: byDay.map(r => ({ ...r, revenue: money(Number(r.revenue)) })),
+      byDay: byDayRows.map(r => ({ ...r, revenue: money(Number(r.revenue)) })),
       byOrderType: byOrderType.map(r => ({ orderType: r.orderType, orders: r._count?._all || 0, revenue: money(Number(r._sum?.total || 0)), covers: r._sum?.guestCount || 0 })),
       byPaymentStatus: byPaymentStatus.map(r => ({ paymentStatus: r.paymentStatus, orders: r._count?._all || 0, revenue: money(Number(r._sum?.total || 0)) })),
       byPaymentMethod: byPaymentMethod.map(r => ({ ...r, revenue: money(Number(r.revenue)) })),
@@ -2461,8 +2474,8 @@ router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermissio
   try {
     const scope = await resolveBranchScope(prisma, req)
     const baseWhere = scopedWhere(scope)
-    const tenant = await prisma.tenant.findFirst({ where: { id: scope.tenantId }, select: { timezone: true } })
-    const range = businessDateRange(req.query.from, req.query.to, tenant?.timezone)
+    const tenant = await prisma.tenant.findFirst({ where: { id: scope.tenantId }, select: { timezone: true, tradingHours: true } })
+    const range = businessTradingDateRange(req.query.from, req.query.to, tenant?.timezone, tenant?.tradingHours)
     if ((req.query.from && !range.from) || (req.query.to && !range.toExclusive)) return res.status(400).json({ message: 'Select valid report dates.' })
     const validFrom = range.from
     const validToExclusive = range.toExclusive
