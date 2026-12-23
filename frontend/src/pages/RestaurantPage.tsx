@@ -683,7 +683,7 @@ export default function RestaurantPage() {
     if (!completeOrderData) return
     const barOrderCreatedAt = completeOrderData.items.some(item => item.station === 'bar') ? completeOrderData.createdAt : undefined
     try {
-      const res = await apiFetch(`/api/restaurant/orders/${completeOrderData.id}/complete`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(completeForm) })
+      const res = await apiFetch(`/api/restaurant/orders/${completeOrderData.id}/complete`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...completeForm, tipWaiterId: Number(completeForm.tipAmount) > 0 ? completeForm.tipWaiterId : '' }) })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'Could not complete order')
       toast({ title: 'Order completed & sale created' }); setShowCompleteModal(false); setCompleteOrderData(null); setCompleteForm({ paymentMethod: 'cash', discount: 0, tipAmount: 0, tipWaiterId: '' }); fetchOrders(); void refreshTableOccupancy()

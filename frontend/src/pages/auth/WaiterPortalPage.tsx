@@ -363,7 +363,11 @@ export default function WaiterPortalPage() {
     receipt.cashierLabel = 'Waiter'
     receipt.amountLabel = stage === 'ordered' ? 'ORDER TOTAL' : stage === 'bill' ? 'AMOUNT DUE' : 'TOTAL PAID'
     receipt.additionalDetails = [
-      { label: 'Bar order date & time', value: new Date(order.createdAt).toLocaleString() },
+      { label: 'Order date & time', value: new Date(order.createdAt).toLocaleString('en-GB', {
+        timeZone: portal.business.timezone || 'Africa/Kampala',
+        day: '2-digit', month: 'short', year: 'numeric',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true,
+      }) },
       { label: 'Order type', value: order.orderType.replace('_', ' ') },
       ...(order.table?.name ? [{ label: 'Table', value: `${order.table.name}${order.guestCount ? ` · ${order.guestCount} guests` : ''}` }] : []),
       ...(order.specialInstructions ? [{ label: 'Instructions', value: order.specialInstructions }] : []),

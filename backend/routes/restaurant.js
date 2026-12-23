@@ -1656,7 +1656,7 @@ router.post('/orders/:id/complete', authenticateToken, requireRestaurantOrBarPer
 
       const finalDiscount = Number(discount) || 0
       const finalTip = Number(tipAmount) || 0
-      if (settlingWaiterDue && (finalDiscount !== 0 || finalTip !== 0 || tipWaiterId)) {
+      if (settlingWaiterDue && (finalDiscount !== 0 || finalTip !== 0)) {
         throw Object.assign(new Error('This served order is already recorded against the waiter. Settle the recorded amount first; adjustments require a separate authorized correction.'), { statusCode: 409 })
       }
       if (!Number.isFinite(finalDiscount) || finalDiscount < 0 || finalDiscount > Number(order.total)) throw Object.assign(new Error('Discount must be between zero and the remaining order total.'), { statusCode: 400 })
