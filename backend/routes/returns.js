@@ -324,11 +324,34 @@ router.post("/", authenticateToken, requirePermission("canRefundSale"), requireF
         throw httpError(400, `Insufficient funds in ${refundAccount.name} to refund ${total.toFixed(2)}`);
       }
 
+      // Restore stock the same way it was deducted: recipe-based sale items
+      // consumed ingredients, not the menu product itself.
+      const recipeByProductId = new Map();
       for (const item of returnItems) {
-        await tx.product.update({
-          where: { id: item.productId },
-          data: { quantity: { increment: item.quantity } },
-        });
+        if (!recipeByProductId.has(item.productId)) {
+          const recipe = await tx.recipe.findFirst({
+            where: { productId: item.productId, tenantId: scope.tenantId, isActive: true },
+            include: { ingredients: true },
+          });
+          recipeByProductId.set(item.productId, recipe?.ingredients?.length ? recipe : null);
+        }
+        const recipe = recipeByProductId.get(item.productId);
+        if (recipe) {
+          for (const ingredient of recipe.ingredients) {
+            const restoredQty = Number(ingredient.quantity || 0) * Number(item.quantity || 0);
+            if (restoredQty > 0) {
+              await tx.product.update({
+                where: { id: ingredient.productId },
+                data: { quantity: { increment: restoredQty } },
+              });
+            }
+          }
+        } else {
+          await tx.product.update({
+            where: { id: item.productId },
+            data: { quantity: { increment: item.quantity } },
+          });
+        }
       }
 
       const remainingAfterReturn = [...remainingByProduct.entries()].every(([productId, remaining]) => {

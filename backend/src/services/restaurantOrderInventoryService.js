@@ -1,3 +1,5 @@
+import { notifyOwnerOfLowStock } from '../utils/notifications.js'
+
 export async function deductRestaurantOrderInventory(tx, tenantId, items) {
   const requiredByProduct = new Map()
 
@@ -27,6 +29,13 @@ export async function deductRestaurantOrderInventory(tx, tenantId, items) {
       const error = new Error(`${product?.name || 'An inventory item'} has insufficient stock to complete this order.`)
       error.statusCode = 409
       throw error
+    }
+    const updated = await tx.product.findFirst({
+      where: { id: productId, tenantId },
+      select: { id: true, name: true, quantity: true, minStock: true, baseUnit: true },
+    })
+    if (updated && Number(updated.quantity) <= Number(updated.minStock || 0)) {
+      await notifyOwnerOfLowStock({ prismaClient: tx, tenantId, product: updated }).catch(() => {})
     }
   }
 }

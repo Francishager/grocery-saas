@@ -15,6 +15,7 @@ import { createRateLimiter } from '../src/middleware/rateLimit.js'
 import { ensureTransactionAccounts, syncLinkedTransactionAccountBalance, linkedCashAccountId } from '../src/utils/accountingSync.js'
 import { cashSaleRecognitionLines, getReceivablesAccountingConfig, postReceivablesJournal } from '../src/services/receivablesAccountingService.js'
 import { deductRestaurantOrderInventory } from '../src/services/restaurantOrderInventoryService.js'
+import { createTenantNotification, notifyOwnerOfSale } from '../src/utils/notifications.js'
 import { summarizeBarOrders } from '../src/utils/barReportSummary.js'
 import { annotateHappyHourEntries, applyHappyHourToItems, loadActiveHappyHourRules } from '../src/utils/happyHourPricing.js'
 import { businessDateRange } from '../src/utils/businessDateRange.js'
@@ -271,6 +272,48 @@ async function ensureWaiterDueAccount(tx, tenantId) {
     isSystemManaged: true,
     description: marker,
   } })
+}
+
+async function notifyOrderServed({ tenantId, order, actorName = null }) {
+  try {
+    const [owner, tenant] = await Promise.all([
+      prisma.user.findFirst({ where: { tenantId, role: 'owner' }, select: { id: true } }),
+      prisma.tenant.findUnique({ where: { id: tenantId }, select: { currency: true } }),
+    ])
+    if (!owner || !order) return
+    const currency = tenant?.currency || 'UGX'
+    const total = `${currency} ${Number(order.total || 0).toLocaleString('en-US')}`
+    await createTenantNotification({
+      tenantId,
+      userId: owner.id,
+      title: 'Order served',
+      message: `${order.orderNo || 'Order'} was marked served${order.table?.name ? ` at table ${order.table.name}` : ''}${actorName ? ` by ${actorName}` : ''}. Order total ${total}.`,
+      type: 'success',
+      metadata: { orderId: order.id, orderNo: order.orderNo, orderType: order.orderType },
+    })
+  } catch (error) {
+    console.error('Order served notification failed:', error)
+  }
+}
+
+async function notifyRestaurantSale({ tenantId, sale, user = null }) {
+  try {
+    if (!sale?.id) return
+    const fullSale = await prisma.sale.findUnique({
+      where: { id: sale.id },
+      include: { items: { include: { product: { select: { name: true } } } }, branch: { select: { name: true } } },
+    })
+    if (!fullSale) return
+    await notifyOwnerOfSale({
+      tenantId,
+      sale: fullSale,
+      user: user ? { id: user.id } : null,
+      itemDetails: (fullSale.items || []).map(item => ({ name: item.product?.name || 'Item', price: item.price })),
+      branchName: fullSale.branch?.name || null,
+    })
+  } catch (error) {
+    console.error('Restaurant sale notification failed:', error)
+  }
 }
 
 async function recordRestaurantSaleCollection(tx, req, { tenantId, branchId, sale, paymentMethod, cashAccountId, waiterId = null, allowAssignedPaymentCollection = false, settleWaiterDue = false }) {
@@ -872,11 +915,13 @@ router.post('/waiter-session/orders', waiterSessionRequired, async (req, res) =>
 router.post('/waiter-session/orders/:id/served', waiterSessionRequired, async (req, res) => {
   try {
     const { tenant, waiter, features, linkedUser } = req.waiterSession
+    let servedOrder = null
+    let servedSaleId = null
     await prisma.$transaction(async tx => {
       await tx.$queryRaw`SELECT id FROM restaurant_orders WHERE id = ${req.params.id} AND "tenantId" = ${tenant.id} FOR UPDATE`
       const order = await tx.restaurantOrder.findFirst({
         where: orderScopeWhere({ tenantId: tenant.id, branchId: waiter.branchId }, { id: req.params.id, waiterId: waiter.id }),
-        include: { items: { include: { product: true } } },
+        include: { items: { include: { product: true } }, table: { select: { name: true } } },
       })
       if (!order) throw Object.assign(new Error('Order not found in this waiter account.'), { statusCode: 404 })
       if (order.status === 'served') return
@@ -894,7 +939,6 @@ router.post('/waiter-session/orders/:id/served', waiterSessionRequired, async (r
         data: {
           status: 'served',
           ...(barServerSession && !recognizeSale ? { paymentStatus: 'unpaid', paymentMethod: 'waiter_due' } : {}),
-          ...(barServerSession && !recognizeSale && !order.stockDeductedAt ? { stockDeductedAt: new Date() } : {}),
         },
       })
       await tx.restaurantOrderItem.updateMany({ where: { orderId: order.id, status: { in: barServerSession ? ['pending', 'preparing', 'ready'] : ['ready'] } }, data: { status: 'served' } })
@@ -903,11 +947,19 @@ router.post('/waiter-session/orders/:id/served', waiterSessionRequired, async (r
           where: { id: order.id },
           include: { items: { include: { product: true } }, table: true, waiter: { select: { id: true, name: true } }, customer: true },
         })
-        await recognizeServedBarOrder(tx, linkedUser, refreshed)
-      } else if (barServerSession && !order.stockDeductedAt && !order.saleId) {
+        const recognized = await recognizeServedBarOrder(tx, linkedUser, refreshed)
+        servedOrder = recognized
+        servedSaleId = recognized?.saleId || null
+      } else if (!order.stockDeductedAt && !order.saleId) {
+        // Stock is relieved when the order is served, for every station — a
+        // served-then-cancelled order must not leave consumed stock on hand.
         await deductRestaurantOrderInventory(tx, tenant.id, order.items)
+        await tx.restaurantOrder.update({ where: { id: order.id }, data: { stockDeductedAt: new Date() } })
       }
+      servedOrder = servedOrder || { ...order, status: 'served' }
     }, { isolationLevel: 'Serializable' })
+    await notifyOrderServed({ tenantId: tenant.id, order: servedOrder, actorName: waiter.name })
+    if (servedSaleId) await notifyRestaurantSale({ tenantId: tenant.id, sale: { id: servedSaleId }, user: linkedUser })
     res.json({ message: 'Order marked as served.' })
   } catch (error) { handleBranchError(res, error) }
 })
@@ -1486,6 +1538,7 @@ router.put('/orders/:id/status', authenticateToken, requireRestaurantOrBarPermis
   try {
     const { status } = req.body
     if (!['preparing', 'ready', 'served', 'completed', 'cancelled'].includes(status)) return res.status(400).json({ error: 'Invalid order status.' })
+    if (status === 'completed') return res.status(400).json({ error: 'Use Complete and pay to finish an order so the sale, stock deduction and payment are recorded together.' })
     const granted = Array.isArray(req.user?.permissions) ? req.user.permissions : []
     const scope = await resolveBranchScope(prisma, req)
     const standaloneBar = hasBarOnlyAccess(req)
@@ -1508,6 +1561,8 @@ router.put('/orders/:id/status', authenticateToken, requireRestaurantOrBarPermis
     }
     if (standaloneBar && !granted.includes('*') && !granted.includes('canEditBarOrders') && !granted.includes('canUpdateBarQueue') && !(status === 'cancelled' && canCancelOrder)) return res.status(403).json({ error: 'You do not have permission to update bar orders.' })
     if (status === 'served' && isBarOrder) {
+      const wasAlreadyServed = existingOrder.status === 'served'
+      const hadSale = Boolean(existingOrder.saleId)
       const servedOrder = await prisma.$transaction(async tx => {
         await tx.$queryRaw`SELECT id FROM restaurant_orders WHERE id = ${existingOrder.id} AND "tenantId" = ${scope.tenantId} FOR UPDATE`
         const current = await tx.restaurantOrder.findFirst({
@@ -1526,13 +1581,34 @@ router.put('/orders/:id/status', authenticateToken, requireRestaurantOrBarPermis
         })
         return recognizeServedBarOrder(tx, req.user, refreshed)
       }, { isolationLevel: 'Serializable' })
+      if (!wasAlreadyServed) await notifyOrderServed({ tenantId: scope.tenantId, order: servedOrder, actorName: [req.user?.fname, req.user?.lname].filter(Boolean).join(' ').trim() || req.user?.email || null })
+      if (servedOrder?.saleId && !hadSale) await notifyRestaurantSale({ tenantId: scope.tenantId, sale: { id: servedOrder.saleId }, user: req.user })
       return res.json(servedOrder)
     }
-    const order = await prisma.restaurantOrder.update({
-      where: { id: existingOrder.id },
-      data: { status },
-      include: { items: true, table: true }
-    })
+    // Stock is relieved when any order is served, not only at payment — a
+    // served-then-cancelled order must not leave consumed stock on hand.
+    const serveDeductionPending = status === 'served' && !existingOrder.stockDeductedAt && !existingOrder.saleId && !['served', 'completed', 'cancelled'].includes(existingOrder.status)
+    const order = serveDeductionPending
+      ? await prisma.$transaction(async tx => {
+          await tx.$queryRaw`SELECT id FROM restaurant_orders WHERE id = ${existingOrder.id} AND "tenantId" = ${scope.tenantId} FOR UPDATE`
+          const current = await tx.restaurantOrder.findFirst({
+            where: orderScopeWhere(scope, { id: existingOrder.id }),
+            include: { items: { include: { product: true } }, table: { select: { name: true } } },
+          })
+          if (!current) throw Object.assign(new Error('Order not found.'), { statusCode: 404 })
+          const alreadyServed = current.stockDeductedAt || current.saleId || ['served', 'completed', 'cancelled'].includes(current.status)
+          if (!alreadyServed) await deductRestaurantOrderInventory(tx, current.tenantId, current.items)
+          return tx.restaurantOrder.update({
+            where: { id: current.id },
+            data: { status, ...(alreadyServed ? {} : { stockDeductedAt: new Date() }) },
+            include: { items: true, table: true },
+          })
+        }, { isolationLevel: 'Serializable' })
+      : await prisma.restaurantOrder.update({
+          where: { id: existingOrder.id },
+          data: { status },
+          include: { items: true, table: true }
+        })
 
     // Update table status when order completed/cancelled
     if (status === 'completed' || status === 'cancelled') {
@@ -1546,6 +1622,10 @@ router.put('/orders/:id/status', authenticateToken, requireRestaurantOrBarPermis
       await prisma.restaurantOrderItem.updateMany({ where: { orderId: order.id, status: 'preparing' }, data: { status: 'ready' } })
     } else if (status === 'served') {
       await prisma.restaurantOrderItem.updateMany({ where: { orderId: order.id, status: { in: isBarOrder ? ['pending', 'preparing', 'ready'] : ['ready'] } }, data: { status: 'served' } })
+    }
+
+    if (status === 'served' && existingOrder.status !== 'served') {
+      await notifyOrderServed({ tenantId: scope.tenantId, order, actorName: [req.user?.fname, req.user?.lname].filter(Boolean).join(' ').trim() || req.user?.email || null })
     }
 
     res.json(order)
@@ -1724,6 +1804,7 @@ router.post('/orders/:id/complete', authenticateToken, requireRestaurantOrBarPer
       return { order: updatedOrder, sale }
     }, { isolationLevel: 'Serializable' })
 
+    await notifyRestaurantSale({ tenantId: scope.tenantId, sale: { id: result.sale?.id }, user: req.user })
     res.json(result)
   } catch (error) { handleBranchError(res, error) }
 })
@@ -1820,6 +1901,9 @@ router.post('/orders/:id/split', authenticateToken, requireRestaurantOrBarPermis
       return createdSales
     }, { isolationLevel: 'Serializable' })
 
+    for (const sale of sales) {
+      await notifyRestaurantSale({ tenantId: scope.tenantId, sale: { id: sale?.id }, user: req.user })
+    }
     res.json({ sales })
   } catch (error) { handleBranchError(res, error) }
 })
