@@ -54,7 +54,7 @@ test('waiter receipts and owner reprints preserve the saved Bar order timestamp'
   const waiterPage = await read('../src/pages/auth/WaiterPortalPage.tsx')
   const ownerPage = await read('../src/pages/RestaurantPage.tsx')
   assert.match(waiterPage, /createdAt: order\.createdAt/)
-  assert.match(waiterPage, /label: 'Bar order date & time', value: new Date\(order\.createdAt\)\.toLocaleString\(\)/)
+  assert.match(waiterPage, /label: 'Order date & time', value: new Date\(order\.createdAt\)\.toLocaleString\('en-GB'/)
   assert.match(ownerPage, /const printPaidReceipt = async \(saleId: string, barOrderCreatedAt\?: string\)/)
   assert.match(ownerPage, /label: 'Bar order date & time', value: new Date\(barOrderCreatedAt\)\.toLocaleString\(\)/)
   assert.match(ownerPage, /printPaidReceipt\(o\.saleId!, o\.items\.some\(item => item\.station === 'bar'\) \? o\.createdAt : undefined\)/)
