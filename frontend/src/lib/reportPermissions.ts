@@ -10,7 +10,7 @@ export const SALES_REPORT_PERMISSION_KEYS = SALES_REPORT_IDS.map(salesReportPerm
 
 export const GRANULAR_REPORT_IDS = [
   ...SALES_REPORT_IDS,
-  'inventoryStock','inventoryValuation','inventoryLowStock','inventoryOutOfStock','inventoryStockMovement','inventoryAdjustments','inventoryExpiry','inventoryDamaged','inventoryFastMoving','inventorySlowMoving','inventoryProductLedger',
+  'inventoryStock','inventoryValuation','inventoryLowStock','inventoryOutOfStock','inventoryStockMovement','inventoryStockIn','inventoryAdjustments','inventoryExpiry','inventoryDamaged','inventoryFastMoving','inventorySlowMoving','inventoryProductLedger',
   'financialProfitLoss','financialIncome','financialExpense','financialCashFlow','financialTrialBalance','financialBalanceSheet','financialGeneralLedger','financialBankTransactions','financialTax',
   'customersList','customersSales','customersBalance','customersReceivables','customersTop','customersLedger','customersStatement','customersCreditNotes',
   'suppliersList','suppliersPurchases','suppliersPayables','suppliersBalance','suppliersStatement','suppliersDebitNotes','suppliersLedger',

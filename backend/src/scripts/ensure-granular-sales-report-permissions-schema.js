@@ -12,6 +12,7 @@ try {
     const column = reportPermissionKey(id);
     if (existingColumns.has(column)) continue;
     await prisma.$executeRawUnsafe(`ALTER TABLE "user_permissions" ADD COLUMN IF NOT EXISTS "${column}" BOOLEAN NOT NULL DEFAULT false`);
+    if (!legacyPermission) continue;
     if (!missingByLegacyPermission.has(legacyPermission)) missingByLegacyPermission.set(legacyPermission, []);
     missingByLegacyPermission.get(legacyPermission).push(column);
   }

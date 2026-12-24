@@ -24,6 +24,7 @@ import { LEGACY_REPORT_GROUP_PERMISSION_KEYS, userHasReportAccess } from '../uti
 import { expenseDateWhere, cashMovementDirection, loadJournalExpenseRows, summarizeCashMovements, accountCashBalances, loadLedgerBalances, ledgerBalanceSheet, postedJournalWhere, isCostOfSalesAccount } from '../utils/reportAccounting.js';
 import { aggregateInventorySales, calendarDaysBetween, inventoryQuantityChange, isExplicitDamageReason, summarizeInventoryMovements } from '../utils/inventoryReportHelpers.js';
 import { customerReceivablePaymentAmount, customerWalletDepositAmount, customerWalletDepositReferenceKeys, customerWalletReclassificationStatementRow, customerWalletWithdrawalReferenceKeys, isCustomerWalletDeposit, isCustomerWalletDepositMovement, isCustomerWalletWithdrawalMovement } from '../utils/customerWalletReporting.js';
+import { stockInAuditRow, stockInPurchaseRow, stockInStorehouseRow, formatStockInRows } from '../utils/stockInReport.js';
 
 const router = Router();
 const salesView = createReceivableSalesView(prisma);
@@ -67,7 +68,7 @@ const salesReportPermissionByPath = new Map([
 ]);
 const granularReportByPath = new Map([
   ...salesReportPermissionByPath,
-  ['/inventory/stock','inventoryStock'], ['/inventory/valuation','inventoryValuation'], ['/inventory/low-stock','inventoryLowStock'], ['/inventory/out-of-stock','inventoryOutOfStock'], ['/inventory/stock-movement','inventoryStockMovement'], ['/inventory/adjustments','inventoryAdjustments'], ['/inventory/expiry','inventoryExpiry'], ['/inventory/damaged','inventoryDamaged'], ['/inventory/fast-moving','inventoryFastMoving'], ['/inventory/slow-moving','inventorySlowMoving'], ['/inventory/product-ledger','inventoryProductLedger'],
+  ['/inventory/stock','inventoryStock'], ['/inventory/valuation','inventoryValuation'], ['/inventory/low-stock','inventoryLowStock'], ['/inventory/out-of-stock','inventoryOutOfStock'], ['/inventory/stock-movement','inventoryStockMovement'], ['/inventory/stock-in','inventoryStockIn'], ['/inventory/adjustments','inventoryAdjustments'], ['/inventory/expiry','inventoryExpiry'], ['/inventory/damaged','inventoryDamaged'], ['/inventory/fast-moving','inventoryFastMoving'], ['/inventory/slow-moving','inventorySlowMoving'], ['/inventory/product-ledger','inventoryProductLedger'],
   ['/financial/profit-loss','financialProfitLoss'], ['/financial/income','financialIncome'], ['/financial/expense','financialExpense'], ['/financial/cash-flow','financialCashFlow'], ['/financial/trial-balance','financialTrialBalance'], ['/financial/balance-sheet','financialBalanceSheet'], ['/financial/general-ledger','financialGeneralLedger'], ['/financial/bank-transactions','financialBankTransactions'], ['/financial/tax','financialTax'],
   ['/customers/list','customersList'], ['/customers/sales','customersSales'], ['/customers/balance','customersBalance'], ['/customers/receivables','customersReceivables'], ['/customers/top','customersTop'], ['/customers/ledger','customersLedger'], ['/customers/statement','customersStatement'], ['/customers/credit-notes',['customersCreditNotes','receivablesCreditNotes']],
   ['/suppliers/list','suppliersList'], ['/suppliers/purchases','suppliersPurchases'], ['/suppliers/payables','suppliersPayables'], ['/suppliers/balance','suppliersBalance'], ['/suppliers/statement','suppliersStatement'], ['/suppliers/debit-notes',['suppliersDebitNotes','payablesDebitNotes']], ['/suppliers/ledger','suppliersLedger'],
@@ -3307,6 +3308,39 @@ router.get("/inventory/out-of-stock", authenticateToken, async (req, res) => {
       updatedAt: p.updatedAt,
     }));
     res.json({ data, summary: { count: data.length, activeOutOfStock: data.filter((p) => p.status === "Active").length } });
+  } catch (err) { handleBranchError(res, err); }
+});
+
+router.get("/inventory/stock-in", authenticateToken, async (req, res) => {
+  try {
+    const scope = await getScope(req);
+    const [products, purchases, supplierPurchases, storehouseOpenings, branches] = await Promise.all([
+      prisma.product.findMany({ where: scopedWhere(scope), select: { id: true, name: true, baseUnit: true, branch: { select: { name: true } } } }),
+      prisma.purchaseItem.findMany({ where: { purchase: scopedWhere(scope, df(req)) }, include: { product: { select: { name: true, baseUnit: true } }, purchase: { include: { branch: { select: { name: true } } } } } }),
+      prisma.supplierPurchaseItem.findMany({ where: { productId: { not: null }, purchase: scopedWhere(scope, df(req)) }, include: { product: { select: { name: true, baseUnit: true } }, purchase: { include: { branch: { select: { name: true } } } } } }),
+      prisma.storehouseMovement.findMany({ where: scopedWhere(scope, { direction: 'opening_stock', ...df(req) }), include: { product: { select: { name: true, baseUnit: true } }, storehouse: { select: { name: true } } } }),
+      prisma.branch.findMany({ where: { tenantId: scope.tenantId }, select: { id: true, name: true } }),
+    ]);
+    const byId = new Map(products.map(product => [product.id, product]));
+    const logs = products.length ? await prisma.auditLog.findMany({
+      where: { tenantId: scope.tenantId, model: "Product", action: "update", recordId: { in: [...byId.keys()] }, ...df(req) },
+    }) : [];
+    const rows = [
+      ...logs.map(log => {
+        const product = byId.get(log.recordId);
+        return stockInAuditRow(log, product, log.branchName || product?.branch?.name);
+      }),
+      ...purchases.map(item => stockInPurchaseRow(item, item.purchase, "Purchase")),
+      ...supplierPurchases.map(item => stockInPurchaseRow(item, item.purchase, "Supplier purchase")),
+      ...storehouseOpenings.map(movement => stockInStorehouseRow({ ...movement, branchName: branches.find(branch => branch.id === movement.branchId)?.name })),
+    ].filter(Boolean);
+    const actorIds = [...new Set(rows.map(row => row.actorId).filter(Boolean))];
+    const actors = actorIds.length ? await prisma.user.findMany({
+      where: { id: { in: actorIds }, OR: [{ tenantId: scope.tenantId }, { ownedTenants: { some: { id: scope.tenantId } } }] },
+      select: { id: true, fname: true, lname: true, email: true },
+    }) : [];
+    const data = formatStockInRows(rows, new Map(actors.map(actor => [actor.id, actor])), req.businessDay?.timeZone || 'Africa/Kampala');
+    res.json({ data, summary: { count: data.length }, timeZone: req.businessDay?.timeZone || 'Africa/Kampala' });
   } catch (err) { handleBranchError(res, err); }
 });
 

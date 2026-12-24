@@ -1169,6 +1169,7 @@ model UserPermission {
   canViewReportInventoryLowStock         Boolean  @default(false)
   canViewReportInventoryOutOfStock       Boolean  @default(false)
   canViewReportInventoryStockMovement    Boolean  @default(false)
+  canViewReportInventoryStockIn          Boolean  @default(false)
   canViewReportInventoryAdjustments      Boolean  @default(false)
   canViewReportInventoryExpiry           Boolean  @default(false)
   canViewReportInventoryDamaged          Boolean  @default(false)

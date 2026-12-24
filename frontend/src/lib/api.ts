@@ -1027,6 +1027,7 @@ export const reportsApiV2 = {
   inventoryLowStock: (params?: ReportParams) => api.get<any>('/api/reports/inventory/low-stock', { params }),
   inventoryOutOfStock: (params?: ReportParams) => api.get<any>('/api/reports/inventory/out-of-stock', { params }),
   inventoryStockMovement: (params?: ReportParams) => api.get<any>('/api/reports/inventory/stock-movement', { params }),
+  inventoryStockIn: (params?: ReportParams) => api.get<any>('/api/reports/inventory/stock-in', { params }),
   inventoryAdjustments: (params?: ReportParams) => api.get<any>('/api/reports/inventory/adjustments', { params }),
   inventoryExpiry: (params?: ReportParams) => api.get<any>('/api/reports/inventory/expiry', { params }),
   inventoryDamaged: (params?: ReportParams) => api.get<any>('/api/reports/inventory/damaged', { params }),

@@ -177,6 +177,9 @@ const CATEGORIES: ReportCategory[] = [
       { id: 'inventoryStockMovement', label: 'Stock Movement Report', apiFn: reportsApiV2.inventoryStockMovement, renderType: 'table', showBranchFilter: true,
         columns: [dateCol('date', 'Date'), textCol('type', 'Movement'), textCol('product', 'Product'), numberCol('quantity', 'Qty'), textCol('baseUnit', 'Base Unit'), numberCol('inQty', 'In'), numberCol('outQty', 'Out'), textCol('branch', 'Branch'), textCol('reference', 'Reference'), textCol('reason', 'Reason')]
       },
+      { id: 'inventoryStockIn', label: 'Stock In Report', apiFn: reportsApiV2.inventoryStockIn, renderType: 'table', showBranchFilter: true,
+        columns: [textCol('product', 'Product'), textCol('date', 'Date'), textCol('time', 'Time'), numberCol('quantity', 'Base Qty'), textCol('baseUnit', 'Base Unit'), numberCol('enteredQuantity', 'Entered Qty'), textCol('unitName', 'Entered Unit'), textCol('source', 'Source'), textCol('reference', 'Reference'), textCol('branch', 'Branch'), textCol('user', 'Recorded By'), textCol('reason', 'Reason')]
+      },
       { id: 'inventoryAdjustments', label: 'Inventory Adjustment Report', apiFn: reportsApiV2.inventoryAdjustments, renderType: 'table', showBranchFilter: true,
         columns: [textCol('product', 'Product'), textCol('branch', 'Branch'), textCol('action', 'Action'), textCol('reason', 'Reason'), numberCol('quantityChange', 'Change'), textCol('baseUnit', 'Base Unit'), numberCol('beforeQuantity', 'Before'), numberCol('afterQuantity', 'After'), textCol('userEmail', 'User'), dateCol('createdAt', 'Date')]
       },
