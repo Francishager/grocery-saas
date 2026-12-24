@@ -1718,7 +1718,7 @@ function dayRange(from, to, timeZone = "Africa/Kampala", tradingHours = null) {
   } catch {
     timeZone = "Africa/Kampala";
   }
-  const today = localDateAt(new Date(), timeZone);
+  const today = businessDayKey(new Date(), tradingHours, timeZone) || localDateAt(new Date(), timeZone);
   const fromDate = from || today;
   const toDate = to || fromDate;
   if (normalizeTradingHours(tradingHours)) {
@@ -2614,7 +2614,7 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
 
     res.json({
       header: {
-        date: localDateAt(start, timeZone),
+        date: businessDayKey(start, tenant?.tradingHours, timeZone) || localDateAt(start, timeZone),
         businessName: tenant?.name || "Business",
         businessEmail: tenant?.email || "",
         businessPhone: tenant?.phone || "",
@@ -2774,7 +2774,7 @@ router.get("/sales/weekly", authenticateToken, async (req, res) => {
     const s = await getScope(req);
     const tenant = await prisma.tenant.findUnique({ where: { id: s.tenantId }, select: { timezone: true, tradingHours: true } });
     const timeZone = tenant?.timezone || "Africa/Kampala";
-    const defaults = currentWeekRange(localDateAt(new Date(), timeZone));
+    const defaults = currentWeekRange(businessDayKey(new Date(), tenant?.tradingHours, timeZone) || localDateAt(new Date(), timeZone));
     const from = req.query.from || defaults.from;
     const to = req.query.to || (req.query.from ? req.query.from : defaults.to);
     const { start, end } = dayRange(from, to, timeZone, tenant?.tradingHours);

@@ -47,7 +47,7 @@ export default function TradingHoursEditor({ value, onChange, disabled = false }
     </div>
     {!enabled && <p className="text-sm text-muted-foreground">Reports group sales by calendar day (midnight to midnight). Enable this to define each day's trading window — e.g. a bar open 18:00 to 06:00.</p>}
     {enabled && <>
-      <p className="text-sm text-muted-foreground">Each business day runs from its opening time to its closing time. A closing time earlier than the opening time (or 00:00 after a late opening) continues past midnight into the next morning. Days marked closed have no trading window.</p>
+      <p className="text-sm text-muted-foreground">Reports assign activity to the day it opens until the next reporting day begins. Overnight closing times carry into the next morning. Closed days retain any recorded activity; the preceding overnight session stays on its opening day.</p>
       <div className="divide-y">
         {DAY_ORDER.map(({ key, label }) => {
           const day = schedule[key] || { open: '00:00', close: '00:00', closed: false }

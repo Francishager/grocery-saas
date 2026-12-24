@@ -246,6 +246,7 @@ export default function BusinessSettingsPage() {
       const payload = { ...settings, dateFormat: DEFAULT_SYSTEM_DATE_FORMAT }
       delete payload.businessProfile
       if (!canManageHours) delete payload.workingHours
+      if (!canManageHours) delete payload.tradingHours
       const result = await settingsApi.update(payload)
       const updatedSettings = result?.tenant || { ...settings, dateFormat: DEFAULT_SYSTEM_DATE_FORMAT }
       cacheTenantFormattingSettings(updatedSettings)
@@ -400,7 +401,7 @@ export default function BusinessSettingsPage() {
               </FeatureGate>
             </div>
             <WorkingHoursEditor value={settings.workingHours || defaultWorkingHours()} timezone={settings.timezone || 'Africa/Kampala'} onChange={(workingHours) => setSettings((previous: any) => ({ ...previous, workingHours }))} disabled={!canManageHours || saving || !online} />
-            <TradingHoursEditor value={settings.tradingHours || null} onChange={(tradingHours) => setSettings((previous: any) => ({ ...previous, tradingHours }))} disabled={saving || !online} />
+            <TradingHoursEditor value={settings.tradingHours || null} onChange={(tradingHours) => setSettings((previous: any) => ({ ...previous, tradingHours }))} disabled={!canManageHours || saving || !online} />
             <p className="text-xs text-muted-foreground">Business owner access remains unrestricted.</p>
             <Button onClick={handleSave} disabled={saving || !online}>{saving ? 'Saving...' : 'Save Changes'}</Button>
           </CardContent>

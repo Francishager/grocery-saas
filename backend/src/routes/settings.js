@@ -91,7 +91,13 @@ router.put("/", authenticateToken, requirePermission("canEditSettings"), async (
     }
     if (req.body.tradingHours !== undefined) {
       try {
-        data.tradingHours = validateTradingHours(req.body.tradingHours) ?? Prisma.DbNull;
+        const hours = validateTradingHours(req.body.tradingHours);
+        const current = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { tradingHours: true } });
+        const changed = JSON.stringify(hours) !== JSON.stringify(validateTradingHours(current?.tradingHours));
+        if (changed && !workingHoursAdmin(req.user) && !req.user.permissions?.includes('canEditWorkingHours')) {
+          return res.status(403).json({ error: 'Staff access management permission is required to change trading hours.' });
+        }
+        if (changed) data.tradingHours = hours ?? Prisma.DbNull;
       } catch (validationError) {
         return res.status(400).json({ error: validationError.message });
       }

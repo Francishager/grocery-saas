@@ -4,6 +4,7 @@ const TIME_ONLY = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const CLOSE_ONLY = /^(?:([01]\d|2[0-3]):[0-5]\d|24:00)$/;
 const FALLBACK_TZ = 'Africa/Kampala';
 const DEFAULT_HOURS = { open: '00:00', close: '24:00', closed: false };
+const dateFormatters = new Map();
 
 function safeTimeZone(timeZone) {
   const zone = timeZone || FALLBACK_TZ;
@@ -17,10 +18,15 @@ function validDateParts(year, month, day) {
 }
 
 function datePartsAt(date, timeZone) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-  }).formatToParts(date);
+  let formatter = dateFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    });
+    dateFormatters.set(timeZone, formatter);
+  }
+  const parts = formatter.formatToParts(date);
   const get = type => Number(parts.find(part => part.type === type)?.value);
   return { year: get('year'), month: get('month'), day: get('day'), hour: get('hour'), minute: get('minute'), second: get('second') };
 }
@@ -150,8 +156,18 @@ export function businessDayWindow(dateKey, tradingHours, timeZone = FALLBACK_TZ)
   return { start, endExclusive };
 }
 
-// Which business date does an instant belong to? Checks the local calendar
-// date and the previous one (overnight windows reach into the next morning).
+// Partition reporting time at successive openings. Keep overnight trading in
+// its opening day and retain activity between closing and the next opening.
+function reportDayStart(dateKey, hours, zone) {
+  const key = weekdayOf(dateKey);
+  if (!key) return null;
+  const day = hours[key];
+  const start = zonedDateTimeUtc(dateKey, day.closed ? '00:00' : day.open, zone);
+  const previous = businessDayWindow(addDays(dateKey, -1), hours, zone);
+  return previous && previous.endExclusive > start ? previous.endExclusive : start;
+}
+
+// Closed days retain recorded activity; a preceding overnight session takes priority.
 export function businessDayKey(timestamp, tradingHours, timeZone = FALLBACK_TZ) {
   const zone = safeTimeZone(timeZone);
   const date = timestamp instanceof Date ? timestamp : new Date(timestamp);
@@ -159,11 +175,8 @@ export function businessDayKey(timestamp, tradingHours, timeZone = FALLBACK_TZ) 
   const todayKey = localDateKey(datePartsAt(date, zone));
   const hours = normalizeTradingHours(tradingHours);
   if (!hours) return todayKey;
-  for (const key of [todayKey, addDays(todayKey, -1)]) {
-    const window = key ? businessDayWindow(key, hours, zone) : null;
-    if (window && date >= window.start && date < window.endExclusive) return key;
-  }
-  return todayKey;
+  const start = reportDayStart(todayKey, hours, zone);
+  return start && date < start ? addDays(todayKey, -1) : todayKey;
 }
 
 function boundary(value, zone, tradingHours, edge) {
@@ -171,9 +184,8 @@ function boundary(value, zone, tradingHours, edge) {
   const text = String(value);
   if (DATE_ONLY.test(text)) {
     const hours = normalizeTradingHours(tradingHours);
-    const window = hours ? businessDayWindow(text, hours, zone) : null;
-    if (window) return edge === 'start' ? window.start : window.endExclusive;
-    // Closed/invalid day or no hours configured: fall back to local midnights.
+    if (hours) return reportDayStart(edge === 'start' ? text : addDays(text, 1), hours, zone);
+    // Without a schedule, use local midnights.
     const start = zonedDateTimeUtc(text, '00:00', zone);
     const nextStart = zonedDateTimeUtc(addDays(text, 1), '00:00', zone);
     if (!start || !nextStart) return null;
@@ -185,7 +197,7 @@ function boundary(value, zone, tradingHours, edge) {
 
 // Drop-in replacement for businessDateRange honoring per-day trading hours.
 // Returns { from, toExclusive, timeZone } where date-only `to` resolves to the
-// end of that business date's trading window (exclusive bound).
+// start of the next reporting day (exclusive bound).
 export function businessTradingDateRange(from, to, timeZone = FALLBACK_TZ, tradingHours = null) {
   const zone = safeTimeZone(timeZone);
   return {

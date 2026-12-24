@@ -31,10 +31,28 @@ test('closed days have no window and sales fall back to the local calendar date'
   assert.equal(businessDayKey(new Date('2026-01-11T20:00:00+03:00'), barHours, TZ), '2026-01-11')
 })
 
-test('business date range spans trading windows instead of calendar midnights', () => {
+test('report range ends at the next reporting day opening', () => {
   const range = businessTradingDateRange('2026-01-09', '2026-01-09', TZ, barHours)
   assert.equal(range.from.toISOString(), '2026-01-09T15:00:00.000Z')
-  assert.equal(range.toExclusive.toISOString(), '2026-01-10T03:00:00.000Z')
+  assert.equal(range.toExclusive.toISOString(), '2026-01-10T15:00:00.000Z')
+})
+
+test('range and day grouping agree across overnight, closed and pre-opening activity', () => {
+  for (const date of ['2026-01-09', '2026-01-10', '2026-01-11', '2026-01-12']) {
+    const range = businessTradingDateRange(date, date, TZ, barHours)
+    for (let ms = range.from.getTime(); ms < range.toExclusive.getTime(); ms += 30 * 60 * 1000) {
+      assert.equal(businessDayKey(new Date(ms), barHours, TZ), date)
+    }
+    assert.notEqual(businessDayKey(range.toExclusive, barHours, TZ), date)
+  }
+  assert.equal(businessDayKey('2026-01-10T10:00:00+03:00', barHours, TZ), '2026-01-09')
+})
+
+test('closed day preserves the prior overnight session and subsequent activity', () => {
+  const hours = validateTradingHours({ sat: { open: '18:00', close: '06:00' }, sun: { closed: true } })
+  assert.equal(businessDayKey('2026-01-11T02:00:00+03:00', hours, TZ), '2026-01-10')
+  assert.equal(businessDayKey('2026-01-11T12:00:00+03:00', hours, TZ), '2026-01-11')
+  assert.equal(businessTradingDateRange('2026-01-11', '2026-01-11', TZ, hours).from.toISOString(), '2026-01-11T03:00:00.000Z')
 })
 
 test('missing trading hours keep timezone-correct calendar-day boundaries', () => {

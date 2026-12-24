@@ -403,7 +403,7 @@ const SERVED_ORDER_SALE_SOURCE_TYPES = [BAR_SERVED_SALE_SOURCE_TYPE, RESTAURANT_
 // ledgers and waiter settlement all see the sale at serve time instead of
 // waiting for payment. /orders/:id/complete settles this sale; /orders/:id/split
 // voids it before creating per-split sales.
-async function recognizeServedOrder(tx, actor, order) {
+export async function recognizeServedOrder(tx, actor, order) {
   if (order.saleId) return tx.restaurantOrder.findUnique({ where: { id: order.id }, include: { items: true, table: true } })
   const barOnly = order.items.length > 0 && order.items.every(item => item.station === 'bar')
   const channelLabel = barOnly ? 'Bar' : 'Restaurant'
