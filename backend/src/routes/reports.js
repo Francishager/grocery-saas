@@ -6,6 +6,7 @@ import { customerPaymentDisplayReference } from '../utils/customerPaymentReferen
 import { createReceivableSalesView } from '../utils/receivableSalesView.js';
 import { summarizeSalesAggregates } from '../utils/salesSummary.js';
 import { outstandingCustomerSummary } from '../utils/customerBalance.js';
+import { reconcileSupplierBalances, reconcileCustomerBalances, repairSupplierBalance, repairCustomerBalance } from '../utils/balanceReconciliation.js';
 import { loadOutstandingReceivableRows } from '../utils/outstandingReceivables.js';
 import { buildWeeklySalesTrend, currentWeekRange, percentageChange } from '../utils/weeklySalesReport.js';
 import { buildAgingReport } from '../utils/agingReport.js';
@@ -70,6 +71,7 @@ const granularReportByPath = new Map([
   ['/financial/profit-loss','financialProfitLoss'], ['/financial/income','financialIncome'], ['/financial/expense','financialExpense'], ['/financial/cash-flow','financialCashFlow'], ['/financial/trial-balance','financialTrialBalance'], ['/financial/balance-sheet','financialBalanceSheet'], ['/financial/general-ledger','financialGeneralLedger'], ['/financial/bank-transactions','financialBankTransactions'], ['/financial/tax','financialTax'],
   ['/customers/list','customersList'], ['/customers/sales','customersSales'], ['/customers/balance','customersBalance'], ['/customers/receivables','customersReceivables'], ['/customers/top','customersTop'], ['/customers/ledger','customersLedger'], ['/customers/statement','customersStatement'], ['/customers/credit-notes',['customersCreditNotes','receivablesCreditNotes']],
   ['/suppliers/list','suppliersList'], ['/suppliers/purchases','suppliersPurchases'], ['/suppliers/payables','suppliersPayables'], ['/suppliers/balance','suppliersBalance'], ['/suppliers/statement','suppliersStatement'], ['/suppliers/debit-notes',['suppliersDebitNotes','payablesDebitNotes']], ['/suppliers/ledger','suppliersLedger'],
+  ['/balance-reconciliation', ['financialTrialBalance', 'financialGeneralLedger']],
   ['/receivables/outstanding','receivablesOutstanding'], ['/receivables/aging','receivablesAging'], ['/receivables/collection','receivablesCollection'], ['/receivables/overdue','receivablesOverdue'],
   ['/payables/outstanding','payablesOutstanding'], ['/payables/aging','payablesAging'], ['/payables/payment-history','payablesPaymentHistory'], ['/payables/overdue','payablesOverdue'],
   ['/performance/branch','performanceBranch'], ['/performance/product','performanceProduct'], ['/performance/category','performanceCategory'], ['/performance/user-activity','performanceUserActivity'], ['/performance/top-products','performanceTopProducts'], ['/performance/least-products','performanceLeastProducts'],
@@ -377,6 +379,432 @@ function reportEndOfDay(req, value) {
     return new Date(bd.toExclusive.getTime() - 1);
   }
   return toEndOfDay(value);
+}
+
+// Period bounds derived from the same date filter used by df(), so rows built
+// in JS (module transactions) honour the exact same window as the Prisma queries.
+function statementPeriodBounds(req) {
+  const range = df(req, "__period__").__period__ || {};
+  return { gte: range.gte || null, lte: range.lte || null };
+}
+
+function statementRowInPeriod(date, bounds) {
+  const value = new Date(date);
+  if (Number.isNaN(value.getTime())) return true;
+  if (bounds.gte && value < bounds.gte) return false;
+  if (bounds.lte && value > bounds.lte) return false;
+  return true;
+}
+
+const RENTAL_BALANCE_REDUCING_KINDS = new Set(["rental_payment", "rental_advance", "rental_cancellation_fee"]);
+const RENTAL_BALANCE_INCREASING_KINDS = new Set(["rental_advance_refund"]);
+
+// Transaction rows for modules whose receivable is a point-in-time balance in
+// calculateCustomerReceivableBalance (property plot sales, rentals). These are
+// reconstructed as charge/payment flows so the statement breakdown covers every
+// component of the customer balance. Rows are only emitted when their own date
+// falls inside the requested period; anything earlier is absorbed by the
+// brought-forward balance computed by the caller.
+async function extendedCustomerStatementRows({ scope, req, customerIds, tenantFeatures }) {
+  const rows = [];
+  const tenantId = scope.tenantId;
+  const ids = [...new Set((customerIds || []).filter(Boolean))];
+  if (!tenantId || !ids.length) return rows;
+  const bounds = statementPeriodBounds(req);
+  const inPeriod = (date) => statementRowInPeriod(date, bounds);
+  const money = (value) => Math.round(toMoney(value) * 100) / 100;
+  const base = (extra) => ({ reference: "-", details: "-", paymentMethod: "-", ...extra });
+
+  const propertyEnabled = hasFeatureAccess(tenantFeatures, "property_management.landlord")
+    || hasFeatureAccess(tenantFeatures, "property_management.agent");
+  const rentalsEnabled = hasFeatureAccess(tenantFeatures, "rentals");
+
+  if (propertyEnabled) {
+    const [plotSales, plotPayments] = await Promise.all([
+      prisma.propertySale.findMany({
+        where: { tenantId, buyerId: { in: ids }, status: "active" },
+        select: { id: true, saleNo: true, salePrice: true, saleDate: true, createdAt: true, buyer: { select: { name: true } } },
+      }),
+      prisma.propertySalePayment.findMany({
+        where: { tenantId, status: "posted", sale: { buyerId: { in: ids }, status: "active" } },
+        select: { id: true, amount: true, paymentDate: true, receiptNo: true, paymentMethod: true, sale: { select: { saleNo: true, buyer: { select: { name: true } } } } },
+      }),
+    ]);
+    for (const sale of plotSales) {
+      if (!inPeriod(sale.saleDate || sale.createdAt)) continue;
+      rows.push(base({
+        id: `property-sale-${sale.id}`,
+        date: sale.saleDate || sale.createdAt,
+        type: "Property Sale",
+        description: `Plot sale ${sale.saleNo} - ${sale.buyer?.name || "Customer"}`,
+        debit: money(sale.salePrice),
+        credit: 0,
+        reference: sale.saleNo,
+        details: "Property sale charge",
+      }));
+    }
+    for (const payment of plotPayments) {
+      if (!inPeriod(payment.paymentDate)) continue;
+      rows.push(base({
+        id: `property-payment-${payment.id}`,
+        date: payment.paymentDate,
+        type: "Property Sale Payment",
+        description: `Plot sale payment ${payment.sale?.saleNo} - ${payment.sale?.buyer?.name || "Customer"}`,
+        debit: 0,
+        credit: money(payment.amount),
+        reference: payment.receiptNo || "-",
+        details: `Method: ${payment.paymentMethod || "-"}`,
+        paymentMethod: payment.paymentMethod || "-",
+      }));
+    }
+  }
+
+  if (rentalsEnabled) {
+    const rentalWhere = {
+      tenantId,
+      customerId: { in: ids },
+      OR: [
+        {
+          status: { not: "cancelled" },
+          OR: [
+            { isHistoricalReceivable: true },
+            { isHistoricalRecord: false, bookingState: { in: ["checked_out", "returned"] } },
+          ],
+        },
+        { status: "cancelled", cancellationChargeAmount: { gt: 0 } },
+      ],
+    };
+    const [rentals, refundRentals] = await Promise.all([
+      prisma.rental.findMany({
+        where: { ...rentalWhere, balance: { gt: 0 } },
+        select: {
+          id: true, rentalNo: true, customerId: true, customerName: true, balance: true,
+          createdAt: true, hireDate: true, status: true,
+          cancellationRefundDue: true, cancellationRefundedAmount: true, cancelledAt: true,
+        },
+      }),
+      prisma.rental.findMany({
+        where: { tenantId, customerId: { in: ids }, status: "cancelled", cancellationRefundDue: { gt: 0 } },
+        select: {
+          id: true, rentalNo: true, customerId: true, customerName: true,
+          cancellationRefundDue: true, cancellationRefundedAmount: true, cancelledAt: true, createdAt: true,
+        },
+      }),
+    ]);
+
+    const allRentalIds = [...new Set([...rentals.map((r) => r.id), ...refundRentals.map((r) => r.id)])];
+    const [rentalPayments, rentalCreditNotes] = allRentalIds.length ? await Promise.all([
+      prisma.rentalPayment.findMany({
+        where: { tenantId, rentalId: { in: allRentalIds }, status: "posted" },
+        select: { id: true, rentalId: true, kind: true, amount: true, paymentDate: true, receiptNo: true, rentalCreditNoteId: true, rental: { select: { customerId: true, customerName: true, rentalNo: true } } },
+      }),
+      prisma.rentalCreditNote.findMany({
+        where: { tenantId, rentalId: { in: allRentalIds }, OR: [{ appliedAmount: { gt: 0 } }, { status: "issued", refundDue: { gt: 0 } }] },
+        select: { id: true, rentalId: true, noteNo: true, amount: true, appliedAmount: true, refundDue: true, refundedAmount: true, status: true, createdAt: true, rental: { select: { customerId: true, customerName: true, rentalNo: true } } },
+      }),
+    ]) : [[], []];
+
+    const paymentsByRental = new Map();
+    for (const payment of rentalPayments) {
+      const list = paymentsByRental.get(payment.rentalId) || [];
+      list.push(payment);
+      paymentsByRental.set(payment.rentalId, list);
+    }
+    const notesByRental = new Map();
+    for (const note of rentalCreditNotes) {
+      const list = notesByRental.get(note.rentalId) || [];
+      list.push(note);
+      notesByRental.set(note.rentalId, list);
+    }
+    const rentalLabel = (r) => `${r.rentalNo || "Rental"}${r.customerName ? ` - ${r.customerName}` : ""}`;
+
+    // Reconstruct each booking's hire charge so charge minus flows equals the
+    // stored outstanding balance mirrored by the receivable calculation.
+    for (const rental of rentals) {
+      const pays = paymentsByRental.get(rental.id) || [];
+      const reducing = pays.filter((p) => RENTAL_BALANCE_REDUCING_KINDS.has(p.kind));
+      const increasing = pays.filter((p) => RENTAL_BALANCE_INCREASING_KINDS.has(p.kind));
+      const notes = (notesByRental.get(rental.id) || []).filter((n) => toMoney(n.appliedAmount) > 0);
+      const reduceTotal = money(reducing.reduce((a, p) => a + toMoney(p.amount), 0));
+      const increaseTotal = money(increasing.reduce((a, p) => a + toMoney(p.amount), 0));
+      const noteCreditTotal = money(notes.reduce((a, n) => a + toMoney(n.appliedAmount), 0));
+      const charge = money(toMoney(rental.balance) + reduceTotal - increaseTotal + noteCreditTotal);
+      const chargeDate = rental.createdAt || rental.hireDate;
+
+      if (charge > 0 && inPeriod(chargeDate)) {
+        rows.push(base({
+          id: `rental-charge-${rental.id}`,
+          date: chargeDate,
+          type: "Rental Charges",
+          description: `Rental booking charges - ${rentalLabel(rental)}`,
+          debit: charge,
+          credit: 0,
+          reference: rental.rentalNo || "-",
+          details: "Hire charges, fees and adjustments net of payments and credit notes",
+        }));
+      }
+      for (const payment of reducing) {
+        if (!inPeriod(payment.paymentDate)) continue;
+        rows.push(base({
+          id: `rental-payment-${payment.id}`,
+          date: payment.paymentDate,
+          type: "Rental Payment",
+          description: `Rental payment - ${rentalLabel(rental)}`,
+          debit: 0,
+          credit: money(payment.amount),
+          reference: payment.receiptNo || "-",
+          details: `Kind: ${String(payment.kind || "").replaceAll("_", " ")}`,
+          paymentMethod: "-",
+        }));
+      }
+      for (const payment of increasing) {
+        if (!inPeriod(payment.paymentDate)) continue;
+        rows.push(base({
+          id: `rental-advance-refund-${payment.id}`,
+          date: payment.paymentDate,
+          type: "Rental Advance Refund",
+          description: `Reservation advance refunded - ${rentalLabel(rental)}`,
+          debit: money(payment.amount),
+          credit: 0,
+          reference: payment.receiptNo || "-",
+          details: "Advance refund restored to hire balance",
+        }));
+      }
+      for (const note of notes) {
+        if (!inPeriod(note.createdAt)) continue;
+        rows.push(base({
+          id: `rental-creditnote-${note.id}`,
+          date: note.createdAt,
+          type: "Rental Credit Note",
+          description: `Rental credit note applied - ${rentalLabel(rental)}`,
+          debit: 0,
+          credit: money(note.appliedAmount),
+          reference: note.noteNo || "-",
+          details: `Credit note ${note.noteNo || ""} applied to booking`,
+        }));
+      }
+    }
+
+    // Rental credit/refund dues owed back to the customer reduce the balance.
+    for (const note of rentalCreditNotes) {
+      if (note.status !== "issued" || toMoney(note.refundDue) <= 0 || !inPeriod(note.createdAt)) continue;
+      rows.push(base({
+        id: `rental-refund-due-${note.id}`,
+        date: note.createdAt,
+        type: "Rental Credit Due",
+        description: `Rental credit refundable - ${note.rental?.rentalNo || "Rental"}${note.rental?.customerName ? ` - ${note.rental.customerName}` : ""}`,
+        debit: 0,
+        credit: money(note.refundDue),
+        reference: note.noteNo || "-",
+        details: "Credit note refund due to customer",
+      }));
+      for (const payment of (paymentsByRental.get(note.rentalId) || []).filter((p) => p.kind === "rental_credit_refund" && p.rentalCreditNoteId === note.id)) {
+        if (!inPeriod(payment.paymentDate)) continue;
+        rows.push(base({
+          id: `rental-refund-paid-${payment.id}`,
+          date: payment.paymentDate,
+          type: "Rental Credit Refund",
+          description: `Rental credit refunded - ${note.rental?.rentalNo || "Rental"}${note.rental?.customerName ? ` - ${note.rental.customerName}` : ""}`,
+          debit: money(payment.amount),
+          credit: 0,
+          reference: payment.receiptNo || "-",
+          details: "Refund paid to customer",
+        }));
+      }
+    }
+
+    // Cancellation refund dues on cancelled bookings.
+    for (const rental of refundRentals) {
+      if (toMoney(rental.cancellationRefundDue) <= 0) continue;
+      const cancelledAt = rental.cancelledAt || rental.createdAt;
+      if (inPeriod(cancelledAt)) {
+        rows.push(base({
+          id: `rental-cancel-refund-due-${rental.id}`,
+          date: cancelledAt,
+          type: "Cancellation Refund Due",
+          description: `Cancellation refund due - ${rentalLabel(rental)}`,
+          debit: 0,
+          credit: money(rental.cancellationRefundDue),
+          reference: rental.rentalNo || "-",
+          details: "Cancellation refund owed to customer",
+        }));
+      }
+      for (const payment of (paymentsByRental.get(rental.id) || []).filter((p) => p.kind === "rental_cancellation_refund")) {
+        if (!inPeriod(payment.paymentDate)) continue;
+        rows.push(base({
+          id: `rental-cancel-refund-paid-${payment.id}`,
+          date: payment.paymentDate,
+          type: "Cancellation Refund Paid",
+          description: `Cancellation refund paid - ${rentalLabel(rental)}`,
+          debit: money(payment.amount),
+          credit: 0,
+          reference: payment.receiptNo || "-",
+          details: "Cancellation refund settled",
+        }));
+      }
+    }
+  }
+
+  return rows;
+}
+
+// Explicit-mode receipts can hold money that is not yet allocated to an
+// invoice, wallet, or account. The balance calculation counts that remainder
+// as a customer credit, so the breakdown needs a matching row.
+function unappliedCustomerReceiptRows(payments, creditApplications) {
+  const appliedByPayment = new Map();
+  for (const application of creditApplications || []) {
+    if (application.sourceType !== "payment" || !application.sourceId) continue;
+    appliedByPayment.set(application.sourceId, toMoney(appliedByPayment.get(application.sourceId)) + toMoney(application.amount));
+  }
+  const rows = [];
+  for (const payment of payments || []) {
+    if (payment.allocationMode !== "explicit") continue;
+    const allocated = toMoney((payment.allocations || []).reduce((sum, allocation) => sum + toMoney(allocation?.amount), 0));
+    const applied = toMoney(appliedByPayment.get(payment.id));
+    const unapplied = Math.round((toMoney(payment.amount) - allocated - applied) * 100) / 100;
+    if (unapplied <= 0.009) continue;
+    rows.push({
+      id: `unapplied-receipt-${payment.id}`,
+      date: payment.createdAt,
+      type: "Unapplied Customer Receipt",
+      description: `Unapplied customer receipt - ${payment.customer?.name || "Customer"}`,
+      debit: 0,
+      credit: unapplied,
+      reference: customerPaymentDisplayReference(payment),
+      details: "Receipt funds not yet allocated to an invoice, wallet, or account",
+      paymentMethod: payment.paymentMethod || "-",
+    });
+  }
+  return rows;
+}
+
+// The receivable balance only counts a credit note's remaining usable credit.
+// The statement credits the full effective amount, so these rows expose the
+// portions moved to the wallet or refunded, keeping the breakdown reconciled.
+function creditNoteComponentRows(creditNoteRows, withdrawalsById, inPeriod) {
+  const rows = [];
+  for (const note of creditNoteRows || []) {
+    if (!inPeriod(note.createdAt)) continue;
+    const walletAmount = toMoney(note.walletAmount);
+    const recordedRefund = toMoney(note.refundAmount);
+    const paidRefund = Math.min(recordedRefund, toMoney(withdrawalsById.get(note.refundWithdrawalId)));
+    const push = (type, debit, credit, details) => rows.push({
+      id: `creditnote-component-${note.id}-${type}`,
+      date: note.createdAt,
+      type,
+      description: `${type} - ${note.customer?.name || "Customer"}`,
+      debit,
+      credit,
+      reference: note.noteNo || "-",
+      details,
+      paymentMethod: "-",
+    });
+    if (walletAmount > 0.009) push("Credit Note to Wallet", walletAmount, 0, "Credit note funds moved to customer wallet");
+    if (recordedRefund > 0.009) push("Credit Note Refund Recorded", recordedRefund, 0, "Refund recorded against credit note");
+    if (paidRefund > 0.009) push("Credit Note Refund Paid", 0, paidRefund, "Refund paid to customer");
+  }
+  return rows;
+}
+
+// Guarantees the statement breakdown ends at the authoritative customer
+// balance: broughtForward = snapshotBalance - net(flow rows). Any difference
+// between that and the recorded opening-balance rows becomes a transparent
+// brought-forward adjustment, so filtered statements open at the right balance
+// and the final running balance always equals the ledger balance.
+function broughtForwardAdjustment({ transactions, snapshotBalance, fallbackDate, payable = false }) {
+  if (!Number.isFinite(Number(snapshotBalance))) return null;
+  let flowNet = 0;
+  let providedOpening = 0;
+  for (const txn of transactions) {
+    const net = payable
+      ? toMoney(txn.credit) - toMoney(txn.debit)
+      : toMoney(txn.debit) - toMoney(txn.credit);
+    if (typeof txn.id === "string" && txn.id.startsWith("opening-")) providedOpening += net;
+    else flowNet += net;
+  }
+  const needed = Math.round((toMoney(snapshotBalance) - flowNet) * 100) / 100;
+  const adjustment = Math.round((needed - providedOpening) * 100) / 100;
+  const row = Math.abs(adjustment) <= 0.009 ? null : {
+    id: "balance-brought-forward",
+    date: fallbackDate || new Date(),
+    type: adjustment > 0
+      ? (payable ? "Supplier Balance Brought Forward" : "Balance Brought Forward")
+      : (payable ? "Supplier Credit Brought Forward" : "Customer Credit Brought Forward"),
+    description: adjustment > 0
+      ? (payable ? "Payable balance brought forward from prior activity" : "Balance brought forward from prior activity")
+      : (payable ? "Supplier credit brought forward from prior activity" : "Customer credit brought forward from prior activity"),
+    debit: payable ? Math.max(0, -adjustment) : Math.max(0, adjustment),
+    credit: payable ? Math.max(0, adjustment) : Math.max(0, -adjustment),
+    reference: "-",
+    details: "Reconciles opening balance and prior-period activity to the current ledger balance",
+    paymentMethod: "-",
+  };
+  return { row, broughtForward: needed, adjustment };
+}
+
+// Plot/land purchases settle through PropertyLandPurchase + its payments and
+// move supplier.balance, but they are not SupplierPurchase rows. Emit them as
+// charge/payment flows so the supplier statement covers every payable component.
+async function extendedSupplierStatementRows({ scope, req, supplierIds, tenantFeatures }) {
+  const rows = [];
+  const tenantId = scope.tenantId;
+  const ids = [...new Set((supplierIds || []).filter(Boolean))];
+  if (!tenantId) return rows;
+  const propertyEnabled = hasFeatureAccess(tenantFeatures, "property_management.landlord")
+    || hasFeatureAccess(tenantFeatures, "property_management.agent");
+  if (!propertyEnabled) return rows;
+  const bounds = statementPeriodBounds(req);
+  const inPeriod = (date) => statementRowInPeriod(date, bounds);
+  const money = (value) => Math.round(toMoney(value) * 100) / 100;
+  // Empty id list means tenant-wide (used by the all-suppliers ledger).
+  const supplierFilter = ids.length ? { supplierId: { in: ids } } : {};
+
+  const [landPurchases, landPayments] = await Promise.all([
+    prisma.propertyLandPurchase.findMany({
+      where: { tenantId, ...supplierFilter },
+      select: { id: true, purchaseNo: true, purchaseDate: true, total: true, supplier: { select: { name: true } } },
+    }),
+    prisma.propertyLandPurchasePayment.findMany({
+      where: {
+        tenantId,
+        status: "posted",
+        ...supplierFilter,
+        ...(ids.length ? { purchase: { is: { supplierId: { in: ids } } } } : {}),
+      },
+      select: { id: true, amount: true, paymentDate: true, receiptNo: true, paymentMethod: true, purchase: { select: { purchaseNo: true, supplier: { select: { name: true } } } } },
+    }),
+  ]);
+
+  for (const purchase of landPurchases) {
+    if (!inPeriod(purchase.purchaseDate)) continue;
+    rows.push({
+      id: `land-purchase-${purchase.id}`,
+      date: purchase.purchaseDate,
+      type: "Property Land Purchase",
+      description: `Plot purchase ${purchase.purchaseNo} - ${purchase.supplier?.name || "Supplier"}`,
+      debit: 0,
+      credit: money(purchase.total),
+      reference: purchase.purchaseNo || "-",
+      details: "Property land purchase charge",
+      paymentMethod: "-",
+    });
+  }
+  for (const payment of landPayments) {
+    if (!inPeriod(payment.paymentDate)) continue;
+    rows.push({
+      id: `land-payment-${payment.id}`,
+      date: payment.paymentDate,
+      type: "Property Land Purchase Payment",
+      description: `Plot purchase payment ${payment.purchase?.purchaseNo} - ${payment.purchase?.supplier?.name || "Supplier"}`,
+      debit: money(payment.amount),
+      credit: 0,
+      reference: payment.receiptNo || "-",
+      details: `Method: ${payment.paymentMethod || "-"}`,
+      paymentMethod: payment.paymentMethod || "-",
+    });
+  }
+  return rows;
 }
 
 // Start-of-business-day bound honoring tenant trading hours.
@@ -3595,10 +4023,13 @@ router.get("/customers/top", authenticateToken, async (req, res) => {
 router.get("/customers/ledger", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
+    const tenantFeatures = await getTenantFeatures(s.tenantId);
     const { customerId } = req.query;
     const custFilter = customerId ? { customerId } : {};
     const saleUserFilter = saleVisibilityFilter(req);
     const customerOpeningFilter = customerId ? { id: customerId } : {};
+    const periodBounds = statementPeriodBounds(req);
+    const inPeriod = (date) => statementRowInPeriod(date, periodBounds);
 
     let customer = null;
     if (customerId) {
@@ -3615,7 +4046,7 @@ router.get("/customers/ledger", authenticateToken, async (req, res) => {
       prisma.customerPayment.findMany({
         where: scopedWhere(s, { ...custFilter, ...df(req) }),
         orderBy: { createdAt: "asc" },
-        select: { id: true, amount: true, paymentMethod: true, reference: true, createdAt: true, customer: { select: { id: true, name: true } }, allocations: { select: { targetType: true, amount: true } } },
+        select: { id: true, amount: true, paymentMethod: true, reference: true, transactionId: true, createdAt: true, customer: { select: { id: true, name: true } }, allocations: { select: { targetType: true, amount: true } }, allocationMode: true },
       }),
       prisma.customerWithdrawal.findMany({
         where: scopedWhere(s, { ...custFilter, ...df(req), walletId: null }),
@@ -3625,7 +4056,7 @@ router.get("/customers/ledger", authenticateToken, async (req, res) => {
       prisma.creditNote.findMany({
         where: scopedWhere(s, { ...custFilter, ...df(req), ...saleUserFilter, status: { not: "cancelled" } }),
         orderBy: { createdAt: "asc" },
-        select: { id: true, noteNo: true, amount: true, reason: true, createdAt: true, saleId: true, customer: { select: { id: true, name: true } }, sale: { select: { id: true, total: true, subtotal: true, tax: true, discount: true, cashDiscount: true, amountPaid: true, status: true } } },
+        select: { id: true, noteNo: true, amount: true, reason: true, createdAt: true, saleId: true, walletAmount: true, refundAmount: true, refundWithdrawalId: true, customer: { select: { id: true, name: true } }, sale: { select: { id: true, total: true, subtotal: true, tax: true, discount: true, cashDiscount: true, amountPaid: true, status: true } } },
       }),
       prisma.saleReturn.findMany({
         where: scopedWhere(s, { ...custFilter, ...df(req), ...saleUserFilter, status: "completed" }),
@@ -3635,59 +4066,26 @@ router.get("/customers/ledger", authenticateToken, async (req, res) => {
       prisma.customerCreditApplication.findMany({
         where: scopedWhere(s, { ...custFilter, ...df(req) }),
         orderBy: { createdAt: "asc" },
-        select: { id: true, sourceType: true, amount: true, createdAt: true, sale: { select: { receiptNo: true } }, customer: { select: { name: true } } },
+        select: { id: true, sourceType: true, sourceId: true, amount: true, createdAt: true, sale: { select: { receiptNo: true } }, customer: { select: { name: true } } },
       }),
       prisma.customer.findMany({
         where: scopedWhere(s, customerOpeningFilter),
-        select: { id: true, name: true, phone: true, openingBalance: true, openingBalanceDate: true, openingBalanceNote: true, createdAt: true },
+        select: { id: true, name: true, phone: true, openingBalance: true, openingBalanceDate: true, openingBalanceNote: true, createdAt: true, wallet: { select: { migratedLegacyAmount: true, createdAt: true } } },
         orderBy: { name: "asc" },
       }),
     ]);
 
     // Build ledger entries
     const entries = [];
-    // Opening balance = sales - payments - credit notes - sale returns (all before date range)
-    const [allSales, allPayments, allWithdrawals, allCreditNotes, allSaleReturns] = await Promise.all([
-      prisma.saleRecord.findMany({
-        where: scopedWhere(s, custFilter),
-        select: { total: true, subtotal: true, tax: true, discount: true, cashDiscount: true, amountPaid: true, status: true, createdAt: true },
-      }),
-      prisma.customerPayment.findMany({
-        where: scopedWhere(s, { ...custFilter }),
-        select: { amount: true, createdAt: true, allocations: { select: { targetType: true, amount: true } } },
-      }),
-      prisma.customerWithdrawal.findMany({
-        where: scopedWhere(s, { ...custFilter, walletId: null }),
-        select: { amount: true, createdAt: true },
-      }),
-      prisma.creditNote.findMany({
-        where: scopedWhere(s, { ...custFilter, status: { not: "cancelled" } }),
-        select: { amount: true, createdAt: true, saleId: true, sale: { select: { id: true, total: true, subtotal: true, tax: true, discount: true, cashDiscount: true, amountPaid: true, status: true } } },
-      }),
-      prisma.saleReturn.findMany({
-        where: scopedWhere(s, { ...custFilter, status: "completed", refundMethod: "credit" }),
-        select: { total: true, createdAt: true },
-      }),
-    ]);
-    const { from, to } = req.query;
-    const fromDate = from ? new Date(from) : null;
-    const toDate = to ? new Date(to) : null;
-    const openingCreditNotes = fromDate ? effectiveCreditNoteRows(allCreditNotes.filter((x) => new Date(x.createdAt) < fromDate)) : [];
+    const balancedOpeningCustomers = await attachCustomerReceivableBalances(prisma, s, openingCustomers);
+    const snapshotTotal = balancedOpeningCustomers.reduce((sum, row) => sum + toMoney(row.balance), 0);
     const displayCreditNotes = effectiveCreditNoteRows(creditNotes).filter((x) => x.effectiveAmount > 0);
-    const openingBalance = (fromDate
-      ? openingCustomers.filter((x) => new Date(openingBalanceDate(x)) < fromDate).reduce((a, x) => a + toMoney(x.openingBalance), 0) +
-        allSales.filter((x) => new Date(x.createdAt) < fromDate).reduce((a, x) => a + receivableSaleNetTotal(x), 0) -
-        allPayments.filter((x) => new Date(x.createdAt) < fromDate).reduce((a, x) => a + customerReceivablePaymentAmount(x), 0) -
-        openingCreditNotes.reduce((a, x) => a + x.effectiveAmount, 0) -
-        allSaleReturns.filter((x) => new Date(x.createdAt) < fromDate).reduce((a, x) => a + x.total, 0) +
-        allWithdrawals.filter((x) => new Date(x.createdAt) < fromDate).reduce((a, x) => a + x.amount, 0)
-      : 0
-    );
+    const withdrawalsById = new Map(withdrawals.map((w) => [w.id, toMoney(w.amount)]));
 
     for (const c of openingCustomers) {
       const amount = toMoney(c.openingBalance);
       const date = openingBalanceDate(c);
-      if (amount !== 0 && isWithinDateRange(date, fromDate, toDate)) {
+      if (amount !== 0 && inPeriod(date)) {
         entries.push({
           date,
           refNo: "OPENING",
@@ -3755,17 +4153,56 @@ router.get("/customers/ledger", authenticateToken, async (req, res) => {
       });
     }
     for (const application of creditApplications) {
+      // Only wallet-sourced applications move the receivable balance; other
+      // sources are already represented by their credit note / return / receipt rows.
+      const isWalletApplication = application.sourceType === "wallet";
       entries.push({
         date: application.createdAt,
         refNo: application.sale?.receiptNo || application.id.slice(-6),
         description: `Customer Credit Applied — ${application.customer?.name || 'N/A'} (${application.sourceType.replace('_', ' ')})`,
         debit: 0,
-        credit: 0,
+        credit: isWalletApplication ? toMoney(application.amount) : 0,
         amount: application.amount,
         balance: 0,
         paymentMethod: 'customer_credit',
       });
     }
+
+    // Module flows (property sales, rentals, wallet reclassifications, unapplied
+    // receipts, credit-note components) that move the receivable balance.
+    const moduleStatementRows = [
+      ...await extendedCustomerStatementRows({ scope: s, req, customerIds: openingCustomers.map((c) => c.id), tenantFeatures }),
+      ...unappliedCustomerReceiptRows(payments, creditApplications),
+      ...creditNoteComponentRows(displayCreditNotes, withdrawalsById, inPeriod),
+    ];
+    for (const row of moduleStatementRows) {
+      entries.push({
+        date: row.date,
+        refNo: row.reference || "-",
+        description: row.description,
+        debit: row.debit,
+        credit: row.credit,
+        balance: 0,
+      });
+    }
+    for (const c of openingCustomers) {
+      const reclass = customerWalletReclassificationStatementRow(c, c.wallet);
+      if (reclass && inPeriod(reclass.date)) {
+        entries.push({
+          date: reclass.date,
+          refNo: reclass.reference,
+          description: reclass.description,
+          debit: reclass.debit,
+          credit: reclass.credit,
+          balance: 0,
+        });
+      }
+    }
+
+    // Brought-forward balance: snapshot minus the period's net movement, so the
+    // ledger always closes on the authoritative customer balance.
+    const periodNet = entries.reduce((sum, e) => sum + toMoney(e.debit) - toMoney(e.credit), 0);
+    const openingBalance = Math.round((snapshotTotal - periodNet) * 100) / 100;
 
     // Sort by date
     entries.sort((a, b) => new Date(a.date) - new Date(b.date));
@@ -3780,8 +4217,7 @@ router.get("/customers/ledger", authenticateToken, async (req, res) => {
     res.json({
       customer: customer ? { id: customer.id, name: customer.name, phone: customer.phone || "" } : null,
       openingBalance,
-      closingBalance: (await attachCustomerReceivableBalances(prisma, s, openingCustomers))
-        .reduce((sum, row) => sum + Number(row.balance || 0), 0),
+      closingBalance: snapshotTotal,
       data: entries,
       summary: {
         totalDebit: entries.reduce((a, e) => a + e.debit, 0),
@@ -3800,8 +4236,9 @@ router.get("/customers/statement", authenticateToken, async (req, res) => {
     const walletPermission = req.user?.role === 'owner' || req.user?.role === 'saas_admin' || req.user?.isPlatformUser
       || (req.user?.permissions || []).some((permission) => ['*', 'canViewCustomerWallet'].includes(permission))
       || req.userPermissions?.canViewCustomerWallet === true;
+    const tenantFeatures = await getTenantFeatures(s.tenantId);
     const walletStatementEnabled = walletPermission
-      && hasFeatureAccess(await getTenantFeatures(s.tenantId), 'customers.wallet');
+      && hasFeatureAccess(tenantFeatures, 'customers.wallet');
     const walletScopeFilter = customerId ? { wallet: { is: { customerId: String(customerId) } } } : {};
     const walletDateFilter = df(req);
     const walletMovements = walletStatementEnabled ? await prisma.customerWalletTransaction.findMany({
@@ -3867,7 +4304,7 @@ router.get("/customers/statement", authenticateToken, async (req, res) => {
           paymentMethod: "-",
         })),
         ...customers.map((customer) => customerWalletReclassificationStatementRow(customer, customer.wallet))
-          .filter(Boolean),
+          .filter((row) => row && statementRowInPeriod(row.date, statementPeriodBounds(req))),
         ...sales.map((sale) => ({
           id: sale.id,
           date: sale.createdAt,
@@ -3915,7 +4352,52 @@ router.get("/customers/statement", authenticateToken, async (req, res) => {
           details: `Reason: ${ret.reason || "-"}, Refund: ${ret.refundMethod}`,
           paymentMethod: ret.refundMethod || "-",
         })),
-      ].sort((a, b) => new Date(a.date) - new Date(b.date));
+      ];
+
+      const periodBounds = statementPeriodBounds(req);
+      const inPeriod = (date) => statementRowInPeriod(date, periodBounds);
+      const effectiveNotes = effectiveCreditNoteRows(creditNotes).filter((cn) => cn.effectiveAmount > 0);
+      const extendedRows = await extendedCustomerStatementRows({ scope: s, req, customerIds: customers.map((customer) => customer.id), tenantFeatures });
+      const saleById = new Map(sales.map((sale) => [sale.id, sale]));
+      const recoveryRows = customers.flatMap((customer) => (
+        (customer.balanceComponents?.paymentReconciliationIssues || []).flatMap((issue) => {
+          const recoveredAmount = issue.status === "missing_explicit_payment_allocation"
+            ? toMoney(issue.recoveredAmount)
+            : ["missing_payment_rows", "source_mismatch"].includes(issue.status)
+              ? Math.max(0, toMoney(issue.recordedSaleAmountPaid) - toMoney(issue.linkedPaymentTotal))
+              : 0;
+          if (recoveredAmount <= 0) return [];
+          const sale = saleById.get(issue.saleId);
+          if (sale && !inPeriod(sale.createdAt)) return [];
+          return [{
+            id: `sale-paid-recovery-${issue.saleId}-${customer.id}`,
+            date: sale?.createdAt || new Date(),
+            type: "Sale Payment",
+            description: `Payment reflected in the sale balance - ${customer.name}`,
+            debit: 0,
+            credit: recoveredAmount,
+            reference: sale?.receiptNo || "-",
+            details: "Reconciled from the sale's recorded paid amount; payment-allocation detail is missing and should be reviewed.",
+            paymentMethod: "-",
+            relatedId: issue.saleId,
+          }];
+        })
+      ));
+      const withdrawalsById = new Map(withdrawals.filter((w) => !w.walletId).map((w) => [w.id, toMoney(w.amount)]));
+      transactions.push(
+        ...extendedRows,
+        ...unappliedCustomerReceiptRows(payments, creditApplications),
+        ...creditNoteComponentRows(effectiveNotes, withdrawalsById, inPeriod),
+        ...recoveryRows,
+      );
+      const snapshotTotal = customers.reduce((a, x) => a + toMoney(x.balance), 0);
+      const broughtForward = broughtForwardAdjustment({
+        transactions,
+        snapshotBalance: snapshotTotal,
+        fallbackDate: req.query.from ? reportStartOfDay(req, req.query.from) : new Date(),
+      });
+      if (broughtForward?.row) transactions.push(broughtForward.row);
+      transactions.sort((a, b) => new Date(a.date) - new Date(b.date));
 
       let runningBalance = 0;
       let runningWalletBalance = openingWalletBalance;
@@ -3931,15 +4413,17 @@ router.get("/customers/statement", authenticateToken, async (req, res) => {
         generatedAt: new Date().toISOString(),
         summary: {
           openingBalance: customers.reduce((a, x) => a + positiveOpeningBalance(x), 0),
+          ...(broughtForward && { balanceBroughtForward: broughtForward.broughtForward, reconciliationAdjustment: broughtForward.adjustment }),
           totalSales: sales.reduce((a, x) => a + receivableSaleNetTotal(x), 0),
           salesCount: sales.length,
           totalPayments: tradePayments.reduce((a, x) => a + customerReceivablePaymentAmount(x), 0),
           paymentCount: tradePayments.length,
           totalWithdrawals: withdrawals.filter((x) => !x.walletId).reduce((a, x) => a + Number(x.amount || 0), 0),
           totalWalletWithdrawals: withdrawals.filter((x) => x.walletId).reduce((a, x) => a + Number(x.amount || 0), 0),
-          totalCreditNotes: effectiveCreditNoteRows(creditNotes).reduce((a, x) => a + x.effectiveAmount, 0),
+          totalCreditNotes: effectiveNotes.reduce((a, x) => a + x.effectiveAmount, 0),
           totalSaleReturns: saleReturns.reduce((a, x) => a + Number(x.total || 0), 0),
-          currentBalance: customers.reduce((a, x) => a + Number(x.balance || 0), 0),
+          totalReturns: saleReturns.reduce((a, x) => a + Number(x.total || 0), 0),
+          currentBalance: snapshotTotal,
           ...(walletStatementEnabled && { currentWalletBalance: toMoney(currentWalletBalance) }),
           totalTransactions: transactions.length,
           customerCount: customers.length,
@@ -3971,7 +4455,7 @@ router.get("/customers/statement", authenticateToken, async (req, res) => {
       prisma.creditNote.findMany({
         where: scopedWhere(s, { customerId, ...df(req), ...saleUserFilter, status: { not: "cancelled" } }),
         orderBy: { createdAt: "asc" },
-        select: { id: true, noteNo: true, amount: true, reason: true, createdAt: true, saleId: true, sale: { select: { id: true, total: true, subtotal: true, tax: true, discount: true, cashDiscount: true, amountPaid: true, status: true } } },
+        select: { id: true, noteNo: true, amount: true, reason: true, createdAt: true, saleId: true, walletAmount: true, refundAmount: true, refundWithdrawalId: true, customer: { select: { name: true } }, sale: { select: { id: true, total: true, subtotal: true, tax: true, discount: true, cashDiscount: true, amountPaid: true, status: true } } },
       }),
       prisma.saleReturn.findMany({
         where: scopedWhere(s, { customerId, ...df(req), ...saleUserFilter, status: "completed", refundMethod: "credit" }),
@@ -4010,8 +4494,10 @@ router.get("/customers/statement", authenticateToken, async (req, res) => {
         relatedId: null,
       });
     }
+    const periodBounds = statementPeriodBounds(req);
+    const inPeriod = (date) => statementRowInPeriod(date, periodBounds);
     const walletReclassification = customerWalletReclassificationStatementRow(customer, customer.wallet)
-    if (walletReclassification) transactions.push(walletReclassification)
+    if (walletReclassification && inPeriod(walletReclassification.date)) transactions.push(walletReclassification)
 
     // Add sales as debits (charges). Sale totals are already net of invoice discounts.
     sales.forEach((sale) => {
@@ -4098,11 +4584,12 @@ router.get("/customers/statement", authenticateToken, async (req, res) => {
     for (const issue of balanceSnapshot?.components?.paymentReconciliationIssues || []) {
       const recoveredAmount = issue.status === 'missing_explicit_payment_allocation'
         ? toMoney(issue.recoveredAmount)
-        : issue.status === 'missing_payment_rows'
+        : ['missing_payment_rows', 'source_mismatch'].includes(issue.status)
           ? Math.max(0, toMoney(issue.recordedSaleAmountPaid) - toMoney(issue.linkedPaymentTotal))
           : 0;
       if (recoveredAmount <= 0) continue;
       const sale = sales.find((row) => row.id === issue.saleId);
+      if (sale && !inPeriod(sale.createdAt)) continue;
       transactions.push({
         id: `sale-paid-recovery-${issue.saleId}`,
         date: sale?.createdAt || new Date(),
@@ -4116,6 +4603,22 @@ router.get("/customers/statement", authenticateToken, async (req, res) => {
         relatedId: issue.saleId,
       });
     }
+
+    const [extendedRows] = await Promise.all([
+      extendedCustomerStatementRows({ scope: s, req, customerIds: [customerId], tenantFeatures }),
+    ]);
+    const withdrawalsById = new Map(withdrawals.filter((w) => !w.walletId).map((w) => [w.id, toMoney(w.amount)]));
+    transactions.push(
+      ...extendedRows,
+      ...unappliedCustomerReceiptRows(payments, creditApplications),
+      ...creditNoteComponentRows(creditNoteRows, withdrawalsById, inPeriod),
+    );
+    const broughtForward = broughtForwardAdjustment({
+      transactions,
+      snapshotBalance: balanceSnapshot?.balance,
+      fallbackDate: req.query.from ? reportStartOfDay(req, req.query.from) : new Date(),
+    });
+    if (broughtForward?.row) transactions.push(broughtForward.row);
 
     // Sort by date
     transactions.sort((a, b) => new Date(a.date) - new Date(b.date));
@@ -4144,6 +4647,7 @@ router.get("/customers/statement", authenticateToken, async (req, res) => {
       generatedAt: new Date().toISOString(),
       summary: {
         openingBalance: openingBalanceAmount,
+        ...(broughtForward && { balanceBroughtForward: broughtForward.broughtForward, reconciliationAdjustment: broughtForward.adjustment }),
         totalSales,
         salesCount: sales.length,
         totalDiscounts,
@@ -4153,6 +4657,7 @@ router.get("/customers/statement", authenticateToken, async (req, res) => {
         totalWalletWithdrawals,
         totalCreditNotes,
         totalReturns: totalSaleReturns,
+        totalSaleReturns,
         currentBalance,
         ...(walletStatementEnabled && { currentWalletBalance: toMoney(currentWalletBalance) }),
         totalTransactions: transactions.length,
@@ -4323,6 +4828,7 @@ router.get("/suppliers/balance", authenticateToken, async (req, res) => {
 router.get("/suppliers/statement", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
+    const tenantFeatures = await getTenantFeatures(s.tenantId);
     const { supplierId } = req.query;
 
     if (!supplierId) {
@@ -4390,7 +4896,18 @@ router.get("/suppliers/statement", authenticateToken, async (req, res) => {
           details: `Reason: ${dn.reason}`,
           paymentMethod: "-",
         })),
-      ].sort((a, b) => new Date(a.date) - new Date(b.date));
+        ...await extendedSupplierStatementRows({ scope: s, req, supplierIds: suppliers.map((supplier) => supplier.id), tenantFeatures }),
+      ];
+
+      const snapshotTotal = suppliers.reduce((a, x) => a + toMoney(x.balance), 0);
+      const broughtForward = broughtForwardAdjustment({
+        transactions,
+        snapshotBalance: snapshotTotal,
+        fallbackDate: req.query.from ? reportStartOfDay(req, req.query.from) : new Date(),
+        payable: true,
+      });
+      if (broughtForward?.row) transactions.push(broughtForward.row);
+      transactions.sort((a, b) => new Date(a.date) - new Date(b.date));
 
       let runningBalance = 0;
       transactions.forEach((txn) => {
@@ -4403,11 +4920,12 @@ router.get("/suppliers/statement", authenticateToken, async (req, res) => {
         generatedAt: new Date().toISOString(),
         summary: {
           openingBalance: suppliers.reduce((a, x) => a + positiveOpeningBalance(x), 0),
+          ...(broughtForward && { balanceBroughtForward: broughtForward.broughtForward, reconciliationAdjustment: broughtForward.adjustment }),
           totalPurchases: purchases.reduce((a, x) => a + Number(x.total || 0), 0),
           totalPayments: payments.reduce((a, x) => a + Number(x.amount || 0), 0),
           totalDebitNotes: debitNotes.reduce((a, x) => a + Number(x.amount || 0), 0),
           openBalance: runningBalance,
-          currentBalance: suppliers.reduce((a, x) => a + Number(x.balance || 0), 0),
+          currentBalance: snapshotTotal,
           totalTransactions: transactions.length,
           supplierCount: suppliers.length,
           purchaseCount: purchases.length,
@@ -4507,13 +5025,20 @@ router.get("/suppliers/statement", authenticateToken, async (req, res) => {
       });
     });
 
+    transactions.push(...await extendedSupplierStatementRows({ scope: s, req, supplierIds: [supplier.id], tenantFeatures }));
+    const broughtForward = broughtForwardAdjustment({
+      transactions,
+      snapshotBalance: supplier.balance,
+      fallbackDate: req.query.from ? reportStartOfDay(req, req.query.from) : new Date(),
+      payable: true,
+    });
+    if (broughtForward?.row) transactions.push(broughtForward.row);
+
     transactions.sort((a, b) => new Date(a.date) - new Date(b.date));
 
-    let runningBalance = openingBalanceAmount;
+    let runningBalance = 0;
     transactions.forEach((txn) => {
-      if (txn.type !== "Opening Balance") {
-        runningBalance = runningBalance + Number(txn.credit || 0) - Number(txn.debit || 0);
-      }
+      runningBalance = runningBalance + Number(txn.credit || 0) - Number(txn.debit || 0);
       txn.balance = runningBalance;
     });
 
@@ -4522,6 +5047,7 @@ router.get("/suppliers/statement", authenticateToken, async (req, res) => {
       supplier: { ...stmtData.supplier, phone: supplier.phone || "", email: supplier.email || "" },
       summary: {
         ...stmtData.summary,
+        ...(broughtForward && { balanceBroughtForward: broughtForward.broughtForward, reconciliationAdjustment: broughtForward.adjustment }),
         totalDebitNotes,
         currentBalance: supplier.balance || 0,
         totalTransactions: transactions.length,
@@ -4541,13 +5067,78 @@ router.get("/suppliers/statement", authenticateToken, async (req, res) => {
   }
 });
 
+// Balance reconciliation — detects drift between stored balance counters
+// (supplier.balance, customer.balance) and the values recomputed from source
+// documents. GET reports drift; POST repairs the drifted stored fields.
+router.get("/balance-reconciliation", authenticateToken, async (req, res) => {
+  try {
+    const scope = await getScope(req);
+    const supplierIds = String(req.query.supplierIds || "").split(",").map((v) => v.trim()).filter(Boolean);
+    const customerIds = String(req.query.customerIds || "").split(",").map((v) => v.trim()).filter(Boolean);
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 500, 1), 2000);
+
+    const [suppliers, customers] = await Promise.all([
+      reconcileSupplierBalances(prisma, scope, { supplierIds, limit }),
+      reconcileCustomerBalances(prisma, scope, { customerIds, limit }),
+    ]);
+
+    res.json({
+      suppliers: { checked: suppliers.checked, driftCount: suppliers.drifted.length, drifted: suppliers.drifted },
+      customers: {
+        checked: customers.checked,
+        driftCount: customers.drifted.length,
+        saleReconciliationIssues: customers.saleReconciliationIssues,
+        drifted: customers.drifted,
+      },
+    });
+  } catch (err) {
+    handleBranchError(res, err);
+  }
+});
+
+router.post("/balance-reconciliation/repair", authenticateToken, requirePermission("canEditSettings"), async (req, res) => {
+  try {
+    const scope = await getScope(req);
+    const type = String(req.body?.type || "");
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.map((v) => String(v)).filter(Boolean) : [];
+    if (!["suppliers", "customers", "all"].includes(type)) {
+      return res.status(400).json({ error: "type must be 'suppliers', 'customers', or 'all'" });
+    }
+
+    const repaired = { suppliers: [], customers: [] };
+
+    if (type === "suppliers" || type === "all") {
+      const report = await reconcileSupplierBalances(prisma, scope, { supplierIds: ids, limit: 2000 });
+      for (const drift of report.drifted) {
+        const result = await repairSupplierBalance(prisma, scope.tenantId, drift.id);
+        if (result) repaired.suppliers.push(result);
+      }
+    }
+
+    if (type === "customers" || type === "all") {
+      const report = await reconcileCustomerBalances(prisma, scope, { customerIds: ids, limit: 2000 });
+      for (const drift of report.drifted) {
+        const result = await repairCustomerBalance(prisma, scope.tenantId, drift.id);
+        if (result) repaired.customers.push(result);
+      }
+    }
+
+    res.json({ repaired });
+  } catch (err) {
+    handleBranchError(res, err);
+  }
+});
+
 // Supplier Ledger — all transactions (purchases + payments) with running balance
 router.get("/suppliers/ledger", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
+    const tenantFeatures = await getTenantFeatures(s.tenantId);
     const { supplierId } = req.query;
     const supFilter = supplierId ? { supplierId } : {};
     const supplierOpeningFilter = supplierId ? { id: supplierId } : { openingBalance: { gt: 0 } };
+    const periodBounds = statementPeriodBounds(req);
+    const inPeriod = (date) => statementRowInPeriod(date, periodBounds);
 
     let supplier = null;
     if (supplierId) {
@@ -4555,7 +5146,7 @@ router.get("/suppliers/ledger", authenticateToken, async (req, res) => {
       if (!supplier) return res.status(404).json({ error: "Supplier not found" });
     }
 
-    const [purchases, payments, debitNotes, openingSuppliers] = await Promise.all([
+    const [purchases, payments, debitNotes, openingSuppliers, supplierBalanceAgg, landRows] = await Promise.all([
       prisma.supplierPurchase.findMany({
         where: scopedWhere(s, { ...supFilter, ...df(req) }),
         orderBy: { createdAt: "asc" },
@@ -4576,38 +5167,26 @@ router.get("/suppliers/ledger", authenticateToken, async (req, res) => {
         select: { id: true, name: true, phone: true, openingBalance: true, openingBalanceDate: true, openingBalanceNote: true, createdAt: true },
         orderBy: { name: "asc" },
       }),
+      supplierId
+        ? Promise.resolve(null)
+        : prisma.supplier.aggregate({ where: scopedWhere(s), _sum: { balance: true } }),
+      extendedSupplierStatementRows({
+        scope: s,
+        req,
+        supplierIds: supplierId ? [supplierId] : undefined,
+        tenantFeatures,
+      }),
     ]);
 
-    // Opening balance
-    const [allPurchases, allPayments, allDebitNotes] = await Promise.all([
-      prisma.supplierPurchase.findMany({
-        where: scopedWhere(s, { ...supFilter }),
-        select: { total: true, createdAt: true },
-      }),
-      prisma.supplierPayment.findMany({
-        where: scopedWhere(s, { ...supFilter }),
-        select: { amount: true, createdAt: true },
-      }),
-      prisma.debitNote.findMany({
-        where: scopedWhere(s, { ...supFilter, status: { not: "cancelled" } }),
-        select: { amount: true, createdAt: true },
-      }),
-    ]);
-    const { from, to } = req.query;
-    const fromDate = from ? new Date(from) : null;
-    const toDate = to ? new Date(to) : null;
-    const openingBalance = fromDate
-      ? openingSuppliers.filter((x) => new Date(openingBalanceDate(x)) < fromDate).reduce((a, x) => a + positiveOpeningBalance(x), 0) +
-        allPurchases.filter((x) => new Date(x.createdAt) < fromDate).reduce((a, x) => a + x.total, 0) -
-        allPayments.filter((x) => new Date(x.createdAt) < fromDate).reduce((a, x) => a + x.amount, 0) -
-        allDebitNotes.filter((x) => new Date(x.createdAt) < fromDate).reduce((a, x) => a + x.amount, 0)
-      : 0;
+    const snapshotTotal = supplierId
+      ? toMoney(supplier.balance)
+      : toMoney(supplierBalanceAgg?._sum?.balance);
 
     const entries = [];
     for (const sup of openingSuppliers) {
       const amount = positiveOpeningBalance(sup);
       const date = openingBalanceDate(sup);
-      if (amount > 0 && isWithinDateRange(date, fromDate, toDate)) {
+      if (amount > 0 && inPeriod(date)) {
         entries.push({
           date,
           refNo: "OPENING",
@@ -4651,6 +5230,21 @@ router.get("/suppliers/ledger", authenticateToken, async (req, res) => {
         balance: 0,
       });
     }
+    for (const row of landRows) {
+      entries.push({
+        date: row.date,
+        refNo: row.reference || "-",
+        description: row.description,
+        debit: row.debit,
+        credit: row.credit,
+        balance: 0,
+      });
+    }
+
+    // Brought-forward payable: supplier balance snapshot minus the period's net
+    // movement (credit - debit), so the ledger closes on the maintained balance.
+    const periodNet = entries.reduce((sum, e) => sum + toMoney(e.credit) - toMoney(e.debit), 0);
+    const openingBalance = Math.round((snapshotTotal - periodNet) * 100) / 100;
 
     entries.sort((a, b) => new Date(a.date) - new Date(b.date));
 

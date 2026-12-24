@@ -274,6 +274,7 @@ const CATEGORIES: ReportCategory[] = [
       { id: 'customersStatement', label: 'Customer Statement', apiFn: reportsApiV2.customersStatement, renderType: 'statement', entityType: 'customer', showBranchFilter: true,
         summaryKeys: [
           { key: 'openingBalance', label: 'Opening Balance', format: 'currency' },
+          { key: 'balanceBroughtForward', label: 'Balance Brought Forward', format: 'currency' },
           { key: 'totalSales', label: 'Total Sales', format: 'currency' },
           { key: 'totalPayments', label: 'Total Payments', format: 'currency' },
           { key: 'currentWalletBalance', label: 'Customer Wallet Balance', format: 'currency' },
@@ -312,6 +313,7 @@ const CATEGORIES: ReportCategory[] = [
       { id: 'suppliersStatement', label: 'Supplier Statement', apiFn: reportsApiV2.suppliersStatement, renderType: 'statement', entityType: 'supplier', showBranchFilter: true,
         summaryKeys: [
           { key: 'openingBalance', label: 'Opening Balance', format: 'currency' },
+          { key: 'balanceBroughtForward', label: 'Balance Brought Forward', format: 'currency' },
           { key: 'totalPurchases', label: 'Total Purchases', format: 'currency' },
           { key: 'totalPayments', label: 'Total Payments', format: 'currency' },
           { key: 'totalDebitNotes', label: 'Debit Notes', format: 'currency' },

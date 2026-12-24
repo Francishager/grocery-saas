@@ -14,7 +14,7 @@ import { getJwtSecret } from '../src/utils/jwtSecret.js'
 import { createRateLimiter } from '../src/middleware/rateLimit.js'
 import { requireTransactionQuota } from '../middleware/transactionQuota.js'
 import { ensureTransactionAccounts, syncLinkedTransactionAccountBalance, linkedCashAccountId } from '../src/utils/accountingSync.js'
-import { cashSaleRecognitionLines, getReceivablesAccountingConfig, postReceivablesJournal } from '../src/services/receivablesAccountingService.js'
+import { cashSaleRecognitionLines, getReceivablesAccountingConfig, postReceivablesJournal, reverseReceivablesJournal } from '../src/services/receivablesAccountingService.js'
 import { deductRestaurantOrderInventory } from '../src/services/restaurantOrderInventoryService.js'
 import { createTenantNotification, notifyOwnerOfSale } from '../src/utils/notifications.js'
 import { summarizeBarOrders } from '../src/utils/barReportSummary.js'
@@ -317,7 +317,7 @@ async function notifyRestaurantSale({ tenantId, sale, user = null }) {
   }
 }
 
-async function recordRestaurantSaleCollection(tx, req, { tenantId, branchId, sale, paymentMethod, cashAccountId, waiterId = null, allowAssignedPaymentCollection = false, settleWaiterDue = false }) {
+async function recordRestaurantSaleCollection(tx, req, { tenantId, branchId, sale, paymentMethod, cashAccountId, waiterId = null, allowAssignedPaymentCollection = false, settleWaiterDue = false, settlementTipAmount = 0 }) {
   if (waiterId && !cashAccountId) {
     throw Object.assign(new Error('Assign an active transaction account to this waiter before they collect a bill.'), { statusCode: 409, code: 'WAITER_COLLECTION_ACCOUNT_REQUIRED' })
   }
@@ -370,13 +370,16 @@ async function recordRestaurantSaleCollection(tx, req, { tenantId, branchId, sal
     }
     if (settleWaiterDue) {
       const dueAccount = await ensureWaiterDueAccount(tx, tenantId)
+      const tip = Math.max(0, Number(settlementTipAmount) || 0)
+      const dueAmount = Math.max(0, Number(sale.total) - tip)
       await postReceivablesJournal(tx, {
         tenantId, branchId, userId: req.user.id,
         sourceType: 'BAR_WAITER_DUE_SETTLEMENT', sourceId: sale.id, date: new Date(),
-        reference: sale.receiptNo, description: `Settle waiter order balance ${sale.receiptNo}`,
+        reference: sale.receiptNo, description: `Settle served order balance ${sale.receiptNo}`,
         lines: [
-          { accountId: linkedAccount.id, debit: sale.total, credit: 0, description: 'Payment received for served Bar order' },
-          { accountId: dueAccount.id, debit: 0, credit: sale.total, description: 'Waiter order receivable settled' },
+          { accountId: linkedAccount.id, debit: sale.total, credit: 0, description: 'Payment received for served order' },
+          { accountId: dueAccount.id, debit: 0, credit: dueAmount, description: 'Served order receivable settled' },
+          ...(tip > 0 ? [{ accountId: accountingConfig.salesRevenueAccountId, debit: 0, credit: tip, description: 'Tip collected on served order' }] : []),
         ],
       })
     } else {
@@ -391,8 +394,20 @@ async function recordRestaurantSaleCollection(tx, req, { tenantId, branchId, sal
   return { recorded: true, cashAccountId: cashAccount.id }
 }
 
-async function recognizeServedBarOrder(tx, actor, order) {
+const BAR_SERVED_SALE_SOURCE_TYPE = 'BAR_WAITER_ORDER_SALE'
+const RESTAURANT_SERVED_SALE_SOURCE_TYPE = 'RESTAURANT_SERVED_ORDER_SALE'
+const SERVED_ORDER_SALE_SOURCE_TYPES = [BAR_SERVED_SALE_SOURCE_TYPE, RESTAURANT_SERVED_SALE_SOURCE_TYPE]
+
+// Creates the unpaid (waiter_due) Sale as soon as an order is served, for every
+// station. This unifies revenue recognition: hub financial reports, customer
+// ledgers and waiter settlement all see the sale at serve time instead of
+// waiting for payment. /orders/:id/complete settles this sale; /orders/:id/split
+// voids it before creating per-split sales.
+async function recognizeServedOrder(tx, actor, order) {
   if (order.saleId) return tx.restaurantOrder.findUnique({ where: { id: order.id }, include: { items: true, table: true } })
+  const barOnly = order.items.length > 0 && order.items.every(item => item.station === 'bar')
+  const channelLabel = barOnly ? 'Bar' : 'Restaurant'
+  const sourceType = barOnly ? BAR_SERVED_SALE_SOURCE_TYPE : RESTAURANT_SERVED_SALE_SOURCE_TYPE
   const promotionDiscount = order.items.reduce((sum, item) => sum + Number(item.discount || 0), 0)
   const receiptNo = `RCP-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`
   const saleItems = await Promise.all(order.items.map(async item => {
@@ -417,7 +432,7 @@ async function recognizeServedBarOrder(tx, actor, order) {
       total: order.total,
       paymentMethod: 'waiter_due',
       status: 'completed',
-      notes: `Served Bar order ${order.orderNo}; payment outstanding against ${order.waiter?.name || 'assigned server'}`,
+      notes: `Served ${channelLabel} order ${order.orderNo}; payment outstanding${order.waiter?.name ? ` against ${order.waiter.name}` : ''}`,
       items: { create: saleItems },
     },
   })
@@ -429,13 +444,13 @@ async function recognizeServedBarOrder(tx, actor, order) {
     const saleCost = saleItems.reduce((sum, item) => sum + Number(item.cost || 0) * Number(item.quantity || 0), 0)
     await postReceivablesJournal(tx, {
       tenantId: order.tenantId, branchId: order.branchId, userId: actor.id,
-      sourceType: 'BAR_WAITER_ORDER_SALE', sourceId: sale.id, date: sale.createdAt,
-      reference: sale.receiptNo, description: `Served Bar order ${order.orderNo} - payment due from waiter`,
+      sourceType, sourceId: sale.id, date: sale.createdAt,
+      reference: sale.receiptNo, description: `Served ${channelLabel} order ${order.orderNo} - payment due${order.waiter?.name ? ` from ${order.waiter.name}` : ' on served order'}`,
       lines: [
-        { accountId: dueAccount.id, debit: sale.total, credit: 0, description: 'Served Bar order awaiting waiter settlement' },
-        { accountId: accountingConfig.salesRevenueAccountId, debit: 0, credit: sale.total, description: 'Bar sales revenue' },
+        { accountId: dueAccount.id, debit: sale.total, credit: 0, description: `Served ${channelLabel} order awaiting payment collection` },
+        { accountId: accountingConfig.salesRevenueAccountId, debit: 0, credit: sale.total, description: `${channelLabel} sales revenue` },
         ...(saleCost > 0 ? [
-          { accountId: accountingConfig.costOfGoodsSoldAccountId, debit: saleCost, credit: 0, description: 'Cost of Bar items served' },
+          { accountId: accountingConfig.costOfGoodsSoldAccountId, debit: saleCost, credit: 0, description: `Cost of ${channelLabel} items served` },
           { accountId: accountingConfig.inventoryAccountId, debit: 0, credit: saleCost, description: 'Bar inventory relieved on service' },
         ] : []),
       ],
@@ -932,14 +947,15 @@ router.post('/waiter-session/orders/:id/served', waiterSessionRequired, async (r
         throw Object.assign(new Error('This order is not ready to serve.'), { statusCode: 409 })
       }
       // When the waiter is linked to a staff account we record the same
-      // waiter_due sale the staff app creates, so the order has a saleId for
-      // cancellation protection, revenue recognition and waiter settlement.
-      const recognizeSale = barServerSession && linkedUser && !order.saleId
+      // waiter_due sale the staff app creates, for every station, so the order
+      // has a saleId for cancellation protection, revenue recognition and
+      // waiter settlement.
+      const recognizeSale = Boolean(linkedUser) && !order.saleId && order.items.length > 0
       await tx.restaurantOrder.update({
         where: { id: order.id },
         data: {
           status: 'served',
-          ...(barServerSession && !recognizeSale ? { paymentStatus: 'unpaid', paymentMethod: 'waiter_due' } : {}),
+          ...(!recognizeSale && !order.saleId ? { paymentStatus: 'unpaid', paymentMethod: 'waiter_due' } : {}),
         },
       })
       await tx.restaurantOrderItem.updateMany({ where: { orderId: order.id, status: { in: barServerSession ? ['pending', 'preparing', 'ready'] : ['ready'] } }, data: { status: 'served' } })
@@ -948,7 +964,7 @@ router.post('/waiter-session/orders/:id/served', waiterSessionRequired, async (r
           where: { id: order.id },
           include: { items: { include: { product: true } }, table: true, waiter: { select: { id: true, name: true } }, customer: true },
         })
-        const recognized = await recognizeServedBarOrder(tx, linkedUser, refreshed)
+        const recognized = await recognizeServedOrder(tx, linkedUser, refreshed)
         servedOrder = recognized
         servedSaleId = recognized?.saleId || null
       } else if (!order.stockDeductedAt && !order.saleId) {
@@ -1580,23 +1596,33 @@ router.put('/orders/:id/status', authenticateToken, requireRestaurantOrBarPermis
           where: { id: current.id },
           include: { items: { include: { product: true } }, waiter: { select: { id: true, name: true } }, customer: true },
         })
-        return recognizeServedBarOrder(tx, req.user, refreshed)
+        return recognizeServedOrder(tx, req.user, refreshed)
       }, { isolationLevel: 'Serializable' })
       if (!wasAlreadyServed) await notifyOrderServed({ tenantId: scope.tenantId, order: servedOrder, actorName: [req.user?.fname, req.user?.lname].filter(Boolean).join(' ').trim() || req.user?.email || null })
       if (servedOrder?.saleId && !hadSale) await notifyRestaurantSale({ tenantId: scope.tenantId, sale: { id: servedOrder.saleId }, user: req.user })
       return res.json(servedOrder)
     }
     // Stock is relieved when any order is served, not only at payment — a
-    // served-then-cancelled order must not leave consumed stock on hand.
-    const serveDeductionPending = status === 'served' && !existingOrder.stockDeductedAt && !existingOrder.saleId && !['served', 'completed', 'cancelled'].includes(existingOrder.status)
-    const order = serveDeductionPending
+    // served-then-cancelled order must not leave consumed stock on hand. A
+    // served order also gets its unpaid sale immediately so revenue is
+    // recognized at serve time for every station, not only Bar.
+    const servePending = status === 'served' && !existingOrder.saleId && !['served', 'completed', 'cancelled'].includes(existingOrder.status)
+    let servedSaleId = null
+    const order = servePending
       ? await prisma.$transaction(async tx => {
           await tx.$queryRaw`SELECT id FROM restaurant_orders WHERE id = ${existingOrder.id} AND "tenantId" = ${scope.tenantId} FOR UPDATE`
           const current = await tx.restaurantOrder.findFirst({
             where: orderScopeWhere(scope, { id: existingOrder.id }),
-            include: { items: { include: { product: true } }, table: { select: { name: true } } },
+            include: { items: { include: { product: true } }, table: { select: { name: true } }, waiter: { select: { id: true, name: true } }, customer: true },
           })
           if (!current) throw Object.assign(new Error('Order not found.'), { statusCode: 404 })
+          const canRecognize = !current.saleId && !current.stockDeductedAt && current.status === 'ready' && current.items.length > 0
+          if (canRecognize) {
+            await tx.restaurantOrder.update({ where: { id: current.id }, data: { status: 'served' } })
+            const recognized = await recognizeServedOrder(tx, req.user, current)
+            servedSaleId = recognized?.saleId || null
+            return recognized
+          }
           const alreadyServed = current.stockDeductedAt || current.saleId || ['served', 'completed', 'cancelled'].includes(current.status)
           if (!alreadyServed) await deductRestaurantOrderInventory(tx, current.tenantId, current.items)
           return tx.restaurantOrder.update({
@@ -1628,6 +1654,7 @@ router.put('/orders/:id/status', authenticateToken, requireRestaurantOrBarPermis
     if (status === 'served' && existingOrder.status !== 'served') {
       await notifyOrderServed({ tenantId: scope.tenantId, order, actorName: [req.user?.fname, req.user?.lname].filter(Boolean).join(' ').trim() || req.user?.email || null })
     }
+    if (servedSaleId) await notifyRestaurantSale({ tenantId: scope.tenantId, sale: { id: servedSaleId }, user: req.user })
 
     res.json(order)
   } catch (error) { handleBranchError(res, error) }
@@ -1715,13 +1742,16 @@ router.post('/orders/:id/complete', authenticateToken, requireRestaurantOrBarPer
       const granted = Array.isArray(req.user?.permissions) ? req.user.permissions : []
       const collectorOnly = hasBarPaymentCollectionOnlyAccess(req)
       const barOnlyOrder = order.items.length > 0 && order.items.every(item => item.station === 'bar')
-      const existingWaiterDueSale = barOnlyOrder && order.saleId
+      const existingServedSale = order.saleId
         ? await tx.sale.findFirst({ where: { id: order.saleId, tenantId: order.tenantId }, include: { items: { include: { product: true } } } })
         : null
-      const settlingWaiterDue = existingWaiterDueSale?.paymentMethod === 'waiter_due' && order.paymentStatus !== 'paid'
-      const accountingConfig = settlingWaiterDue ? await getReceivablesAccountingConfig(tx, order.tenantId) : null
-      const waiterDueJournalPosted = Boolean(settlingWaiterDue && accountingConfig?.isEnabled && await tx.journalEntry.findFirst({
-        where: { tenantId: order.tenantId, sourceType: 'BAR_WAITER_ORDER_SALE', sourceId: existingWaiterDueSale.id },
+      const settlingServedSale = existingServedSale?.paymentMethod === 'waiter_due' && order.paymentStatus !== 'paid'
+      if (order.saleId && !settlingServedSale) {
+        throw Object.assign(new Error('This order is already linked to a settled sale and cannot be completed again.'), { statusCode: 409 })
+      }
+      const accountingConfig = settlingServedSale ? await getReceivablesAccountingConfig(tx, order.tenantId) : null
+      const waiterDueJournalPosted = Boolean(settlingServedSale && accountingConfig?.isEnabled && await tx.journalEntry.findFirst({
+        where: { tenantId: order.tenantId, sourceType: { in: SERVED_ORDER_SALE_SOURCE_TYPES }, sourceId: existingServedSale.id },
         select: { id: true },
       }))
       const assignedBarCollector = barOnlyOrder && (granted.includes('*') || granted.includes('canCollectBarPayments'))
@@ -1737,8 +1767,8 @@ router.post('/orders/:id/complete', authenticateToken, requireRestaurantOrBarPer
 
       const finalDiscount = Number(discount) || 0
       const finalTip = Number(tipAmount) || 0
-      if (settlingWaiterDue && (finalDiscount !== 0 || finalTip !== 0)) {
-        throw Object.assign(new Error('This served order is already recorded against the waiter. Settle the recorded amount first; adjustments require a separate authorized correction.'), { statusCode: 409 })
+      if (settlingServedSale && finalDiscount !== 0) {
+        throw Object.assign(new Error('This served order is already recorded. Discounts require a separate authorized correction; settle the recorded amount plus any tip.'), { statusCode: 409 })
       }
       if (!Number.isFinite(finalDiscount) || finalDiscount < 0 || finalDiscount > Number(order.total)) throw Object.assign(new Error('Discount must be between zero and the remaining order total.'), { statusCode: 400 })
       if (!Number.isFinite(finalTip) || finalTip < 0) throw Object.assign(new Error('Tip must be zero or greater.'), { statusCode: 400 })
@@ -1755,7 +1785,7 @@ router.post('/orders/:id/complete', authenticateToken, requireRestaurantOrBarPer
           : Number(item.product.cost || 0)
         return { productId: item.productId, quantity: item.quantity, price: item.price, cost, discount: item.discount, total: item.total }
       }))
-      const sale = settlingWaiterDue ? existingWaiterDueSale : await tx.sale.create({
+      const sale = settlingServedSale ? existingServedSale : await tx.sale.create({
         data: {
           receiptNo, tenantId: order.tenantId, branchId: order.branchId,
           userId: req.user.id,
@@ -1771,6 +1801,11 @@ router.post('/orders/:id/complete', authenticateToken, requireRestaurantOrBarPer
         }
       })
 
+      // A tip is collected on top of the recorded served amount: the sale total
+      // grows by the tip and the settlement journal splits it into due
+      // receivable (recorded amount) + tip revenue, mirroring a fresh sale.
+      const settlementTip = settlingServedSale ? finalTip : 0
+      const collectedSale = settlementTip > 0 ? { ...sale, total: Number(sale.total) + settlementTip } : sale
       await recordRestaurantSaleCollection(tx, req, {
         tenantId: order.tenantId,
         branchId: order.branchId,
@@ -1779,11 +1814,12 @@ router.post('/orders/:id/complete', authenticateToken, requireRestaurantOrBarPer
         waiterId: assignedBarCollector ? null : (order.waiter?.id || null),
         allowAssignedPaymentCollection: assignedBarCollector,
         settleWaiterDue: waiterDueJournalPosted,
-        sale: { ...sale, items: order.items.map((item, index) => ({ ...item, cost: saleItems[index]?.cost })) },
+        settlementTipAmount: settlementTip,
+        sale: { ...collectedSale, items: order.items.map((item, index) => ({ ...item, cost: saleItems[index]?.cost })) },
       })
 
-      if (settlingWaiterDue) {
-        await tx.sale.update({ where: { id: sale.id }, data: { paymentMethod: method, amountPaid: sale.total, notes: `Served Bar order ${order.orderNo}; waiter balance settled by ${method}.` } })
+      if (settlingServedSale) {
+        await tx.sale.update({ where: { id: sale.id }, data: { paymentMethod: method, total: collectedSale.total, amountPaid: collectedSale.total, notes: `Served ${barOnlyOrder ? 'Bar' : 'Restaurant'} order ${order.orderNo}; balance settled by ${method}.` } })
       } else if (!order.stockDeductedAt) {
         await deductRestaurantOrderInventory(tx, order.tenantId, order.items)
       }
@@ -1834,9 +1870,28 @@ router.post('/orders/:id/split', authenticateToken, requireRestaurantOrBarPermis
       }
       if (order.status === 'completed' || order.status === 'cancelled') throw Object.assign(new Error('Order is already completed or cancelled.'), { statusCode: 409 })
 
-      // Serving a Bar order may already have created its sale and relieved stock.
-      // Splitting here would create new sales and deduct that same stock again.
-      if (order.saleId) throw Object.assign(new Error('This order has already been recorded against the waiter. Settle the existing sale instead of splitting it into new sales.'), { statusCode: 409 })
+      // Serving an order now records an unpaid sale up front. If that sale is
+      // still unsettled we void it (cancel + reverse its journal) before
+      // creating the per-split sales; a settled sale still blocks splitting.
+      if (order.saleId) {
+        const linkedSale = await tx.sale.findFirst({ where: { id: order.saleId, tenantId: order.tenantId } })
+        const unsettled = linkedSale && linkedSale.paymentMethod === 'waiter_due' && order.paymentStatus !== 'paid'
+        if (!unsettled) throw Object.assign(new Error('This order is already linked to a settled sale. Settle the existing sale instead of splitting it into new sales.'), { statusCode: 409 })
+        await tx.sale.update({
+          where: { id: linkedSale.id },
+          data: { status: 'cancelled', notes: [linkedSale.notes, `Voided: order ${order.orderNo} split into separate bills`].filter(Boolean).join('\n') },
+        })
+        const serveJournal = await tx.journalEntry.findFirst({
+          where: { tenantId: order.tenantId, sourceId: linkedSale.id, sourceType: { in: SERVED_ORDER_SALE_SOURCE_TYPES } },
+          select: { sourceType: true },
+        })
+        if (serveJournal) {
+          await reverseReceivablesJournal(tx, {
+            tenantId: order.tenantId, sourceType: serveJournal.sourceType, sourceId: linkedSale.id,
+            userId: req.user.id, reason: `Order ${order.orderNo} split into separate bills`,
+          })
+        }
+      }
 
       const allocations = splits.flatMap(split => Array.isArray(split.itemIds) ? split.itemIds : [])
       const expectedIds = order.items.map(item => item.id)

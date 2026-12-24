@@ -1990,6 +1990,17 @@ router.delete("/:id", authenticateToken, requireAnyPermission(["canCancelRental"
 router.get("/report/summary", authenticateToken, requirePermission("canViewReportRentalsSummary"), requireTenant, requireFeature("rentals"), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
+    const { from, to } = req.query;
+    const returnDateFilter = {};
+    if (from || to) {
+      returnDateFilter.actualReturnDate = {};
+      if (from) returnDateFilter.actualReturnDate.gte = new Date(from);
+      if (to) {
+        const end = new Date(to);
+        if (!Number.isNaN(end.getTime()) && String(to).length <= 10) end.setHours(23, 59, 59, 999);
+        returnDateFilter.actualReturnDate.lte = end;
+      }
+    }
 
     const [activeRentals, reservedRentals, overdueRentals, totalRevenue, depositRows] = await Promise.all([
       prisma.rental.count({ where: scopedWhere(scope, { isHistoricalRecord: false, status: "active", bookingState: "checked_out" }) }),
@@ -2003,7 +2014,7 @@ router.get("/report/summary", authenticateToken, requirePermission("canViewRepor
         }),
       }),
       prisma.rental.aggregate({
-        where: scopedWhere(scope, { isHistoricalRecord: false, status: "returned" }),
+        where: scopedWhere(scope, { isHistoricalRecord: false, status: "returned", ...returnDateFilter }),
         _sum: { totalAmount: true },
       }),
       prisma.rental.findMany({ where: scopedWhere(scope, { isHistoricalRecord: false, status: { not: "cancelled" }, depositStatus: { in: ["collected", "held"] } }), select: { depositAmount: true, depositPaid: true, depositRefunded: true } }),
