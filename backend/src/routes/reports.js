@@ -3432,11 +3432,19 @@ router.get("/inventory/adjustments", authenticateToken, async (req, res) => {
     const products = await prisma.product.findMany({ where: scopedWhere(s), select: { id: true, name: true, baseUnit: true, branch: { select: { name: true } } } });
     const byId = new Map(products.map((product) => [product.id, product]));
     const logs = products.length ? await prisma.auditLog.findMany({ where: { tenantId: s.tenantId, model: "Product", action: "update", recordId: { in: products.map((product) => product.id) }, ...df(req, "createdAt") }, orderBy: { createdAt: "desc" } }) : [];
+    const timeZone = req.businessDay?.timeZone || 'Africa/Kampala';
+    let formatter;
+    try {
+      formatter = new Intl.DateTimeFormat('en-GB', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+    } catch {
+      formatter = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Kampala', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+    }
     const data = logs.map((log) => {
       const change = inventoryQuantityChange(log);
       if (!change) return null;
       const product = byId.get(log.recordId);
-      return { id: log.id, product: product?.name || "Unknown", branch: product?.branch?.name || "Unassigned", action: log.changes?.stockMovement?.type || (change.delta > 0 ? "stock_in" : "stock_out"), reason: log.changes?.stockMovement?.reason || "Manual stock adjustment", userEmail: log.userEmail || "Unknown", quantityChange: change.delta, baseUnit: product?.baseUnit || "Piece", beforeQuantity: change.before, afterQuantity: change.after, createdAt: log.createdAt };
+      const parts = Object.fromEntries(formatter.formatToParts(log.createdAt).map(part => [part.type, part.value]));
+      return { id: log.id, product: product?.name || "Unknown", branch: product?.branch?.name || "Unassigned", action: log.changes?.stockMovement?.type || (change.delta > 0 ? "stock_in" : "stock_out"), reason: log.changes?.stockMovement?.reason || "Manual stock adjustment", userEmail: log.userEmail || "Unknown", quantityChange: change.delta, baseUnit: product?.baseUnit || "Piece", beforeQuantity: change.before, afterQuantity: change.after, createdAt: log.createdAt, date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}:${parts.second}` };
     }).filter(Boolean);
     res.json({ data, summary: { count: data.length, totalStockIn: data.reduce((sum, row) => sum + Math.max(0, row.quantityChange), 0), totalStockOut: data.reduce((sum, row) => sum + Math.max(0, -row.quantityChange), 0) } });
   } catch (err) { handleBranchError(res, err); }

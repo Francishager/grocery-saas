@@ -181,7 +181,7 @@ const CATEGORIES: ReportCategory[] = [
         columns: [textCol('product', 'Product'), textCol('date', 'Date'), textCol('time', 'Time'), numberCol('quantity', 'Base Qty'), textCol('baseUnit', 'Base Unit'), numberCol('enteredQuantity', 'Entered Qty'), textCol('unitName', 'Entered Unit'), textCol('source', 'Source'), textCol('reference', 'Reference'), textCol('branch', 'Branch'), textCol('user', 'Recorded By'), textCol('reason', 'Reason')]
       },
       { id: 'inventoryAdjustments', label: 'Inventory Adjustment Report', apiFn: reportsApiV2.inventoryAdjustments, renderType: 'table', showBranchFilter: true,
-        columns: [textCol('product', 'Product'), textCol('branch', 'Branch'), textCol('action', 'Action'), textCol('reason', 'Reason'), numberCol('quantityChange', 'Change'), textCol('baseUnit', 'Base Unit'), numberCol('beforeQuantity', 'Before'), numberCol('afterQuantity', 'After'), textCol('userEmail', 'User'), dateCol('createdAt', 'Date')]
+        columns: [textCol('product', 'Product'), textCol('branch', 'Branch'), textCol('action', 'Action'), textCol('reason', 'Reason'), numberCol('quantityChange', 'Change'), textCol('baseUnit', 'Base Unit'), numberCol('beforeQuantity', 'Before'), numberCol('afterQuantity', 'After'), textCol('userEmail', 'User'), dateCol('date', 'Date'), textCol('time', 'Time')]
       },
       { id: 'inventoryExpiry', label: 'Expiry Report', apiFn: reportsApiV2.inventoryExpiry, renderType: 'table', showBranchFilter: true,
         columns: [textCol('name', 'Product'), textCol('category', 'Category'), numberCol('quantity', 'Qty'), textCol('baseUnit', 'Base Unit'), textCol('branch', 'Branch'), dateCol('expiryDate', 'Expiry Date'), numberCol('daysUntilExpiry', 'Days Left')]
