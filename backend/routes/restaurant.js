@@ -12,6 +12,7 @@ import jwt from 'jsonwebtoken'
 import { deleteCloudinaryAsset, safeCloudinaryId, uploadBufferToCloudinary } from '../src/utils/cloudinaryUpload.js'
 import { getJwtSecret } from '../src/utils/jwtSecret.js'
 import { createRateLimiter } from '../src/middleware/rateLimit.js'
+import { requireTransactionQuota } from '../middleware/transactionQuota.js'
 import { ensureTransactionAccounts, syncLinkedTransactionAccountBalance, linkedCashAccountId } from '../src/utils/accountingSync.js'
 import { cashSaleRecognitionLines, getReceivablesAccountingConfig, postReceivablesJournal } from '../src/services/receivablesAccountingService.js'
 import { deductRestaurantOrderInventory } from '../src/services/restaurantOrderInventoryService.js'
@@ -872,7 +873,7 @@ router.post('/waiter-session/quote', waiterSessionRequired, async (req, res) => 
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.post('/waiter-session/orders', waiterSessionRequired, async (req, res) => {
+router.post('/waiter-session/orders', waiterSessionRequired, requireTransactionQuota, async (req, res) => {
   try {
     const { tenant, waiter, features } = req.waiterSession
     const { tableId, orderType, items, specialInstructions } = req.body || {}
@@ -1422,7 +1423,7 @@ router.get('/orders/:id', authenticateToken, requireRestaurantOrBarPermission(['
   } catch (error) { handleBranchError(res, error) }
 })
 
-router.post('/orders', authenticateToken, requireRestaurantOrBarPermission(['canCreateRestaurant'], ['canCreateBarOrders']), requireModuleFeature('restaurant.orders', 'bar'), async (req, res) => {
+router.post('/orders', authenticateToken, requireRestaurantOrBarPermission(['canCreateRestaurant'], ['canCreateBarOrders']), requireModuleFeature('restaurant.orders', 'bar'), requireTransactionQuota, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const { tableId, waiterId, customerId, orderType, items, specialInstructions } = req.body

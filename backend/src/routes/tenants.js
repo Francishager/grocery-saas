@@ -8,6 +8,7 @@ import { resolveInstallmentOptions, resolveSubscriptionCharge, calculateBillingR
 import { buildBillingPaymentRequest, getBillingGatewaySummary, processTenantBillingPayment, getRelworxRequestStatus, normalizeRelworxStatus, verifyRelworxWebhookSignature } from "../services/paymentGateway.js";
 import { invalidateFeatureCache } from "../../middleware/featureCheck.js";
 import { getTenantUsageStats } from "../utils/usageLimits.js";
+import { getTransactionQuota } from "../utils/transactionQuota.js";
 import { getPesapalCallbackUrl, getPesapalTransactionStatus, normalizePesapalStatus, submitPesapalOrder } from "../services/pesapal.js";
 import { extendSettledSubscriptionTerm, getSubscriptionPaymentProgress, normalizeSubscriptionPaymentAmount, PAYMENT_REQUEST_NOTE_PREFIX, refreshSubscriptionPaymentStatus, settleSubscriptionPaymentRequest, syncBillingWithdrawalStatus, syncPendingGatewayPayments, syncPesapalSubscriptionPayment, syncRelworxSubscriptionPayment } from "../utils/subscriptionPayments.js";
 
@@ -811,6 +812,85 @@ router.get("/:id/limits", authenticateToken, async (req, res) => {
     res.json(stats);
   } catch (err) {
     console.error("Get tenant limits error:", err);
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// Current transaction quota snapshot (rolling 30-day window + top-ups).
+router.get("/usage/transactions", authenticateToken, async (req, res) => {
+  try {
+    const tenantId = tenantIdFromUser(req.user);
+    if (!tenantId) return res.status(403).json({ error: "Tenant access required" });
+    const quota = await getTransactionQuota(tenantId);
+    if (!quota) return res.status(404).json({ error: "Tenant not found" });
+    res.json(quota);
+  } catch (err) {
+    console.error("Get transaction quota error:", err);
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// Purchase a transaction top-up. Creates a pending record; the SaaS admin
+// activates it after confirming payment.
+router.post("/usage/topups", authenticateToken, requirePermission("canEditSettings"), async (req, res) => {
+  try {
+    const tenantId = tenantIdFromUser(req.user);
+    if (!tenantId) return res.status(403).json({ error: "Tenant access required" });
+
+    const units = Math.trunc(Number(req.body?.units));
+    if (!Number.isFinite(units) || units < 1 || units > 1000) {
+      return res.status(400).json({ error: "Units must be a whole number between 1 and 1000" });
+    }
+
+    const quota = await getTransactionQuota(tenantId);
+    if (!quota) return res.status(404).json({ error: "Tenant not found" });
+    if (quota.unlimited) {
+      return res.status(400).json({ error: "Your plan has an unlimited transaction quota — no top-up needed." });
+    }
+    if (!quota.topUpUnitPrice || quota.topUpUnitPrice <= 0) {
+      return res.status(400).json({ error: "Transaction top-ups are not available on your plan. Contact JibuSales Admin." });
+    }
+
+    const blocks = Math.ceil(units / quota.topUpUnitSize);
+    const grantedUnits = blocks * quota.topUpUnitSize;
+    const amount = Math.round(blocks * quota.topUpUnitPrice * 100) / 100;
+
+    const topUp = await prisma.usageTopUp.create({
+      data: {
+        tenantId,
+        units: grantedUnits,
+        amount,
+        currency: quota.currency || 'UGX',
+        status: 'pending',
+        purchasedById: req.user?.id || null,
+        note: req.body?.note ? String(req.body.note).slice(0, 500) : null,
+      },
+    });
+    res.status(201).json({
+      topUp,
+      amountDue: amount,
+      currency: quota.currency || 'UGX',
+      message: 'Top-up request created. It activates once JibuSales confirms your payment.',
+    });
+  } catch (err) {
+    console.error("Create usage top-up error:", err);
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// List the tenant's own top-up requests.
+router.get("/usage/topups", authenticateToken, async (req, res) => {
+  try {
+    const tenantId = tenantIdFromUser(req.user);
+    if (!tenantId) return res.status(403).json({ error: "Tenant access required" });
+    const topUps = await prisma.usageTopUp.findMany({
+      where: { tenantId },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    });
+    res.json({ topUps });
+  } catch (err) {
+    console.error("List usage top-ups error:", err);
     res.status(500).json({ error: "Internal server error" });
   }
 });

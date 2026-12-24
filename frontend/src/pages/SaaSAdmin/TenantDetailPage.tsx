@@ -20,7 +20,7 @@ interface AuditLog {
   recordId: string | null; ip: string | null; createdAt: string; tenantName?: string
 }
 
-interface UsageItem { count: number; limit: number; percentage: number }
+interface UsageItem { count: number; limit: number; percentage: number; unlimited?: boolean }
 
 interface TenantBranch {
   id: string; name: string; address: string | null; isActive: boolean
@@ -34,9 +34,9 @@ interface TenantDetail {
   subscriptionStart: string | null; subscriptionEnd: string | null; trialEndsAt: string | null
   createdAt: string; updatedAt: string
   businessProfile: Record<string, boolean>
-  plan: { id: string; name: string; price: number; currency: string; billingCycle: string; maxUsers: number; maxProducts: number; maxBranches?: number; maxCustomers?: number; maxSuppliers?: number; maxTransactionAccounts?: number } | null
+  plan: { id: string; name: string; price: number; currency: string; billingCycle: string; maxUsers: number; maxProducts: number; maxBranches?: number; maxCustomers?: number; maxSuppliers?: number; maxTransactionAccounts?: number; maxTransactionsPerMonth?: number } | null
   owner: { id: string; email: string; fname: string; lname: string; role: string; isActive: boolean; lastLogin: string | null; phone: string | null; createdAt: string } | null
-  usageLimit: { id: string; maxProducts: number; maxUsers: number; maxBranches: number; maxCustomers: number; maxSuppliers: number; maxTransactionAccounts?: number } | null
+  usageLimit: { id: string; maxProducts: number; maxUsers: number; maxBranches: number; maxCustomers: number; maxSuppliers: number; maxTransactionAccounts?: number; maxTransactionsPerMonth?: number | null } | null
   users: TenantUser[]
   branches: TenantBranch[]
   auditLogs: AuditLog[]
@@ -73,7 +73,9 @@ export const TenantDetailPage: React.FC = () => {
   const [editInfo, setEditInfo] = useState(searchParams.get('edit') === '1')
   const [infoForm, setInfoForm] = useState({ name: '', email: '', phone: '', address: '', businessType: '', status: '', country: 'UG', currency: 'UGX', timezone: 'Africa/Kampala', taxRate: 0, taxEnabled: false, taxId: '' })
   const [countries, setCountries] = useState<{ code: string; name: string; currency: string; timezone: string }[]>([])
-  const [limitsForm, setLimitsForm] = useState({ maxProducts: 100, maxUsers: 5, maxBranches: 1, maxCustomers: 100, maxSuppliers: 50, maxTransactionAccounts: 10 })
+  const [limitsForm, setLimitsForm] = useState<{ maxProducts: number; maxUsers: number; maxBranches: number; maxCustomers: number; maxSuppliers: number; maxTransactionAccounts: number; maxTransactionsPerMonth: number | null }>({ maxProducts: 100, maxUsers: 5, maxBranches: 1, maxCustomers: 100, maxSuppliers: 50, maxTransactionAccounts: 10, maxTransactionsPerMonth: null })
+  const [topUps, setTopUps] = useState<{ id: string; units: number; amount: number; currency: string; status: string; createdAt: string; note?: string | null }[]>([])
+  const [topUpBusy, setTopUpBusy] = useState<string | null>(null)
   const [savingFeatures, setSavingFeatures] = useState(false)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
 
@@ -111,6 +113,8 @@ export const TenantDetailPage: React.FC = () => {
           maxCustomers: normalizedTenant.usageLimit?.maxCustomers ?? normalizedTenant.plan?.maxCustomers ?? 100,
           maxSuppliers: normalizedTenant.usageLimit?.maxSuppliers ?? normalizedTenant.plan?.maxSuppliers ?? 50,
           maxTransactionAccounts: normalizedTenant.usageLimit?.maxTransactionAccounts ?? normalizedTenant.plan?.maxTransactionAccounts ?? 10,
+          // null = inherit the plan's transaction quota
+          maxTransactionsPerMonth: normalizedTenant.usageLimit?.maxTransactionsPerMonth ?? null,
         })
         setInfoForm({
           name: normalizedTenant.name || '',
@@ -136,7 +140,34 @@ export const TenantDetailPage: React.FC = () => {
     setLoading(false)
   }, [tenantId])
 
+  const fetchTopUps = useCallback(async () => {
+    if (!tenantId) return
+    try {
+      const res = await apiFetch(`/api/platform/usage-top-ups?tenantId=${encodeURIComponent(tenantId)}`)
+      if (res.ok) {
+        const data = await res.json()
+        setTopUps(Array.isArray(data?.topUps) ? data.topUps : [])
+      }
+    } catch {}
+  }, [tenantId])
+
+  const handleTopUpStatus = async (id: string, status: 'active' | 'rejected' | 'refunded') => {
+    setTopUpBusy(id)
+    try {
+      const res = await apiFetch(`/api/platform/usage-top-ups/${id}/status`, {
+        method: 'POST', body: JSON.stringify({ status })
+      })
+      if (res.ok) { appNotify(`Top-up ${status}`); fetchTopUps(); fetchDetail() }
+      else {
+        const d = await res.json().catch(() => ({}))
+        appNotify(d.error || `Failed to update top-up (HTTP ${res.status})`)
+      }
+    } catch { appNotify('Request failed') }
+    setTopUpBusy(null)
+  }
+
   useEffect(() => { fetchDetail() }, [fetchDetail])
+  useEffect(() => { if (tab === 'limits') fetchTopUps() }, [tab, fetchTopUps])
 
   useEffect(() => {
     apiFetch('/api/admin/country-presets', {})
@@ -497,7 +528,7 @@ export const TenantDetailPage: React.FC = () => {
                     <span className="text-sm font-medium capitalize">{usageKeyLabel(key)}</span>
                     <span className={`text-xs px-2 py-0.5 rounded ${u.percentage >= 90 ? 'bg-red-100 text-red-800' : u.percentage >= 70 ? 'bg-yellow-100 text-yellow-800' : 'bg-green-100 text-green-800'}`}>{u.percentage}%</span>
                   </div>
-                  <div className="text-2xl font-bold">{u.count}<span className="text-sm font-normal text-gray-400"> / {u.limit}</span></div>
+                  <div className="text-2xl font-bold">{u.count}<span className="text-sm font-normal text-gray-400"> / {u.unlimited || u.limit < 0 ? '∞' : u.limit}</span></div>
                   <div className="mt-2 h-2 bg-gray-100 rounded-full overflow-hidden">
                     <div className={`h-full ${usageColor(u.percentage)}`} style={{ width: `${u.percentage}%` }} />
                   </div>
@@ -594,7 +625,7 @@ export const TenantDetailPage: React.FC = () => {
                     <span className="text-sm font-medium capitalize">{usageKeyLabel(key)}</span>
                     <span className={`text-xs px-2 py-0.5 rounded ${u.percentage >= 90 ? 'bg-red-100 text-red-800' : u.percentage >= 70 ? 'bg-yellow-100 text-yellow-800' : 'bg-green-100 text-green-800'}`}>{u.percentage}%</span>
                   </div>
-                  <div className="text-2xl font-bold">{u.count}<span className="text-sm font-normal text-gray-400"> / {u.limit}</span></div>
+                  <div className="text-2xl font-bold">{u.count}<span className="text-sm font-normal text-gray-400"> / {u.unlimited || u.limit < 0 ? '∞' : u.limit}</span></div>
                   <div className="mt-2 h-2 bg-gray-100 rounded-full overflow-hidden">
                     <div className={`h-full ${usageColor(u.percentage)}`} style={{ width: `${u.percentage}%` }} />
                   </div>
@@ -611,6 +642,7 @@ export const TenantDetailPage: React.FC = () => {
                 <div><label className="block text-xs font-medium text-gray-500 mb-1">Max Customers</label><input type="number" value={limitsForm.maxCustomers} onChange={e => setLimitsForm(p => ({ ...p, maxCustomers: Number(e.target.value) }))} className="w-full px-3 py-2 border rounded-lg text-sm" /></div>
                 <div><label className="block text-xs font-medium text-gray-500 mb-1">Max Suppliers</label><input type="number" value={limitsForm.maxSuppliers} onChange={e => setLimitsForm(p => ({ ...p, maxSuppliers: Number(e.target.value) }))} className="w-full px-3 py-2 border rounded-lg text-sm" /></div>
                 <div><label className="block text-xs font-medium text-gray-500 mb-1">Max Transaction Accounts</label><input type="number" min="0" value={limitsForm.maxTransactionAccounts} onChange={e => setLimitsForm(p => ({ ...p, maxTransactionAccounts: Number(e.target.value) }))} className="w-full px-3 py-2 border rounded-lg text-sm" /></div>
+                <div><label className="block text-xs font-medium text-gray-500 mb-1">Max Transactions / 30 days <span className="font-normal">(blank = inherit plan, -1 = unlimited)</span></label><input type="number" min="-1" value={limitsForm.maxTransactionsPerMonth ?? ''} onChange={e => setLimitsForm(p => ({ ...p, maxTransactionsPerMonth: e.target.value === '' ? null : Number(e.target.value) }))} className="w-full px-3 py-2 border rounded-lg text-sm" placeholder={detail.plan?.maxTransactionsPerMonth != null && detail.plan.maxTransactionsPerMonth >= 0 ? `${detail.plan.maxTransactionsPerMonth} (plan)` : 'Unlimited (plan)'} /></div>
               </div>
               <div className="mt-4">
                 <button onClick={handleSaveLimits} disabled={savingLimits} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center gap-2">
@@ -618,6 +650,49 @@ export const TenantDetailPage: React.FC = () => {
                 </button>
               </div>
             </div>
+          </div>
+
+          <div className="bg-white rounded-lg border p-6">
+            <h2 className="text-lg font-semibold mb-1">Transaction Top-ups</h2>
+            <p className="text-sm text-gray-500 mb-4">Quota packs purchased by this tenant. Activate once payment is confirmed — units add to the rolling 30-day transaction limit.</p>
+            {topUps.length === 0 ? (
+              <p className="text-sm text-gray-400">No top-up requests yet.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[560px]">
+                  <thead className="bg-gray-50 border-b">
+                    <tr>
+                      <th className="text-left px-4 py-2 text-xs font-medium text-gray-500">Units</th>
+                      <th className="text-left px-4 py-2 text-xs font-medium text-gray-500">Amount</th>
+                      <th className="text-left px-4 py-2 text-xs font-medium text-gray-500">Status</th>
+                      <th className="text-left px-4 py-2 text-xs font-medium text-gray-500">Requested</th>
+                      <th className="text-left px-4 py-2 text-xs font-medium text-gray-500">Note</th>
+                      <th className="text-left px-4 py-2 text-xs font-medium text-gray-500">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {topUps.map(t => (
+                      <tr key={t.id} className="hover:bg-gray-50">
+                        <td className="px-4 py-2 text-sm font-medium">{t.units.toLocaleString()}</td>
+                        <td className="px-4 py-2 text-sm">{t.amount.toLocaleString()} {t.currency}</td>
+                        <td className="px-4 py-2"><span className={`px-2 py-0.5 rounded text-xs font-medium ${t.status === 'active' ? 'bg-green-100 text-green-800' : t.status === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-gray-100 text-gray-700'}`}>{t.status}</span></td>
+                        <td className="px-4 py-2 text-xs text-gray-500">{fmtDateTime(t.createdAt)}</td>
+                        <td className="px-4 py-2 text-xs text-gray-500 max-w-[200px] truncate">{t.note || '-'}</td>
+                        <td className="px-4 py-2">
+                          <div className="flex gap-2">
+                            {t.status === 'pending' && <>
+                              <button onClick={() => handleTopUpStatus(t.id, 'active')} disabled={topUpBusy === t.id} className="px-2 py-1 bg-green-600 text-white rounded text-xs hover:bg-green-700 disabled:opacity-50">{topUpBusy === t.id ? '...' : 'Activate'}</button>
+                              <button onClick={() => handleTopUpStatus(t.id, 'rejected')} disabled={topUpBusy === t.id} className="px-2 py-1 bg-red-600 text-white rounded text-xs hover:bg-red-700 disabled:opacity-50">Reject</button>
+                            </>}
+                            {t.status === 'active' && <button onClick={() => handleTopUpStatus(t.id, 'refunded')} disabled={topUpBusy === t.id} className="px-2 py-1 bg-gray-600 text-white rounded text-xs hover:bg-gray-700 disabled:opacity-50">Refund</button>}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}

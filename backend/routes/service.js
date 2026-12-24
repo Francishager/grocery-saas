@@ -9,6 +9,7 @@ import { saleJobInclude, hasSaleServicePermission } from '../src/services/saleSe
 import { resolveBranchScope, scopedWhere } from '../src/utils/branchAccess.js';
 import { authenticateToken, requirePermission, requireAnyPermission } from "../middleware/auth.js";
 import { requireFeature, requireAnyFeature, getTenantFeatures, hasFeatureAccess } from "../middleware/featureCheck.js";
+import { requireTransactionQuota } from "../middleware/transactionQuota.js";
 
 const router = Router();
 const t = (req) => req.user.tenantId || req.user.tenant_id;
@@ -313,7 +314,7 @@ router.put('/appointments/:id/salon-assignment', authenticateToken, requireAnyPe
   }
 });
 
-router.post("/appointments", authenticateToken, requirePermission(servicePermission('appointments', 'Create')), requireServiceAssignment('appointments'), requireAnyFeature(["service.appointments", "salon_spa"]), validateReferences('appointments'), async (req, res) => {
+router.post("/appointments", authenticateToken, requirePermission(servicePermission('appointments', 'Create')), requireServiceAssignment('appointments'), requireAnyFeature(["service.appointments", "salon_spa"]), validateReferences('appointments'), requireTransactionQuota, async (req, res) => {
   try {
     const { customerId, customerPhone, customerEmail, productId, technicianId, title, description, scheduledDate, scheduledTime, endTime, duration, price, branchId, notes } = req.body;
     const bookingType = req.body.bookingType === 'walk_in' ? 'walk_in' : 'appointment';
@@ -461,7 +462,7 @@ router.get("/work-orders", authenticateToken, requirePermission(servicePermissio
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-router.post("/work-orders", authenticateToken, requirePermission(servicePermission('work-orders', 'Create')), requireServiceAssignment('work-orders'), requireFeature("service.work_orders"), validateReferences('work-orders'), async (req, res) => {
+router.post("/work-orders", authenticateToken, requirePermission(servicePermission('work-orders', 'Create')), requireServiceAssignment('work-orders'), requireFeature("service.work_orders"), validateReferences('work-orders'), requireTransactionQuota, async (req, res) => {
   try {
     const { orderNo, customerId, customerName, customerPhone, customerEmail, productId, technicianId, title, description, priority, serviceCategory, estimatedCost, branchId, notes } = req.body;
     const currentTech = await currentServiceTechnician(req, true);
@@ -512,7 +513,7 @@ router.get("/contracts", authenticateToken, requirePermission(servicePermission(
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-router.post("/contracts", authenticateToken, requirePermission(servicePermission('contracts', 'Create')), requireFeature("service.contracts"), validateReferences('contracts'), async (req, res) => {
+router.post("/contracts", authenticateToken, requirePermission(servicePermission('contracts', 'Create')), requireFeature("service.contracts"), validateReferences('contracts'), requireTransactionQuota, async (req, res) => {
   try {
     const { contractNo, customerId, title, description, serviceCategory, startDate, endDate, renewalDate, autoRenew, value, billingCycle, discountPercent, branchId, terms } = req.body;
     if (!title?.trim()) return res.status(400).json({ error: 'Title is required' });
@@ -594,7 +595,7 @@ router.get("/job-cards", authenticateToken, requireAnyPermission(SERVICE_PERMISS
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-router.post("/job-cards", authenticateToken, requirePermission(servicePermission('job-cards', 'Create')), requireServiceAssignment('job-cards'), requireFeature("service.job_cards"), validateReferences('job-cards'), async (req, res) => {
+router.post("/job-cards", authenticateToken, requirePermission(servicePermission('job-cards', 'Create')), requireServiceAssignment('job-cards'), requireFeature("service.job_cards"), validateReferences('job-cards'), requireTransactionQuota, async (req, res) => {
   try {
     await ensureServiceFeedbackSchema();
     const { cardNo, appointmentId, workOrderId, productId, technicianId, customerName, customerPhone, serviceTitle, serviceDescription, priority, scheduledStart, scheduledEnd, laborCost, partsCost, partsUsed, branchId } = req.body;
@@ -915,7 +916,7 @@ router.get('/car-wash', authenticateToken, requirePermission(servicePermission('
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-router.post('/car-wash', authenticateToken, requirePermission(servicePermission('car-wash', 'Create')), requireAnyFeature(['service','service.car_wash','service.car-wash','fuel_station.car_wash','fuel_station.car-wash']), validateReferences('car-wash'), async (req, res) => {
+router.post('/car-wash', authenticateToken, requirePermission(servicePermission('car-wash', 'Create')), requireAnyFeature(['service','service.car_wash','service.car-wash','fuel_station.car_wash','fuel_station.car-wash']), validateReferences('car-wash'), requireTransactionQuota, async (req, res) => {
   try {
     const { date, vehicle, serviceType, amount, attendantId, branchId, notes } = req.body;
     if (!serviceType || !vehicle) return res.status(400).json({ error: 'Vehicle and service type are required' });
@@ -994,7 +995,7 @@ router.get('/garage', authenticateToken, requirePermission(servicePermission('ga
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-router.post('/garage', authenticateToken, requirePermission(servicePermission('garage', 'Create')), requireAnyFeature(['service','service.garage','service.auto_repair','service.auto-repair','auto-repair-services']), validateReferences('garage'), async (req, res) => {
+router.post('/garage', authenticateToken, requirePermission(servicePermission('garage', 'Create')), requireAnyFeature(['service','service.garage','service.auto_repair','service.auto-repair','auto-repair-services']), validateReferences('garage'), requireTransactionQuota, async (req, res) => {
   try {
     const { date, vehicle, service, cost, attendantId, branchId, notes } = req.body;
     if (!service || !vehicle) return res.status(400).json({ error: 'Vehicle and service description are required' });

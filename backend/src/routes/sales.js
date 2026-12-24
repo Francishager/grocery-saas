@@ -6,6 +6,7 @@ import { normalizeJobRequests, prepareSaleServiceJobs, createSaleServiceJobs, ap
 import prisma from "../db.js";
 import { createReceivableSalesView } from '../utils/receivableSalesView.js';
 import { authenticateToken, requirePermission, requireCashAccount, canUsePaymentMethodOrAssignedCash, blockPlatformStaffFromTenantData } from "../../middleware/auth.js";
+import { requireTransactionQuota } from "../../middleware/transactionQuota.js";
 import { handleBranchError, resolveBranchScope, salesUserWhere, scopedWhere } from "../utils/branchAccess.js";
 import { notifyOwnerOfLowStock, notifyOwnerOfSale } from "../utils/notifications.js";
 import { syncLinkedTransactionAccountBalance } from "../utils/accountingSync.js";
@@ -531,7 +532,7 @@ async function validateServiceCheckout(req, scope, saleItems, customerName) {
   await prepareSaleServiceJobs(prisma, req, scope, saleItems, customerName);
 }
 
-router.post("/", authenticateToken, blockPlatformStaffFromTenantData, requirePermission("canCreateSale"), requireCashAccount, async (req, res) => {
+router.post("/", authenticateToken, blockPlatformStaffFromTenantData, requirePermission("canCreateSale"), requireCashAccount, requireTransactionQuota, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, {
       source: "body",
@@ -686,7 +687,7 @@ router.post("/", authenticateToken, blockPlatformStaffFromTenantData, requirePer
 });
 
 // Checkout multiple items
-router.post("/checkout", authenticateToken, blockPlatformStaffFromTenantData, requirePermission("canCreateSale"), requireCashAccount, async (req, res) => {
+router.post("/checkout", authenticateToken, blockPlatformStaffFromTenantData, requirePermission("canCreateSale"), requireCashAccount, requireTransactionQuota, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, {
       source: "body",

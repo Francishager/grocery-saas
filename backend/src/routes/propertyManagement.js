@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import multer from 'multer'
 import prisma from '../db.js'
 import { authenticateToken, requirePermission, requireAnyPermission, loadUserPermissions, canUseTransactionAccountForPayment } from '../../middleware/auth.js'
+import { requireTransactionQuota } from '../../middleware/transactionQuota.js'
 import { requireAnyFeature, getTenantFeatures, hasFeatureAccess } from '../../middleware/featureCheck.js'
 import { ensurePropertyAccounting, ensurePropertyCashLedgerAccount, recordPropertyCashMovement, postPropertyJournal, reversePropertyJournal, propertyRentChargeLines, propertyRentReceiptLines, rentAdvanceApplicationLines, propertyRentPlanReclassificationLines, propertyRentPlanReceiptLines, propertyRentPlanCancellationLines, propertyDepositReceiptLines, propertyOwnerPayoutLines, propertySaleOwnerPayoutLines, propertyDepositRefundLines, propertyDepositRentApplicationLines, propertyOpeningDepositLines, propertyOpeningRentSettlementLines, propertySaleRecognitionLines, propertySalePaymentLines, propertyLandAcquisitionLines, propertyLandPurchaseLines, propertyLandPurchasePaymentLines } from '../services/propertyAccountingService.js'
 import { getPayablesAccountingConfig, validatePayablesAccountingConfig } from '../services/payablesAccountingService.js'
@@ -1409,7 +1410,7 @@ router.post('/payment-plans/:id/cancel', requirePermission('canCancelRentPayment
   } catch (error) { const status = error.statusCode || 500; if (status === 500) console.error('Cancel tenant payment plan failed:', error); res.status(status).json({ error: status === 500 ? 'Could not cancel tenant payment plan.' : error.message }) }
 })
 
-router.post('/payment-plans/:id/payments', requirePermission('canRecordRentPayment'), async (req, res) => {
+router.post('/payment-plans/:id/payments', requirePermission('canRecordRentPayment'), requireTransactionQuota, async (req, res) => {
   const amount = money(req.body?.amount)
   const paymentMethod = String(req.body?.paymentMethod || 'cash').toLowerCase()
   const cashAccountId = String(req.body?.cashAccountId || '')
@@ -1683,7 +1684,7 @@ router.get('/reports/tenancies', requirePermission('canViewPropertyStatements'),
   } catch (error) { console.error('Property statement tenant list failed:', error); res.status(500).json({ error: 'Could not load tenant list.' }) }
 })
 
-router.post('/tenancies/:id/payments', requirePermission('canRecordRentPayment'), async (req, res) => {
+router.post('/tenancies/:id/payments', requirePermission('canRecordRentPayment'), requireTransactionQuota, async (req, res) => {
   const amount = money(req.body?.amount)
   const rentMonths = req.body?.rentMonths == null || req.body?.rentMonths === '' ? null : Number(req.body.rentMonths)
   const arrearsMonths = req.body?.arrearsMonths == null || req.body?.arrearsMonths === '' ? 0 : Number(req.body.arrearsMonths)
@@ -2085,7 +2086,7 @@ export async function runPropertyRentAutomation(now = new Date()) {
   }
 }
 
-router.post('/tenancies/:id/deposits', requireAnyPermission(['canRecordTenantDeposit']), async (req, res) => {
+router.post('/tenancies/:id/deposits', requireAnyPermission(['canRecordTenantDeposit']), requireTransactionQuota, async (req, res) => {
   const amount = money(req.body?.amount)
   const method = String(req.body?.paymentMethod || 'cash').toLowerCase()
   const cashAccountId = String(req.body?.cashAccountId || '')
@@ -2479,7 +2480,7 @@ router.get('/sales', requirePermission('canViewPropertySales'), async (req, res)
   } catch (error) { console.error('List plot sales failed:', error); res.status(500).json({ error: 'Could not load plot sales.' }) }
 })
 
-router.post('/sales', requirePermission('canCreatePropertySale'), async (req, res) => {
+router.post('/sales', requirePermission('canCreatePropertySale'), requireTransactionQuota, async (req, res) => {
   const salePrice = money(req.body?.salePrice)
   const commissionAmount = money(req.body?.commissionAmount)
   const paymentPlan = String(req.body?.paymentPlan || 'full').toLowerCase()

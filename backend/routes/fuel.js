@@ -4,6 +4,7 @@ import prisma from "../src/db.js";
 import { authenticateToken, requirePermission, loadUserPermissions, canUseTransactionAccountForPayment } from "../middleware/auth.js";
 import { requireFeature } from "../middleware/featureCheck.js";
 import { getTenantFeatures, hasFeatureAccess } from "../middleware/featureCheck.js";
+import { requireTransactionQuota } from "../middleware/transactionQuota.js";
 import { customerProfileAccess, maskCustomerPhone } from "../src/utils/customerProfileAccess.js";
 import { syncLinkedTransactionAccountBalance } from "../src/utils/accountingSync.js";
 import { fuelDeliveryValuation, fuelMeterSaleValuation, fuelShiftReconciliation } from "../src/utils/fuelAccounting.js";
@@ -206,7 +207,7 @@ router.put('/maintenance/:id', authenticateToken, loadUserPermissions, requirePe
   } catch (error) { res.status(error.statusCode || 500).json({ error: error.message || 'Could not update maintenance record.' }); }
 });
 
-router.post('/sales', authenticateToken, loadUserPermissions, requirePermission('canCreateFuelStation'), requirePermission('canCreateReceivable'), requireFeature('fuel_station.shift_reports'), async (req, res) => {
+router.post('/sales', authenticateToken, loadUserPermissions, requirePermission('canCreateFuelStation'), requirePermission('canCreateReceivable'), requireFeature('fuel_station.shift_reports'), requireTransactionQuota, async (req, res) => {
   try {
     const tenantId = t(req);
     const scope = await resolveBranchScope(prisma, req, { source: 'body', requireBranch: true, allowOwnerAll: false });

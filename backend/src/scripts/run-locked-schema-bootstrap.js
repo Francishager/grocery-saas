@@ -80,6 +80,7 @@ const requiredScripts = [
   'ensure-transaction-accounts-limit-schema.js',
   'ensure-business-profile-schema.js',
   'ensure-trading-hours-schema.js',
+  'ensure-transaction-quota-schema.js',
   'ensure-jibusales-pay-schema.js',
   'ensure-sms-orchestrator-schema.js',
   'ensure-sms-permissions.js',

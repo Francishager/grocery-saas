@@ -4,6 +4,7 @@ import PDFDocument from 'pdfkit';
 import prisma from '../src/db.js';
 import { authenticateToken, requireAnyPermission, requirePermission, requireTenant } from '../middleware/auth.js';
 import { requireFeature } from '../middleware/featureCheck.js';
+import { requireTransactionQuota } from '../middleware/transactionQuota.js';
 
 const router = Router();
 const tenantId = req => req.user.tenantId || req.user.tenant_id || req.user.business_id;
@@ -161,7 +162,7 @@ router.get('/appointments', requirePermission('canViewClinicAppointments'), asyn
   } catch (error) { fail(res, error, 'Could not load clinic appointments.'); }
 });
 
-router.post('/appointments', requirePermission('canCreateClinicAppointments'), async (req, res) => {
+router.post('/appointments', requirePermission('canCreateClinicAppointments'), requireTransactionQuota, async (req, res) => {
   const customerId = text(req.body.customerId);
   const reason = text(req.body.reason);
   const startsAt = new Date(req.body.startsAt);

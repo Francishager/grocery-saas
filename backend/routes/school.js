@@ -6,6 +6,7 @@ import { Prisma } from '@prisma/client';
 import prisma from '../src/db.js';
 import { sendMail } from '../mailer.js';
 import { authenticateToken, requireAnyPermission, requirePermission, requireTenant } from '../middleware/auth.js';
+import { requireTransactionQuota } from '../middleware/transactionQuota.js';
 import { requireFeature } from '../middleware/featureCheck.js';
 import { safeCloudinaryId, uploadBufferToCloudinary } from '../src/utils/cloudinaryUpload.js';
 import { getReceivablesAccountingConfig, postReceivablesJournal } from '../src/services/receivablesAccountingService.js';
@@ -791,7 +792,7 @@ router.post('/fees', requireAnyPermission(['canCreateSchoolFees']), async (req, 
   } catch (error) { fail(res, error, 'Could not create fee charge.'); }
 });
 
-router.post('/fees/:id/payments', requireAnyPermission(['canCreateSchoolFees']), async (req, res) => {
+router.post('/fees/:id/payments', requireAnyPermission(['canCreateSchoolFees']), requireTransactionQuota, async (req, res) => {
   const amount = num(req.body.amount);
   if (amount === null || amount <= 0) return res.status(400).json({ error: 'A positive payment amount is required.' });
   try {

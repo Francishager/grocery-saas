@@ -12,6 +12,7 @@ import { getLocalSettings } from '@/db/hybrid'
 import { db } from '@/db/index'
 import WorkingHoursEditor, { defaultWorkingHours } from '@/components/WorkingHoursEditor'
 import TradingHoursEditor from '@/components/TradingHoursEditor'
+import { TransactionQuotaCard } from '@/components/TransactionQuotaCard'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { SupportContactLinks } from '@/components/SupportContactLinks'
 import { FeatureGate } from '@/components/FeatureGuard'
@@ -569,6 +570,8 @@ export default function BusinessSettingsPage() {
           </CardContent>
         </Card>
       )}
+
+      {settings && online && <TransactionQuotaCard />}
     </div>
   )
 }

@@ -343,6 +343,7 @@ model Tenant {
   // =====================
   usageLimitId String?
   usageLimit   UsageLimit? @relation(fields: [usageLimitId], references: [id])
+  usageTopUps  UsageTopUp[]
 
   // =====================
   // BUSINESS SETTINGS
@@ -503,6 +504,13 @@ model Plan {
   maxCustomers           Int           @default(100)
   maxSuppliers           Int           @default(50)
   maxTransactionAccounts Int           @default(10)
+  // Rolling-30-day transaction quota. -1 = unlimited. Counts completed sales
+  // plus billable transactions from every enabled module.
+  maxTransactionsPerMonth Int          @default(-1)
+  // Per-unit top-up pricing: tenants can buy `transactionTopUpUnitSize`
+  // additional transactions per unit at `transactionTopUpUnitPrice`.
+  transactionTopUpUnitSize  Int     @default(100)
+  transactionTopUpUnitPrice Float   @default(0)
   isDefault              Boolean       @default(false)
   // { enabled: boolean, minInstallmentAmount: number } — controls partial/installment subscription payments
   installmentOptions     Json?
@@ -3516,11 +3524,34 @@ model UsageLimit {
   maxCustomers           Int      @default(100)
   maxSuppliers           Int      @default(50)
   maxTransactionAccounts Int      @default(10)
+  maxTransactionsPerMonth Int?   // null = inherit plan limit
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt
   Tenant                 Tenant[]
 
   @@map("usage_limits")
+}
+
+// Tenant-purchased transaction quota top-ups. Units activate once the SaaS
+// admin confirms payment (status 'active'); they raise the effective
+// rolling-30-day transaction limit on top of the plan/override base.
+model UsageTopUp {
+  id          String   @id @default(cuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  units       Int      // number of transactions granted
+  amount      Float    // amount due in `currency`
+  currency    String   @default("UGX")
+  status      String   @default("pending") // pending, active, rejected, refunded
+  note        String?
+  purchasedById String?
+  activatedByEmail String?
+  activatedAt DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([tenantId, status])
+  @@map("usage_top_ups")
 }
 
 // =====================================================

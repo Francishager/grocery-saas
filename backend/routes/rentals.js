@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { authenticateToken, requirePermission, requireAnyPermission, requireTenant, canUseTransactionAccountForPayment } from "../middleware/auth.js";
 import { handleBranchError, resolveBranchScope, scopedWhere } from "../src/utils/branchAccess.js";
 import { requireFeature, requireAnyFeature, hasFeatureAccess } from "../middleware/featureCheck.js";
+import { requireTransactionQuota } from "../middleware/transactionQuota.js";
 import { requestBusinessAdvice } from "../src/services/businessAdvisor.js";
 import { checkUsageLimit } from "../src/utils/usageLimits.js";
 import { customerIdentityConflictMessage, findCustomerIdentityConflict } from "../src/utils/customerIdentity.js";
@@ -1100,7 +1101,7 @@ router.post("/:id/supplier-payments", authenticateToken, requirePermission("canR
   }
 });
 
-router.post("/:id/payments", authenticateToken, requireAnyPermission(["canRecordRentalPayment", "canCreateRental"]), requireTenant, requireFeature("rentals"), async (req, res) => {
+router.post("/:id/payments", authenticateToken, requireAnyPermission(["canRecordRentalPayment", "canCreateRental"]), requireTenant, requireFeature("rentals"), requireTransactionQuota, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "body", allowOwnerAll: true });
     const { amount, paymentMethod = "cash", cashAccountId, transactionRef, mobileProvider, phoneNumber, notes } = req.body;
@@ -1477,7 +1478,7 @@ router.post("/:id/historical-receivable", authenticateToken, requirePermission("
 });
 
 // Create new rental (hire out items)
-router.post("/", authenticateToken, requirePermission("canCreateRental"), requireTenant, requireFeature("rentals"), async (req, res) => {
+router.post("/", authenticateToken, requirePermission("canCreateRental"), requireTenant, requireFeature("rentals"), requireTransactionQuota, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "body", requireBranch: true, allowOwnerAll: false });
     const {

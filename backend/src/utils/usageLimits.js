@@ -1,4 +1,5 @@
 import prisma from '../db.js'
+import { getTransactionQuota } from './transactionQuota.js'
 
 /**
  * Get the effective usage limits for a tenant (from UsageLimit override or Plan defaults).
@@ -19,6 +20,7 @@ export async function getTenantLimits(tenantId, client = prisma) {
     maxCustomers: tenant.usageLimit?.maxCustomers ?? tenant.plan?.maxCustomers ?? 100,
     maxSuppliers: tenant.usageLimit?.maxSuppliers ?? tenant.plan?.maxSuppliers ?? 50,
     maxTransactionAccounts: tenant.usageLimit?.maxTransactionAccounts ?? tenant.plan?.maxTransactionAccounts ?? 10,
+    maxTransactionsPerMonth: tenant.usageLimit?.maxTransactionsPerMonth ?? tenant.plan?.maxTransactionsPerMonth ?? -1,
   }
 }
 
@@ -42,6 +44,8 @@ export async function getTenantUsageStats(tenantId, client = prisma) {
     client.cashAccount.count({ where: { tenantId, isActive: true } }),
   ])
 
+  const transactionQuota = await getTransactionQuota(tenantId, { client }).catch(() => null)
+
   const pct = (count, limit) => (limit > 0 ? Math.round((count / limit) * 100) : 0)
   const usage = {
     users: { count: userCount, limit: limits.maxUsers, percentage: pct(userCount, limits.maxUsers) },
@@ -50,6 +54,17 @@ export async function getTenantUsageStats(tenantId, client = prisma) {
     customers: { count: customerCount, limit: limits.maxCustomers, percentage: pct(customerCount, limits.maxCustomers) },
     suppliers: { count: supplierCount, limit: limits.maxSuppliers, percentage: pct(supplierCount, limits.maxSuppliers) },
     transactionAccounts: { count: transactionAccountCount, limit: limits.maxTransactionAccounts, percentage: pct(transactionAccountCount, limits.maxTransactionAccounts) },
+    transactions: transactionQuota ? {
+      count: transactionQuota.used,
+      limit: transactionQuota.limit,
+      unlimited: transactionQuota.unlimited,
+      percentage: transactionQuota.unlimited ? 0 : pct(transactionQuota.used, transactionQuota.limit),
+      warn: transactionQuota.warn,
+      exceeded: transactionQuota.exceeded,
+      topUpUnits: transactionQuota.topUpUnits,
+      byModule: transactionQuota.byModule,
+      windowDays: transactionQuota.windowDays,
+    } : null,
   }
 
   return { limits, usage }

@@ -1338,6 +1338,14 @@ export const subscriptionBillingApi = {
   getPaymentStatus: (reference: string) => api.get<any>('/api/tenants/me/billing-reminder/status', { params: { reference } }),
 }
 
+// Transaction quota (rolling 30-day usage + purchasable top-ups)
+export const transactionQuotaApi = {
+  get: () => api.get<any>('/api/tenants/usage/transactions'),
+  listTopUps: () => api.get<{ topUps: any[] }>('/api/tenants/usage/topups'),
+  createTopUp: (units: number, note?: string) =>
+    api.post<any>('/api/tenants/usage/topups', { body: { units, note } }),
+}
+
 // Receipt endpoints
 export const receiptsApi = {
   get: async (saleId: string) => {

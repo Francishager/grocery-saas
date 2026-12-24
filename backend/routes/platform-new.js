@@ -322,7 +322,7 @@ router.get('/plans', authenticateToken, requirePlatformAdmin, async (req, res) =
 // Create new plan
 router.post('/plans', authenticateToken, requirePlatformAdmin, async (req, res) => {
   try {
-    const { name, slug, price, currency = 'USD', billingCycle = 'monthly', maxUsers = 5, maxProducts = 100, maxBranches = 3, maxCustomers = 100, maxSuppliers = 50, maxTransactionAccounts = 10, isDefault = false, installmentOptions, features = [] } = req.body
+    const { name, slug, price, currency = 'USD', billingCycle = 'monthly', maxUsers = 5, maxProducts = 100, maxBranches = 3, maxCustomers = 100, maxSuppliers = 50, maxTransactionAccounts = 10, maxTransactionsPerMonth = -1, transactionTopUpUnitSize = 100, transactionTopUpUnitPrice = 0, isDefault = false, installmentOptions, features = [] } = req.body
 
     if (!name || !name.trim()) return res.status(400).json({ error: 'Plan name is required' })
     if (!slug || !slug.trim()) return res.status(400).json({ error: 'Plan slug is required' })
@@ -333,6 +333,9 @@ router.post('/plans', authenticateToken, requirePlatformAdmin, async (req, res) 
     if (maxProducts < 1) return res.status(400).json({ error: 'Max products must be at least 1' })
     if (maxBranches < 1) return res.status(400).json({ error: 'Max branches must be at least 1' })
     if (maxTransactionAccounts < 0) return res.status(400).json({ error: 'Max transaction accounts cannot be negative' })
+    if (!Number.isInteger(Number(maxTransactionsPerMonth)) || Number(maxTransactionsPerMonth) < -1) return res.status(400).json({ error: 'Max transactions per month must be -1 (unlimited) or a positive integer' })
+    if (!Number.isInteger(Number(transactionTopUpUnitSize)) || Number(transactionTopUpUnitSize) < 1) return res.status(400).json({ error: 'Transaction top-up unit size must be a positive integer' })
+    if (!Number.isFinite(Number(transactionTopUpUnitPrice)) || Number(transactionTopUpUnitPrice) < 0) return res.status(400).json({ error: 'Transaction top-up unit price cannot be negative' })
 
     // Check if slug already exists
     const existingPlan = await prisma.plan.findUnique({
@@ -356,6 +359,9 @@ router.post('/plans', authenticateToken, requirePlatformAdmin, async (req, res) 
         maxCustomers,
         maxSuppliers,
         maxTransactionAccounts,
+        maxTransactionsPerMonth: Math.trunc(Number(maxTransactionsPerMonth)),
+        transactionTopUpUnitSize: Math.trunc(Number(transactionTopUpUnitSize)),
+        transactionTopUpUnitPrice: Number(transactionTopUpUnitPrice),
         isDefault: Boolean(isDefault),
         ...(sanitizeInstallmentOptions(installmentOptions) !== undefined ? { installmentOptions: sanitizeInstallmentOptions(installmentOptions) } : {}),
         features
@@ -402,7 +408,7 @@ router.post('/plans', authenticateToken, requirePlatformAdmin, async (req, res) 
 router.put('/plans/:id', authenticateToken, requirePlatformAdmin, async (req, res) => {
   try {
     const { id } = req.params
-    const { name, slug, price, currency, billingCycle, maxUsers, maxProducts, maxBranches, maxCustomers, maxSuppliers, maxTransactionAccounts, isDefault, installmentOptions, features = [] } = req.body
+    const { name, slug, price, currency, billingCycle, maxUsers, maxProducts, maxBranches, maxCustomers, maxSuppliers, maxTransactionAccounts, maxTransactionsPerMonth, transactionTopUpUnitSize, transactionTopUpUnitPrice, isDefault, installmentOptions, features = [] } = req.body
 
     if (slug !== undefined && slug !== null && String(slug).trim()) {
       const slugOwner = await prisma.plan.findUnique({ where: { slug: String(slug).trim() } })
@@ -423,6 +429,9 @@ router.put('/plans/:id', authenticateToken, requirePlatformAdmin, async (req, re
         maxCustomers,
         maxSuppliers,
         maxTransactionAccounts,
+        ...(maxTransactionsPerMonth !== undefined ? { maxTransactionsPerMonth: Math.trunc(Number(maxTransactionsPerMonth)) } : {}),
+        ...(transactionTopUpUnitSize !== undefined ? { transactionTopUpUnitSize: Math.trunc(Number(transactionTopUpUnitSize)) } : {}),
+        ...(transactionTopUpUnitPrice !== undefined ? { transactionTopUpUnitPrice: Number(transactionTopUpUnitPrice) } : {}),
         ...(isDefault !== undefined ? { isDefault: Boolean(isDefault) } : {}),
         ...(sanitizeInstallmentOptions(installmentOptions) !== undefined ? { installmentOptions: sanitizeInstallmentOptions(installmentOptions) } : {}),
         features
@@ -655,10 +664,16 @@ router.get('/tenants', authenticateToken, requirePlatformAdmin, async (req, res)
 router.put('/tenants/:tenantId/limits', authenticateToken, requirePlatformAdmin, async (req, res) => {
   try {
     const { tenantId } = req.params
-    const { maxProducts, maxUsers, maxBranches, maxCustomers, maxSuppliers, maxTransactionAccounts } = req.body
+    const { maxProducts, maxUsers, maxBranches, maxCustomers, maxSuppliers, maxTransactionAccounts, maxTransactionsPerMonth } = req.body
 
-    const limitFields = { maxProducts, maxUsers, maxBranches, maxCustomers, maxSuppliers, maxTransactionAccounts }
+    const limitFields = Object.fromEntries(Object.entries({ maxProducts, maxUsers, maxBranches, maxCustomers, maxSuppliers, maxTransactionAccounts, maxTransactionsPerMonth })
+      .filter(([, value]) => value !== undefined))
     for (const [key, value] of Object.entries(limitFields)) {
+      // null on maxTransactionsPerMonth means "inherit the plan limit".
+      if (value === null && key === 'maxTransactionsPerMonth') { limitFields[key] = null; continue }
+      if (value === null) {
+        return res.status(400).json({ error: `${key} cannot be null` })
+      }
       const num = Number(value)
       if (!Number.isFinite(num)) {
         return res.status(400).json({ error: `${key} must be a number` })
@@ -690,6 +705,56 @@ router.put('/tenants/:tenantId/limits', authenticateToken, requirePlatformAdmin,
   } catch (error) {
     console.error('Update usage limits error:', error)
     res.status(500).json({ error: error?.message || 'Failed to update usage limits' })
+  }
+})
+
+// === USAGE TOP-UPS ===
+// Tenants purchase extra rolling-30-day transaction quota. Top-ups stay
+// 'pending' until the platform admin confirms payment, then become 'active'
+// and raise the tenant's effective transaction limit.
+
+router.get('/usage-top-ups', authenticateToken, requirePlatformAdmin, async (req, res) => {
+  try {
+    const status = ['pending', 'active', 'rejected', 'refunded'].includes(req.query.status) ? req.query.status : null
+    const tenantId = typeof req.query.tenantId === 'string' && req.query.tenantId.trim() ? req.query.tenantId.trim() : null
+    const topUps = await prisma.usageTopUp.findMany({
+      where: { ...(status ? { status } : {}), ...(tenantId ? { tenantId } : {}) },
+      include: {
+        tenant: { select: { id: true, name: true, slug: true, email: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    })
+    res.json({ topUps })
+  } catch (error) {
+    console.error('List usage top-ups error:', error)
+    res.status(500).json({ error: 'Failed to fetch usage top-ups' })
+  }
+})
+
+router.post('/usage-top-ups/:id/status', authenticateToken, requirePlatformAdmin, async (req, res) => {
+  try {
+    const status = String(req.body?.status || '').trim().toLowerCase()
+    if (!['active', 'rejected', 'refunded'].includes(status)) {
+      return res.status(400).json({ error: 'Status must be active, rejected or refunded' })
+    }
+    const topUp = await prisma.usageTopUp.findUnique({ where: { id: req.params.id } })
+    if (!topUp) return res.status(404).json({ error: 'Top-up not found' })
+    if (topUp.status === 'active' && status !== 'refunded') {
+      return res.status(409).json({ error: 'Top-up is already active' })
+    }
+    const updated = await prisma.usageTopUp.update({
+      where: { id: topUp.id },
+      data: {
+        status,
+        activatedAt: status === 'active' ? new Date() : topUp.activatedAt,
+        activatedByEmail: status === 'active' ? (req.user?.email || null) : topUp.activatedByEmail,
+      },
+    })
+    res.json({ topUp: updated })
+  } catch (error) {
+    console.error('Update usage top-up error:', error)
+    res.status(500).json({ error: 'Failed to update usage top-up' })
   }
 })
 

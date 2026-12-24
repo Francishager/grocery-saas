@@ -18,6 +18,7 @@ import { customerAmountPaid, customerProfileAccess, customerProfilePayload, filt
 import { customerWalletReclassificationStatementRow, customerWalletTransactionsWithBalances, summarizeCustomerWalletMovements } from '../src/utils/customerWalletReporting.js'
 import { customerPaymentDisplayReference, customerPaymentReceiptReference } from '../src/utils/customerPaymentReference.js'
 import { getTenantFeatures, hasFeatureAccess } from '../middleware/featureCheck.js'
+import { requireTransactionQuota } from '../middleware/transactionQuota.js'
 import { customerOpeningBalanceLines, getReceivablesAccountingConfig, postCustomerCreditApplicationJournal, postReceivablesJournal, receiptCollectionLines, saleRecognitionLines } from '../src/services/receivablesAccountingService.js'
 import { ensureRentalAccounting, ensureRentalCashLedgerAccount, postRentalJournal, rentalReceiptLines } from '../src/services/rentalAccountingService.js'
 import { applyAvailableCustomerCredit, validateCustomerCreditSaleLimit } from '../src/services/customerCreditApplicationService.js'
@@ -2452,7 +2453,7 @@ router.get('/source-invoices', authenticateToken, requirePermission('canCreateRe
 router.post('/sales', authenticateToken, requireTenant, loadUserPermissions, (req, res, next) => {
   const permission = req.body?.sourceType === 'quotation' ? 'canConvertQuotationToSale' : 'canCreateReceivable'
   return requirePermission(permission)(req, res, next)
-}, async (req, res) => {
+}, requireTransactionQuota, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, {
       source: 'body',
