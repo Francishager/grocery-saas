@@ -181,7 +181,17 @@ router.get("/eligible-sales", authenticateToken, requirePermission("canViewSale"
       take: limit,
     });
 
+    const unlinkedOrders = saleId ? [] : await prisma.restaurantOrder.findMany({
+      where: scopedWhere(scope, {
+        status: 'served', saleId: null, stockDeductedAt: { not: null },
+        ...(search ? { orderNo: { contains: search, mode: 'insensitive' } } : {}),
+      }),
+      select: { id: true, orderNo: true, createdAt: true, total: true, waiter: { select: { name: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+    });
     res.json({
+      unlinkedOrders,
       unpaidWaiterSales: sales
         .filter(sale => sale.paymentMethod === 'waiter_due')
         .map(saleSelectPayload)

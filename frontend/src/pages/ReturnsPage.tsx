@@ -75,6 +75,7 @@ export default function ReturnsPage() {
   const [showModal, setShowModal] = useState(false)
   const [returnableSales, setReturnableSales] = useState<ReturnableSale[]>([])
   const [unpaidWaiterSales, setUnpaidWaiterSales] = useState<ReturnableSale[]>([])
+  const [unlinkedOrders, setUnlinkedOrders] = useState<Array<{ id: string; orderNo: string; createdAt: string; waiter?: { name: string } | null }>>([])
   const [salesLoading, setSalesLoading] = useState(false)
   const [search, setSearch] = useState('')
   const [saleSearch, setSaleSearch] = useState('')
@@ -128,9 +129,11 @@ export default function ReturnsPage() {
       const data = await res.json()
       setReturnableSales(Array.isArray(data.sales) ? data.sales : [])
       setUnpaidWaiterSales(Array.isArray(data.unpaidWaiterSales) ? data.unpaidWaiterSales : [])
+      setUnlinkedOrders(Array.isArray(data.unlinkedOrders) ? data.unlinkedOrders : [])
     } catch (err: any) {
       setReturnableSales([])
       setUnpaidWaiterSales([])
+      setUnlinkedOrders([])
       toast({ variant: 'destructive', title: 'Failed to load sale receipts', description: err.message })
     } finally {
       setSalesLoading(false)
@@ -263,6 +266,12 @@ export default function ReturnsPage() {
 
   return (
     <div className="space-y-6">
+      {unlinkedOrders.length > 0 && <Card>
+        <CardHeader><h2 className="font-semibold">Served orders without a sale receipt</h2><p className="text-sm text-muted-foreground">Stock was recorded on service. These orders need a correction before a refund can be processed.</p></CardHeader>
+        <CardContent className="space-y-2">{unlinkedOrders.map(order => <div key={order.id} className="flex flex-wrap justify-between gap-2 rounded-md border p-3 text-sm">
+          <span className="font-medium">{order.orderNo}</span><span>{order.waiter?.name || 'Server'} · {formatDisplayDate(order.createdAt)}</span><Badge variant="outline">Served</Badge>
+        </div>)}</CardContent>
+      </Card>}
       {unpaidWaiterSales.length > 0 && <Card>
         <CardHeader><h2 className="font-semibold">Unpaid server orders</h2><p className="text-sm text-muted-foreground">Recorded receipts awaiting collection. These are not cash refunds.</p></CardHeader>
         <CardContent className="space-y-2">{unpaidWaiterSales.map(sale => <div key={sale.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm">
