@@ -41,6 +41,7 @@ interface ReturnableSaleItem {
 }
 
 interface ReturnableSale {
+  servedBy?: string | null
   id: string
   receiptNo: string
   total: number
@@ -73,6 +74,7 @@ export default function ReturnsPage() {
   const [loading, setLoading] = useState(true)
   const [showModal, setShowModal] = useState(false)
   const [returnableSales, setReturnableSales] = useState<ReturnableSale[]>([])
+  const [unpaidWaiterSales, setUnpaidWaiterSales] = useState<ReturnableSale[]>([])
   const [salesLoading, setSalesLoading] = useState(false)
   const [search, setSearch] = useState('')
   const [saleSearch, setSaleSearch] = useState('')
@@ -125,8 +127,10 @@ export default function ReturnsPage() {
       if (!res.ok) throw new Error('Failed to load sale receipts')
       const data = await res.json()
       setReturnableSales(Array.isArray(data.sales) ? data.sales : [])
+      setUnpaidWaiterSales(Array.isArray(data.unpaidWaiterSales) ? data.unpaidWaiterSales : [])
     } catch (err: any) {
       setReturnableSales([])
+      setUnpaidWaiterSales([])
       toast({ variant: 'destructive', title: 'Failed to load sale receipts', description: err.message })
     } finally {
       setSalesLoading(false)
@@ -135,6 +139,7 @@ export default function ReturnsPage() {
 
   useEffect(() => {
     fetchReturns()
+    void fetchReturnableSales()
   }, [])
 
   useEffect(() => {
@@ -258,6 +263,14 @@ export default function ReturnsPage() {
 
   return (
     <div className="space-y-6">
+      {unpaidWaiterSales.length > 0 && <Card>
+        <CardHeader><h2 className="font-semibold">Unpaid server orders</h2><p className="text-sm text-muted-foreground">Recorded receipts awaiting collection. These are not cash refunds.</p></CardHeader>
+        <CardContent className="space-y-2">{unpaidWaiterSales.map(sale => <div key={sale.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm">
+          <span className="break-all font-medium">{sale.receiptNo}</span>
+          <span>{sale.customerName || 'Walk-in Customer'} · {formatDisplayDate(sale.createdAt)}{sale.servedBy ? ` · Server: ${sale.servedBy}` : ''}</span>
+          <Badge variant="outline">Unpaid</Badge>
+        </div>)}</CardContent>
+      </Card>}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Returns & Refunds</h1>

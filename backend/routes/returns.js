@@ -110,6 +110,7 @@ function saleSelectPayload(sale) {
     createdAt: sale.createdAt,
     branch: sale.branch,
     user: sale.user,
+    servedBy: sale.servedBy || null,
     items,
     returnableTotal: items.reduce((sum, item) => sum + toMoney(item.remainingQuantity * item.price), 0),
   };
@@ -181,6 +182,10 @@ router.get("/eligible-sales", authenticateToken, requirePermission("canViewSale"
     });
 
     res.json({
+      unpaidWaiterSales: sales
+        .filter(sale => sale.paymentMethod === 'waiter_due')
+        .map(saleSelectPayload)
+        .filter(sale => sale.items.length > 0),
       sales: sales
         .filter((sale) => DIRECT_REFUND_METHODS.has(normalizePaymentMethod(sale.paymentMethod)))
         .map(saleSelectPayload)
