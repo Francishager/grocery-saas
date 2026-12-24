@@ -9,7 +9,7 @@ import { returnItemTaxAmount } from "../src/utils/saleTaxAllocation.js";
 
 const router = Router();
 const CREDIT_NOTE_STOCK_RETURN_METHOD = "credit_note_stock";
-const DIRECT_REFUND_METHODS = new Set(["cash", "mobile_money", "bank", "card"]);
+const DIRECT_REFUND_METHODS = new Set(["cash", "safe", "mobile_money", "bank", "bank_transfer", "cheque", "card"]);
 
 function httpError(statusCode, message) {
   return Object.assign(new Error(message), { statusCode });

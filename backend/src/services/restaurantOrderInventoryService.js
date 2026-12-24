@@ -8,7 +8,9 @@ export async function deductRestaurantOrderInventory(tx, tenantId, items) {
       where: { productId: item.productId, tenantId, isActive: true },
       include: { ingredients: true },
     })
-    if (recipe) {
+    // A recipe only takes over deduction when it actually lists ingredients;
+    // an empty recipe must not silently exempt the item from stock relief.
+    if (recipe && recipe.ingredients.length > 0) {
       for (const ingredient of recipe.ingredients) {
         const required = Number(ingredient.quantity || 0) * Number(item.quantity || 0)
         requiredByProduct.set(ingredient.productId, (requiredByProduct.get(ingredient.productId) || 0) + required)
