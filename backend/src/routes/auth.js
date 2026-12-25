@@ -147,8 +147,12 @@ async function completeLogin(req, res, user, portal) {
     return res.status(403).json(hoursBlock);
   }
 
-  // Force password reset if otpCode is present (first login after admin invite)
-  if (user.otpCode && user.otpExpires && new Date(user.otpExpires) > new Date()) {
+  // Force password reset while a setup/reset OTP is pending. Accounts that
+  // have never logged in (first login after business creation) must set a
+  // password even after the emailed code expires — the reset page issues a
+  // fresh code, so expiry must not become a bypass.
+  const otpValid = user.otpExpires && new Date(user.otpExpires) > new Date();
+  if (user.otpCode && (!user.lastLogin || otpValid)) {
     await logLogin(req, user, true, "Password reset required");
     return res.json({
       forceReset: true,
@@ -655,23 +659,31 @@ router.post("/request-reset", resetIpLimiter, resetIdentityLimiter, async (req, 
     const { email } = req.body;
     if (!email) return res.status(400).json({ error: "Email required" });
     const user = await prisma.user.findUnique({ where: { email: String(email).trim().toLowerCase() } });
-    if (!user) return res.json({ message: "If an account exists for that email, a reset code will be sent." });
+    if (!user) return res.json({ message: "If an account exists for that email, a reset code will be sent.", emailSent: false });
 
     const otp = String(randomInt(100000, 1000000));
     const otpExpires = new Date(Date.now() + 15 * 60 * 1000);
     await prisma.user.update({ where: { id: user.id }, data: { otpCode: otp, otpExpires } });
 
+    let emailSent = true;
+    let emailError = null;
     try {
       await sendMail(
         user.email,
-        "Password reset code",
-        `<p>Hello ${user.fname || ""},</p><p>Your password reset code is <b>${otp}</b>.</p><p>This code expires in 15 minutes.</p>`
+        "Your JibuSales password reset code",
+        `<p>Hello ${user.fname || ""},</p><p>Your password reset code is <b>${otp}</b>.</p><p>This code expires in 15 minutes. If you did not request a reset, ignore this email.</p>`
       );
     } catch (err) {
-      console.warn("Password reset email failed:", err?.message || "Email failed");
+      emailSent = false;
+      emailError = err?.message || "Email failed";
+      console.warn("Password reset email failed:", emailError);
     }
 
-    res.json({ message: "If an account exists for that email, a reset code will be sent." });
+    res.json({
+      message: "If an account exists for that email, a reset code will be sent.",
+      emailSent,
+      emailError,
+    });
   } catch (err) {
     console.error("Request reset error:", err?.code || err?.name || "UNKNOWN_ERROR");
     res.status(500).json({ error: "Internal server error" });

@@ -155,16 +155,18 @@ export default function ForgotPasswordPage() {
             </form>
           ) : (
             <form onSubmit={handleResetPassword} className="space-y-4">
-              {fallbackOtp && (
+              {deliveryError && (
                 <div className="rounded-md border border-yellow-200 bg-yellow-50 p-3">
-                  <p className="text-sm font-medium text-yellow-900">Email delivery failed</p>
-                  {deliveryError && <p className="mt-1 text-sm text-yellow-800">{deliveryError}</p>}
-                  <div className="mt-3 flex items-center justify-between rounded-md bg-white px-3 py-2">
-                    <span className="font-mono text-lg font-semibold tracking-widest text-yellow-950">{fallbackOtp}</span>
-                    <button type="button" onClick={() => navigator.clipboard.writeText(fallbackOtp)} className="rounded p-1 text-yellow-800 hover:bg-yellow-100">
-                      <Copy className="h-4 w-4" />
-                    </button>
-                  </div>
+                  <p className="text-sm font-medium text-yellow-900">{fallbackOtp ? 'Email delivery failed' : 'Reset email could not be sent'}</p>
+                  <p className="mt-1 text-sm text-yellow-800">{deliveryError}</p>
+                  {fallbackOtp && (
+                    <div className="mt-3 flex items-center justify-between rounded-md bg-white px-3 py-2">
+                      <span className="font-mono text-lg font-semibold tracking-widest text-yellow-950">{fallbackOtp}</span>
+                      <button type="button" onClick={() => navigator.clipboard.writeText(fallbackOtp)} className="rounded p-1 text-yellow-800 hover:bg-yellow-100">
+                        <Copy className="h-4 w-4" />
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
               <div className="space-y-2">

@@ -516,11 +516,14 @@ export default function RolesPermissionsPage() {
       if (!response.ok) throw new Error(payload.error || 'Could not reset the staff password.')
       setStaffPasswordResetResult({ staffId: member.id, email: payload.email, password: staffPasswordDraft.password })
       setStaffPasswordDraft({ password: '', confirmPassword: '' })
+      const emailNote = payload.emailSent === false
+        ? ` The email to ${payload.email || member.email || 'the staff member'} could not be sent — share the password manually.`
+        : ` A copy was also emailed to ${payload.email || member.email || 'the staff member'}.`
       try {
         await navigator.clipboard.writeText(staffPasswordDraft.password)
-        toast({ title: 'Staff password changed and copied' })
+        toast({ title: 'Staff password changed and copied', description: emailNote })
       } catch {
-        toast({ title: 'Staff password changed', description: 'The password is shown below. Copy it securely before closing this form.' })
+        toast({ title: 'Staff password changed', description: `The password is shown below. Copy it securely before closing this form.${emailNote}` })
       }
     } catch (error: any) {
       toast({ title: 'Password not reset', description: error?.message || 'Please try again.', variant: 'destructive' })

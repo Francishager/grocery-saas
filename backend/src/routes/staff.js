@@ -9,6 +9,7 @@ import { buildStaffDirectoryWhere, isCrossBusinessOwner } from "../utils/staffDi
 import { checkUsageLimit } from "../utils/usageLimits.js";
 import { validateWorkingHours, workingHoursAdmin } from "../utils/workingHours.js";
 import { auditLog } from "../utils/audit.js";
+import { sendMail } from "../../mailer.js";
 import { createRateLimiter } from "../middleware/rateLimit.js";
 import {
   ALL_PERMISSION_KEYS as PERM_KEYS,
@@ -23,6 +24,19 @@ import {
 const router = Router();
 
 const staffRoles = new Set(["manager", "accountant", "attendant"]);
+
+function frontendOrigin() {
+  return process.env.FRONTEND_ORIGIN || "https://core.jibusales.app";
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 const staffPasswordResetLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
   max: 3,
@@ -172,7 +186,35 @@ router.post("/:id/reset-password", authenticateToken, staffPasswordResetLimiter,
       severity: 'critical',
     }).catch(() => {});
 
-    return res.json({ email: staff.email, message: 'Staff password reset successfully.' });
+    // The owner chose the password, so email it to the staff member —
+    // otherwise they have no way to learn their new credentials.
+    let emailSent = false;
+    let emailError = null;
+    try {
+      const loginUrl = `${frontendOrigin()}/login`;
+      await sendMail(
+        staff.email,
+        'Your JibuSales password was reset',
+        `<p>Hello ${escapeHtml(staff.fname || 'there')},</p>` +
+        `<p>Your JibuSales password was reset by your business owner.</p>` +
+        `<p><b>Temporary password:</b> ${escapeHtml(password)}</p>` +
+        `<p><a href="${escapeHtml(loginUrl)}">Sign in</a> with this password, then change it from your account settings.</p>` +
+        `<p>If you did not expect this, contact your business owner immediately.</p>`
+      );
+      emailSent = true;
+    } catch (e) {
+      emailError = e?.message || 'Email failed';
+      console.warn('Staff password reset email failed:', emailError);
+    }
+
+    return res.json({
+      email: staff.email,
+      emailSent,
+      emailError,
+      message: emailSent
+        ? 'Staff password reset and email sent.'
+        : 'Staff password reset, but the email could not be sent.',
+    });
   } catch (error) {
     console.error('Reset staff password failed:', error?.code || error?.name || 'UNKNOWN_ERROR');
     return res.status(500).json({ error: 'Could not reset the staff password.' });
