@@ -33,6 +33,8 @@ import WeeklySalesCharts from '@/components/WeeklySalesCharts'
 import RentalReportView from '@/components/RentalReportView'
 import { canViewReportItem } from '@/lib/reportPermissions'
 import { getBusinessNouns, type BusinessNouns } from '@/lib/businessNouns'
+import { addDays, businessDayKey, type TradingHours } from '@/lib/tradingHours'
+import { getTenantTimezone } from '@/lib/utils'
 import { useBusinessProfile, type BusinessProfile } from '@/lib/businessProfile'
 
 type IconType = React.ComponentType<{ className?: string }>
@@ -68,13 +70,12 @@ const currencyCol = (key: string, label: string) => ({ key, label, format: 'curr
 const numberCol = (key: string, label: string) => ({ key, label, format: 'number' as const })
 const dateCol = (key: string, label: string) => ({ key, label, format: 'date' as const })
 const textCol = (key: string, label: string) => ({ key, label, format: 'text' as const })
-const weekRangeForInput = (offset = 0) => {
-  const start = new Date()
-  start.setHours(12, 0, 0, 0)
-  start.setDate(start.getDate() - ((start.getDay() + 6) % 7) + offset * 7)
+const weekRangeForInput = (anchorKey: string, offsetWeeks = 0) => {
+  const start = new Date(`${anchorKey}T00:00:00.000Z`)
+  start.setUTCDate(start.getUTCDate() - ((start.getUTCDay() + 6) % 7) + offsetWeeks * 7)
   const end = new Date(start)
-  end.setDate(end.getDate() + 6)
-  const value = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+  end.setUTCDate(end.getUTCDate() + 6)
+  const value = (date: Date) => date.toISOString().slice(0, 10)
   return { from: value(start), to: value(end) }
 }
 const localizeReportLabel = (text: string, nouns: BusinessNouns): string => {
@@ -2262,6 +2263,7 @@ export default function ReportsPage() {
   const [dailyCustomerList, setDailyCustomerList] = useState<any[]>([])
   const [waiterList, setWaiterList] = useState<any[]>([])
   const [businessInfo, setBusinessInfo] = useState<BusinessInfo | null>(null)
+  const [tenantTradingHours, setTenantTradingHours] = useState<TradingHours>(null)
   const { toast } = useToast()
   const { hasPermission, user } = useJWTAuth()
   const { canAccessFeature } = useFeatureAccess()
@@ -2286,6 +2288,15 @@ export default function ReportsPage() {
       }))
   }, [hasPermission, canAccessFeature, nouns, profile])
   const ALL_VISIBLE_REPORTS = useMemo(() => visibleCategories.flatMap(c => c.items.map(i => ({ ...i, categoryId: c.id, categoryLabel: c.label }))), [visibleCategories])
+
+  // "Today"/"Yesterday" mean the tenant's business day, which can differ from
+  // the browser/UTC calendar day when trading hours roll past midnight.
+  const businessDayValue = (offsetDays = 0) => {
+    const tz = getTenantTimezone()
+    const key = businessDayKey(new Date(), tenantTradingHours, tz)
+      || new Date().toLocaleDateString('en-CA', { timeZone: tz })
+    return addDays(key, offsetDays) || key
+  }
 
   const currentReport = useMemo(() => ALL_VISIBLE_REPORTS.find(r => r.id === selectedReport), [selectedReport, ALL_VISIBLE_REPORTS])
   const isWeeklySalesReport = currentReport?.id === 'salesWeekly'
@@ -2403,6 +2414,7 @@ export default function ReportsPage() {
         const res = await apiFetch('/api/settings')
         if (res.ok && !cancelled) {
           const data = await res.json()
+          setTenantTradingHours(data.tradingHours || null)
           setBusinessInfo({
             name: data.name,
             address: data.address,
@@ -2748,15 +2760,15 @@ export default function ReportsPage() {
               <div className="flex flex-wrap items-end gap-2">
                 {currentReport.id === 'salesDaily' && (
                   <div className="flex items-center gap-1 rounded-md border p-1">
-                    <Button type="button" variant="ghost" size="sm" onClick={() => { const value = new Date().toISOString().slice(0, 10); setFrom(value); setTo(value) }}>Today</Button>
-                    <Button type="button" variant="ghost" size="sm" onClick={() => { const date = new Date(); date.setDate(date.getDate() - 1); const value = date.toISOString().slice(0, 10); setFrom(value); setTo(value) }}>Yesterday</Button>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => { const value = businessDayValue(0); setFrom(value); setTo(value) }}>Today</Button>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => { const value = businessDayValue(-1); setFrom(value); setTo(value) }}>Yesterday</Button>
                     <Button type="button" variant="ghost" size="sm" onClick={() => { setFrom(''); setTo('') }}>Custom</Button>
                   </div>
                 )}
                 {currentReport.id === 'salesWeekly' && (
                   <div className="flex items-center gap-1 rounded-md border p-1">
-                    <Button type="button" variant="ghost" size="sm" onClick={() => { const range = weekRangeForInput(0); setFrom(range.from); setTo(range.to) }}>This week</Button>
-                    <Button type="button" variant="ghost" size="sm" onClick={() => { const range = weekRangeForInput(-1); setFrom(range.from); setTo(range.to) }}>Last week</Button>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => { const range = weekRangeForInput(businessDayValue(0), 0); setFrom(range.from); setTo(range.to) }}>This week</Button>
+                    <Button type="button" variant="ghost" size="sm" onClick={() => { const range = weekRangeForInput(businessDayValue(0), -1); setFrom(range.from); setTo(range.to) }}>Last week</Button>
                     <Button type="button" variant="ghost" size="sm" onClick={() => { setFrom(''); setTo('') }}>Current week</Button>
                   </div>
                 )}

@@ -2679,7 +2679,12 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
       staffActivity: [...staffMap.values()].sort((a, b) => b.sales - a.sales),
       productActivity: [...productMap.values()].sort((a, b) => b.salesValue - a.salesValue),
       expenses: filteredExpenses.map(expenseReportRow),
-      transactions: transactionRows.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()),
+      transactions: transactionRows
+        .map((row) => ({
+          ...row,
+          businessDate: businessDayKey(row.date, tenant?.tradingHours, timeZone) || localDateAt(new Date(row.date), timeZone),
+        }))
+        .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()),
       staffTills,
       branches,
       pagination: { returned: transactionRows.length, total: transactionRows.length, truncated: false },

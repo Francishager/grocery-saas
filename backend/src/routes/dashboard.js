@@ -7,6 +7,7 @@ import { handleBranchError, resolveBranchScope, salesUserWhere, scopedWhere } fr
 import { expenseDateWhere, loadJournalExpenseRows, postedJournalWhere } from '../utils/reportAccounting.js';
 import { getTenantFeatures, hasFeatureAccess, requireFeature } from '../../middleware/featureCheck.js';
 import { canViewOperationalRevenue, OPERATIONAL_REVENUE_PERMISSION_KEYS } from '../utils/dashboardMetrics.js';
+import { businessDayKey, normalizeTradingHours } from '../utils/tradingHours.js';
 
 const router = Router();
 const salesView = createReceivableSalesView(prisma);
@@ -751,9 +752,20 @@ router.get("/daily-performance", authenticateToken, requireAnyPermission(["canVi
     const salesEnabled = hasSalesFeature(tenantFeatures);
     const canViewBusinessRevenue = canViewOperationalRevenue(tenantFeatures, req.user?.permissions, hasFeatureAccess);
     const now = new Date();
+    const tenant = await prisma.tenant.findUnique({ where: { id: scope.tenantId }, select: { timezone: true, tradingHours: true } });
+    const timeZone = tenant?.timezone || 'Africa/Kampala';
+    const tradingHours = normalizeTradingHours(tenant?.tradingHours);
+    // Bucket by the tenant's business day (trading hours aware) so overnight
+    // trading keeps post-midnight sales on the day the business opened.
+    const monthPrefix = (businessDayKey(now, null, timeZone) || '').slice(0, 7);
+    const [monthYear, monthNum] = monthPrefix.split('-').map(Number);
+    const dayIndexFor = (date) => {
+      const key = businessDayKey(date, tradingHours, timeZone);
+      if (!key || key.slice(0, 7) !== monthPrefix) return null;
+      return Number(key.slice(8, 10));
+    };
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
     const visibleSales = { ...salesUserWhere(req), status: { notIn: ['cancelled', 'refunded'] } };
 
     const [sales, saleRecords, expenses, journalExpenses] = await Promise.all([
@@ -783,16 +795,18 @@ router.get("/daily-performance", authenticateToken, requireAnyPermission(["canVi
       : [new Map(), { byDay: new Map() }];
 
     // Build a map of day -> data
-    const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+    const daysInMonth = Number.isFinite(monthYear) && Number.isFinite(monthNum)
+      ? new Date(Date.UTC(monthYear, monthNum, 0)).getUTCDate()
+      : new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
     const dayMap = {};
     for (let d = 1; d <= daysInMonth; d++) {
       dayMap[d] = { day: d, label: `${d}`, revenue: 0, cogs: 0, expenses: 0, profit: 0, salesCount: 0 };
     }
 
-    // Aggregate sales by day
+    // Aggregate sales by business day
     [...sales, ...saleRecords].forEach((sale) => {
-      const day = new Date(sale.createdAt).getDate();
-      if (dayMap[day]) {
+      const day = dayIndexFor(sale.createdAt);
+      if (day && dayMap[day]) {
         dayMap[day].revenue += Number(sale.total || 0) - Number(sale.tax || 0);
         dayMap[day].salesCount += 1;
         dayMap[day].cogs += saleCogs(sale);
@@ -812,10 +826,10 @@ router.get("/daily-performance", authenticateToken, requireAnyPermission(["canVi
       if (dayMap[day]) dayMap[day].revenue += Number(amount || 0);
     }
 
-    // Aggregate expenses by day
+    // Aggregate expenses by business day
     [...expenses, ...journalExpenses].forEach((exp) => {
-      const day = new Date(exp.date || exp.createdAt).getDate();
-      if (dayMap[day]) {
+      const day = dayIndexFor(exp.date || exp.createdAt);
+      if (day && dayMap[day]) {
         dayMap[day].expenses += Number(exp.amount || 0);
       }
     });
@@ -831,7 +845,8 @@ router.get("/daily-performance", authenticateToken, requireAnyPermission(["canVi
     // Summary stats
     const bestDay = data.reduce((best, d) => d.revenue > best.revenue ? d : best, { day: 0, revenue: 0 });
     const worstDay = data.reduce((worst, d) => d.revenue > 0 && (worst.day === 0 || d.revenue < worst.revenue) ? d : worst, { day: 0, revenue: 0 });
-    const avgRevenue = data.reduce((sum, d) => sum + d.revenue, 0) / now.getDate();
+    const daysElapsed = Math.min(daysInMonth, Math.max(1, Number((businessDayKey(now, null, timeZone) || '').slice(8, 10)) || now.getDate()));
+    const avgRevenue = data.reduce((sum, d) => sum + d.revenue, 0) / daysElapsed;
 
     const canViewSales = salesEnabled && hasSalesVisibility(req);
     const canViewExpenses = financialEnabled && expensesEnabled && hasPermission(req, "canViewExpense");

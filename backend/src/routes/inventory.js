@@ -19,6 +19,7 @@ import { categoryNameKey, categorySlug } from "../utils/categoryCatalog.js";
 import { deleteCloudinaryAsset, safeCloudinaryId, uploadBufferToCloudinary } from '../utils/cloudinaryUpload.js';
 import { canUploadRentalItemImage } from '../utils/rentalImageAccess.js';
 import { isValidStockQuantity } from '../utils/stockQuantity.js';
+import { businessDayKey, businessTradingDateRange, normalizeTradingHours } from '../utils/tradingHours.js';
 
 const router = Router();
 const rentalImageUpload = multer({
@@ -123,20 +124,22 @@ const movementTypes = {
 };
 const inventorySaleReturnStatuses = ["completed", "stock_adjusted"];
 
-function parseDateOnly(value) {
-  if (!value) return null;
-  const parts = String(value).slice(0, 10).split("-").map(Number);
-  if (parts.length !== 3 || parts.some((part) => !Number.isFinite(part))) return null;
-  return new Date(parts[0], parts[1] - 1, parts[2]);
-}
-
-function inventoryDateRange(req) {
-  const start = parseDateOnly(req.query.from || req.query.date) || new Date();
-  start.setHours(0, 0, 0, 0);
-
-  const end = parseDateOnly(req.query.to || req.query.from || req.query.date) || new Date(start);
-  end.setHours(23, 59, 59, 999);
-
+// Resolves the movement-report window in the tenant's timezone and trading
+// hours, so "today"/custom dates mean business days (e.g. a 07:00-07:00 bar
+// day), not server-local calendar days.
+async function inventoryDateRange(req, tenantId) {
+  const tenant = await prisma.tenant.findUnique({
+    where: { id: tenantId },
+    select: { timezone: true, tradingHours: true },
+  });
+  const timeZone = tenant?.timezone || 'Africa/Kampala';
+  const tradingHours = normalizeTradingHours(tenant?.tradingHours);
+  const key = (value) => (value ? String(value).slice(0, 10) : null);
+  const fromKey = key(req.query.from) || key(req.query.date) || businessDayKey(new Date(), tradingHours, timeZone);
+  const toKey = key(req.query.to) || fromKey;
+  const range = businessTradingDateRange(fromKey, toKey, timeZone, tradingHours);
+  const start = range.from || new Date();
+  const end = range.toExclusive ? new Date(range.toExclusive.getTime() - 1) : new Date(start);
   return { start, end };
 }
 
@@ -783,7 +786,7 @@ router.get("/", authenticateToken, blockPlatformStaffFromTenantData, async (req,
         return { products, total, page: responsePage, limit: responseLimit };
       }
 
-      const range = inventoryDateRange(req);
+      const range = await inventoryDateRange(req, scope.tenantId);
       // History includes archived products and all matching pages, independently of the active catalogue.
       const { isActive, ...historyWhere } = where;
       if (barcode) historyWhere.barcode = String(barcode);

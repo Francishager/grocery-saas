@@ -15,16 +15,20 @@ const mondayKey = (dateKey: string) => {
 
 export function buildDailySalesTrend(transactions: any[] = []): TrendRow[] {
   const valid = transactions.map((row) => ({ row, date: new Date(row.date) })).filter(({ date }) => Number.isFinite(date.getTime()));
-  const calendarDays = new Set(valid.map(({ date }) => {
+  // Prefer the backend's business-day key so overnight trading hours bucket
+  // post-midnight sales into the day the business opened.
+  const dayKeyOf = (row: any, date: Date) => {
+    if (typeof row.businessDate === 'string' && row.businessDate) return row.businessDate;
     const parts = dateParts(date);
     return `${parts.year}-${parts.month}-${parts.day}`;
-  }));
+  };
+  const calendarDays = new Set(valid.map(({ row, date }) => dayKeyOf(row, date)));
   const granularity = calendarDays.size <= 1 ? 'hour' : calendarDays.size <= 31 ? 'day' : 'week';
   const groups = new Map<string, TrendRow>();
 
   for (const { row, date } of valid) {
     const parts = dateParts(date);
-    const dayKey = `${parts.year}-${parts.month}-${parts.day}`;
+    const dayKey = dayKeyOf(row, date);
     const key = granularity === 'hour' ? `${dayKey}T${parts.hour}` : granularity === 'week' ? mondayKey(dayKey) : dayKey;
     const label = granularity === 'hour'
       ? `${parts.hour}:00`
