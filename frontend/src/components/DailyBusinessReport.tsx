@@ -500,21 +500,26 @@ export default function DailyBusinessReport({ data: rawData }: { data: DailyBusi
     const cashTransfersInTotal = metricValue(cash.cashTransfersIn, physicalCashMovementTotal(['transfer-in']))
     const cashTransfersOutTotal = metricValue(cash.cashTransfersOut, physicalCashMovementTotal(['transfer-out']))
 
+    // Cash at Hand must reconcile with the till ledger, so prefer the
+    // backend's movement-based totals (which include refunded sales' original
+    // receipts and every real till inflow) over row-derived approximations.
+    const ledgerCashSales = metricValue(cash.cashSales, methodTotal('cash'))
+    const ledgerCashExpenses = metricValue(cash.cashExpenses, cashExpenseTotal)
     const derivedCashAtHand =
       numberValue(cash.openingCash) +
-      methodTotal('cash') +
+      ledgerCashSales +
       metricValue(cash.cashCollections, cashCollectionTotal) +
       otherPhysicalCashIn +
       cashTransfersInTotal -
-      cashExpenseTotal -
+      ledgerCashExpenses -
       otherPhysicalCashOut -
       cashTransfersOutTotal
     const derivedNetCashMovement =
-      methodTotal('cash') +
+      ledgerCashSales +
       metricValue(cash.cashCollections, cashCollectionTotal) +
       numberValue(cash.otherCashIn) +
       cashTransfersInTotal -
-      cashExpenseTotal -
+      ledgerCashExpenses -
       numberValue(cash.otherCashOut) -
       cashTransfersOutTotal
     const returnRows = transactions.filter((row) => row.kind === 'sales-adjustment')
