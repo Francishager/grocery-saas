@@ -31,6 +31,7 @@ type RecordRow = {
   postingStatus?: string; postedAt?: string | null; createdAt?: string
   customerId?: string | null; customerName?: string | null; floatAccountId?: string | null
   counterpartyRef?: string | null; executionMode?: string; executionStatus?: string | null; paymentId?: string | null
+  entryMode?: string | null; transactionCount?: number | null
   reversedAt?: string | null; reversalOfId?: string | null; reversalReason?: string | null
 }
 
@@ -74,6 +75,8 @@ const AGENT_KIND_LABELS: Record<string, string> = {
 // Expenses are recorded through Accounting → Expenses so they post through the
 // standard expense journal; the register only accepts agent-banking movements.
 const RECORD_KIND_OPTIONS = Object.entries(KIND_LABELS).filter(([k]) => k !== 'expense')
+// Kinds that can be captured as an end-of-day aggregate (mirrors backend summaryKinds).
+const SUMMARY_KINDS = ['deposit', 'withdrawal', 'bill_payment', 'commission', 'income']
 // Each record kind maps to its own create permission — no bundled grant.
 const RECORD_KIND_PERMISSION: Record<string, string> = {
   deposit: 'canCreateFinancialServiceDeposit',
@@ -187,6 +190,10 @@ export default function FinancialServicesPage() {
   const [dayCloseDate, setDayCloseDate] = useState(today())
   const [dayClosePreview, setDayClosePreview] = useState<{ id: string; name: string; currency: string; expected: number }[] | null>(null)
   const [dayCloseCounts, setDayCloseCounts] = useState<Record<string, string>>({})
+  const [postAdjustments, setPostAdjustments] = useState(false)
+  const [summaryOpen, setSummaryOpen] = useState(false)
+  const [summarySaving, setSummarySaving] = useState(false)
+  const [summaryForm, setSummaryForm] = useState<{ businessDate: string; floatAccountId: string; providerId: string; notes: string; entries: Record<string, { count: string; amount: string }> }>({ businessDate: today(), floatAccountId: '', providerId: '', notes: '', entries: {} })
   const [dayCloses, setDayCloses] = useState<DayClose[]>([])
   const [commissions, setCommissions] = useState<CommissionRow[]>([])
   const [merchantAccounts, setMerchantAccounts] = useState<any[]>([])
@@ -399,15 +406,53 @@ export default function FinancialServicesPage() {
     setError('')
     try {
       const counts = (dayClosePreview || []).map(f => ({ floatAccountId: f.id, countedBalance: dayCloseCounts[f.id] ?? '' })).filter(c => c.countedBalance !== '')
-      const result = await request('/day-close', post({ businessDate: dayCloseDate, counts }))
+      const result = await request('/day-close', post({ businessDate: dayCloseDate, counts, postAdjustments }))
       const variances = result?.variances || []
       const off = variances.filter((v: any) => v.variance !== null && Math.abs(v.variance) > 0.005)
-      toast({ title: 'Day closed', description: off.length ? `${off.length} float${off.length === 1 ? '' : 's'} show a variance — see below.` : 'All counted floats match the expected balances.', variant: off.length ? 'destructive' : undefined })
+      toast({ title: 'Day closed', description: `${off.length ? `${off.length} float${off.length === 1 ? '' : 's'} showed a variance` : 'All counted floats matched'}${result?.adjustmentsPosted ? ' — variance adjustments posted to the ledger.' : '.'}`, variant: off.length ? 'destructive' : undefined })
       setDayClosePreview(null)
       setDayCloseCounts({})
+      setPostAdjustments(false)
       await loadDayCloses()
     } catch (e) { setError(e instanceof Error ? e.message : 'Unable to close the day.') }
     finally { setSaving(false) }
+  }
+
+  function openSummaryDialog() {
+    setSummaryForm({
+      businessDate: today(),
+      floatAccountId: floatAccounts.find(f => f.active !== false)?.id || '',
+      providerId: '', notes: '', entries: {},
+    })
+    setSummaryOpen(true)
+  }
+
+  function setSummaryEntry(kind: string, field: 'count' | 'amount', value: string) {
+    setSummaryForm(f => ({ ...f, entries: { ...f.entries, [kind]: { count: f.entries[kind]?.count || '', amount: f.entries[kind]?.amount || '', [field]: value } } }))
+  }
+
+  async function submitSummary() {
+    const entries = Object.entries(summaryForm.entries)
+      .map(([kind, v]) => ({ kind, transactionCount: Number(v.count), amount: v.amount }))
+      .filter(e => e.amount !== '' && Number(e.amount) > 0)
+    if (!summaryForm.floatAccountId) { setError('Select the float account these totals belong to.'); return }
+    if (!entries.length) { setError('Enter a total for at least one transaction type.'); return }
+    setSummarySaving(true)
+    setError('')
+    try {
+      const result = await request('/records/summary', post({
+        businessDate: summaryForm.businessDate,
+        floatAccountId: summaryForm.floatAccountId,
+        providerId: summaryForm.providerId || undefined,
+        notes: summaryForm.notes || undefined,
+        entries,
+      }))
+      const n = result?.records?.length || 0
+      toast({ title: 'Day summary recorded', description: `${n} aggregated entr${n === 1 ? 'y' : 'ies'} posted for ${summaryForm.businessDate}.` })
+      setSummaryOpen(false)
+      await load()
+    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to record the summary.') }
+    finally { setSummarySaving(false) }
   }
 
   async function downloadStatement(f: FloatAccount) {
@@ -570,11 +615,11 @@ export default function FinancialServicesPage() {
       ) : loading && !overview ? <div className="flex h-48 items-center justify-center text-muted-foreground">Loading…</div> : <>
         {section === 'overview' && <OverviewSection overview={overview} pendingCount={pendingCount} records={filteredRecords.slice(0, 8)} floats={floatAccounts} livePending={records.filter(r => r.executionMode === 'live' && ['initiating', 'pending'].includes(r.executionStatus || '')).length} canCreateKinds={permittedRecordKinds.map(([k]) => k)} onNewTransaction={openRecordDialog} canPostRecords={canPostRecords} onPostPending={postAllPending} postingAll={postingAll} onPostRecord={canPostRecords ? postRecord : undefined} onSyncExecution={canEditRecord ? syncExecution : undefined} onReverse={canReverse ? askReverse : undefined} />}
         {section === 'providers' && <ProvidersSection providers={providers} canCreate={canCreateProvider} canEdit={canEditProvider} onAdd={() => openProviderDialog()} onEdit={openProviderDialog} onViewActivity={(p: Provider) => navigate(`/tenant/financial-services/transactions?providerId=${p.id}`)} />}
-        {section === 'transactions' && <TransactionsSection records={filteredRecords} providers={providers} filters={filters} setFilters={setFilters} pendingCount={pendingCount} canPostRecords={canPostRecords} onPostPending={postAllPending} postingAll={postingAll} onPostRecord={canPostRecords ? postRecord : undefined} onSyncExecution={canEditRecord ? syncExecution : undefined} onReverse={canReverse ? askReverse : undefined} />}
+        {section === 'transactions' && <TransactionsSection records={filteredRecords} providers={providers} filters={filters} setFilters={setFilters} pendingCount={pendingCount} canPostRecords={canPostRecords} onPostPending={postAllPending} postingAll={postingAll} onPostRecord={canPostRecords ? postRecord : undefined} onSyncExecution={canEditRecord ? syncExecution : undefined} onReverse={canReverse ? askReverse : undefined} canSummary={permittedRecordKinds.length > 0 && floatAccounts.some(f => f.active !== false)} onOpenSummary={openSummaryDialog} />}
         {section === 'customers' && <CustomersSection customers={customers} canCreate={canCreateCustomer} canEdit={canEditCustomer} onAdd={() => openCustomerDialog()} onEdit={openCustomerDialog} onView={viewCustomerTransactions} />}
         {section === 'reconciliation' && <ReconciliationSection reconciliations={reconciliations} providers={providers} recon={recon} setRecon={setRecon} saving={saving} canManage={canCreateRecon} onSave={saveReconciliation} />}
         {section === 'float' && <FloatAccountsSection floats={floatAccounts} canEdit={canEditFloat} onEdit={openFloatDialog} onStatement={canViewFloats && canAccessFeature('financial_services.statements') ? downloadStatement : undefined} />}
-        {section === 'dayclose' && <DayCloseSection preview={dayClosePreview} counts={dayCloseCounts} setCounts={setDayCloseCounts} closes={dayCloses} date={dayCloseDate} onDateChange={previewDayClose} saving={saving} canClose={canCloseDay && canAccessFeature('financial_services.day_close')} onClose={closeDay} />}
+        {section === 'dayclose' && <DayCloseSection preview={dayClosePreview} counts={dayCloseCounts} setCounts={setDayCloseCounts} closes={dayCloses} date={dayCloseDate} onDateChange={previewDayClose} saving={saving} canClose={canCloseDay && canAccessFeature('financial_services.day_close')} onClose={closeDay} postAdjustments={postAdjustments} setPostAdjustments={setPostAdjustments} />}
         {section === 'commissions' && <CommissionsSection rows={commissions} saving={saving} canSettle={canSettleCommissions && canAccessFeature('financial_services.settlements')} onSettle={settleCommissions} />}
       </>}
 
@@ -814,6 +859,59 @@ export default function FinancialServicesPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* End-of-day summary — for agents too busy to key in every transaction */}
+      <Dialog open={summaryOpen} onOpenChange={setSummaryOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>End-of-day summary</DialogTitle>
+            <DialogDescription>
+              Too busy to record each transaction? Enter the day's totals per type — the system posts one aggregated entry per type, so float balances and reports stay accurate without per-customer detail.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5"><Label>Business date</Label><Input type="date" value={summaryForm.businessDate} onChange={e => setSummaryForm(f => ({ ...f, businessDate: e.target.value }))} /></div>
+            <div className="space-y-1.5"><Label>Float account *</Label>
+              <Select value={summaryForm.floatAccountId} onValueChange={v => setSummaryForm(f => ({ ...f, floatAccountId: v }))}>
+                <SelectTrigger><SelectValue placeholder="Select float" /></SelectTrigger>
+                <SelectContent>{floatAccounts.filter(f => f.active !== false).map(f => <SelectItem key={f.id} value={f.id}>{f.name} ({f.currency})</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5"><Label>Provider (optional)</Label>
+              <Select value={summaryForm.providerId || 'none'} onValueChange={v => setSummaryForm(f => ({ ...f, providerId: v === 'none' ? '' : v }))}>
+                <SelectTrigger><SelectValue placeholder="All providers" /></SelectTrigger>
+                <SelectContent><SelectItem value="none">All providers</SelectItem>{providers.map(p => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5"><Label>Note (optional)</Label><Input value={summaryForm.notes} onChange={e => setSummaryForm(f => ({ ...f, notes: e.target.value }))} placeholder="e.g. missed morning rush" /></div>
+          </div>
+          <div className="space-y-2">
+            <Label>Day totals — transactions &amp; amount per type</Label>
+            <div className="rounded-lg border">
+              <Table>
+                <TableHeader><TableRow><TableHead>Type</TableHead><TableHead className="w-32 text-right"># Transactions</TableHead><TableHead className="w-40 text-right">Total amount</TableHead></TableRow></TableHeader>
+                <TableBody>
+                  {SUMMARY_KINDS.filter(k => permittedRecordKinds.some(([pk]) => pk === k)).map(k => {
+                    const entry = summaryForm.entries[k] || { count: '', amount: '' }
+                    return (
+                      <TableRow key={k}>
+                        <TableCell className="text-sm">{KIND_LABELS[k]}</TableCell>
+                        <TableCell><Input className="h-8 text-right" type="number" min="0" step="1" placeholder="0" value={entry.count} onChange={e => setSummaryEntry(k, 'count', e.target.value)} /></TableCell>
+                        <TableCell><Input className="h-8 text-right" type="number" min="0" step="any" placeholder="0.00" value={entry.amount} onChange={e => setSummaryEntry(k, 'amount', e.target.value)} /></TableCell>
+                      </TableRow>
+                    )
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+            <p className="text-xs text-muted-foreground">Amounts are totals in the float's currency. One summary per type per float per day — to fix a mistake, reverse the summary entry first.</p>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setSummaryOpen(false)}>Cancel</Button>
+            <Button onClick={submitSummary} disabled={summarySaving}>{summarySaving ? 'Posting…' : 'Record summary'}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
@@ -998,7 +1096,7 @@ function RecordsTable({ records, showPosting, onPostRecord, onSyncExecution, onR
         {records.map((r: RecordRow) => (
           <TableRow key={r.id} className={r.reversedAt ? 'opacity-60' : undefined}>
             <TableCell className="whitespace-nowrap">{fmtDate(r.businessDate)}</TableCell>
-            <TableCell><div className="font-medium">{r.reference}</div>{r.counterpartyRef && <div className="text-xs text-muted-foreground">{r.counterpartyRef}</div>}{r.description && <div className="max-w-48 truncate text-xs text-muted-foreground">{r.description}</div>}{r.reversedAt && <Badge variant="outline" className="mt-1 border-rose-500/30 bg-rose-500/10 text-[10px] text-rose-600">Reversed</Badge>}{r.reversalOfId && <Badge variant="outline" className="mt-1 border-sky-500/30 bg-sky-500/10 text-[10px] text-sky-600">Reversal</Badge>}</TableCell>
+            <TableCell><div className="font-medium">{r.reference}</div>{r.counterpartyRef && <div className="text-xs text-muted-foreground">{r.counterpartyRef}</div>}{r.description && <div className="max-w-48 truncate text-xs text-muted-foreground">{r.description}</div>}{r.reversedAt && <Badge variant="outline" className="mt-1 border-rose-500/30 bg-rose-500/10 text-[10px] text-rose-600">Reversed</Badge>}{r.reversalOfId && <Badge variant="outline" className="mt-1 border-sky-500/30 bg-sky-500/10 text-[10px] text-sky-600">Reversal</Badge>}{r.entryMode === 'summary' && <Badge variant="outline" className="mt-1 border-amber-500/30 bg-amber-500/10 text-[10px] text-amber-600">Summary{r.transactionCount ? ` ×${r.transactionCount}` : ''}</Badge>}{r.entryMode === 'adjustment' && <Badge variant="outline" className="mt-1 border-violet-500/30 bg-violet-500/10 text-[10px] text-violet-600">Day-close adj.</Badge>}</TableCell>
             <TableCell>{kindBadge(r.kind)}</TableCell>
             <TableCell>{r.providerName || '—'}</TableCell>
             <TableCell className="text-right font-medium">{formatCurrency(Number(r.amount), r.currency)}</TableCell>
@@ -1022,13 +1120,14 @@ function RecordsTable({ records, showPosting, onPostRecord, onSyncExecution, onR
   )
 }
 
-function TransactionsSection({ records, providers, filters, setFilters, pendingCount, canPostRecords, onPostPending, postingAll, onPostRecord, onSyncExecution, onReverse }: any) {
+function TransactionsSection({ records, providers, filters, setFilters, pendingCount, canPostRecords, onPostPending, postingAll, onPostRecord, onSyncExecution, onReverse, canSummary, onOpenSummary }: any) {
   return (
     <Card>
       <CardHeader className="space-y-3">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div><CardTitle className="text-base">Transaction Register</CardTitle><p className="text-sm text-muted-foreground">Every agent banking movement, in transaction and reporting currency.</p></div>
           <div className="flex gap-2">
+            {canSummary && <Button variant="outline" size="sm" onClick={onOpenSummary}><ReceiptText className="mr-1.5 h-4 w-4" />Day summary</Button>}
             {canPostRecords && pendingCount > 0 && <Button variant="outline" size="sm" onClick={onPostPending} disabled={postingAll}><Landmark className="mr-1.5 h-4 w-4" />{postingAll ? 'Posting…' : `Post ${pendingCount} pending`}</Button>}
           </div>
         </div>
@@ -1198,7 +1297,7 @@ function FloatAccountsSection({ floats, canEdit, onEdit, onStatement }: any) {
     </Card>
   )
 }
-function DayCloseSection({ preview, counts, setCounts, closes, date, onDateChange, saving, canClose, onClose }: any) {
+function DayCloseSection({ preview, counts, setCounts, closes, date, onDateChange, saving, canClose, onClose, postAdjustments, setPostAdjustments }: any) {
   return (
     <div className="grid gap-4 lg:grid-cols-3">
       <Card className="lg:col-span-1">
@@ -1224,7 +1323,15 @@ function DayCloseSection({ preview, counts, setCounts, closes, date, onDateChang
               })}
             </div>
           )}
-          {canClose && preview !== null && preview.length > 0 && <Button className="w-full" onClick={onClose} disabled={saving}>{saving ? 'Closing…' : 'Close this day'}</Button>}
+          {canClose && preview !== null && preview.length > 0 && (
+            <div className="space-y-2">
+              <label className="flex items-start gap-2 text-xs text-muted-foreground cursor-pointer">
+                <input type="checkbox" className="mt-0.5" checked={postAdjustments} onChange={e => setPostAdjustments(e.target.checked)} />
+                <span>Post variance adjustments — bring each float's books in line with the physical count (surplus → income, shortage → expense).</span>
+              </label>
+              <Button className="w-full" onClick={onClose} disabled={saving}>{saving ? 'Closing…' : 'Close this day'}</Button>
+            </div>
+          )}
           {!canClose && <p className="text-xs text-muted-foreground">Closing requires the accounts permission and the day-close feature.</p>}
         </CardContent>
       </Card>

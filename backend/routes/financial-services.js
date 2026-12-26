@@ -774,6 +774,124 @@ router.post('/records', requireRecordKindPermission, async (req, res) => {
   } catch (e) { if (e.code === 'P2010' && e.meta?.code === '23505') return res.status(409).json({ error: 'This reference already exists.' }); fail(res, e); }
 });
 
+// ---------- End-of-day summary entries ----------
+// Busy agents often can't key in every transaction. This records the day's
+// totals per kind as ONE aggregated register row (entryMode='summary' with
+// transactionCount), so float balances, reports and journals stay truthful
+// without fake per-customer rows. One summary per float+kind+day is enforced
+// by a partial unique index — reverse it before re-entering.
+const summaryKinds = ['deposit', 'withdrawal', 'bill_payment', 'commission', 'income'];
+
+router.post('/records/summary', async (req, res) => {
+  try {
+    const s = await branchScope(req);
+    const { businessDate, floatAccountId, providerId } = req.body || {};
+    const entries = Array.isArray(req.body?.entries) ? req.body.entries : [];
+    if (!entries.length) throw bad('Add at least one kind total to summarize.');
+    if (entries.length > 10) throw bad('Too many entries — summarize up to 10 kinds per call.');
+    const day = date(businessDate);
+    if (!floatAccountId) throw bad('Select the float account these totals belong to.');
+
+    // Permission: the caller needs the create permission for EVERY kind summed.
+    const effective = new Set(await resolveReqPermissions(req));
+    for (const e of entries) {
+      const k = String(e?.kind || '');
+      if (!summaryKinds.includes(k)) throw bad(`"${k || 'unknown'}" cannot be summarized — use single transactions for transfers and expenses.`);
+      const perm = recordKindPermissions[k];
+      if (!effective.has(perm) && !effective.has('*')) {
+        return res.status(403).json({ message: 'Permission denied', required: perm });
+      }
+    }
+    // Duplicate kinds in one call would race the unique index — merge first.
+    const merged = new Map();
+    for (const e of entries) {
+      const k = String(e.kind);
+      const count = Number(e.transactionCount);
+      const total = amount(e.amount);
+      if (!Number.isInteger(count) || count < 1 || count > 100000) throw bad(`Enter a valid transaction count for ${k}.`);
+      const prev = merged.get(k) || { kind: k, transactionCount: 0, amount: new Prisma.Decimal(0) };
+      prev.transactionCount += count;
+      prev.amount = prev.amount.plus(total);
+      merged.set(k, prev);
+    }
+
+    const floats = await prisma.$queryRaw`SELECT * FROM financial_service_float_accounts WHERE id = ${floatAccountId} AND "tenantId" = ${s.tenantId} AND ${branchCond('', s)} AND active = TRUE`;
+    if (!floats.length) throw bad('Select an active float account for this branch.');
+    const floatAccount = floats[0];
+    let provider = null;
+    if (providerId) {
+      const providers = await prisma.$queryRaw`SELECT * FROM financial_service_providers WHERE id = ${providerId} AND "tenantId" = ${s.tenantId} AND ${branchCond('', s)} AND active = TRUE`;
+      if (!providers.length) throw bad('Select an active provider for this branch.');
+      provider = providers[0];
+    }
+
+    // Summaries are recorded in the float's own currency — the agent's daily
+    // totals are counted in the money they physically hold.
+    const reporting = currency(floatAccount.currency);
+    const note = String(req.body?.notes || '').trim().slice(0, 300) || null;
+    const created = [];
+
+    await prisma.$transaction(async tx => {
+      for (const entry of merged.values()) {
+        const kind = entry.kind;
+        const converted = entry.amount.toDecimalPlaces(6, Prisma.Decimal.ROUND_HALF_UP);
+        const id = randomUUID();
+        const reference = `EOD-${day}-${kind}-${floatAccount.id.slice(0, 8)}`.slice(0, 64);
+        const description = `End-of-day summary: ${entry.transactionCount} ${kind.replace('_', ' ')} transaction${entry.transactionCount === 1 ? '' : 's'}${note ? ` — ${note}` : ''}`;
+
+        // Same overdraw guard as single records, evaluated against the float's
+        // live balance inside this transaction (earlier summary rows included).
+        const locked = await tx.$queryRaw`SELECT network, currency, "openingBalance" FROM financial_service_float_accounts WHERE id = ${floatAccount.id} FOR UPDATE`;
+        const fnet = locked[0]?.network || floatAccount.network;
+        if (floatMovementSign(kind, fnet, 'manual') < 0 && sameCurrency(locked[0]?.currency || floatAccount.currency, reporting)) {
+          const move = await tx.$queryRaw`SELECT kind, "executionMode", COALESCE(SUM(CASE WHEN "reversalOfId" IS NOT NULL THEN -"reportAmount" ELSE "reportAmount" END),0)::float AS amount
+            FROM financial_service_records
+            WHERE "tenantId" = ${s.tenantId} AND "floatAccountId" = ${floatAccount.id} AND "reportCurrency" = ${reporting}
+            GROUP BY kind, "executionMode"`;
+          let balance = Number(locked[0]?.openingBalance || 0);
+          for (const m of move) balance += floatMovementSign(m.kind, fnet, m.executionMode) * (Number(m.amount) || 0);
+          const available = roundMoney(balance);
+          const required = roundMoney(converted.toNumber());
+          if (required > available + 0.005) {
+            throw bad(`${floatAccount.name} has insufficient float for the ${kind} summary — available ${available}, required ${required}.`);
+          }
+        }
+        // Daily limits count summary totals the same as single records.
+        if (req.tenantFeatures?.has('financial_services.limits')) {
+          for (const [column, idValue, label, cap] of [
+            ['"providerId"', provider?.id, provider?.name, provider?.dailyLimit],
+            ['"floatAccountId"', floatAccount.id, floatAccount.name, floatAccount.dailyLimit],
+          ]) {
+            const capNum = Number(cap);
+            if (!idValue || !Number.isFinite(capNum) || capNum <= 0) continue;
+            const usedRows = await tx.$queryRaw`SELECT COALESCE(SUM(CASE WHEN "reversalOfId" IS NOT NULL THEN -"reportAmount" ELSE "reportAmount" END),0)::float AS total
+              FROM financial_service_records
+              WHERE "tenantId" = ${s.tenantId} AND "businessDate" = ${day}::date AND "reportCurrency" = ${reporting} AND ${Prisma.raw(column)} = ${idValue}`;
+            const projected = roundMoney((Number(usedRows[0]?.total) || 0) + converted.toNumber());
+            if (projected > capNum + 0.005) {
+              throw bad(`${label} has reached its daily limit — ${capNum} ${reporting} allowed, ${roundMoney(Number(usedRows[0]?.total) || 0)} already used on ${day}.`);
+            }
+          }
+        }
+
+        await tx.$executeRaw`INSERT INTO financial_service_records (id,"tenantId","branchId","providerId","userId",reference,kind,"businessDate",currency,amount,"reportCurrency","exchangeRate","rateDate","reportAmount",description,"sourceReference","counterpartyRef","customerId","customerName","commissionAmount","chargeAmount","floatAccountId","executionMode","executionStatus","entryMode","transactionCount") VALUES (${id},${s.tenantId},${s.branchId},${provider?.id || null},${req.user.id},${reference},${kind},${day}::date,${reporting},${converted.toFixed(6)}::numeric,${reporting},1::numeric,${day}::date,${converted.toFixed(6)}::numeric,${description},${null},${null},${null},${null},${null},${null},${floatAccount.id},'manual',NULL,'summary',${entry.transactionCount})`;
+
+        const record = { id, kind, businessDate: day, reportCurrency: reporting, reportAmount: converted.toNumber(), reference, description };
+        const posting = await autoPostFinancialServiceRecord(tx, { tenantId: s.tenantId, branchId: s.branchId, userId: req.user.id, record });
+        if (posting.journalId || posting.postingStatus !== 'unposted') {
+          await tx.$executeRaw`UPDATE financial_service_records SET "postingStatus" = ${posting.postingStatus}, "journalId" = ${posting.journalId}, "postedAt" = ${posting.postingStatus === 'posted' ? new Date() : null}, "postedBy" = ${posting.postingStatus === 'posted' ? req.user.id : null} WHERE id = ${id}`;
+        }
+        created.push({ id, kind, transactionCount: entry.transactionCount, reportAmount: converted.toNumber(), reference, postingStatus: posting.postingStatus });
+      }
+    });
+
+    res.status(201).json({ businessDate: day, floatAccountId: floatAccount.id, records: created });
+  } catch (e) {
+    if (e.code === 'P2010' && e.meta?.code === '23505') return res.status(409).json({ error: 'A summary for this float, kind and date already exists — reverse it first to re-enter.' });
+    fail(res, e);
+  }
+});
+
 // Manual status refresh for live records — polls the provider and posts the
 // journal once the provider confirms success.
 router.post('/records/:id/sync-execution', requirePermission('canEditFinancialServiceRecord'), async (req, res) => {
@@ -984,9 +1102,33 @@ router.post('/day-close', requireFeature('financial_services.day_close'), requir
       const counted = countedRaw === undefined || countedRaw === null || countedRaw === '' ? null : Number(nonNegativeAmount(countedRaw));
       return { floatAccountId: f.id, name: f.name, expected: f.expected, counted, variance: counted === null ? null : roundMoney(counted - f.expected) };
     });
+    const postAdjustments = req.body?.postAdjustments === true;
     const id = randomUUID();
-    await prisma.$executeRaw`INSERT INTO financial_service_day_closes (id,"tenantId","branchId","businessDate",status,counts,expected,variances,notes,"createdBy") VALUES (${id},${s.tenantId},${s.branchId},${day}::date,'closed',${JSON.stringify(counts)}::jsonb,${JSON.stringify(expected)}::jsonb,${JSON.stringify(variances)}::jsonb,${req.body?.notes || null},${req.user.id})`;
-    res.status(201).json({ id, businessDate: day, variances });
+    await prisma.$transaction(async tx => {
+      // Optional: bring each float's register in line with the physical count.
+      // Surplus posts as 'income', shortage as 'expense' — the variance stays
+      // visible in the close record AND the books get an explicit adjustment
+      // entry instead of a silently overwritten balance.
+      if (postAdjustments) {
+        for (const v of variances) {
+          if (v.variance === null || Math.abs(v.variance) <= 0.005) continue;
+          const float = expected.find(f => f.id === v.floatAccountId);
+          const adjKind = v.variance > 0 ? 'income' : 'expense';
+          const adjAmount = new Prisma.Decimal(Math.abs(v.variance).toFixed(6));
+          const adjId = randomUUID();
+          const adjRef = `DC-${day}-${(s.branchId || 'all').slice(0, 8)}-${v.floatAccountId.slice(0, 8)}`.slice(0, 64);
+          const adjDesc = `Day-close variance adjustment for ${day} — counted ${v.counted}, expected ${v.expected} (${float?.name || 'float'})`;
+          await tx.$executeRaw`INSERT INTO financial_service_records (id,"tenantId","branchId","providerId","userId",reference,kind,"businessDate",currency,amount,"reportCurrency","exchangeRate","rateDate","reportAmount",description,"sourceReference","counterpartyRef","customerId","customerName","commissionAmount","chargeAmount","floatAccountId","executionMode","executionStatus","entryMode","transactionCount") VALUES (${adjId},${s.tenantId},${s.branchId},${null},${req.user.id},${adjRef},${adjKind},${day}::date,${float.currency},${adjAmount.toFixed(6)}::numeric,${float.currency},1::numeric,${day}::date,${adjAmount.toFixed(6)}::numeric,${adjDesc},${null},${null},${null},${null},${null},${null},${v.floatAccountId},'manual',NULL,'adjustment',NULL)`;
+          const record = { id: adjId, kind: adjKind, businessDate: day, reportCurrency: float.currency, reportAmount: adjAmount.toNumber(), reference: adjRef, description: adjDesc };
+          const posting = await autoPostFinancialServiceRecord(tx, { tenantId: s.tenantId, branchId: s.branchId, userId: req.user.id, record });
+          if (posting.journalId || posting.postingStatus !== 'unposted') {
+            await tx.$executeRaw`UPDATE financial_service_records SET "postingStatus" = ${posting.postingStatus}, "journalId" = ${posting.journalId}, "postedAt" = ${posting.postingStatus === 'posted' ? new Date() : null}, "postedBy" = ${posting.postingStatus === 'posted' ? req.user.id : null} WHERE id = ${adjId}`;
+          }
+        }
+      }
+      await tx.$executeRaw`INSERT INTO financial_service_day_closes (id,"tenantId","branchId","businessDate",status,counts,expected,variances,notes,"createdBy") VALUES (${id},${s.tenantId},${s.branchId},${day}::date,'closed',${JSON.stringify(counts)}::jsonb,${JSON.stringify(expected)}::jsonb,${JSON.stringify(variances)}::jsonb,${req.body?.notes || null},${req.user.id})`;
+    }, { timeout: 30000 });
+    res.status(201).json({ id, businessDate: day, variances, adjustmentsPosted: postAdjustments });
   } catch (e) { fail(res, e); }
 });
 

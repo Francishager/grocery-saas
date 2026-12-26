@@ -46,6 +46,13 @@ try {
   await prisma.$executeRawUnsafe(`ALTER TABLE financial_service_records ADD COLUMN IF NOT EXISTS "commissionSettledAt" TIMESTAMP(3)`);
   await prisma.$executeRawUnsafe(`ALTER TABLE financial_service_records ADD COLUMN IF NOT EXISTS "commissionSettledBy" TEXT`);
   await prisma.$executeRawUnsafe(`ALTER TABLE financial_service_providers ADD COLUMN IF NOT EXISTS "dailyLimit" NUMERIC(24,6)`);
+  // Tiered capture: 'single' = one recorded transaction, 'summary' = end-of-day
+  // aggregate (transactionCount transactions totalling reportAmount),
+  // 'adjustment' = day-close variance posted against the counted balance.
+  await prisma.$executeRawUnsafe(`ALTER TABLE financial_service_records ADD COLUMN IF NOT EXISTS "entryMode" TEXT NOT NULL DEFAULT 'single'`);
+  await prisma.$executeRawUnsafe(`ALTER TABLE financial_service_records ADD COLUMN IF NOT EXISTS "transactionCount" INTEGER`);
+  // One summary per float+kind+day so busy agents can't double-count a batch.
+  await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS financial_service_records_summary_uniq ON financial_service_records ("tenantId", "floatAccountId", kind, "businessDate") WHERE "entryMode" = 'summary'`);
   await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS financial_service_day_closes (
     id TEXT PRIMARY KEY, "tenantId" TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
     "branchId" TEXT REFERENCES branches(id) ON DELETE SET NULL,

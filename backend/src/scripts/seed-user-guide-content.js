@@ -123,8 +123,8 @@ const TYPE_STEPS = {
   ],
   financial_services: [
     ['Register your float accounts', 'Float Accounts are your source of truth until live provider rails are connected. Register each MoMo/bank float with its REAL current balance as the opening balance — transactions adjust it automatically and overdraws are blocked.'],
-    ['Record customer transactions', 'Deposits, withdrawals, bill payments, and commissions all move through Financial Services → Transactions. Each one adjusts the linked float and posts to the books.'],
-    ['Run day close daily', 'Day Close compares expected float balances against what you physically count — investigate variances before they compound. Export float statements (CSV) for reconciliation.'],
+    ['Record customer transactions', 'Deposits, withdrawals, bill payments, and commissions all move through Financial Services → Transactions. Each one adjusts the linked float and posts to the books. Record same-day where possible and backdate (business date) when entry happens later — never skip a transaction entirely.'],
+    ['Run day close daily', 'Day Close compares expected float balances against what you physically count. If you used the day summary, the expected figures already include the day\'s totals. Tick "Post variance adjustments" to bring each float\'s books in line with the physical count — surplus posts as income, shortage as expense, and the variance stays on record for investigation.'],
   ],
   salon_spa: [
     ['List your services and packages', 'Add services (cut, colour, massage) with prices and durations. Packages bundle multiple sessions at a set price for regulars.'],
@@ -158,6 +158,17 @@ const TYPE_STEPS = {
   ],
 };
 
+// Extra walkthrough steps appended AFTER the standard closing steps, so they get
+// fresh stepNumbers and never renumber (and duplicate) existing seeded steps.
+const EXTRA_TENANT_STEPS = {
+  financial_services: [
+    ['Busy day? Record an end-of-day summary', 'When it is too crazy to key in every transaction, open Transactions → "Day summary" at close: enter the transaction COUNT and TOTAL per type for the float. The system posts one aggregated entry per type, so float balances, reports and the ledger stay accurate — without 50 fake customer rows. One summary per type per float per day; reverse it first if you need to correct it.'],
+    ['Fix a mistaken summary', 'Summary entries cannot be edited — that is deliberate, so the audit trail stays clean. In the Transaction Register, use Reverse on the summary row (it posts a mirror entry), then record a corrected summary or the individual transactions.'],
+    ['When the float does not match the provider statement', 'Work the checklist: unposted records waiting in the register? a summary AND single entries covering the same transactions (double-count)? wrong opening balance? then run Provider Reconciliation with the provider\'s statement totals to quantify the gap.'],
+    ['Understand what "Cash at Hand" means here', 'Each float\'s balance = opening balance + every recorded movement. Deposits/withdrawals flip direction automatically depending on the network (digital vs cash) and execution mode — check the Float Accounts list for the live expected balance before you count physically at day close.'],
+  ],
+};
+
 function tenantSteps(type) {
   const noun = ITEM_NOUN[type.slug] || 'products or services';
   const steps = [
@@ -168,6 +179,7 @@ function tenantSteps(type) {
     ['Add your customers and suppliers', 'Open Customers and Suppliers to record the people you buy from and sell to. Customer records unlock credit sales, invoices, and purchase history; supplier records track what you owe them.'],
     ['Close your day and read the reports', 'At close of business, open the Daily Business Report: check sales by payment method, cash at hand, expenses, and any variance against what is physically in the till. Then explore Reports for trends — sales, stock, and profit over time.'],
     ['Invite your team with the right permissions', 'Go to Staff to add team members. Assign each a role and fine-tune permissions — cashiers need sales access, managers need reports, and only owners should see accounting. Staff get login credentials by email.'],
+    ...(EXTRA_TENANT_STEPS[type.slug] || []).map(([title, description]) => [title, description]),
   ];
   return steps.map(([title, description], i) => ({
     category: type.slug,
@@ -222,6 +234,49 @@ const ADMIN_STEPS = [
   { category: 'admin_support', stepNumber: 4, audience: 'admin', businessType: null,
     title: 'When to escalate vs fix',
     description: 'Config issues (features, permissions, trading hours, tax) you can fix directly. Data corruption, failed migrations, or billing disputes escalate to engineering/finance with the tenant ID, user email, and exact steps to reproduce.' },
+  { category: 'admin_support', stepNumber: 5, audience: 'admin', businessType: null,
+    title: 'Agent says "I didn\'t record today\'s transactions"',
+    description: 'FS fix: have them open Transactions → "Day summary" and enter the count + total per type for the float — one aggregated entry per kind keeps balances and reports truthful. If they only know the physical closing balance, they can instead count at Day Close and tick "Post variance adjustments" — books align to reality and the unexplained variance stays visible for investigation. Train agents to prefer summary over skipping.' },
+  { category: 'admin_support', stepNumber: 6, audience: 'admin', businessType: null,
+    title: 'Float balance doesn\'t match the provider statement',
+    description: 'FS checklist in order: (1) unposted records still sitting in the register, (2) a summary entry AND single entries covering the same transactions — double-count, reverse the summary, (3) wrong openingBalance on the float (re-register or post an adjustment), (4) records in a different currency than the float — they are ignored by design. Then run Provider Reconciliation with the provider\'s statement totals to quantify the remaining gap.' },
+  { category: 'admin_support', stepNumber: 7, audience: 'admin', businessType: null,
+    title: 'Summary or adjustment needs correcting',
+    description: 'FS records are never edited — use Reverse in the Transaction Register, which posts a mirror entry and keeps the audit trail. A reversed day-close adjustment leaves the day closed; if the count was wrong, the correction is a new record dated the day it is discovered, not a rewrite of history.' },
+  { category: 'admin_support', stepNumber: 8, audience: 'admin', businessType: null,
+    title: 'Agent can\'t see the Day summary button or a float',
+    description: 'FS permissions: the summary button needs the same per-kind create permissions as single records (canCreateFinancialServiceDeposit etc.) and an active float account. Missing floats usually means financial_services.float_accounts is off on their plan, or the float belongs to another branch — check Features and branch assignment first.' },
+];
+
+// Content revisions for steps that were already seeded — applied as updates so
+// existing deployments pick up improved wording without duplicating steps.
+const UPDATES = [
+  {
+    match: { audience: 'tenant', category: 'financial_services', businessType: 'financial_services', stepNumber: 5 },
+    set: {
+      description: 'Deposits, withdrawals, bill payments, and commissions all move through Financial Services → Transactions. Each one adjusts the linked float and posts to the books. Record same-day where possible and backdate (business date) when entry happens later — never skip a transaction entirely.',
+    },
+  },
+  {
+    match: { audience: 'tenant', category: 'financial_services', businessType: 'financial_services', stepNumber: 6 },
+    set: {
+      description: 'Day Close compares expected float balances against what you physically count. If you used the day summary, the expected figures already include the day\'s totals. Tick "Post variance adjustments" to bring each float\'s books in line with the physical count — surplus posts as income, shortage as expense, and the variance stays on record for investigation.',
+    },
+  },
+  {
+    match: { audience: 'admin', category: 'admin_plans_features', businessType: null, stepNumber: 4 },
+    set: {
+      title: 'Financial services demo path',
+      description: 'For FS clients demo in this order: register a float account with the REAL current balance as opening balance (no live provider rails yet — the register is the source of truth), record a deposit and a withdrawal, show the float balance move, then show Transactions → "Day summary" for busy days and Day Close with "Post variance adjustments" for end-of-day reconciliation. This is the money module — be precise about expected vs counted.',
+    },
+  },
+  {
+    match: { audience: 'admin', category: 'admin_type_walkthrough', businessType: 'financial_services', stepNumber: TYPES.findIndex(t => t.slug === 'financial_services') + 1 },
+    set: {
+      title: 'Demoing Financial Services: what to show',
+      description: 'Demo float accounts FIRST with a real opening balance, then deposits/withdrawals moving the float, then the "Day summary" option for agents too busy to record every transaction, and finish with Day Close — expected vs counted plus optional variance adjustments. Emphasize the register is the source of truth until live rails connect.',
+    },
+  },
 ];
 
 // Per-type trainee steps: how the admin should demo/train each business type.
@@ -283,7 +338,21 @@ async function main() {
     seen.add(key);
     created++;
   }
-  console.log(`User guide seed complete: ${created} created, ${skipped} already existed (${steps.length} total).`);
+  let updated = 0;
+  for (const u of UPDATES) {
+    const { match, set } = u;
+    const res = await prisma.userGuideStep.updateMany({
+      where: {
+        audience: match.audience,
+        category: match.category,
+        businessType: match.businessType ?? null,
+        stepNumber: match.stepNumber,
+      },
+      data: set,
+    });
+    updated += res.count;
+  }
+  console.log(`User guide seed complete: ${created} created, ${skipped} already existed, ${updated} updated (${steps.length} total).`);
 }
 
 main()
