@@ -1964,21 +1964,23 @@ export interface UserGuideStep {
   description: string;
   imageUrl: string | null;
   imagePublicId: string | null;
+  businessType: string | null;
+  audience: 'tenant' | 'admin';
   createdAt: string;
   updatedAt: string;
 }
 
 export const userGuideApi = {
-  list: (category?: string) =>
-    api.get<UserGuideStep[]>('/api/user-guide', { params: { category } }),
+  list: (params?: { category?: string; audience?: 'tenant' | 'admin'; businessType?: string }) =>
+    api.get<UserGuideStep[]>('/api/user-guide', { params }),
 
-  grouped: () =>
-    api.get<Record<string, UserGuideStep[]>>('/api/user-guide/grouped'),
+  grouped: (params?: { audience?: 'tenant' | 'admin'; businessType?: string }) =>
+    api.get<Record<string, UserGuideStep[]>>('/api/user-guide/grouped', { params }),
 
-  create: (data: { category: string; stepNumber?: number; title: string; description: string }) =>
+  create: (data: { category: string; stepNumber?: number; title: string; description: string; businessType?: string | null; audience?: 'tenant' | 'admin' }) =>
     api.post<{ message: string; step: UserGuideStep }>('/api/user-guide', { body: data }),
 
-  update: (id: string, data: Partial<{ category: string; stepNumber: number; title: string; description: string; imageUrl: string | null; imagePublicId: string | null }>) =>
+  update: (id: string, data: Partial<{ category: string; stepNumber: number; title: string; description: string; imageUrl: string | null; imagePublicId: string | null; businessType: string | null; audience: 'tenant' | 'admin' }>) =>
     api.put<{ message: string; step: UserGuideStep }>(`/api/user-guide/${id}`, { body: data }),
 
   delete: (id: string) =>

@@ -7055,16 +7055,19 @@ model TaxPayment {
 
 model UserGuideStep {
   id            String   @id @default(cuid())
-  category      String // e.g. "sales", "inventory", "branches", "staff"
+  category      String // e.g. "sales", "inventory", "branches", "staff", or a business-type slug
   stepNumber    Int // order within category
   title         String
   description   String
   imageUrl      String? // Uploaded image URL
   imagePublicId String? // Uploaded image identifier for deletion
+  businessType  String? // null = shown to every business type; otherwise tenant.businessType slug
+  audience      String   @default("tenant") // "tenant" = business users, "admin" = SaaS admin trainee guide
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
   @@index([category, stepNumber])
+  @@index([audience, businessType])
   @@map("user_guide_steps")
 }
 

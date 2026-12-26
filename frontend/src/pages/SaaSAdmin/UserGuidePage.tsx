@@ -3,32 +3,22 @@ import { useState, useEffect, useRef } from 'react'
 import { userGuideApi, type UserGuideStep } from '@/lib/api'
 import { Plus, Trash2, Upload, X, Image as ImageIcon, ChevronDown, ChevronRight, Pencil, Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { BUSINESS_TYPES, businessTypeLabel, guideCategoryInfo, TENANT_GUIDE_CATEGORIES, ADMIN_GUIDE_CATEGORIES } from '@/lib/guideCategories'
 
 const CATEGORY_INFO: Record<string, { label: string; icon: string; description: string }> = {
-  dashboard:      { label: 'Dashboard',           icon: '📊', description: 'Your business command center' },
-  inventory:      { label: 'Inventory Management', icon: '📦', description: 'Track products, services, and rentals' },
-  sales:          { label: 'Sales Management',    icon: '💰', description: 'Record and track transactions' },
-  accounting:     { label: 'Accounting',          icon: '🧮', description: 'Financial management and bookkeeping' },
-  receivables:    { label: 'Receivables',         icon: '🧾', description: 'Track money owed to you' },
-  payables:       { label: 'Payables',            icon: '📄', description: 'Track money you owe suppliers' },
-  reports:        { label: 'Reports & Analytics', icon: '📈', description: 'Understand your business performance' },
-  fuel:           { label: 'Fuel Station',       icon: '⛽', description: 'Manage fuel pump operations' },
-  restaurant:     { label: 'Restaurant',          icon: '🍽️', description: 'Manage restaurant operations' },
-  manufacturing:  { label: 'Manufacturing',      icon: '🏭', description: 'Track production processes' },
-  agriculture:    { label: 'Agriculture',         icon: '🌾', description: 'Manage farm operations' },
-  service:        { label: 'Service Management',  icon: '🔧', description: 'Track service appointments and work orders' },
-  staff:          { label: 'Staff & Roles',       icon: '👥', description: 'Manage your team and permissions' },
-  branches:       { label: 'Branches',            icon: '🏢', description: 'Multi-location management' },
-  settings:       { label: 'Settings',            icon: '⚙️', description: 'Configure your platform' },
-  subscription:   { label: 'Subscription & Plans', icon: '💎', description: 'Manage your subscription' },
-  offline:        { label: 'Offline Mode',        icon: '📴', description: 'Work without internet' },
+  ...TENANT_GUIDE_CATEGORIES,
+  ...ADMIN_GUIDE_CATEGORIES,
 }
 
 const CATEGORIES = Object.keys(CATEGORY_INFO)
 
+type GuideAudience = 'tenant' | 'admin'
+
 export default function UserGuidePage() {
   const [steps, setSteps] = useState<UserGuideStep[]>([])
   const [loading, setLoading] = useState(true)
+  const [audience, setAudience] = useState<GuideAudience>('tenant')
+  const [businessTypeFilter, setBusinessTypeFilter] = useState('')
   const [expandedCategory, setExpandedCategory] = useState<string | null>(null)
   const [showAddModal, setShowAddModal] = useState(false)
   const [addModalCategory, setAddModalCategory] = useState<string>('')
@@ -37,12 +27,15 @@ export default function UserGuidePage() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [pendingUploadId, setPendingUploadId] = useState<string | null>(null)
 
-  useEffect(() => { fetchSteps() }, [])
+  useEffect(() => { fetchSteps() }, [audience, businessTypeFilter])
 
   async function fetchSteps() {
     try {
       setLoading(true)
-      const data = await userGuideApi.list()
+      const data = await userGuideApi.list({
+        audience,
+        ...(businessTypeFilter ? { businessType: businessTypeFilter } : {}),
+      })
       setSteps(data)
     } catch (err) {
       console.error('Failed to load guide steps:', err)
@@ -57,7 +50,7 @@ export default function UserGuidePage() {
     return acc
   }, {})
 
-  const sortedCategories = CATEGORIES
+  const sortedCategories = [...new Set([...CATEGORIES, ...Object.keys(grouped)])]
 
   function getNextStepNumber(category: string) {
     const existing = grouped[category] || []
@@ -116,7 +109,11 @@ export default function UserGuidePage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold">User Guide Management</h1>
-          <p className="text-sm text-muted-foreground mt-1">Manage step-by-step guides with images for tenant users</p>
+          <p className="text-sm text-muted-foreground mt-1">
+            {audience === 'admin'
+              ? 'SaaS admin trainee guide — steps for onboarding and supporting clients'
+              : 'Step-by-step guides with images for tenant users, scoped by business type'}
+          </p>
         </div>
         <button
           onClick={() => { setAddModalCategory(''); setShowAddModal(true) }}
@@ -125,6 +122,41 @@ export default function UserGuidePage() {
           <Plus className="h-4 w-4" />
           Add Step
         </button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex rounded-lg border border-gray-200 overflow-hidden">
+          {(['tenant', 'admin'] as GuideAudience[]).map(a => (
+            <button
+              key={a}
+              onClick={() => { setAudience(a); setExpandedCategory(null) }}
+              className={cn(
+                'px-4 py-2 text-sm font-medium transition',
+                audience === a ? 'bg-blue-600 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'
+              )}
+            >
+              {a === 'tenant' ? 'Tenant Guide' : 'Admin Trainee Guide'}
+            </button>
+          ))}
+        </div>
+        <select
+          value={businessTypeFilter}
+          onChange={e => setBusinessTypeFilter(e.target.value)}
+          className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+        >
+          <option value="">All business types</option>
+          {BUSINESS_TYPES.map(t => (
+            <option key={t.value} value={t.value}>{t.label}</option>
+          ))}
+        </select>
+        {businessTypeFilter && (
+          <button
+            onClick={() => setBusinessTypeFilter('')}
+            className="text-sm text-blue-600 hover:underline"
+          >
+            Clear filter
+          </button>
+        )}
       </div>
 
       <input
@@ -232,9 +264,17 @@ export default function UserGuidePage() {
 
                         {/* Content section */}
                         <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 mb-1">
+                          <div className="flex items-center gap-2 mb-1 flex-wrap">
                             <span className="text-xs font-medium text-blue-600">Step {step.stepNumber}</span>
                             <h4 className="font-medium text-sm text-gray-900">{step.title}</h4>
+                            <span className={cn(
+                              'text-[10px] px-1.5 py-0.5 rounded-full font-medium',
+                              step.businessType
+                                ? 'bg-purple-100 text-purple-700'
+                                : 'bg-gray-100 text-gray-500'
+                            )}>
+                              {businessTypeLabel(step.businessType)}
+                            </span>
                           </div>
                           <p className="text-sm text-gray-600 line-clamp-2">{step.description}</p>
                           {step.imageUrl && (
@@ -279,9 +319,10 @@ export default function UserGuidePage() {
       {(showAddModal || editingStep) && (
         <StepModal
           step={editingStep}
-          categories={CATEGORIES}
+          categories={audience === 'admin' ? Object.keys(ADMIN_GUIDE_CATEGORIES) : Object.keys(TENANT_GUIDE_CATEGORIES)}
           existingCategories={sortedCategories}
           defaultCategory={addModalCategory}
+          defaultAudience={audience}
           defaultStepNumber={addModalCategory ? getNextStepNumber(addModalCategory) : 1}
           onClose={() => { setShowAddModal(false); setEditingStep(null); setAddModalCategory('') }}
           onSaved={(step, isNew) => {
@@ -305,6 +346,7 @@ function StepModal({
   categories,
   existingCategories,
   defaultCategory = '',
+  defaultAudience = 'tenant',
   defaultStepNumber = 1,
   onClose,
   onSaved,
@@ -313,6 +355,7 @@ function StepModal({
   categories: string[]
   existingCategories: string[]
   defaultCategory?: string
+  defaultAudience?: GuideAudience
   defaultStepNumber?: number
   onClose: () => void
   onSaved: (step: UserGuideStep, isNew: boolean) => void
@@ -321,6 +364,8 @@ function StepModal({
   const [stepNumber, setStepNumber] = useState(step?.stepNumber || defaultStepNumber)
   const [title, setTitle] = useState(step?.title || '')
   const [description, setDescription] = useState(step?.description || '')
+  const [businessType, setBusinessType] = useState(step?.businessType || '')
+  const [audience, setAudience] = useState<GuideAudience>(step?.audience || defaultAudience)
   const [imageFile, setImageFile] = useState<File | null>(null)
   const [imagePreview, setImagePreview] = useState<string | null>(step?.imageUrl || null)
   const [saving, setSaving] = useState(false)
@@ -347,11 +392,19 @@ function StepModal({
     setError('')
     try {
       let savedStep: UserGuideStep
+      const payload = {
+        category,
+        stepNumber,
+        title,
+        description,
+        businessType: businessType || null,
+        audience,
+      }
       if (step) {
-        const result = await userGuideApi.update(step.id, { category, stepNumber, title, description })
+        const result = await userGuideApi.update(step.id, payload)
         savedStep = result.step
       } else {
-        const result = await userGuideApi.create({ category, stepNumber, title, description })
+        const result = await userGuideApi.create(payload)
         savedStep = result.step
       }
       // Upload image if one was selected
@@ -393,6 +446,33 @@ function StepModal({
                 </option>
               ))}
             </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Audience</label>
+              <select
+                value={audience}
+                onChange={e => setAudience(e.target.value as GuideAudience)}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+              >
+                <option value="tenant">Tenant users</option>
+                <option value="admin">SaaS admin trainee</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Applies to</label>
+              <select
+                value={businessType}
+                onChange={e => setBusinessType(e.target.value)}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+              >
+                <option value="">All business types</option>
+                {BUSINESS_TYPES.map(t => (
+                  <option key={t.value} value={t.value}>{t.label}</option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div>

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { HelpCircle, ChevronDown, ChevronRight, X, Search, Minimize2, Maximize2 } from 'lucide-react';
 import { userGuideApi, type UserGuideStep } from '@/lib/api';
+import { guideCategoryInfo } from '@/lib/guideCategories';
 
 interface GuideSection {
   id: string;
@@ -235,11 +236,12 @@ export default function UserGuideMenu() {
       const apiCategoryMap = new Map<string, GuideSection>();
       Object.entries(data).forEach(([category, steps]) => {
         const staticInfo = guideSections.find((s) => s.id === category);
+        const categoryInfo = guideCategoryInfo(category, 'tenant');
         apiCategoryMap.set(category, {
           id: category,
-          title: staticInfo?.title || category.charAt(0).toUpperCase() + category.slice(1),
-          icon: staticInfo?.icon || '📋',
-          description: staticInfo?.description || '',
+          title: staticInfo?.title || categoryInfo.label,
+          icon: staticInfo?.icon || categoryInfo.icon,
+          description: staticInfo?.description || categoryInfo.description,
           topics: steps
             .sort((a, b) => a.stepNumber - b.stepNumber)
             .map((s: UserGuideStep) => ({

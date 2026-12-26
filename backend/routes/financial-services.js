@@ -397,7 +397,7 @@ router.post('/float-accounts', requireFeature('financial_services.float_accounts
 router.patch('/float-accounts/:id', requireFeature('financial_services.float_accounts'), requirePermission('canEditFinancialServiceFloat'), async (req, res) => {
   try {
     const s = await branchScope(req);
-    const rows = await prisma.$queryRaw`SELECT * FROM financial_service_float_accounts WHERE id = ${req.params.id} AND "tenantId" = ${s.tenantId}`;
+    const rows = await prisma.$queryRaw`SELECT * FROM financial_service_float_accounts WHERE id = ${req.params.id} AND "tenantId" = ${s.tenantId} AND ${branchCond('', s)}`;
     if (!rows.length) throw Object.assign(new Error('Float account not found.'), { statusCode: 404 });
     const { name, network, accountNo, providerId, merchantAccountId, notes, active, dailyLimit } = req.body;
     if (network && !floatNetworks.includes(network)) throw bad('Choose a valid float network.');
@@ -426,6 +426,8 @@ router.patch('/float-accounts/:id', requireFeature('financial_services.float_acc
 router.get('/float-accounts/:id/transactions', requirePermission('canViewFinancialServiceRecords'), async (req, res) => {
   try {
     const s = await branchScope(req);
+    const floats = await prisma.$queryRaw`SELECT id FROM financial_service_float_accounts WHERE id = ${req.params.id} AND "tenantId" = ${s.tenantId} AND ${branchCond('', s)}`;
+    if (!floats.length) throw Object.assign(new Error('Float account not found.'), { statusCode: 404 });
     const rows = await prisma.$queryRaw`SELECT ${Prisma.raw(recordSelect)} FROM ${Prisma.raw(recordFrom)} WHERE r."tenantId" = ${s.tenantId} AND r."floatAccountId" = ${req.params.id} ORDER BY r."businessDate" DESC, r."createdAt" DESC LIMIT 200`;
     res.json(rows.map(r => ({ ...r, amount: String(r.amount), exchangeRate: String(r.exchangeRate), reportAmount: String(r.reportAmount) })));
   } catch (e) { fail(res, e); }
@@ -435,7 +437,7 @@ router.get('/float-accounts/:id/transactions', requirePermission('canViewFinanci
 router.get('/float-accounts/:id/provider-balance', requirePermission('canViewFinancialServiceFloatAccounts'), async (req, res) => {
   try {
     const s = await branchScope(req);
-    const rows = await prisma.$queryRaw`SELECT * FROM financial_service_float_accounts WHERE id = ${req.params.id} AND "tenantId" = ${s.tenantId}`;
+    const rows = await prisma.$queryRaw`SELECT * FROM financial_service_float_accounts WHERE id = ${req.params.id} AND "tenantId" = ${s.tenantId} AND ${branchCond('', s)}`;
     if (!rows.length) throw Object.assign(new Error('Float account not found.'), { statusCode: 404 });
     const float = rows[0];
     if (!float.merchantAccountId) throw bad('This float is not linked to a connected payment account.');
@@ -993,7 +995,7 @@ router.post('/day-close', requireFeature('financial_services.day_close'), requir
 router.get('/float-accounts/:id/statement', requireFeature('financial_services.statements'), requirePermission('canViewFinancialServiceFloatAccounts'), async (req, res) => {
   try {
     const s = await branchScope(req);
-    const floats = await prisma.$queryRaw`SELECT * FROM financial_service_float_accounts WHERE id = ${req.params.id} AND "tenantId" = ${s.tenantId}`;
+    const floats = await prisma.$queryRaw`SELECT * FROM financial_service_float_accounts WHERE id = ${req.params.id} AND "tenantId" = ${s.tenantId} AND ${branchCond('', s)}`;
     if (!floats.length) throw Object.assign(new Error('Float account not found.'), { statusCode: 404 });
     const float = floats[0];
     const from = req.query.from ? date(req.query.from) : null;
