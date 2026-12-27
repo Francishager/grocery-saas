@@ -432,6 +432,7 @@ export default function FinancialServicesPage() {
   }
 
   async function submitSummary() {
+    if (summaryBlockReason) { setError(summaryBlockReason); return }
     const entries = Object.entries(summaryForm.entries)
       .map(([kind, v]) => ({ kind, transactionCount: Number(v.count), amount: v.amount }))
       .filter(e => e.amount !== '' && Number(e.amount) > 0)
@@ -596,6 +597,12 @@ export default function FinancialServicesPage() {
     commissions: canViewReports,
   }
   const canReverse = canReverseRecord && canAccessFeature('financial_services.reversals')
+  const summaryKindsPermitted = SUMMARY_KINDS.some(k => permittedRecordKinds.some(([pk]) => pk === k))
+  const summaryBlockReason = !summaryKindsPermitted
+    ? 'You need permission to create at least one summarizable transaction type (deposit, withdrawal, bill payment, commission or income).'
+    : !floatAccounts.some(f => f.active !== false)
+      ? 'Create an active float account first — day summaries post against a float.'
+      : null
 
   return (
     <div className="space-y-5 p-3 md:p-6">
@@ -613,9 +620,9 @@ export default function FinancialServicesPage() {
       {!sectionCanView[section] ? (
         <Card><CardContent className="py-10 text-center text-sm text-muted-foreground">You don't have permission to view this section. Contact your administrator.</CardContent></Card>
       ) : loading && !overview ? <div className="flex h-48 items-center justify-center text-muted-foreground">Loading…</div> : <>
-        {section === 'overview' && <OverviewSection overview={overview} pendingCount={pendingCount} records={filteredRecords.slice(0, 8)} floats={floatAccounts} livePending={records.filter(r => r.executionMode === 'live' && ['initiating', 'pending'].includes(r.executionStatus || '')).length} canCreateKinds={permittedRecordKinds.map(([k]) => k)} onNewTransaction={openRecordDialog} canPostRecords={canPostRecords} onPostPending={postAllPending} postingAll={postingAll} onPostRecord={canPostRecords ? postRecord : undefined} onSyncExecution={canEditRecord ? syncExecution : undefined} onReverse={canReverse ? askReverse : undefined} />}
+        {section === 'overview' && <OverviewSection overview={overview} pendingCount={pendingCount} records={filteredRecords.slice(0, 8)} floats={floatAccounts} livePending={records.filter(r => r.executionMode === 'live' && ['initiating', 'pending'].includes(r.executionStatus || '')).length} canCreateKinds={permittedRecordKinds.map(([k]) => k)} onNewTransaction={openRecordDialog} canPostRecords={canPostRecords} onPostPending={postAllPending} postingAll={postingAll} onPostRecord={canPostRecords ? postRecord : undefined} onSyncExecution={canEditRecord ? syncExecution : undefined} onReverse={canReverse ? askReverse : undefined} onDaySummary={openSummaryDialog} />}
         {section === 'providers' && <ProvidersSection providers={providers} canCreate={canCreateProvider} canEdit={canEditProvider} onAdd={() => openProviderDialog()} onEdit={openProviderDialog} onViewActivity={(p: Provider) => navigate(`/tenant/financial-services/transactions?providerId=${p.id}`)} />}
-        {section === 'transactions' && <TransactionsSection records={filteredRecords} providers={providers} filters={filters} setFilters={setFilters} pendingCount={pendingCount} canPostRecords={canPostRecords} onPostPending={postAllPending} postingAll={postingAll} onPostRecord={canPostRecords ? postRecord : undefined} onSyncExecution={canEditRecord ? syncExecution : undefined} onReverse={canReverse ? askReverse : undefined} canSummary={permittedRecordKinds.length > 0 && floatAccounts.some(f => f.active !== false)} onOpenSummary={openSummaryDialog} />}
+        {section === 'transactions' && <TransactionsSection records={filteredRecords} providers={providers} filters={filters} setFilters={setFilters} pendingCount={pendingCount} canPostRecords={canPostRecords} onPostPending={postAllPending} postingAll={postingAll} onPostRecord={canPostRecords ? postRecord : undefined} onSyncExecution={canEditRecord ? syncExecution : undefined} onReverse={canReverse ? askReverse : undefined} summaryBlockReason={summaryBlockReason} onOpenSummary={openSummaryDialog} />}
         {section === 'customers' && <CustomersSection customers={customers} canCreate={canCreateCustomer} canEdit={canEditCustomer} onAdd={() => openCustomerDialog()} onEdit={openCustomerDialog} onView={viewCustomerTransactions} />}
         {section === 'reconciliation' && <ReconciliationSection reconciliations={reconciliations} providers={providers} recon={recon} setRecon={setRecon} saving={saving} canManage={canCreateRecon} onSave={saveReconciliation} />}
         {section === 'float' && <FloatAccountsSection floats={floatAccounts} canEdit={canEditFloat} onEdit={openFloatDialog} onStatement={canViewFloats && canAccessFeature('financial_services.statements') ? downloadStatement : undefined} />}
@@ -869,6 +876,14 @@ export default function FinancialServicesPage() {
               Too busy to record each transaction? Enter the day's totals per type — the system posts one aggregated entry per type, so float balances and reports stay accurate without per-customer detail.
             </DialogDescription>
           </DialogHeader>
+          {summaryBlockReason && (
+            <div className="flex flex-col gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-400 sm:flex-row sm:items-center sm:justify-between">
+              <span className="flex items-center gap-2"><AlertTriangle className="h-4 w-4 shrink-0" />{summaryBlockReason}</span>
+              {!floatAccounts.some(f => f.active !== false) && canCreateFloat && (
+                <Button size="sm" variant="outline" onClick={() => { setSummaryOpen(false); openFloatDialog() }}>Create float account</Button>
+              )}
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5"><Label>Business date</Label><Input type="date" value={summaryForm.businessDate} onChange={e => setSummaryForm(f => ({ ...f, businessDate: e.target.value }))} /></div>
             <div className="space-y-1.5"><Label>Float account *</Label>
@@ -908,7 +923,7 @@ export default function FinancialServicesPage() {
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setSummaryOpen(false)}>Cancel</Button>
-            <Button onClick={submitSummary} disabled={summarySaving}>{summarySaving ? 'Posting…' : 'Record summary'}</Button>
+            <Button onClick={submitSummary} disabled={summarySaving || Boolean(summaryBlockReason)}>{summarySaving ? 'Posting…' : 'Record summary'}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -918,7 +933,7 @@ export default function FinancialServicesPage() {
 
 // ─── Section components ───
 
-function OverviewSection({ overview, pendingCount, records, floats = [], livePending = 0, canCreateKinds = [], onNewTransaction, canPostRecords, onPostPending, postingAll, onPostRecord, onSyncExecution, onReverse }: any) {
+function OverviewSection({ overview, pendingCount, records, floats = [], livePending = 0, canCreateKinds = [], onNewTransaction, onDaySummary, canPostRecords, onPostPending, postingAll, onPostRecord, onSyncExecution, onReverse }: any) {
   const o = overview || {}
   const byKind = new Map<string, number>()
   const customerFunds = new Map<string, number>()
@@ -1003,6 +1018,11 @@ function OverviewSection({ overview, pendingCount, records, floats = [], livePen
               <span className="w-full break-words text-xs font-normal leading-relaxed text-primary-foreground/85">{KIND_HINTS[kind]}</span>
             </Button>
           ))}
+        </div>
+      )}
+      {onDaySummary && (
+        <div className="flex justify-end">
+          <Button variant="outline" size="sm" onClick={onDaySummary}><ReceiptText className="mr-1.5 h-4 w-4" />Busy day? Record a day summary</Button>
         </div>
       )}
       <div className="grid gap-4 sm:grid-cols-3">
@@ -1120,14 +1140,14 @@ function RecordsTable({ records, showPosting, onPostRecord, onSyncExecution, onR
   )
 }
 
-function TransactionsSection({ records, providers, filters, setFilters, pendingCount, canPostRecords, onPostPending, postingAll, onPostRecord, onSyncExecution, onReverse, canSummary, onOpenSummary }: any) {
+function TransactionsSection({ records, providers, filters, setFilters, pendingCount, canPostRecords, onPostPending, postingAll, onPostRecord, onSyncExecution, onReverse, summaryBlockReason, onOpenSummary }: any) {
   return (
     <Card>
       <CardHeader className="space-y-3">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div><CardTitle className="text-base">Transaction Register</CardTitle><p className="text-sm text-muted-foreground">Every agent banking movement, in transaction and reporting currency.</p></div>
           <div className="flex gap-2">
-            {canSummary && <Button variant="outline" size="sm" onClick={onOpenSummary}><ReceiptText className="mr-1.5 h-4 w-4" />Day summary</Button>}
+            <Button variant="outline" size="sm" onClick={onOpenSummary} title={summaryBlockReason || undefined}><ReceiptText className="mr-1.5 h-4 w-4" />Day summary</Button>
             {canPostRecords && pendingCount > 0 && <Button variant="outline" size="sm" onClick={onPostPending} disabled={postingAll}><Landmark className="mr-1.5 h-4 w-4" />{postingAll ? 'Posting…' : `Post ${pendingCount} pending`}</Button>}
           </div>
         </div>
