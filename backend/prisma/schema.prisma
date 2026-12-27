@@ -1337,6 +1337,7 @@ model UserPermission {
   canReactivateTenancies                 Boolean  @default(false)
   canManageTenancies                     Boolean  @default(false)
   canEditRentPeriods                     Boolean  @default(false)
+  canWriteOffRentCharges                 Boolean  @default(false)
   canRecordRentPayment                   Boolean  @default(false)
   canRecordTenantDeposit                 Boolean  @default(false)
   canRefundTenantDeposit                 Boolean  @default(false)
@@ -3829,6 +3830,8 @@ model ManagedProperty {
   propertyType        String                       @default("residential")
   address             String
   city                String?
+  managementFeeType   String?
+  managementFeeValue  Float                                 @default(0)
   notes               String?
   status              String                       @default("active")
   units               PropertyUnit[]
@@ -3955,8 +3958,12 @@ model RentCharge {
   dueDate            DateTime
   description        String                                @default("Monthly rent")
   amount             Float
+  managementFeeAmount Float                                @default(0)
   amountPaid         Float                                 @default(0)
   status             String                                @default("unpaid")
+  writtenOffAmount   Float                                 @default(0)
+  writtenOffAt       DateTime?
+  writeOffReason     String?
   allocations        RentPaymentAllocation[]
   planAllocations    RentPaymentPlanChargeAllocation[]
   promiseAllocations PropertyRentPromiseChargeAllocation[]

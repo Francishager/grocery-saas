@@ -323,6 +323,7 @@ export const permissions: Permission[] = [
   { id: 'canCreateTenancies', name: 'Create Tenancies', description: 'Create agreements and assign tenants to vacant units', category: 'property_management', accessesBusinessData: true },
   { id: 'canEditTenancies', name: 'Edit Tenancy Details', description: 'Edit tenant details, tenancy terms, rent schedule, and agreement information', category: 'property_management', accessesBusinessData: true },
   { id: 'canEndTenancies', name: 'End Tenancies', description: 'End active agreements after reviewing outstanding rent', category: 'property_management', accessesBusinessData: true },
+  { id: 'canWriteOffRentCharges', name: 'Write Off Rent Arrears', description: 'Forgive outstanding rent balances with a reason; posts a bad-debt or owner-payable reversal and keeps it visible on statements', category: 'property_management', accessesBusinessData: true },
   { id: 'canRecordRentPayment', name: 'Record Rent Payments', description: 'Record rent receipts and allocate to rent periods', category: 'property_management', accessesBusinessData: true },
   { id: 'canRecordTenantDeposit', name: 'Record Tenant Deposits', description: 'Collect security deposits as liabilities', category: 'property_management', accessesBusinessData: true },
   { id: 'canRefundTenantDeposit', name: 'Refund Tenant Deposits', description: 'Refund held deposits with audited cash and ledger reversals', category: 'property_management', accessesBusinessData: true },

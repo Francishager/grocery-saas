@@ -52,13 +52,15 @@ export async function ensurePropertyAccounting(tx, tenantId) {
   if (distinct.size !== roles.length) throw Object.assign(new Error('Property Management system accounts must be distinct.'), { statusCode: 409 })
   const rentAdvance = await ensureAccount(tx, tenantId, 'rentAdvance', 'Tenant Rent Advances', 'PM-2265', 'liability', 'current_liability', accounts)
   const rentOpeningEquity = await ensureAccount(tx, tenantId, 'rentOpeningEquity', 'Property Rent Opening Balance Equity', 'PM-3925', 'equity', 'opening_balance', accounts)
+  const badDebtExpense = await ensureAccount(tx, tenantId, 'badDebtExpense', 'Property Bad Debts & Rent Write-offs', 'PM-5400', 'expense', 'operating_expense', accounts)
+  const managementFeeIncome = await ensureAccount(tx, tenantId, 'managementFeeIncome', 'Property Management Fee Income', 'PM-4320', 'revenue', 'operating_revenue', accounts)
   const config = await tx.propertyAccountingConfig.upsert({
     where: { tenantId },
     create: { tenantId, ...values, isEnabled: true, isSystemManaged: true },
     update: { ...values, isEnabled: true, isSystemManaged: true },
     include: { rentReceivableAccount: true, rentPlanReceivableAccount: true, rentIncomeAccount: true, ownerPayableAccount: true, depositLiabilityAccount: true },
   })
-  return { ...config, rentAdvanceAccountId: rentAdvance.id, rentOpeningEquityAccountId: rentOpeningEquity.id }
+  return { ...config, rentAdvanceAccountId: rentAdvance.id, rentOpeningEquityAccountId: rentOpeningEquity.id, badDebtExpenseAccountId: badDebtExpense.id, managementFeeIncomeAccountId: managementFeeIncome.id }
 }
 
 export async function ensurePropertyCashLedgerAccount(tx, tenantId, cashAccount) {
@@ -148,12 +150,34 @@ export async function reversePropertyJournal(tx, { tenantId, sourceType, sourceI
   return reversal
 }
 
-export function propertyRentChargeLines(config, { amount, managed, description }) {
+export function propertyRentWriteOffLines(config, { amount, managed, chargeAmount = 0, managementFee = 0, description }) {
   const value = money(amount)
-  return [
+  if (!(value > 0)) throw Object.assign(new Error('Rent write-off amount must be greater than zero.'), { statusCode: 400 })
+  if (!managed) {
+    return [
+      { accountId: config.badDebtExpenseAccountId, debit: value, credit: 0, description: `${description} uncollectible rent written off` },
+      { accountId: config.rentReceivableAccountId, debit: 0, credit: value, description: `${description} receivable written off` },
+    ]
+  }
+  const feeShare = chargeAmount > 0 && config.managementFeeIncomeAccountId ? money(Math.min(Math.max(money(managementFee), 0), chargeAmount) * Math.min(value, chargeAmount) / chargeAmount) : 0
+  const ownerShare = money(value - feeShare)
+  const lines = []
+  if (ownerShare > 0) lines.push({ accountId: config.ownerPayableAccountId, debit: ownerShare, credit: 0, description: `${description} forgiven — reduces amount due to property owner` })
+  if (feeShare > 0) lines.push({ accountId: config.managementFeeIncomeAccountId, debit: feeShare, credit: 0, description: `${description} management fee reversed on write-off` })
+  if (!lines.length) throw Object.assign(new Error('Rent write-off journal is empty.'), { statusCode: 409 })
+  lines.push({ accountId: config.rentReceivableAccountId, debit: 0, credit: value, description: `${description} receivable written off` })
+  return lines
+}
+
+export function propertyRentChargeLines(config, { amount, managed, managementFee = 0, description }) {
+  const value = money(amount)
+  const fee = managed && config.managementFeeIncomeAccountId ? Math.min(Math.max(money(managementFee), 0), value) : 0
+  const lines = [
     { accountId: config.rentReceivableAccountId, debit: value, credit: 0, description: `${description} receivable` },
-    { accountId: managed ? config.ownerPayableAccountId : config.rentIncomeAccountId, debit: 0, credit: value, description: managed ? `${description} due to property owner` : `${description} rental income` },
   ]
+  if (fee > 0) lines.push({ accountId: config.managementFeeIncomeAccountId, debit: 0, credit: fee, description: `${description} management fee` })
+  lines.push({ accountId: managed ? config.ownerPayableAccountId : config.rentIncomeAccountId, debit: 0, credit: money(value - fee), description: managed ? `${description} due to property owner${fee > 0 ? ' (net of management fee)' : ''}` : `${description} rental income` })
+  return lines
 }
 
 export function propertyRentReceiptLines(config, { amount, cashAccountLedgerId, reference, appliedAmount = amount, advanceAmount = 0 }) {

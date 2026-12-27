@@ -142,9 +142,9 @@ const TYPE_STEPS = {
     ['Watch material costs', 'Material price changes hit your margins directly. Review inventory valuation and production reports to keep costs visible.'],
   ],
   property_management: [
-    ['Set up your properties and units', 'Add each property and its units (shops, houses, offices) so you can track occupancy, rent, and vacancies in one place.'],
-    ['Onboard tenants and rent', 'Create tenant records linked to units, set the rent amount and due date, and generate rent invoices on schedule.'],
-    ['Collect rent and track arrears', 'Record rent payments against invoices. The receivables aging report shows who owes and for how long — your collection priority list.'],
+    ['Set up owners, properties, and units', 'Add each landlord/owner first, then the property and its units or plots. For owner-managed properties you can set a management fee — a percent of rent or a fixed amount per period — on the property before tenants move in.'],
+    ['Onboard tenants and charge rent', 'Create the tenancy on the unit, set rent, deposit, advance months, and late-fee rules. JibuSales creates monthly rent charges automatically; on managed properties each charge can split into your management fee and the amount due to the owner.'],
+    ['Collect, plan, and settle arrears', 'Record rent payments against periods, use payment plans for agreed arrears, apply held deposits only when policy allows, and write off truly uncollectible balances with a reason — write-offs post the right journals and stay visible on statements.'],
   ],
   education: [
     ['Set up courses and fee structures', 'Add courses, terms, and fee items (tuition, registration, materials) so invoices match your real fee structure.'],
@@ -166,6 +166,12 @@ const EXTRA_TENANT_STEPS = {
     ['Fix a mistaken summary', 'Summary entries cannot be edited — that is deliberate, so the audit trail stays clean. In the Transaction Register, use Reverse on the summary row (it posts a mirror entry), then record a corrected summary or the individual transactions.'],
     ['When the float does not match the provider statement', 'Work the checklist: unposted records waiting in the register? a summary AND single entries covering the same transactions (double-count)? wrong opening balance? then run Provider Reconciliation with the provider\'s statement totals to quantify the gap.'],
     ['Understand what "Cash at Hand" means here', 'Each float\'s balance = opening balance + every recorded movement. Deposits/withdrawals flip direction automatically depending on the network (digital vs cash) and execution mode — check the Float Accounts list for the live expected balance before you count physically at day close.'],
+  ],
+  property_management: [
+    ['Set a management fee on owner-managed properties', 'Management fees apply only when the property has an owner selected. Choose "Percent of rent" or "Fixed amount per unit per period" on the property (add or edit). The fee is capped at the charge amount, posts as management-fee income, and reduces what is owed to the owner. Changing the fee affects new rent charges — existing charges keep the fee they were created with.'],
+    ['Write off uncollectible rent safely', 'Use Tenancies → "Write off arrears" only for balances that will genuinely not be collected. A reason and date are required, charges locked in an active payment plan are skipped, and the write-off posts a bad-debt journal for your own portfolio or reduces owner payable/fee income for managed properties. Written-off amounts leave collectible arrears but remain visible on the tenant statement and reports.'],
+    ['Use deposits, payment plans, and promises', 'Security deposits stay a liability until refunded or applied to eligible arrears. Payment plans reclassify agreed arrears into scheduled installments, and rent promises track follow-up dates so collections stay organised.'],
+    ['Pay owners and review the money flow', 'Owner payouts are limited to collected, unpaid owner funds net of management fees — check Payables before remitting. Reports show rent charged, collections, write-offs, arrears aging, and owner payable balances; statements give each tenant the full debit/credit history.'],
   ],
 };
 
@@ -221,6 +227,9 @@ const ADMIN_STEPS = [
   { category: 'admin_plans_features', stepNumber: 4, audience: 'admin', businessType: null,
     title: 'Financial services demo path',
     description: 'For FS clients: register a float account with the REAL current balance as opening balance (no live provider rails yet — the register is the source of truth), record a deposit and a withdrawal, show the float balance move, then run Day Close to compare expected vs counted.' },
+  { category: 'admin_plans_features', stepNumber: 5, audience: 'admin', businessType: null,
+    title: 'Property management demo path',
+    description: 'For PM clients demo the money flow end to end: owner → property → unit → tenancy → automatic monthly rent charge → tenant payment → statement. On an owner-managed property show the management-fee split, then a payment plan or deposit application for arrears, a permissioned rent write-off, and the owner payable/payout so they see tenant, manager, and landlord positions clearly.' },
   // --- Support ---
   { category: 'admin_support', stepNumber: 1, audience: 'admin', businessType: null,
     title: 'Password and login issues',
@@ -246,6 +255,15 @@ const ADMIN_STEPS = [
   { category: 'admin_support', stepNumber: 8, audience: 'admin', businessType: null,
     title: 'Agent can\'t see the Day summary button or a float',
     description: 'FS permissions: the summary button needs the same per-kind create permissions as single records (canCreateFinancialServiceDeposit etc.) and an active float account. Missing floats usually means financial_services.float_accounts is off on their plan, or the float belongs to another branch — check Features and branch assignment first.' },
+  { category: 'admin_support', stepNumber: 9, audience: 'admin', businessType: null,
+    title: 'PM: management fee missing or looks wrong',
+    description: 'Check in order: the property must have an owner selected (business-owned properties never earn a fee), the fee type/value must be set on the property, and the fee only applies to NEW rent charges — existing charges keep the fee they were created with. Percent is capped at 100 and the fee can never exceed the charge amount.' },
+  { category: 'admin_support', stepNumber: 10, audience: 'admin', businessType: null,
+    title: 'PM: write-off button missing or rejected',
+    description: 'The user needs canWriteOffRentCharges plus the property_management landlord/agent feature. A reason is required, and periods locked in an active rent payment plan are skipped until the plan is updated or cancelled. If a receipt that paid written-off rent needs voiding, the write-off has to be reversed first — the system blocks the void to protect the ledger.' },
+  { category: 'admin_support', stepNumber: 11, audience: 'admin', businessType: null,
+    title: 'PM: owner payable looks high or low after write-offs',
+    description: 'Owner accrued rent is net of the management fee. A written-off charge keeps only the owner share of amounts actually paid — the forgiven portion reduces owner payable (and reverses fee income) instead of becoming bad debt. Compare Payables → owner balance against collections before approving a payout.' },
 ];
 
 // Content revisions for steps that were already seeded — applied as updates so
@@ -277,6 +295,34 @@ const UPDATES = [
       description: 'Demo float accounts FIRST with a real opening balance, then deposits/withdrawals moving the float, then the "Day summary" option for agents too busy to record every transaction, and finish with Day Close — expected vs counted plus optional variance adjustments. Emphasize the register is the source of truth until live rails connect.',
     },
   },
+  {
+    match: { audience: 'tenant', category: 'property_management', businessType: 'property_management', stepNumber: 4 },
+    set: {
+      title: 'Set up owners, properties, and units',
+      description: 'Add each landlord/owner first, then the property and its units or plots. For owner-managed properties you can set a management fee — a percent of rent or a fixed amount per period — on the property before tenants move in.',
+    },
+  },
+  {
+    match: { audience: 'tenant', category: 'property_management', businessType: 'property_management', stepNumber: 5 },
+    set: {
+      title: 'Onboard tenants and charge rent',
+      description: 'Create the tenancy on the unit, set rent, deposit, advance months, and late-fee rules. JibuSales creates monthly rent charges automatically; on managed properties each charge can split into your management fee and the amount due to the owner.',
+    },
+  },
+  {
+    match: { audience: 'tenant', category: 'property_management', businessType: 'property_management', stepNumber: 6 },
+    set: {
+      title: 'Collect, plan, and settle arrears',
+      description: 'Record rent payments against periods, use payment plans for agreed arrears, apply held deposits only when policy allows, and write off truly uncollectible balances with a reason — write-offs post the right journals and stay visible on statements.',
+    },
+  },
+  {
+    match: { audience: 'admin', category: 'admin_type_walkthrough', businessType: 'property_management', stepNumber: TYPES.findIndex(t => t.slug === 'property_management') + 1 },
+    set: {
+      title: 'Demoing Property Management: what to show',
+      description: 'Demo owner → property → unit → tenancy → automatic rent charge → payment → statement first, then show the management-fee split on an owner-managed property, a payment plan or deposit application for arrears, a permissioned rent write-off, and owner payable/payouts so the tenant, manager, and landlord money flow is clear.',
+    },
+  },
 ];
 
 // Per-type trainee steps: how the admin should demo/train each business type.
@@ -299,7 +345,7 @@ const ADMIN_TYPE_STEPS = {
   salon_spa: 'Demo service packages and appointment booking, then staff performance reports for commissions.',
   repair_shop: 'Demo work-order intake→status→invoice flow and spare-parts stock deduction. Show how nothing gets lost.',
   manufacturing: 'Demo BOM → production order → finished goods with wastage tracking. Show material cost visibility.',
-  property_management: 'Demo units → tenants → rent invoices → collections. Arrears aging is the killer feature for landlords.',
+  property_management: 'Demo owner → property → unit → tenancy → automatic rent charge → payment → statement first, then show the management-fee split on an owner-managed property, a payment plan or deposit application for arrears, a permissioned rent write-off, and owner payable/payouts so the tenant, manager, and landlord money flow is clear.',
   education: 'Demo fee structures, student billing per term, and balance follow-up. Schools think in terms and terms-end deadlines.',
   other: 'Ask what they sell first, then demo the core POS→inventory→reports loop and offer to enable relevant modules.',
 };

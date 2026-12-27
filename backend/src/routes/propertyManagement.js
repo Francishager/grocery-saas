@@ -5,7 +5,7 @@ import prisma from '../db.js'
 import { authenticateToken, requirePermission, requireAnyPermission, loadUserPermissions, canUseTransactionAccountForPayment } from '../../middleware/auth.js'
 import { requireTransactionQuota } from '../../middleware/transactionQuota.js'
 import { requireAnyFeature, getTenantFeatures, hasFeatureAccess } from '../../middleware/featureCheck.js'
-import { ensurePropertyAccounting, ensurePropertyCashLedgerAccount, recordPropertyCashMovement, postPropertyJournal, reversePropertyJournal, propertyRentChargeLines, propertyRentReceiptLines, rentAdvanceApplicationLines, propertyRentPlanReclassificationLines, propertyRentPlanReceiptLines, propertyRentPlanCancellationLines, propertyDepositReceiptLines, propertyOwnerPayoutLines, propertySaleOwnerPayoutLines, propertyDepositRefundLines, propertyDepositRentApplicationLines, propertyOpeningDepositLines, propertyOpeningRentSettlementLines, propertySaleRecognitionLines, propertySalePaymentLines, propertyLandAcquisitionLines, propertyLandPurchaseLines, propertyLandPurchasePaymentLines } from '../services/propertyAccountingService.js'
+import { ensurePropertyAccounting, ensurePropertyCashLedgerAccount, recordPropertyCashMovement, postPropertyJournal, reversePropertyJournal, propertyRentChargeLines, propertyRentWriteOffLines, propertyRentReceiptLines, rentAdvanceApplicationLines, propertyRentPlanReclassificationLines, propertyRentPlanReceiptLines, propertyRentPlanCancellationLines, propertyDepositReceiptLines, propertyOwnerPayoutLines, propertySaleOwnerPayoutLines, propertyDepositRefundLines, propertyDepositRentApplicationLines, propertyOpeningDepositLines, propertyOpeningRentSettlementLines, propertySaleRecognitionLines, propertySalePaymentLines, propertyLandAcquisitionLines, propertyLandPurchaseLines, propertyLandPurchasePaymentLines } from '../services/propertyAccountingService.js'
 import { getPayablesAccountingConfig, validatePayablesAccountingConfig } from '../services/payablesAccountingService.js'
 import { safeCloudinaryId, uploadBufferToCloudinary, deleteCloudinaryAsset } from '../utils/cloudinaryUpload.js'
 import { calculateRentAging } from '../utils/rentAging.js'
@@ -54,7 +54,7 @@ const dueDateFor = period => {
 async function applyRentAdvancesToCharge(tx, { tenantId, userId, charge }) {
   await tx.$queryRaw`SELECT "id" FROM "rent_charges" WHERE "id" = ${charge.id} AND "tenantId" = ${tenantId} FOR UPDATE`
   charge = await tx.rentCharge.findFirst({ where: { id: charge.id, tenantId } })
-  if (!charge) return null
+  if (!charge || charge.status === 'written_off') return charge
   const planned = await tx.rentPaymentPlanChargeAllocation.findFirst({ where: { chargeId: charge.id, plan: { status: 'active' } }, select: { id: true } })
   if (planned) return charge
   let remaining = money(Math.max(0, Number(charge.amount) - Number(charge.amountPaid)))
@@ -89,22 +89,40 @@ async function applyRentAdvancesToCharge(tx, { tenantId, userId, charge }) {
   }
   return charge
 }
+function propertyManagementFee(property, amount) {
+  if (!property?.ownerId) return 0
+  const type = String(property.managementFeeType || '')
+  const value = Number(property.managementFeeValue || 0)
+  if (!Number.isFinite(value) || value <= 0 || !['percent', 'fixed'].includes(type)) return 0
+  const fee = type === 'percent' ? money(amount * value / 100) : money(value)
+  return Math.min(Math.max(fee, 0), money(amount))
+}
+function managementFeeSettings(type, value) {
+  const feeType = type === undefined || type === null || type === '' ? null : String(type)
+  if (feeType && !['percent', 'fixed'].includes(feeType)) return { error: 'Choose a valid management fee type.' }
+  if (!feeType) return { type: null, value: 0 }
+  const feeValue = Number(value)
+  if (!Number.isFinite(feeValue) || feeValue <= 0 || (feeType === 'percent' && feeValue > 100)) return { error: 'Enter a positive management fee; percentages cannot exceed 100%.' }
+  return { type: feeType, value: money(feeValue) }
+}
 async function ensureRentChargeForPeriod(tx, { tenancy, period, userId }) {
   const periodStart = dueDateFor(period)
   const dueDate = period === monthKey(tenancy.startDate) && new Date(tenancy.startDate).getUTCDate() > 1 ? new Date(tenancy.startDate) : periodStart
   if (!tenancyOccupiesRentPeriod(tenancy, period)) return null
   const rentAmount = proratedStartingMonthRent(await rentAmountForPeriod(tx, tenancy, period), tenancy.startDate, period)
+  const managementFeeAmount = propertyManagementFee(tenancy.unit?.property, rentAmount)
   const charge = await tx.rentCharge.upsert({
     where: { tenancyId_period: { tenancyId: tenancy.id, period } },
     update: {},
-    create: { tenantId: tenancy.tenantId, tenancyId: tenancy.id, period, dueDate, amount: rentAmount, status: dueDate < new Date() ? 'overdue' : 'unpaid', description: `Rent for ${period}` },
+    create: { tenantId: tenancy.tenantId, tenancyId: tenancy.id, period, dueDate, amount: rentAmount, managementFeeAmount, status: dueDate < new Date() ? 'overdue' : 'unpaid', description: `Rent for ${period}` },
   })
+  if (charge.status === 'written_off') return charge
   const config = await ensurePropertyAccounting(tx, tenancy.tenantId)
   await postPropertyJournal(tx, {
     tenantId: tenancy.tenantId, userId, sourceType: 'PROPERTY_RENT_CHARGE', sourceId: charge.id,
     date: charge.dueDate, reference: `RENT-${tenancy.id}-${period}`,
     description: `Rent charge for ${tenancy.tenantName}, ${tenancy.unit.property.name} / ${tenancy.unit.unitCode}`,
-    lines: propertyRentChargeLines(config, { amount: charge.amount, managed: Boolean(tenancy.unit.property.ownerId), description: `Rent ${period}` }),
+    lines: propertyRentChargeLines(config, { amount: charge.amount, managed: Boolean(tenancy.unit.property.ownerId), managementFee: charge.managementFeeAmount, description: `Rent ${period}` }),
   })
   return applyRentAdvancesToCharge(tx, { tenantId: tenancy.tenantId, userId, charge })
 }
@@ -116,11 +134,13 @@ async function repriceRentChargesForRate(tx, { tenantId, tenancy, newAmount, eff
   })
   let updatedCount = 0
   for (const charge of charges) {
+    if (charge.status === 'written_off') continue
     if (Math.abs(money(charge.amount) - money(newAmount)) < 0.01) continue
     if (charge.planAllocations.some(allocation => allocation.plan.status === 'active')) {
       throw Object.assign(new Error(`Rent period ${charge.period} is locked by an active repayment plan. Update or complete the plan before changing the unit rent.`), { statusCode: 409 })
     }
     const periodAmount = proratedStartingMonthRent(newAmount, tenancy.startDate, charge.period)
+    const managementFeeAmount = propertyManagementFee(tenancy.unit?.property, periodAmount)
     if (Number(charge.amountPaid) > periodAmount + 0.01) {
       throw Object.assign(new Error(`Rent period ${charge.period} already has payments above the corrected rent. Reconcile that overpayment as tenant advance before lowering this rate.`), { statusCode: 409 })
     }
@@ -146,7 +166,7 @@ async function repriceRentChargesForRate(tx, { tenantId, tenancy, newAmount, eff
     const nextStatus = Number(charge.amountPaid) + 0.001 >= periodAmount ? 'paid'
       : Number(charge.amountPaid) > 0 ? 'partial'
         : dueDate < new Date() ? 'overdue' : 'unpaid'
-    await tx.rentCharge.update({ where: { id: charge.id }, data: { amount: periodAmount, status: nextStatus } })
+    await tx.rentCharge.update({ where: { id: charge.id }, data: { amount: periodAmount, managementFeeAmount, status: nextStatus } })
     const config = await ensurePropertyAccounting(tx, tenantId)
     const hasPriorJournal = journalHistory.length > 0
     await postPropertyJournal(tx, {
@@ -160,6 +180,7 @@ async function repriceRentChargesForRate(tx, { tenantId, tenancy, newAmount, eff
       lines: propertyRentChargeLines(config, {
         amount: periodAmount,
         managed: Boolean(tenancy.unit.property.ownerId),
+        managementFee: managementFeeAmount,
         description: `Rent ${charge.period}`,
       }),
     })
@@ -174,9 +195,9 @@ async function ensureTenancyRentSchedule(tx, { tenancy, arrearsMonths = 0, userI
   if (tenancy.status === 'active' && tenancyOccupiesRentPeriod(tenancy, currentPeriod)) {
     await ensureRentChargeForPeriod(tx, { tenancy, period: currentPeriod, userId })
   }
-  const existing = await tx.rentCharge.findMany({ where: { tenantId: tenancy.tenantId, tenancyId: tenancy.id }, select: { period: true, amount: true, amountPaid: true } })
+  const existing = await tx.rentCharge.findMany({ where: { tenantId: tenancy.tenantId, tenancyId: tenancy.id }, select: { period: true, amount: true, amountPaid: true, status: true } })
   const byPeriod = new Map(existing.map(charge => [charge.period, charge]))
-  let openArrears = countUnpaidRentMonths([...byPeriod.values()], startPeriod, lastEligiblePeriod)
+  let openArrears = countUnpaidRentMonths(existing.filter(charge => charge.status !== 'written_off'), startPeriod, lastEligiblePeriod)
   let candidate = lastEligiblePeriod
   for (let guard = 0; openArrears < arrearsMonths && candidate >= startPeriod && guard < 1200; guard += 1) {
     if (byPeriod.has(candidate)) {
@@ -209,7 +230,7 @@ async function recordOpeningRentSettlement(tx, { tenancy, paidThroughMonth, user
   let period = startPeriod
   for (let guard = 0; period <= paidThroughMonth && guard < 1200; guard += 1) {
     const charge = await ensureRentChargeForPeriod(tx, { tenancy, period, userId })
-    if (charge) {
+    if (charge && charge.status !== 'written_off') {
       const outstanding = money(Math.max(0, Number(charge.amount) - Number(charge.amountPaid)))
       if (outstanding > 0.01) {
         const activePlan = await tx.rentPaymentPlanChargeAllocation.findFirst({ where: { chargeId: charge.id, plan: { status: 'active' } }, select: { id: true } })
@@ -415,13 +436,13 @@ router.get('/payables/owners', requirePermission('canViewPayable'), async (req, 
     const tenantId = tenantIdOf(req)
     const [owners, rentTotals, payoutTotals] = await Promise.all([
       prisma.propertyOwner.findMany({ where: { tenantId }, orderBy: { name: 'asc' }, select: { id: true, name: true, email: true, phone: true, isActive: true, _count: { select: { properties: true } } } }),
-      prisma.$queryRaw`SELECT property."ownerId" AS "ownerId", COALESCE(SUM(charge."amount"), 0)::double precision AS "rentAccrued"
+      prisma.$queryRaw`SELECT property."ownerId" AS "ownerId", COALESCE(SUM(CASE WHEN charge."status" = 'written_off' THEN COALESCE(charge."amountPaid", 0) - CASE WHEN charge."amount" > 0 THEN COALESCE(charge."managementFeeAmount", 0) * COALESCE(charge."amountPaid", 0) / charge."amount" ELSE 0 END ELSE charge."amount" - COALESCE(charge."managementFeeAmount", 0) END), 0)::double precision AS "rentAccrued"
         FROM "rent_charges" charge
         JOIN "property_tenancies" tenancy ON tenancy."id" = charge."tenancyId"
         JOIN "property_units" unit ON unit."id" = tenancy."unitId"
         JOIN "managed_properties" property ON property."id" = unit."propertyId"
         WHERE charge."tenantId" = ${tenantId} AND property."tenantId" = ${tenantId}
-          AND property."ownerId" IS NOT NULL AND charge."status" IN ('unpaid', 'partial', 'overdue', 'paid')
+          AND property."ownerId" IS NOT NULL AND charge."status" IN ('unpaid', 'partial', 'overdue', 'paid', 'written_off')
         GROUP BY property."ownerId"`,
       prisma.propertyOwnerPayout.groupBy({ by: ['ownerId'], where: { tenantId, payoutType: 'rent', status: 'posted' }, _sum: { amount: true } }),
     ])
@@ -480,8 +501,12 @@ router.post('/properties', requirePermission('canCreateProperties'), async (req,
   if (!name || !address) return badRequest(res, 'Property name and address are required.')
   try {
     const tenantId = tenantIdOf(req)
-    if (req.body.ownerId && !await prisma.propertyOwner.findFirst({ where: { id: req.body.ownerId, tenantId } })) return badRequest(res, 'Select an owner in this business.')
-    const property = await prisma.managedProperty.create({ data: { tenantId, ownerId: req.body.ownerId || null, name, address, city: req.body.city?.trim() || null, propertyType: req.body.propertyType || 'residential', notes: req.body.notes?.trim() || null }, include: { owner: true, units: true } })
+    const ownerId = req.body.ownerId || null
+    if (ownerId && !await prisma.propertyOwner.findFirst({ where: { id: ownerId, tenantId } })) return badRequest(res, 'Select an owner in this business.')
+    if (!ownerId && ['percent', 'fixed'].includes(req.body.managementFeeType)) return badRequest(res, 'Select an owner before setting a management fee.')
+    const fee = managementFeeSettings(req.body.managementFeeType, req.body.managementFeeValue)
+    if (fee.error) return badRequest(res, fee.error)
+    const property = await prisma.managedProperty.create({ data: { tenantId, ownerId, name, address, city: req.body.city?.trim() || null, propertyType: req.body.propertyType || 'residential', managementFeeType: ownerId ? fee.type : null, managementFeeValue: ownerId ? fee.value : 0, notes: req.body.notes?.trim() || null }, include: { owner: true, units: true } })
     res.status(201).json(property)
   } catch (error) { console.error('Create property failed:', error); res.status(500).json({ error: 'Could not save property.' }) }
 })
@@ -495,6 +520,16 @@ router.put('/properties/:id', requirePermission('canEditProperties'), async (req
     const city = req.body.city === undefined ? property.city : String(req.body.city).trim() || null
     const propertyType = req.body.propertyType || property.propertyType
     const ownerId = req.body.ownerId === undefined ? property.ownerId : req.body.ownerId || null
+    let managementFeeType = property.managementFeeType
+    let managementFeeValue = Number(property.managementFeeValue || 0)
+    if (req.body.managementFeeType !== undefined || req.body.managementFeeValue !== undefined) {
+      const fee = managementFeeSettings(req.body.managementFeeType === undefined ? managementFeeType : req.body.managementFeeType, req.body.managementFeeValue === undefined ? managementFeeValue : req.body.managementFeeValue)
+      if (fee.error) return badRequest(res, fee.error)
+      managementFeeType = fee.type
+      managementFeeValue = fee.value
+    }
+    if (!ownerId) managementFeeType = null
+    if (!managementFeeType) managementFeeValue = 0
     const validPropertyTypes = ['residential', 'commercial', 'mixed_use', 'industrial', 'land', 'other']
     if (!name || !address) return badRequest(res, 'Property name and address are required.')
     if (!validPropertyTypes.includes(propertyType)) return badRequest(res, 'Choose a valid property type.')
@@ -503,7 +538,7 @@ router.put('/properties/:id', requirePermission('canEditProperties'), async (req
       const linkedUnits = await prisma.propertyUnit.count({ where: { propertyId: property.id } })
       if (linkedUnits > 0) return res.status(409).json({ error: 'Property type and ownership cannot be changed after units or plots have been added, because they are linked to inventory and accounting history.' })
     }
-    const updated = await prisma.managedProperty.update({ where: { id: property.id }, data: { name, address, city, propertyType, ownerId, notes: req.body.notes === undefined ? property.notes : String(req.body.notes).trim() || null } })
+    const updated = await prisma.managedProperty.update({ where: { id: property.id }, data: { name, address, city, propertyType, ownerId, managementFeeType, managementFeeValue, notes: req.body.notes === undefined ? property.notes : String(req.body.notes).trim() || null } })
     res.json(updated)
   } catch (error) { console.error('Update property failed:', error); res.status(500).json({ error: 'Could not update property.' }) }
 })
@@ -590,7 +625,7 @@ router.put('/units/:id', requirePermission('canEditPropertyUnits'), async (req, 
       const rateChanges = []
       if (rentWasSubmitted) {
         if (rentChanged) await recordUnitRentRate(tx, { tenantId: tenantIdOf(req), unitId: unit.id, previousAmount: unit.rentAmount, newAmount: nextRentAmount, changedById: req.user.id, effectivePeriod })
-        const activeTenancies = await tx.propertyTenancy.findMany({ where: { tenantId: tenantIdOf(req), unitId: unit.id, status: 'active' }, include: { unit: { include: { property: { select: { name: true, ownerId: true } } } } } })
+        const activeTenancies = await tx.propertyTenancy.findMany({ where: { tenantId: tenantIdOf(req), unitId: unit.id, status: 'active' }, include: { unit: { include: { property: { select: { name: true, ownerId: true, managementFeeType: true, managementFeeValue: true } } } } } })
         for (const tenancy of activeTenancies) {
           const tenancyEffectivePeriod = effectivePeriod < monthKey(tenancy.startDate) ? monthKey(tenancy.startDate) : effectivePeriod
           const untilPeriod = await nextRentRatePeriod(tx, tenancy.id, tenancyEffectivePeriod)
@@ -646,6 +681,9 @@ router.get('/tenancies', requireAnyPermission(['canViewPropertyPortfolio', 'canV
   try {
     const where = { tenantId: tenantIdOf(req), ...(req.query.status && req.query.status !== 'all' ? { status: String(req.query.status) } : {}), ...(req.query.ownerId ? { unit: { property: { ownerId: String(req.query.ownerId) } } } : {}) }
     const rows = await prisma.propertyTenancy.findMany({ where, take: pageSize(req.query.limit), orderBy: [{ status: 'asc' }, { tenantName: 'asc' }], include: { unit: { include: { property: { include: { owner: true } } } }, charges: { where: { status: { in: ['unpaid', 'partial', 'overdue'] }, planAllocations: { none: { plan: { status: 'active' } } } }, orderBy: { dueDate: 'asc' } }, payments: { where: { status: 'posted', paymentType: { in: ['rent', 'opening_settlement'] } }, select: { advanceAmount: true, paymentType: true } } } })
+    const writeOffRows = rows.length ? await prisma.rentCharge.findMany({ where: { tenantId: tenantIdOf(req), tenancyId: { in: rows.map(row => row.id) }, status: 'written_off', writtenOffAmount: { gt: 0 } }, select: { tenancyId: true, writtenOffAmount: true } }) : []
+    const writeOffByTenancy = new Map()
+    for (const row of writeOffRows) writeOffByTenancy.set(row.tenancyId, money((writeOffByTenancy.get(row.tenancyId) || 0) + Number(row.writtenOffAmount)))
     res.json(rows.map(row => {
       const { nationalId, maritalStatus, spouseNames, childrenCount, householdSize, placeOfOrigin, ...details } = row
       const aging = calculateRentAging(row.charges)
@@ -654,7 +692,7 @@ router.get('/tenancies', requireAnyPermission(['canViewPropertyPortfolio', 'canV
       const balance = money(row.charges.reduce((sum, charge) => sum + Math.max(0, charge.amount - charge.amountPaid), 0))
       const arrearsMonths = row.charges.filter(charge => charge.period < currentPeriod && charge.amount - charge.amountPaid > 0.01).length
       const unpaidRentMonths = row.charges.filter(charge => charge.period <= currentPeriod && charge.amount - charge.amountPaid > 0.01).length
-      return { ...details, payments: undefined, ...((canViewCustomerIdentity(req) || req.user?.permissions?.includes('*') || req.user?.permissions?.includes('canEditTenancies')) ? { nationalId } : {}), ...(canViewTenantPersonalDetails(req) ? { maritalStatus, spouseNames, childrenCount, householdSize, placeOfOrigin } : {}), balance, currentRentBalance, arrearsBalance: money(Math.max(0, balance - currentRentBalance)), arrearsMonths, unpaidRentMonths, rentAdvanceBalance: money(row.payments.filter(payment => payment.paymentType === 'rent').reduce((sum, payment) => sum + Number(payment.advanceAmount || 0), 0)), hasRentHistory: row.payments.length > 0, hasRecordedRentPayment: row.payments.some(payment => payment.paymentType === 'rent'), overdueBalance: aging.overdueTotal, arrearsAging: aging }
+      return { ...details, payments: undefined, ...((canViewCustomerIdentity(req) || req.user?.permissions?.includes('*') || req.user?.permissions?.includes('canEditTenancies')) ? { nationalId } : {}), ...(canViewTenantPersonalDetails(req) ? { maritalStatus, spouseNames, childrenCount, householdSize, placeOfOrigin } : {}), balance, currentRentBalance, arrearsBalance: money(Math.max(0, balance - currentRentBalance)), arrearsMonths, unpaidRentMonths, rentAdvanceBalance: money(row.payments.filter(payment => payment.paymentType === 'rent').reduce((sum, payment) => sum + Number(payment.advanceAmount || 0), 0)), hasRentHistory: row.payments.length > 0, hasRecordedRentPayment: row.payments.some(payment => payment.paymentType === 'rent'), overdueBalance: aging.overdueTotal, arrearsAging: aging, writtenOffBalance: writeOffByTenancy.get(row.id) || 0 }
     }))
   } catch (error) { console.error('List property tenancies failed:', error); res.status(500).json({ error: 'Could not load tenancies.' }) }
 })
@@ -715,7 +753,7 @@ router.post('/tenancies', identityUpload.fields([{ name: 'profilePhoto', maxCoun
 
 router.put('/tenancies/:id/profile', identityUpload.fields([{ name: 'profilePhoto', maxCount: 1 }, { name: 'nationalIdFront', maxCount: 1 }, { name: 'nationalIdBack', maxCount: 1 }]), requirePermission('canEditTenancies'), async (req, res) => {
   try {
-    const tenancy = await prisma.propertyTenancy.findFirst({ where: { id: req.params.id, tenantId: tenantIdOf(req) }, include: { unit: { include: { property: { select: { name: true, ownerId: true } } } } } })
+    const tenancy = await prisma.propertyTenancy.findFirst({ where: { id: req.params.id, tenantId: tenantIdOf(req) }, include: { unit: { include: { property: { select: { name: true, ownerId: true, managementFeeType: true, managementFeeValue: true } } } } } })
     if (!tenancy) return res.status(404).json({ error: 'Tenancy not found.' })
     const identity = await uploadRenterIdentity(req)
     const updated = await prisma.$transaction(async tx => {
@@ -742,7 +780,7 @@ router.put('/tenancies/:id/profile', identityUpload.fields([{ name: 'profilePhot
 
 router.put('/tenancies/:id', requireAnyPermission(['canEditTenancies', 'canEditTenantPersonalDetails']), async (req, res) => {
   try {
-    const tenancy = await prisma.propertyTenancy.findFirst({ where: { id: req.params.id, tenantId: tenantIdOf(req) }, include: { unit: { include: { property: { select: { name: true, ownerId: true } } } } } })
+    const tenancy = await prisma.propertyTenancy.findFirst({ where: { id: req.params.id, tenantId: tenantIdOf(req) }, include: { unit: { include: { property: { select: { name: true, ownerId: true, managementFeeType: true, managementFeeValue: true } } } } } })
     if (!tenancy) return res.status(404).json({ error: 'Tenancy not found.' })
     const canManageTenancy = ['*', 'canEditTenancies'].some(permission => req.user?.permissions?.includes(permission))
     if (!canManageTenancy && Object.keys(req.body).some(field => !TENANT_PERSONAL_FIELDS.includes(field))) return res.status(403).json({ error: 'You may update tenant household details only.' })
@@ -829,7 +867,7 @@ router.put('/tenancies/:id', requireAnyPermission(['canEditTenancies', 'canEditT
       if (rentWasSubmitted && tenancy.status === 'active') {
         const effectivePeriod = rentEffectivePeriod
         const untilPeriod = await nextRentRatePeriod(tx, tenancy.id, effectivePeriod)
-        await repriceRentChargesForRate(tx, { tenantId: tenantIdOf(req), tenancy, newAmount: rentAmount, effectivePeriod, untilPeriod, userId: req.user.id })
+        await repriceRentChargesForRate(tx, { tenantId: tenantIdOf(req), tenancy: finalResult, newAmount: rentAmount, effectivePeriod, untilPeriod, userId: req.user.id })
         await recordTenancyRentRate(tx, { tenancy, newAmount: rentAmount, changedById: req.user.id, effectivePeriod, changeSource: 'tenancy_edit', note: `Rent changed on the tenancy agreement from ${effectivePeriod}; later rate changes, paid allocations, and receipts are preserved.` })
         const currentRate = await rentAmountForPeriod(tx, tenancy, rentRateMonthKey(new Date()))
         if (money(finalResult.rentAmount) !== currentRate) finalResult = await tx.propertyTenancy.update({ where: { id: tenancy.id }, data: { rentAmount: currentRate }, include: { unit: { include: { property: true } } } })
@@ -870,8 +908,10 @@ router.get('/customers/:customerId/rent-ledger', requirePermission('canViewPrope
     const includePersonalDetails = canViewTenantPersonalDetails(req)
     const allCharges = tenancies.flatMap(row => row.charges)
     const handlers = await paymentHandlerNames(tenantIdOf(req), tenancies.flatMap(row => row.payments.map(payment => payment.receiptNo)))
+    const collectibleCharges = charge => charge.status !== 'written_off'
     const entries = tenancies.flatMap(tenancy => [
-      ...tenancy.charges.map(charge => ({ id: charge.id, tenancyId: tenancy.id, date: charge.dueDate, type: 'rent_due', reference: charge.period, description: `${charge.description} · ${tenancy.unit.property.name} / ${tenancy.unit.unitCode}`, debit: charge.amount, credit: 0, status: charge.status })),
+      ...tenancy.charges.map(charge => ({ id: charge.id, tenancyId: tenancy.id, date: charge.dueDate, type: 'rent_due', reference: charge.period, description: charge.description, debit: charge.amount, credit: 0, status: charge.status })),
+      ...tenancy.charges.filter(charge => Number(charge.writtenOffAmount) > 0).map(charge => ({ id: `${charge.id}-write-off`, tenancyId: tenancy.id, date: charge.writtenOffAt || charge.dueDate, type: 'rent_write_off', reference: charge.period, description: `Rent arrears forgiven${charge.writeOffReason ? ` — ${charge.writeOffReason}` : ''} · ${tenancy.unit.property.name} / ${tenancy.unit.unitCode}`, debit: 0, credit: charge.writtenOffAmount, status: 'written_off' })),
       ...tenancy.payments.map(payment => {
         const rentPeriods = propertyRentPeriods({ ...payment, monthlyRent: tenancy.rentAmount })
         const periodLabel = rentPeriods.map(period => {
@@ -888,11 +928,11 @@ router.get('/customers/:customerId/rent-ledger', requirePermission('canViewPrope
       customer: { id: customer.id, name: customer.name, ...(includeIdentity ? { profilePhotoUrl: identity?.profilePhotoUrl, nationalId: customer.nin, nationalIdFrontUrl: identity?.nationalIdFrontUrl, nationalIdBackUrl: identity?.nationalIdBackUrl } : {}) },
       tenancies: tenancies.map(({ charges, payments, identity: _identity, ...tenancy }) => {
         const { nationalId, maritalStatus, spouseNames, childrenCount, householdSize, placeOfOrigin, ...details } = tenancy
-        return { ...details, ...(includeIdentity ? { nationalId } : {}), ...(includePersonalDetails ? { maritalStatus, spouseNames, childrenCount, householdSize, placeOfOrigin } : {}), balance: money(charges.reduce((sum, charge) => sum + charge.amount - charge.amountPaid, 0)), rentAdvanceBalance: money(payments.filter(payment => payment.paymentType === 'rent').reduce((sum, payment) => sum + Number(payment.advanceAmount || 0), 0)), arrearsAging: calculateRentAging(charges) }
+        return { ...details, ...(includeIdentity ? { nationalId } : {}), ...(includePersonalDetails ? { maritalStatus, spouseNames, childrenCount, householdSize, placeOfOrigin } : {}), balance: money(charges.filter(collectibleCharges).reduce((sum, charge) => sum + charge.amount - charge.amountPaid, 0)), writtenOffBalance: money(charges.filter(charge => !collectibleCharges(charge)).reduce((sum, charge) => sum + Number(charge.writtenOffAmount || 0), 0)), rentAdvanceBalance: money(payments.filter(payment => payment.paymentType === 'rent').reduce((sum, payment) => sum + Number(payment.advanceAmount || 0), 0)), arrearsAging: calculateRentAging(charges.filter(collectibleCharges)) }
       }),
       entries,
       closingBalance: balance,
-      arrearsAging: calculateRentAging(allCharges),
+      arrearsAging: calculateRentAging(allCharges.filter(collectibleCharges)),
       access: { identity: includeIdentity, personalDetails: includePersonalDetails, managePersonalDetails: canManageTenantPersonalDetails(req) },
     })
   } catch (error) { console.error('Load tenant ledger failed:', error); res.status(500).json({ error: 'Could not load rental history.' }) }
@@ -1511,6 +1551,60 @@ router.post('/tenancies/:id/end', requireAnyPermission(['canEndTenancies', 'canC
   } catch (error) { console.error('End tenancy failed:', error); res.status(500).json({ error: 'Could not end tenancy.' }) }
 })
 
+router.post('/tenancies/:id/rent-write-off', requirePermission('canWriteOffRentCharges'), async (req, res) => {
+  const reason = String(req.body?.reason || '').trim()
+  if (reason.length < 3) return badRequest(res, 'A reason is required to write off rent arrears.')
+  const chargeIds = Array.isArray(req.body?.chargeIds) && req.body.chargeIds.length ? req.body.chargeIds.map(String) : null
+  const writeOffDate = req.body?.date ? new Date(req.body.date) : new Date()
+  if (Number.isNaN(writeOffDate.getTime())) return badRequest(res, 'Choose a valid write-off date.')
+  try {
+    const result = await prisma.$transaction(async tx => {
+      const tenancy = await tx.propertyTenancy.findFirst({
+        where: { id: req.params.id, tenantId: tenantIdOf(req) },
+        include: {
+          unit: { include: { property: { select: { name: true, ownerId: true, managementFeeType: true, managementFeeValue: true } } } },
+          charges: {
+            where: { status: { in: ['unpaid', 'partial', 'overdue'] } },
+            include: { planAllocations: { include: { plan: { select: { status: true } } } } },
+          },
+        },
+      })
+      if (!tenancy) throw Object.assign(new Error('Tenancy not found.'), { statusCode: 404 })
+      const planLocked = charge => charge.planAllocations.some(allocation => allocation.plan.status === 'active')
+      const skipped = tenancy.charges.filter(charge => planLocked(charge) && (!chargeIds || chargeIds.includes(charge.id)))
+        .map(charge => ({ id: charge.id, period: charge.period, reason: 'Part of an active rent payment plan — update or cancel the plan first' }))
+      const targets = tenancy.charges
+        .filter(charge => (!chargeIds || chargeIds.includes(charge.id)) && !planLocked(charge))
+        .map(charge => ({ charge, outstanding: money(Number(charge.amount) - Number(charge.amountPaid)) }))
+        .filter(row => row.outstanding > 0.01)
+      if (!targets.length) throw Object.assign(new Error(skipped.length ? 'Every outstanding period is part of an active rent payment plan. Update or cancel the plan before writing off.' : 'There is no outstanding rent to write off for the selected periods.'), { statusCode: 400 })
+      const config = await ensurePropertyAccounting(tx, tenantIdOf(req))
+      const managed = Boolean(tenancy.unit.property.ownerId)
+      const written = []
+      for (const { charge, outstanding } of targets) {
+        await tx.rentCharge.update({
+          where: { id: charge.id },
+          data: { status: 'written_off', writtenOffAmount: outstanding, writtenOffAt: writeOffDate, writeOffReason: reason },
+        })
+        await postPropertyJournal(tx, {
+          tenantId: tenantIdOf(req), userId: req.user.id,
+          sourceType: 'PROPERTY_RENT_WRITE_OFF', sourceId: charge.id, date: writeOffDate,
+          reference: `RENT-WO-${charge.tenancyId}-${charge.period}`,
+          description: `Rent arrears written off for ${tenancy.tenantName} · ${charge.period} · ${tenancy.unit.property.name} / ${tenancy.unit.unitCode} — ${reason}`,
+          lines: propertyRentWriteOffLines(config, { amount: outstanding, managed, chargeAmount: charge.amount, managementFee: charge.managementFeeAmount, description: `Rent ${charge.period}` }),
+        })
+        written.push({ id: charge.id, period: charge.period, amount: outstanding })
+      }
+      return { writtenOff: money(targets.reduce((sum, row) => sum + row.outstanding, 0)), currency: tenancy.currency, charges: written, skipped }
+    }, { maxWait: 10000, timeout: 30000 })
+    res.json(result)
+  } catch (error) {
+    const status = error.statusCode || 500
+    if (status === 500) console.error('Rent write-off failed:', error)
+    res.status(status).json({ error: status === 500 ? 'Could not write off rent arrears.' : error.message })
+  }
+})
+
 router.post('/tenancies/:id/reactivate', requireAnyPermission(['canReactivateTenancies', 'canCreateTenancies', 'canEditTenancies', 'canEndTenancies', 'canReactivateTenancies']), async (req, res) => {
   try {
     const tenantId = tenantIdOf(req)
@@ -1586,11 +1680,12 @@ router.put('/rent-charges/:id/period', requirePermission('canEditRentPeriods'), 
       const charge = await tx.rentCharge.findFirst({
         where: { id: req.params.id, tenantId: tenantIdOf(req) },
         include: {
-          tenancy: { include: { unit: { include: { property: { select: { name: true, ownerId: true } } } } } },
+          tenancy: { include: { unit: { include: { property: { select: { name: true, ownerId: true, managementFeeType: true, managementFeeValue: true } } } } } },
           planAllocations: { include: { plan: { select: { status: true } } } },
         },
       })
       if (!charge) throw Object.assign(new Error('Rent period not found.'), { statusCode: 404 })
+      if (charge.status === 'written_off') throw Object.assign(new Error('Written-off rent periods cannot be corrected. Record a new charge instead.'), { statusCode: 409 })
       if (charge.planAllocations.some(allocation => allocation.plan.status === 'active')) {
         throw Object.assign(new Error('This rent period is part of an active repayment plan. Update or complete that plan before correcting the period.'), { statusCode: 409 })
       }
@@ -1630,11 +1725,13 @@ router.put('/rent-charges/:id/period', requirePermission('canEditRentPeriods'), 
         })
       }
 
+      const correctedManagementFee = propertyManagementFee(charge.tenancy.unit.property, correctedValues.amount)
       const updated = await tx.rentCharge.update({
         where: { id: charge.id },
         data: {
           period, dueDate, description: `Rent for ${period}`,
           amount: correctedValues.amount,
+          managementFeeAmount: correctedManagementFee,
           status: correctedValues.status,
         },
       })
@@ -1645,7 +1742,7 @@ router.put('/rent-charges/:id/period', requirePermission('canEditRentPeriods'), 
         date: dueDate, reference: `RENT-${charge.tenancyId}-${period}`,
         description: `Corrected rent charge for ${charge.tenancy.tenantName}, ${charge.tenancy.unit.property.name} / ${charge.tenancy.unit.unitCode} · ${period}`,
         lines: propertyRentChargeLines(config, {
-          amount: correctedValues.amount, managed: Boolean(charge.tenancy.unit.property.ownerId), description: `Rent ${period}`,
+          amount: correctedValues.amount, managed: Boolean(charge.tenancy.unit.property.ownerId), managementFee: correctedManagementFee, description: `Rent ${period}`,
         }),
       })
       return updated
@@ -1664,6 +1761,7 @@ router.get('/tenancies/:id/statement', requirePermission('canViewPropertyStateme
     if (!tenancy) return res.status(404).json({ error: 'Tenancy not found.' })
     const entries = [
       ...tenancy.charges.map(charge => ({ id: charge.id, date: charge.dueDate, type: 'rent_due', reference: charge.period, description: charge.description, debit: charge.amount, credit: 0, paid: charge.amountPaid, balance: money(charge.amount - charge.amountPaid), status: charge.status })),
+      ...tenancy.charges.filter(charge => Number(charge.writtenOffAmount) > 0).map(charge => ({ id: `${charge.id}-write-off`, date: charge.writtenOffAt || charge.dueDate, type: 'rent_write_off', reference: charge.period, description: `Rent arrears forgiven${charge.writeOffReason ? ` — ${charge.writeOffReason}` : ''}`, debit: 0, credit: charge.writtenOffAmount, amount: charge.writtenOffAmount, status: 'written_off' })),
       ...tenancy.payments.map(payment => ({ id: payment.id, date: payment.paymentDate, type: payment.paymentType === 'rent_plan' ? 'payment_plan_receipt' : payment.paymentType === 'deposit_application' ? 'deposit_application' : payment.paymentType === 'opening_settlement' ? 'opening_rent_settlement' : 'payment', reference: payment.receiptNo, description: payment.paymentType === 'deposit_application' ? 'Security deposit applied to rent arrears' : payment.paymentType === 'opening_settlement' ? 'Historical rent marked paid (non-cash)' : `${payment.paymentType === 'rent_plan' ? 'Rent payment plan' : 'Rent'} payment (${payment.paymentMethod})`, debit: 0, credit: payment.amount, amount: payment.amount, status: payment.status })),
     ].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
     let balance = 0
@@ -1718,7 +1816,7 @@ router.post('/tenancies/:id/payments', requirePermission('canRecordRentPayment')
       const prior = await tx.propertyRentPayment.findFirst({ where: { tenantId, idempotencyKey }, include: { tenancy: { include: { unit: { include: { property: true } } } }, allocations: { include: { charge: true } } } })
       if (prior) return prior
       await tx.$queryRaw`SELECT "id" FROM "property_tenancies" WHERE "id" = ${req.params.id} AND "tenantId" = ${tenantId} FOR UPDATE`
-      const tenancy = await tx.propertyTenancy.findFirst({ where: { id: req.params.id, tenantId, status: { in: ['active', 'ended'] } }, include: { unit: { include: { property: { select: { name: true, ownerId: true } } } }, charges: { where: { status: { in: ['unpaid', 'partial', 'overdue'] }, planAllocations: { none: { plan: { status: 'active' } } } }, orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }] } } })
+      const tenancy = await tx.propertyTenancy.findFirst({ where: { id: req.params.id, tenantId, status: { in: ['active', 'ended'] } }, include: { unit: { include: { property: { select: { name: true, ownerId: true, managementFeeType: true, managementFeeValue: true } } } }, charges: { where: { status: { in: ['unpaid', 'partial', 'overdue'] }, planAllocations: { none: { plan: { status: 'active' } } } }, orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }] } } })
       if (!tenancy) throw Object.assign(new Error('Tenancy not found.'), { statusCode: 404 })
       const now = new Date()
       const currentPeriod = monthKey(now)
@@ -1850,6 +1948,7 @@ router.post('/payments/:id/void', requireAnyPermission(['canVoidRentPayment', 'c
         const plannedCharge = await tx.rentPaymentPlanChargeAllocation.findFirst({ where: { chargeId: { in: payment.allocations.map(row => row.chargeId) }, plan: { status: 'active' } }, select: { id: true } })
         if (plannedCharge) throw Object.assign(new Error('This receipt affects an active rent payment plan. Cancel that plan before voiding the earlier receipt.'), { statusCode: 409 })
       }
+      if (payment.allocations.some(allocation => allocation.charge.status === 'written_off')) throw Object.assign(new Error('This receipt includes rent that was written off. The write-off must be reversed before the receipt can be voided.'), { statusCode: 409 })
       const reversalRef = `VOID-${payment.receiptNo}`
       const isDepositRefund = payment.paymentType === 'deposit_refund'
       if (!isDepositApplication && !isOpeningSettlement) await recordPropertyCashMovement(tx, { tenantId, userId: req.user.id, cashAccount: payment.cashAccount, amount: payment.amount, direction: isDepositRefund ? 'receipt' : 'expense', reference: reversalRef, description: `Void property receipt ${payment.receiptNo}` })
@@ -1946,13 +2045,13 @@ router.get('/reports', requirePermission('canViewPropertyReports'), async (req, 
         },
         orderBy: { createdAt: 'asc' },
       }),
-      canViewOwnerPayables ? prisma.$queryRaw`SELECT property."ownerId" AS "ownerId", COALESCE(SUM(charge."amount"), 0)::double precision AS "rentAccrued"
+      canViewOwnerPayables ? prisma.$queryRaw`SELECT property."ownerId" AS "ownerId", COALESCE(SUM(CASE WHEN charge."status" = 'written_off' THEN COALESCE(charge."amountPaid", 0) - CASE WHEN charge."amount" > 0 THEN COALESCE(charge."managementFeeAmount", 0) * COALESCE(charge."amountPaid", 0) / charge."amount" ELSE 0 END ELSE charge."amount" - COALESCE(charge."managementFeeAmount", 0) END), 0)::double precision AS "rentAccrued"
         FROM "rent_charges" charge
         JOIN "property_tenancies" tenancy ON tenancy."id" = charge."tenancyId"
         JOIN "property_units" unit ON unit."id" = tenancy."unitId"
         JOIN "managed_properties" property ON property."id" = unit."propertyId"
         WHERE charge."tenantId" = ${tenantId} AND property."tenantId" = ${tenantId} AND property."ownerId" IS NOT NULL
-          AND charge."status" IN ('unpaid', 'partial', 'overdue', 'paid')
+          AND charge."status" IN ('unpaid', 'partial', 'overdue', 'paid', 'written_off')
         GROUP BY property."ownerId"` : Promise.resolve([]),
       canViewOwnerPayables ? prisma.propertyOwnerPayout.groupBy({ by: ['ownerId'], where: { tenantId, payoutType: 'rent', status: 'posted' }, _sum: { amount: true } }) : Promise.resolve([]),
     ])
@@ -1969,7 +2068,8 @@ router.get('/reports', requirePermission('canViewPropertyReports'), async (req, 
       { status: 'Vacant', units: units.filter(unit => unit.status === 'vacant').length },
       { status: 'Other status', units: units.filter(unit => !['occupied', 'vacant'].includes(unit.status)).length },
     ]
-    const outstanding = money(charges.reduce((sum, charge) => sum + Math.max(0, charge.amount - charge.amountPaid), 0))
+    const outstanding = money(charges.filter(charge => charge.status !== 'written_off').reduce((sum, charge) => sum + Math.max(0, charge.amount - charge.amountPaid), 0))
+    const rentWrittenOff = money(charges.filter(charge => charge.status === 'written_off' && charge.writtenOffAt && charge.writtenOffAt >= from && charge.writtenOffAt <= to).reduce((sum, charge) => sum + Number(charge.writtenOffAmount || 0), 0))
     const collections = payments.map(payment => ({ date: payment.paymentDate, receiptNo: payment.receiptNo, tenantName: payment.tenancy.tenantName, property: payment.tenancy.unit.property.name, unit: payment.tenancy.unit.unitCode, owner: payment.tenancy.unit.property.owner?.name || 'Own portfolio', paymentMethod: payment.paymentMethod, amount: payment.amount }))
     const collectionsByDate = [...collections.reduce((groups, row) => {
       const day = new Date(row.date).toISOString().slice(0, 10)
@@ -1996,6 +2096,7 @@ router.get('/reports', requirePermission('canViewPropertyReports'), async (req, 
         ownerPayouts: money(payouts.reduce((sum, payout) => sum + payout.amount, 0)),
         ownerPayableBalance: money(ownerPayables.reduce((sum, row) => sum + row.balance, 0)),
         periodOutstanding: outstanding,
+        rentWrittenOff,
         arrears: money(arrears.reduce((sum, row) => sum + row.overdueBalance, 0)),
         persistentArrearsCount: arrears.filter(row => row.persistentArrears).length,
         activeTenancies: tenancies.length,
@@ -2022,7 +2123,7 @@ router.get('/reports', requirePermission('canViewPropertyReports'), async (req, 
 
 export async function runPropertyRentAutomation(now = new Date()) {
   const period = monthKey(now)
-  const active = await prisma.propertyTenancy.findMany({ where: { status: 'active', tenant: { status: 'active' } }, select: { id: true, tenantId: true, tenantName: true, rentAmount: true, currency: true, startDate: true, endDate: true, unit: { select: { unitCode: true, property: { select: { name: true, ownerId: true } } } } } })
+  const active = await prisma.propertyTenancy.findMany({ where: { status: 'active', tenant: { status: 'active' } }, select: { id: true, tenantId: true, tenantName: true, rentAmount: true, currency: true, startDate: true, endDate: true, unit: { select: { unitCode: true, property: { select: { name: true, ownerId: true, managementFeeType: true, managementFeeValue: true } } } } } })
   const enabledTenants = new Set()
   for (const tenantId of new Set(active.map(row => row.tenantId))) {
     const features = await getTenantFeatures(tenantId)
@@ -2209,12 +2310,17 @@ router.post('/owners/:id/payouts', requirePermission('canRecordOwnerPayout'), as
       if (!owner) throw Object.assign(new Error('Property owner not found.'), { statusCode: 404 })
       const [received, accrued, paid, config] = await Promise.all([
         tx.propertyRentPayment.aggregate({ where: { tenantId, status: 'posted', paymentType: 'rent', tenancy: { unit: { property: { ownerId: owner.id } } } }, _sum: { amount: true } }),
-        tx.rentCharge.aggregate({ where: { tenantId, tenancy: { unit: { property: { ownerId: owner.id } } } }, _sum: { amount: true } }),
+        tx.$queryRaw`SELECT COALESCE(SUM(CASE WHEN charge."status" = 'written_off' THEN COALESCE(charge."amountPaid", 0) - CASE WHEN charge."amount" > 0 THEN COALESCE(charge."managementFeeAmount", 0) * COALESCE(charge."amountPaid", 0) / charge."amount" ELSE 0 END ELSE charge."amount" - COALESCE(charge."managementFeeAmount", 0) END), 0)::double precision AS "accrued"
+          FROM "rent_charges" charge
+          JOIN "property_tenancies" tenancy ON tenancy."id" = charge."tenancyId"
+          JOIN "property_units" unit ON unit."id" = tenancy."unitId"
+          JOIN "managed_properties" property ON property."id" = unit."propertyId"
+          WHERE charge."tenantId" = ${tenantId} AND property."ownerId" = ${owner.id} AND charge."status" IN ('unpaid', 'partial', 'overdue', 'paid', 'written_off')`,
         tx.propertyOwnerPayout.aggregate({ where: { tenantId, ownerId: owner.id, payoutType: 'rent', status: 'posted' }, _sum: { amount: true } }),
         ensurePropertyAccounting(tx, tenantId),
       ])
       const collected = Number(received._sum.amount || 0)
-      const accruedRent = Number(accrued._sum.amount || 0)
+      const accruedRent = Number(accrued[0]?.accrued || 0)
       const available = money(Math.max(0, Math.min(collected, accruedRent) - Number(paid._sum.amount || 0)))
       if (amount - available > 0.01) throw Object.assign(new Error(`Payout exceeds collected, unpaid owner funds of ${available.toLocaleString()}.`), { statusCode: 409 })
       const ref = `OWN-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`

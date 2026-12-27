@@ -9,6 +9,7 @@ import {
   propertyOpeningRentSettlementLines,
   propertyOwnerPayoutLines,
   propertyRentChargeLines,
+  propertyRentWriteOffLines,
   propertyRentReceiptLines,
   rentAdvanceApplicationLines,
   propertyRentPlanReclassificationLines,
@@ -39,6 +40,7 @@ const config = {
   saleOwnerPayableAccountId: 'plot-owner-payable',
   landInventoryOpeningEquityAccountId: 'land-opening-equity',
 }
+const feeConfig = { ...config, badDebtExpenseAccountId: 'bad-debt', managementFeeIncomeAccountId: 'mgmt-fee' }
 
 function balanced(lines) {
   const debit = lines.reduce((sum, line) => sum + line.debit, 0)
@@ -58,6 +60,38 @@ test('rent charges recognize landlord income for a direct landlord and funds pay
   assert.deepEqual(landlord.map(line => [line.accountId, line.debit, line.credit]), [['rent-ar', 125000, 0], ['rent-income', 0, 125000]])
   assert.deepEqual(manager.map(line => [line.accountId, line.debit, line.credit]), [['rent-ar', 125000, 0], ['owner-payable', 0, 125000]])
   balanced(landlord); balanced(manager)
+})
+
+test('managed rent charges split the owner payable from management fee income', () => {
+  const lines = propertyRentChargeLines(feeConfig, { amount: 125000, managed: true, managementFee: 12500, description: 'June rent' })
+  assert.deepEqual(lines.map(line => [line.accountId, line.debit, line.credit]), [
+    ['rent-ar', 125000, 0], ['mgmt-fee', 0, 12500], ['owner-payable', 0, 112500],
+  ])
+  balanced(lines)
+})
+
+test('a missing management fee account folds the fee back into the owner payable', () => {
+  const lines = propertyRentChargeLines({ ...feeConfig, managementFeeIncomeAccountId: null }, { amount: 125000, managed: true, managementFee: 12500, description: 'June rent' })
+  assert.deepEqual(lines.map(line => [line.accountId, line.debit, line.credit]), [
+    ['rent-ar', 125000, 0], ['owner-payable', 0, 125000],
+  ])
+  balanced(lines)
+})
+
+test('managed rent write-offs reverse the owner and management fee shares proportionally', () => {
+  const lines = propertyRentWriteOffLines(feeConfig, { amount: 60000, managed: true, chargeAmount: 100000, managementFee: 10000, description: 'Rent 2026-01' })
+  assert.deepEqual(lines.map(line => [line.accountId, line.debit, line.credit]), [
+    ['owner-payable', 54000, 0], ['mgmt-fee', 6000, 0], ['rent-ar', 0, 60000],
+  ])
+  balanced(lines)
+})
+
+test('rent write-offs use bad debt for direct landlords and stay balanced without a fee account', () => {
+  const landlord = propertyRentWriteOffLines(feeConfig, { amount: 60000, managed: false, description: 'Rent 2026-01' })
+  const managed = propertyRentWriteOffLines({ ...feeConfig, managementFeeIncomeAccountId: null }, { amount: 60000, managed: true, chargeAmount: 100000, managementFee: 10000, description: 'Rent 2026-01' })
+  assert.deepEqual(landlord.map(line => [line.accountId, line.debit, line.credit]), [['bad-debt', 60000, 0], ['rent-ar', 0, 60000]])
+  assert.deepEqual(managed.map(line => [line.accountId, line.debit, line.credit]), [['owner-payable', 60000, 0], ['rent-ar', 0, 60000]])
+  balanced(landlord); balanced(managed)
 })
 
 test('owned plot sales recognize revenue, remove inventory at cost, and receipt settles receivable', () => {
