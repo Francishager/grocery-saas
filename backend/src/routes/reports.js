@@ -25,6 +25,8 @@ import { expenseDateWhere, cashMovementDirection, loadJournalExpenseRows, summar
 import { aggregateInventorySales, calendarDaysBetween, inventoryQuantityChange, isExplicitDamageReason, summarizeInventoryMovements } from '../utils/inventoryReportHelpers.js';
 import { customerReceivablePaymentAmount, customerWalletDepositAmount, customerWalletDepositReferenceKeys, customerWalletReclassificationStatementRow, customerWalletWithdrawalReferenceKeys, isCustomerWalletDeposit, isCustomerWalletDepositMovement, isCustomerWalletWithdrawalMovement } from '../utils/customerWalletReporting.js';
 import { stockInAuditRow, stockInPurchaseRow, stockInStorehouseRow, formatStockInRows } from '../utils/stockInReport.js';
+import { nonJournalModuleRevenueEntries, operationalJournalRevenueEntries, postedOperationalFinancialSummary } from '../utils/operationalRevenue.js';
+import { canViewOperationalRevenue } from '../utils/dashboardMetrics.js';
 
 const router = Router();
 const salesView = createReceivableSalesView(prisma);
@@ -34,6 +36,33 @@ const toMoney = (value, fallback = 0) => {
   const amount = Number(value);
   return Number.isFinite(amount) ? Math.round(amount * 100) / 100 : fallback;
 };
+
+const EMPTY_MODULE_REVENUE = { revenue: 0, journalRevenue: 0, nonJournalRevenue: 0, rows: [] };
+
+// Revenue earned through non-sales modules (property rent, appointments,
+// packages, fuel, etc.) for report endpoints whose base data only covers
+// `sale` rows. Returns zeros when the user cannot view operational revenue.
+async function moduleRevenueForRequest(req, scope, dateRange = null) {
+  const tenantFeatures = await getTenantFeatures(scope.tenantId);
+  const permissions = req.user?.permissions || [];
+  if (!canViewOperationalRevenue(tenantFeatures, permissions, hasFeatureAccess)) return EMPTY_MODULE_REVENUE;
+  const bounds = dateRange && (dateRange.gte || dateRange.gt || dateRange.lte || dateRange.lt)
+    ? { from: dateRange.gte || dateRange.gt || null, to: dateRange.lte || dateRange.lt || null }
+    : {};
+  const [journal, nonJournalRows, journalRows] = await Promise.all([
+    postedOperationalFinancialSummary(scope, dateRange),
+    nonJournalModuleRevenueEntries(scope, tenantFeatures, bounds),
+    operationalJournalRevenueEntries(scope, dateRange),
+  ]);
+  const nonJournalRevenue = toMoney(nonJournalRows.reduce((sum, row) => sum + row.amount, 0));
+  return {
+    revenue: toMoney(journal.revenue + nonJournalRevenue),
+    journalRevenue: journal.revenue,
+    nonJournalRevenue,
+    cogs: journal.cogs,
+    rows: [...journalRows, ...nonJournalRows],
+  };
+}
 
 const reportRoles = ["owner", "manager", "accountant"];
 const stockLedgerSaleReturnStatuses = ["completed", "stock_adjusted"];
@@ -808,6 +837,131 @@ async function extendedSupplierStatementRows({ scope, req, supplierIds, tenantFe
   return rows;
 }
 
+// Money owed to property owners (managed-rent accruals net of management fees,
+// minus posted owner payouts) is not a supplier balance, so it never appeared
+// in the generic payables reports. Returns one row per owner with a balance.
+async function loadOwnerPayableRows(req, scope) {
+  const permissions = req.user?.permissions || [];
+  const canView = permissions.includes('*') || permissions.includes('canViewPropertyReports') || permissions.includes('canViewPayable');
+  if (!canView) return [];
+  const tenantFeatures = await getTenantFeatures(scope.tenantId);
+  if (!hasFeatureAccess(tenantFeatures, 'property_management.landlord') && !hasFeatureAccess(tenantFeatures, 'property_management.agent')) return [];
+  const [charges, payouts] = await Promise.all([
+    prisma.rentCharge.findMany({
+      where: { tenantId: scope.tenantId, tenancy: { unit: { property: { ownerId: { not: null } } } } },
+      select: {
+        amount: true, amountPaid: true, managementFeeAmount: true, status: true, dueDate: true,
+        tenancy: { select: { unit: { select: { property: { select: { ownerId: true, owner: { select: { name: true } } } } } } } },
+      },
+    }),
+    prisma.propertyOwnerPayout.groupBy({
+      by: ['ownerId'],
+      where: { tenantId: scope.tenantId, payoutType: 'rent', status: 'posted' },
+      _sum: { amount: true },
+    }),
+  ]);
+  const paidByOwner = new Map(payouts.map((row) => [row.ownerId, toMoney(row._sum?.amount)]));
+  const accruedByOwner = new Map();
+  const earliestByOwner = new Map();
+  const ownerNameById = new Map();
+  for (const charge of charges) {
+    const property = charge.tenancy?.unit?.property;
+    const ownerId = property?.ownerId;
+    if (!ownerId) continue;
+    ownerNameById.set(ownerId, property.owner?.name || 'Property owner');
+    const amount = toMoney(charge.amount);
+    const paid = toMoney(charge.amountPaid);
+    const fee = toMoney(charge.managementFeeAmount);
+    const accrued = charge.status === 'written_off'
+      ? toMoney(paid - (amount > 0 ? fee * paid / amount : 0))
+      : toMoney(amount - fee);
+    accruedByOwner.set(ownerId, toMoney((accruedByOwner.get(ownerId) || 0) + accrued));
+    const due = charge.dueDate ? new Date(charge.dueDate) : null;
+    if (due && !Number.isNaN(due.getTime())) {
+      const current = earliestByOwner.get(ownerId);
+      if (!current || due < current) earliestByOwner.set(ownerId, due);
+    }
+  }
+  const rows = [];
+  for (const [ownerId, accrued] of accruedByOwner) {
+    const balance = toMoney(accrued - (paidByOwner.get(ownerId) || 0));
+    if (Math.abs(balance) <= 0.01) continue;
+    rows.push({
+      id: `owner-payable-${ownerId}`,
+      ownerId,
+      party: ownerNameById.get(ownerId) || 'Property owner',
+      type: 'Landlord Payable',
+      reference: 'Rent accrual',
+      date: earliestByOwner.get(ownerId) || null,
+      dueDate: earliestByOwner.get(ownerId) || null,
+      total: accrued,
+      paid: paidByOwner.get(ownerId) || 0,
+      balance,
+    });
+  }
+  return rows;
+}
+
+// Owner payouts and plot-supplier payments live outside `supplierPayment`, so
+// the generic payment-history report missed them for property businesses.
+async function loadModulePayablePaymentRows(req, scope, dateRange = null) {
+  const permissions = req.user?.permissions || [];
+  const canView = permissions.includes('*') || permissions.includes('canViewPropertyReports') || permissions.includes('canViewPayable');
+  if (!canView) return [];
+  const tenantFeatures = await getTenantFeatures(scope.tenantId);
+  if (!hasFeatureAccess(tenantFeatures, 'property_management.landlord') && !hasFeatureAccess(tenantFeatures, 'property_management.agent')) return [];
+  const range = dateRange && Object.keys(dateRange).length ? dateRange : {};
+  const paymentDateRange = (field) => Object.keys(range).length ? { [field]: range } : {};
+  const [ownerPayouts, landPayments] = await Promise.all([
+    prisma.propertyOwnerPayout.findMany({
+      where: { tenantId: scope.tenantId, ...paymentDateRange('payoutDate') },
+      include: { owner: { select: { name: true } }, cashAccount: { select: { name: true, type: true } } },
+      orderBy: { payoutDate: 'desc' },
+    }),
+    prisma.propertyLandPurchasePayment.findMany({
+      where: { tenantId: scope.tenantId, status: 'posted', ...paymentDateRange('paymentDate') },
+      include: { supplier: { select: { name: true } }, purchase: { select: { purchaseNo: true } }, cashAccount: { select: { name: true, type: true } } },
+      orderBy: { paymentDate: 'desc' },
+    }),
+  ]);
+  return [
+    ...ownerPayouts.map((payout) => ({
+      createdAt: payout.payoutDate,
+      supplier: payout.owner?.name || 'Property owner',
+      bill: '—',
+      amount: toMoney(payout.amount),
+      paymentMethod: payout.cashAccount?.type || 'bank',
+      mobileProvider: null,
+      phoneNumber: null,
+      transactionId: null,
+      reference: payout.reference || null,
+      accountName: payout.cashAccount?.name || null,
+      accountType: payout.cashAccount?.type || null,
+      accountNumber: null,
+      bankName: null,
+      accountHolder: null,
+      bankBranch: null,
+    })),
+    ...landPayments.map((payment) => ({
+      createdAt: payment.paymentDate,
+      supplier: payment.supplier?.name || payment.purchase?.supplier?.name || 'Supplier',
+      bill: payment.purchase?.purchaseNo || '—',
+      amount: toMoney(payment.amount),
+      paymentMethod: payment.paymentMethod || 'cash',
+      mobileProvider: null,
+      phoneNumber: null,
+      transactionId: payment.transactionRef || null,
+      reference: payment.receiptNo || payment.reference || null,
+      accountName: payment.cashAccount?.name || null,
+      accountType: payment.cashAccount?.type || null,
+      accountNumber: null,
+      bankName: null,
+      accountHolder: null,
+      bankBranch: null,
+    })),
+  ];
+}
+
 // Start-of-business-day bound honoring tenant trading hours.
 function reportStartOfDay(req, value) {
   const bd = req.businessDayRange;
@@ -1497,7 +1651,9 @@ async function loadFinancialReportData(req, scope, createdAtRange = null) {
 
   const feeFrom = dateRange?.gte || dateRange?.gt || null;
   const feeTo = dateRange?.lte || dateRange?.lt || null;
-  const [sales, saleRecords, expenses, journalRows, customerPayments, walletWithdrawals, supplierPayments, cashTransactions, taxPayments, schoolFees, farmExpenses, journalOperating] = await Promise.all([
+  const tenantFeatures = await getTenantFeatures(scope.tenantId);
+  const canViewModuleRevenue = canViewOperationalRevenue(tenantFeatures, req.user?.permissions || [], hasFeatureAccess);
+  const [sales, saleRecords, expenses, journalRows, customerPayments, walletWithdrawals, supplierPayments, cashTransactions, taxPayments, schoolFees, farmExpenses, journalOperating, moduleRevenueRows] = await Promise.all([
     prisma.sale.findMany({ where: saleWhere, include: { user: { select: { id: true, fname: true, lname: true, email: true } }, branch: { select: { id: true, name: true } }, items: { include: { product: { select: { id: true, name: true, sku: true, cost: true } } } } }, orderBy: { createdAt: "asc" } }),
     salesView.findMany({ where: saleWhere, include: { User: { select: { id: true, fname: true, lname: true, email: true } }, customer: { select: { id: true, name: true, phone: true } }, branch: { select: { id: true, name: true } }, items: { include: { product: { select: { id: true, name: true, sku: true, cost: true } } } } }, orderBy: { createdAt: "asc" } }),
     prisma.expense.findMany({ where: expenseWhere, include: { User: { select: { id: true, fname: true, lname: true, email: true } }, branch: { select: { id: true, name: true } }, cashAccount: { select: { id: true, name: true, type: true } } }, orderBy: { date: "asc" } }),
@@ -1523,6 +1679,9 @@ async function loadFinancialReportData(req, scope, createdAtRange = null) {
       orderBy: { date: "asc" },
     }),
     loadJournalOperatingRows(scope, journalDateWhere),
+    canViewModuleRevenue
+      ? nonJournalModuleRevenueEntries(scope, tenantFeatures, { from: feeFrom, to: feeTo })
+      : Promise.resolve([]),
   ]);
 
   const directExpenseReferences = new Set(expenses.flatMap((expense) => [expense.id, expense.reference].filter(Boolean)));
@@ -1563,6 +1722,33 @@ async function loadFinancialReportData(req, scope, createdAtRange = null) {
       items: [],
     };
   }).filter(Boolean);
+  const moduleRevenueDetailRows = (moduleRevenueRows || []).map((row) => ({
+    id: `module-revenue-${row.id}`,
+    sourceId: row.id,
+    date: row.date,
+    type: row.module || 'Module Revenue',
+    account: 'Module Revenue',
+    description: row.description || 'Module revenue',
+    reference: row.reference || '-',
+    customer: row.customer || '',
+    branch: '',
+    paymentMethod: 'accrual',
+    debit: row.amount,
+    credit: row.amount,
+    amount: row.amount,
+    grossAmount: row.amount,
+    revenue: row.amount,
+    productRevenue: 0,
+    serviceRevenue: row.amount,
+    tax: 0,
+    discount: 0,
+    cogs: 0,
+    grossProfit: row.amount,
+    itemCount: 0,
+    status: row.status || 'Posted',
+    details: `${row.module || 'Module'} revenue`,
+    items: [],
+  })).filter((row) => row.amount !== 0);
   const expenseRows = [...expenses, ...farmExpenses, ...uniqueJournalRows].map(financialExpenseDetailRow).filter((row) => row.amount !== 0);
   const movementByReference = new Map();
   cashTransactions.forEach((movement) => {
@@ -1620,7 +1806,7 @@ async function loadFinancialReportData(req, scope, createdAtRange = null) {
   }).filter((row) => row.amount > 0)
   const taxPaymentRows = taxPayments.map(financialTaxPaymentRow).filter((row) => row.amount > 0);
 
-  return { sales, saleRecords, expenses, journalRows: uniqueJournalRows, saleRows, receivableSaleRows, revenueRows: [...saleRows, ...receivableSaleRows, ...schoolFeeRows, ...(journalOperating?.revenueRows || [])], cogsRows, taxRows, discountRows, expenseRows, customerPaymentRows, walletDepositRows, walletWithdrawalRows, supplierPaymentRows, cashRows, taxPaymentRows };
+  return { sales, saleRecords, expenses, journalRows: uniqueJournalRows, saleRows, receivableSaleRows, revenueRows: [...saleRows, ...receivableSaleRows, ...schoolFeeRows, ...moduleRevenueDetailRows, ...(journalOperating?.revenueRows || [])], cogsRows, taxRows, discountRows, expenseRows, customerPaymentRows, walletDepositRows, walletWithdrawalRows, supplierPaymentRows, cashRows, taxPaymentRows };
 }
 
 function financialTotalsFromData(data) {
@@ -1780,14 +1966,29 @@ router.get("/sales", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
     const where = scopedSaleWhere(req, s);
-    const [sales, saleRecords] = await Promise.all([
+    const [sales, saleRecords, moduleRevenue] = await Promise.all([
       prisma.sale.findMany({ where, include: { items: { include: { product: true } }, user: { select: { fname: true, lname: true } } }, orderBy: { createdAt: "desc" } }),
       salesView.findMany({ where, include: { items: { include: { product: true } }, User: { select: { fname: true, lname: true } } }, orderBy: { createdAt: "desc" } }),
+      moduleRevenueForRequest(req, s, df(req, "date").date || null),
     ]);
     const allSales = [...sales, ...saleRecords];
     const grossSales = allSales.reduce((a, x) => a + Number(x.total || 0), 0);
     const totalTax = allSales.reduce((a, x) => a + Number(x.tax || 0), 0);
-    res.json({ sales: allSales, summary: { count: allSales.length, grossSales, totalRevenue: Math.max(0, grossSales - totalTax), totalDiscount: allSales.reduce((a, x) => a + (x.discount || 0), 0), totalTax } });
+    const salesRevenue = Math.max(0, grossSales - totalTax);
+    res.json({
+      sales: allSales,
+      moduleRevenue: moduleRevenue.rows,
+      summary: {
+        count: allSales.length + moduleRevenue.rows.length,
+        salesCount: allSales.length,
+        grossSales: toMoney(grossSales + moduleRevenue.revenue),
+        salesRevenue: toMoney(salesRevenue),
+        moduleRevenue: moduleRevenue.revenue,
+        totalRevenue: toMoney(salesRevenue + moduleRevenue.revenue),
+        totalDiscount: allSales.reduce((a, x) => a + (x.discount || 0), 0),
+        totalTax,
+      },
+    });
   } catch (err) { console.error("Sales report error:", err); handleBranchError(res, err); }
 });
 
@@ -1819,10 +2020,11 @@ router.get("/profit", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
     const where = scopedSaleWhere(req, s);
-    const [salesAgg, saleRecordAgg, expensesAgg, salesWithItems, saleRecordsWithItems] = await Promise.all([
+    const revenueRange = dateRangeFromQuery(req);
+    const [salesAgg, saleRecordAgg, expensesAgg, salesWithItems, saleRecordsWithItems, moduleRevenue] = await Promise.all([
       prisma.sale.aggregate({ where, _sum: { total: true, tax: true } }),
       salesView.aggregate({ where, _sum: { total: true, tax: true } }),
-      prisma.expense.aggregate({ where: scopedExpenseWhere(s, expenseDateWhere(dateRangeFromQuery(req))), _sum: { amount: true } }),
+      prisma.expense.aggregate({ where: scopedExpenseWhere(s, expenseDateWhere(revenueRange)), _sum: { amount: true } }),
       prisma.sale.findMany({
         where,
         select: { items: { select: { quantity: true, cost: true, conversionFactor: true, product: { select: { cost: true } } } } },
@@ -1831,12 +2033,14 @@ router.get("/profit", authenticateToken, async (req, res) => {
         where,
         select: { items: { select: { quantity: true, cost: true, conversionFactor: true, product: { select: { cost: true } } } } },
       }),
+      moduleRevenueForRequest(req, s, revenueRange),
     ]);
-    const revenue = aggregateNetRevenue(salesAgg) + aggregateNetRevenue(saleRecordAgg);
+    const salesRevenue = aggregateNetRevenue(salesAgg) + aggregateNetRevenue(saleRecordAgg);
+    const revenue = toMoney(salesRevenue + moduleRevenue.revenue);
     const cogs = [...salesWithItems, ...saleRecordsWithItems].reduce((sum, sale) => sum + saleCogs(sale), 0);
-    const journalExpenses = await journalExpenseRows(s, dateRangeFromQuery(req));
+    const journalExpenses = await journalExpenseRows(s, revenueRange);
     const expenses = Number(expensesAgg._sum.amount || 0) + journalExpenses.reduce((sum, row) => sum + row.amount, 0);
-    res.json({ revenue, cogs, grossProfit: revenue - cogs, expenses, netProfit: revenue - cogs - expenses });
+    res.json({ revenue, salesRevenue: toMoney(salesRevenue), moduleRevenue: moduleRevenue.revenue, cogs, grossProfit: revenue - cogs, expenses, netProfit: revenue - cogs - expenses });
   } catch (err) { console.error("Profit report error:", err); handleBranchError(res, err); }
 });
 
@@ -2714,13 +2918,29 @@ router.get("/sales/summary", authenticateToken, async (req, res) => {
       };
     }
     const where = scopedSaleWhere(req, s, dateFilter);
-    const [agg, recordAgg, count, recordCount] = await Promise.all([
+    const [agg, recordAgg, count, recordCount, moduleRevenue] = await Promise.all([
       prisma.sale.aggregate({ where, _sum: { total: true, discount: true, cashDiscount: true, tax: true, subtotal: true } }),
       salesView.aggregate({ where, _sum: { total: true, discount: true, cashDiscount: true, tax: true, subtotal: true } }),
       prisma.sale.count({ where }),
       salesView.count({ where }),
+      moduleRevenueForRequest(req, s, dateFilter.createdAt || null),
     ]);
-    res.json(summarizeSalesAggregates(agg, recordAgg, count, recordCount));
+    const summary = summarizeSalesAggregates(agg, recordAgg, count, recordCount);
+    const totalCount = Number(count || 0) + Number(recordCount || 0) + moduleRevenue.rows.length;
+    const totalRevenue = toMoney(summary.totalRevenue + moduleRevenue.revenue);
+    const grossSales = toMoney(summary.grossSales + moduleRevenue.revenue);
+    res.json({
+      ...summary,
+      count: totalCount,
+      grossSales,
+      totalRevenue,
+      salesRevenue: summary.totalRevenue,
+      moduleRevenue: moduleRevenue.revenue,
+      journalRevenue: moduleRevenue.journalRevenue,
+      nonJournalRevenue: moduleRevenue.nonJournalRevenue,
+      avgSale: totalCount ? totalRevenue / totalCount : 0,
+      avgGrossSale: totalCount ? grossSales / totalCount : 0,
+    });
   } catch (err) { handleBranchError(res, err); }
 });
 
@@ -2749,6 +2969,7 @@ router.get("/sales/daily", authenticateToken, async (req, res) => {
       status: saleStatus(sale)
     })).sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
     const enriched = transformSalesData(allSales);
+    const moduleRevenue = await moduleRevenueForRequest(req, s, df(req, "date").date || null);
     const summary = allSales.reduce((result, sale) => {
       const total = Number(sale.total || 0);
       const revenue = saleNetRevenue(sale);
@@ -2770,7 +2991,18 @@ router.get("/sales/daily", authenticateToken, async (req, res) => {
       return result;
     }, { totalSales: 0, grossSales: 0, totalRevenue: 0, totalTax: 0, totalCogs: 0, cashSales: 0, creditSales: 0, mobileMoneySales: 0, bankSales: 0, cardSales: 0 });
     summary.grossProfit = summary.totalRevenue - summary.totalCogs;
-    enriched.summary = { ...(enriched.summary || {}), ...summary };
+    const totalRevenue = toMoney(summary.totalRevenue + moduleRevenue.revenue);
+    const totalSalesCount = summary.totalSales + moduleRevenue.rows.length;
+    enriched.summary = {
+      ...(enriched.summary || {}),
+      ...summary,
+      totalRevenue,
+      salesRevenue: toMoney(summary.totalRevenue),
+      moduleRevenue: moduleRevenue.revenue,
+      count: totalSalesCount,
+      avgSale: totalSalesCount ? totalRevenue / totalSalesCount : 0,
+    };
+    enriched.moduleRevenue = moduleRevenue.rows;
     res.json(enriched);
   } catch (err) { handleBranchError(res, err); }
 });
@@ -2788,11 +3020,13 @@ router.get("/sales/weekly", authenticateToken, async (req, res) => {
     const previousWhere = { gte: new Date(start.getTime() - duration), lte: new Date(start.getTime() - 1) };
     const where = scopedSaleWhere(req, s, { createdAt: { gte: start, lte: end } });
     const priorWhere = scopedSaleWhere(req, s, { createdAt: previousWhere });
-    const [sales, saleRecords, previousSales, previousSaleRecords] = await Promise.all([
+    const [sales, saleRecords, previousSales, previousSaleRecords, moduleRevenue, previousModuleRevenue] = await Promise.all([
       prisma.sale.findMany({ where, select: { id: true, receiptNo: true, total: true, discount: true, cashDiscount: true, tax: true, status: true, createdAt: true, customerName: true, paymentMethod: true, items: { select: { productId: true, quantity: true, price: true, total: true, productRevenue: true, serviceRevenue: true, taxAmount: true, discount: true, cashDiscount: true, unitName: true, product: { select: { id: true, name: true, itemType: true } } } }, user: { select: { id: true, fname: true, lname: true } }, branch: { select: { id: true, name: true } } }, orderBy: { createdAt: "asc" } }),
       salesView.findMany({ where, select: { id: true, receiptNo: true, total: true, discount: true, cashDiscount: true, tax: true, paymentStatus: true, amountPaid: true, customerId: true, customer: { select: { id: true, name: true } }, status: true, createdAt: true, paymentMethod: true, items: { select: { productId: true, quantity: true, price: true, total: true, productRevenue: true, serviceRevenue: true, taxAmount: true, discount: true, cashDiscount: true, unitName: true, product: { select: { id: true, name: true, itemType: true } } } }, User: { select: { id: true, fname: true, lname: true } }, branch: { select: { id: true, name: true } } }, orderBy: { createdAt: "asc" } }),
       prisma.sale.aggregate({ where: priorWhere, _sum: { total: true, tax: true }, _count: true }),
       salesView.aggregate({ where: priorWhere, _sum: { total: true, tax: true }, _count: true }),
+      moduleRevenueForRequest(req, s, { gte: start, lte: end }),
+      moduleRevenueForRequest(req, s, { gte: previousWhere.gte, lte: previousWhere.lte }),
     ]);
     const allSales = [...sales, ...saleRecords].map(sale => ({
       ...sale,
@@ -2843,8 +3077,22 @@ router.get("/sales/weekly", authenticateToken, async (req, res) => {
       };
     });
     const previousGrossSales = Number(previousSales?._sum?.total || 0) + Number(previousSaleRecords?._sum?.total || 0);
-    const previousRevenue = aggregateNetRevenue(previousSales) + aggregateNetRevenue(previousSaleRecords);
-    const previousCount = Number(previousSales?._count || 0) + Number(previousSaleRecords?._count || 0);
+    const previousRevenue = aggregateNetRevenue(previousSales) + aggregateNetRevenue(previousSaleRecords) + previousModuleRevenue.revenue;
+    const previousCount = Number(previousSales?._count || 0) + Number(previousSaleRecords?._count || 0) + previousModuleRevenue.rows.length;
+    const totalRevenue = toMoney((enriched.summary?.totalRevenue || 0) + moduleRevenue.revenue);
+    const totalSalesCount = (enriched.summary?.totalSales || 0) + moduleRevenue.rows.length;
+    if (enriched.summary) {
+      enriched.summary = {
+        ...enriched.summary,
+        totalRevenue,
+        salesRevenue: toMoney(enriched.summary.totalRevenue || 0),
+        moduleRevenue: moduleRevenue.revenue,
+        totalSales: totalSalesCount,
+        count: totalSalesCount,
+        avgSale: totalSalesCount ? totalRevenue / totalSalesCount : 0,
+      };
+    }
+    enriched.moduleRevenue = moduleRevenue.rows;
     const currentWeekSales = [...sales, ...saleRecords];
     const weeklyTrend = buildWeeklySalesTrend(currentWeekSales, {
       from, to, timeZone,
@@ -2887,9 +3135,10 @@ router.get("/sales/monthly", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
     const where = scopedSaleWhere(req, s);
-    const [sales, saleRecords] = await Promise.all([
+    const [sales, saleRecords, moduleRevenue] = await Promise.all([
       prisma.sale.findMany({ where, select: { id: true, receiptNo: true, total: true, discount: true, tax: true, status: true, createdAt: true }, orderBy: { createdAt: "asc" } }),
       salesView.findMany({ where, select: { id: true, receiptNo: true, total: true, discount: true, tax: true, paymentStatus: true, status: true, createdAt: true }, orderBy: { createdAt: "asc" } }),
+      moduleRevenueForRequest(req, s, df(req, "date").date || null),
     ]);
     const allSales = [...sales, ...saleRecords].map(sale => ({
       ...sale,
@@ -2899,6 +3148,20 @@ router.get("/sales/monthly", authenticateToken, async (req, res) => {
     })).sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
     const enriched = transformSalesData(allSales);
     enriched.title = 'Monthly Sales Report';
+    const totalRevenue = toMoney((enriched.summary?.totalRevenue || 0) + moduleRevenue.revenue);
+    const totalSalesCount = (enriched.summary?.totalSales || 0) + moduleRevenue.rows.length;
+    if (enriched.summary) {
+      enriched.summary = {
+        ...enriched.summary,
+        totalRevenue,
+        salesRevenue: toMoney(enriched.summary.totalRevenue || 0),
+        moduleRevenue: moduleRevenue.revenue,
+        totalSales: totalSalesCount,
+        count: totalSalesCount,
+        avgSale: totalSalesCount ? totalRevenue / totalSalesCount : 0,
+      };
+    }
+    enriched.moduleRevenue = moduleRevenue.rows;
     res.json(enriched);
   } catch (err) { handleBranchError(res, err); }
 });
@@ -2907,9 +3170,10 @@ router.get("/sales/by-product", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
     const where = scopedSaleWhere(req, s);
-    const [sales, saleRecords] = await Promise.all([
+    const [sales, saleRecords, moduleRevenue] = await Promise.all([
       prisma.sale.findMany({ where, include: { items: { include: { product: true } } } }),
       salesView.findMany({ where, include: { items: { include: { product: true } } } }),
+      moduleRevenueForRequest(req, s, df(req, "date").date || null),
     ]);
     const map = {};
     [...sales, ...saleRecords].forEach((sale) => {
@@ -2922,7 +3186,13 @@ router.get("/sales/by-product", authenticateToken, async (req, res) => {
         map[name].profit = map[name].revenue - map[name].cost;
       });
     });
-    res.json({ data: Object.values(map).sort((a, b) => b.revenue - a.revenue) });
+    for (const row of moduleRevenue.rows) {
+      const name = row.module || 'Operations';
+      if (!map[name]) map[name] = { product: name, quantity: 0, revenue: 0, cost: 0, profit: 0 };
+      map[name].revenue += row.amount;
+      map[name].profit += row.amount;
+    }
+    res.json({ data: Object.values(map).map((row) => ({ ...row, revenue: toMoney(row.revenue), cost: toMoney(row.cost), profit: toMoney(row.profit) })).sort((a, b) => b.revenue - a.revenue), moduleRevenue: moduleRevenue.revenue });
   } catch (err) { handleBranchError(res, err); }
 });
 
@@ -2930,9 +3200,10 @@ router.get("/sales/by-category", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
     const where = scopedSaleWhere(req, s);
-    const [sales, saleRecords] = await Promise.all([
+    const [sales, saleRecords, moduleRevenue] = await Promise.all([
       prisma.sale.findMany({ where, include: { items: { include: { product: { include: { category: true } } } } } }),
       salesView.findMany({ where, include: { items: { include: { product: { include: { category: true } } } } } }),
+      moduleRevenueForRequest(req, s, df(req, "date").date || null),
     ]);
     const map = {};
     [...sales, ...saleRecords].forEach((sale) => {
@@ -2943,21 +3214,34 @@ router.get("/sales/by-category", authenticateToken, async (req, res) => {
         map[cat].revenue += item.total;
       });
     });
-    res.json({ data: Object.values(map).sort((a, b) => b.revenue - a.revenue) });
+    for (const row of moduleRevenue.rows) {
+      const cat = row.module || 'Operations';
+      if (!map[cat]) map[cat] = { category: cat, quantity: 0, revenue: 0 };
+      map[cat].revenue += row.amount;
+    }
+    res.json({ data: Object.values(map).map((row) => ({ ...row, revenue: toMoney(row.revenue) })).sort((a, b) => b.revenue - a.revenue), moduleRevenue: moduleRevenue.revenue });
   } catch (err) { handleBranchError(res, err); }
 });
 
 router.get("/sales/by-customer", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const records = await salesView.findMany({ where: scopedSaleWhere(req, s), include: { customer: true } });
+    const [records, moduleRevenue] = await Promise.all([
+      salesView.findMany({ where: scopedSaleWhere(req, s), include: { customer: true } }),
+      moduleRevenueForRequest(req, s, df(req, "date").date || null),
+    ]);
     const map = {};
     records.forEach((r) => {
       const name = r.customer?.name || "Walk-in";
       if (!map[name]) map[name] = { customer: name, count: 0, total: 0, balance: 0 };
       map[name].count++; map[name].total += r.total; map[name].balance += r.balance || 0;
     });
-    res.json({ data: Object.values(map).sort((a, b) => b.total - a.total) });
+    for (const row of moduleRevenue.rows) {
+      const name = row.customer || row.module || 'Operations';
+      if (!map[name]) map[name] = { customer: name, count: 0, total: 0, balance: 0 };
+      map[name].count++; map[name].total += row.amount;
+    }
+    res.json({ data: Object.values(map).map((row) => ({ ...row, total: toMoney(row.total), balance: toMoney(row.balance) })).sort((a, b) => b.total - a.total), moduleRevenue: moduleRevenue.revenue });
   } catch (err) { handleBranchError(res, err); }
 });
 
@@ -5710,7 +5994,7 @@ router.get("/receivables/aging", authenticateToken, async (req, res) => {
       ...row,
       customerId: row.customerId,
       documentDate: row.date,
-      dueDate: row.agingBasis === 'Due date' ? row.dueDate : null,
+      dueDate: row.dueDate || null,
       originalAmount: Number(row.total || 0),
       paidAmount: Number(row.amountPaid || 0),
       reference: row.reference || `INV-${String(row.id || '').slice(-8).toUpperCase()}`,
@@ -5740,7 +6024,8 @@ router.get("/receivables/collection", authenticateToken, async (req, res) => {
     });
     const receivablePayments = payments.filter((payment) => customerReceivablePaymentAmount(payment) > 0)
     const walletDeposits = payments.filter((payment) => customerWalletDepositAmount(payment) > 0)
-    const data = receivablePayments.map((p) => {
+    const rentCollections = await loadRentCollectionRows(s, df(req).createdAt || df(req).paymentDate || null);
+    const data = [...receivablePayments.map((p) => {
       const account = accounts.get(p.id);
       const movement = [p.reference, p.id, p.transactionId].filter(Boolean).map((ref) => movementByPaymentRef.get(ref)).find(Boolean);
       return {
@@ -5762,7 +6047,7 @@ router.get("/receivables/collection", authenticateToken, async (req, res) => {
         accountHolder: account?.accountHolder || null,
         bankBranch: account?.branchName || null,
       };
-    });
+    }), ...rentCollections].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     res.json({ data, walletDeposits: walletDeposits.map((payment) => ({
       createdAt: payment.createdAt,
       customer: payment.customer?.name || 'Unknown customer',
@@ -5780,39 +6065,59 @@ router.get("/receivables/collection", authenticateToken, async (req, res) => {
   } catch (err) { handleBranchError(res, err); }
 });
 
+// Posted property-rent receipts are stored outside `customerPayment`, so
+// collections reports missed them for property-management businesses.
+async function loadRentCollectionRows(scope, dateRange = null) {
+  const tenantFeatures = await getTenantFeatures(scope.tenantId);
+  if (!hasFeatureAccess(tenantFeatures, 'property_management.landlord') && !hasFeatureAccess(tenantFeatures, 'property_management.agent')) return [];
+  if (!prisma.propertyRentPayment?.findMany) return [];
+  const range = dateRange && Object.keys(dateRange).length ? { paymentDate: dateRange } : {};
+  const payments = await prisma.propertyRentPayment.findMany({
+    where: { tenantId: scope.tenantId, status: 'posted', ...range },
+    include: {
+      tenancy: { select: { tenantName: true, customer: { select: { name: true } }, unit: { select: { unitCode: true, property: { select: { name: true } } } } } },
+      cashAccount: { select: { name: true, type: true } },
+    },
+    orderBy: { paymentDate: 'desc' },
+  });
+  return payments.map((payment) => ({
+    createdAt: payment.paymentDate,
+    customer: payment.tenancy?.customer?.name || payment.tenancy?.tenantName || 'Tenant',
+    branch: payment.tenancy?.unit?.property?.name ? `${payment.tenancy.unit.property.name} / ${payment.tenancy.unit.unitCode || 'Unit'}` : 'Property',
+    staff: '',
+    invoice: payment.receiptNo || '—',
+    amount: toMoney(payment.amount),
+    paymentMethod: payment.paymentMethod || 'cash',
+    mobileProvider: payment.mobileProvider || null,
+    phoneNumber: payment.phoneNumber || null,
+    transactionId: String(payment.transactionRef || '').slice(0, 40) || null,
+    reference: payment.receiptNo || null,
+    accountName: payment.cashAccount?.name || null,
+    accountType: payment.cashAccount?.type || null,
+    accountNumber: null,
+    bankName: null,
+    accountHolder: null,
+    bankBranch: null,
+  }));
+}
+
 router.get("/receivables/overdue", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
     const now = new Date();
-    const [records, customersRaw] = await Promise.all([
-      salesView.findMany({ where: scopedWhere(s, { ...saleVisibilityFilter(req), balance: { gt: 0 }, dueDate: { lt: now } }), include: { customer: true }, orderBy: { dueDate: "asc" } }),
-      prisma.customer.findMany({
-        where: scopedWhere(s, { openingBalance: { gt: 0 } }),
-        select: { id: true, name: true, balance: true, openingBalance: true, openingBalanceDate: true, createdAt: true },
-      }),
-    ]);
-    const customers = await attachCustomerReceivableBalances(prisma, s, customersRaw);
-    const openingRows = customers.map((customer) => {
-      const dueDate = openingBalanceDate(customer);
-      const historicalBalance = Math.max(0, Number(customer.balanceComponents?.openingBalance ?? customer.openingBalance ?? 0));
-      return {
-        customer: customer.name,
-        balance: historicalBalance,
-        dueDate,
-        source: "Opening Balance",
-        daysOverdue: Math.max(0, Math.floor((now.getTime() - new Date(dueDate).getTime()) / 86400000)),
-      };
-    }).filter((row) => row.balance > 0 && new Date(row.dueDate) < now);
-    const data = [
-      ...openingRows,
-      ...records.map((r) => ({
-        customer: r.customer?.name || "Unknown",
-        balance: Number(r.balance || 0),
-        dueDate: r.dueDate,
-        source: "Invoice",
-        daysOverdue: r.dueDate ? Math.max(0, Math.floor((now.getTime() - new Date(r.dueDate).getTime()) / 86400000)) : 0,
-      })),
-    ].sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate));
+    const rows = await loadOutstandingReceivableRows(prisma, salesView, s, saleVisibilityFilter(req));
+    const data = rows
+      .filter((row) => Number(row.balance) > 0 && row.dueDate && new Date(row.dueDate) < now)
+      .map((row) => ({
+        customer: row.customer || 'Unknown',
+        customerId: row.customerId,
+        balance: Number(row.balance || 0),
+        dueDate: row.dueDate,
+        source: row.type || 'Receivable',
+        reference: row.reference || null,
+        daysOverdue: Math.max(0, Math.floor((now.getTime() - new Date(row.dueDate).getTime()) / 86400000)),
+      }))
+      .sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate));
     res.json({ data, summary: { count: data.length, totalOverdue: data.reduce((a, r) => a + r.balance, 0) } });
   } catch (err) { handleBranchError(res, err); }
 });
@@ -5832,7 +6137,8 @@ router.get("/payables/outstanding", authenticateToken, async (req, res) => {
       return { supplier: sup.name, total: historicalBalance, balance: historicalBalance, source: "Opening Balance", createdAt: openingBalanceDate(sup) };
     }).filter((row) => row.balance > 0);
     const data = purchases.map((p) => ({ supplier: p.supplier?.name || "Unknown", total: p.total, balance: p.balance, createdAt: p.createdAt }));
-    const combined = [...openingRows, ...data];
+    const ownerPayables = await loadOwnerPayableRows(req, s);
+    const combined = [...openingRows, ...data, ...ownerPayables.map((row) => ({ supplier: row.party, total: row.balance, balance: row.balance, createdAt: row.date || new Date(0), source: row.type }))];
     res.json({ data: combined, summary: { count: combined.length, totalOutstanding: combined.reduce((a, p) => a + p.balance, 0) } });
   } catch (err) { handleBranchError(res, err); }
 });
@@ -5877,6 +6183,16 @@ router.get("/payables/aging", authenticateToken, async (req, res) => {
         });
       }
     }
+    const ownerPayables = await loadOwnerPayableRows(req, s);
+    for (const row of ownerPayables) {
+      allTransactions.push({
+        id: row.id, supplierId: row.ownerId, supplier: row.party,
+        documentType: 'Landlord Payable', reference: row.reference || 'Rent accrual',
+        documentDate: row.date || new Date(), dueDate: row.dueDate || null,
+        originalAmount: row.total, paidAmount: row.paid,
+        balance: row.balance, status: 'outstanding',
+      });
+    }
     res.json(buildAgingReport(allTransactions, {
       entityKey: 'supplier', entityIdKey: 'supplierId', asOfDate: new Date(), title: 'Supplier Aging Report',
     }));
@@ -5888,26 +6204,30 @@ router.get("/payables/payment-history", authenticateToken, async (req, res) => {
     const s = await getScope(req);
     const payments = await prisma.supplierPayment.findMany({ where: scopedWhere(s, df(req)), include: { supplier: { select: { name: true } }, purchase: { select: { refNo: true } } }, orderBy: { createdAt: "desc" } });
     const accounts = await paymentAccountDetails(s.tenantId, payments, 'payment');
-    const data = payments.map((p) => {
-      const account = accounts.get(p.id);
-      return {
-        createdAt: p.createdAt,
-        supplier: p.supplier?.name || "Unknown",
-        bill: p.purchase?.refNo || '—',
-        amount: p.amount,
-        paymentMethod: p.paymentMethod || "cash",
-        mobileProvider: p.mobileProvider || null,
-        phoneNumber: p.phoneNumber || null,
-        transactionId: p.transactionId || null,
-        reference: p.reference || null,
-        accountName: account?.name || null,
-        accountType: account?.type || null,
-        accountNumber: account?.accountNumber || null,
-        bankName: account?.bankName || null,
-        accountHolder: account?.accountHolder || null,
-        bankBranch: account?.branchName || null,
-      };
-    });
+    const modulePayments = await loadModulePayablePaymentRows(req, s, df(req).createdAt || null);
+    const data = [
+      ...payments.map((p) => {
+        const account = accounts.get(p.id);
+        return {
+          createdAt: p.createdAt,
+          supplier: p.supplier?.name || "Unknown",
+          bill: p.purchase?.refNo || '—',
+          amount: p.amount,
+          paymentMethod: p.paymentMethod || "cash",
+          mobileProvider: p.mobileProvider || null,
+          phoneNumber: p.phoneNumber || null,
+          transactionId: p.transactionId || null,
+          reference: p.reference || null,
+          accountName: account?.name || null,
+          accountType: account?.type || null,
+          accountNumber: account?.accountNumber || null,
+          bankName: account?.bankName || null,
+          accountHolder: account?.accountHolder || null,
+          bankBranch: account?.branchName || null,
+        };
+      }),
+      ...modulePayments,
+    ].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     res.json({ data, summary: { count: data.length, totalPaid: data.reduce((a, p) => a + p.amount, 0) } });
   } catch (err) { handleBranchError(res, err); }
 });
@@ -5937,6 +6257,15 @@ router.get("/payables/overdue", authenticateToken, async (req, res) => {
         daysOverdue: Math.max(0, Math.floor((now.getTime() - new Date(dueDate).getTime()) / 86400000)),
       };
     }).filter((row) => row.balance > 0 && new Date(row.dueDate) < now);
+    const ownerPayables = (await loadOwnerPayableRows(req, s))
+      .filter((row) => row.dueDate && new Date(row.dueDate) < now)
+      .map((row) => ({
+        supplier: row.party,
+        balance: row.balance,
+        dueDate: row.dueDate,
+        source: "Landlord Payable",
+        daysOverdue: Math.max(0, Math.floor((now.getTime() - new Date(row.dueDate).getTime()) / 86400000)),
+      }));
     const data = [
       ...openingRows,
       ...purchases.map((p) => ({
@@ -5946,6 +6275,7 @@ router.get("/payables/overdue", authenticateToken, async (req, res) => {
         source: "Bill",
         daysOverdue: p.dueDate ? Math.max(0, Math.floor((now.getTime() - new Date(p.dueDate).getTime()) / 86400000)) : 0,
       })),
+      ...ownerPayables,
     ].sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate));
     res.json({ data, summary: { count: data.length, totalOverdue: data.reduce((a, p) => a + p.balance, 0) } });
   } catch (err) { handleBranchError(res, err); }

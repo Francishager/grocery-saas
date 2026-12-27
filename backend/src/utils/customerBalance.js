@@ -317,7 +317,7 @@ export async function getCustomerReceivableBalanceMap(client, scope, customers =
 
   const tenantCustomerWhere = { tenantId: scope.tenantId, customerId: { in: customerIds } };
   const rentalsEnabled = moduleFeatures.rentals
-  const [sales, payments, allocations, withdrawals, creditNotes, creditReturns, creditApplications, propertySales, propertySalePayments, rentalReceivables, rentalCreditNotes, cancelledRentalBalances, wallets, walletTransactions] = await Promise.all([
+  const [sales, payments, allocations, withdrawals, creditNotes, creditReturns, creditApplications, propertySales, propertySalePayments, rentalReceivables, rentalCreditNotes, cancelledRentalBalances, wallets, walletTransactions, rentCharges, rentPaymentPlans] = await Promise.all([
     client.saleRecord.findMany({
       where: { ...tenantCustomerWhere, status: { not: "cancelled" } },
       select: { id: true, customerId: true, total: true, subtotal: true, tax: true, discount: true, cashDiscount: true, amountPaid: true, balance: true, legacyPaidAmountAtCutover: true, status: true },
@@ -352,6 +352,14 @@ export async function getCustomerReceivableBalanceMap(client, scope, customers =
     rentalsEnabled && client.rental?.findMany ? client.rental.findMany({ where: { tenantId: scope.tenantId, customerId: { in: customerIds }, status: 'cancelled', cancellationRefundDue: { gt: 0 } }, select: { customerId: true, cancellationRefundDue: true, cancellationRefundedAmount: true } }) : Promise.resolve([]),
     client.customerWallet?.findMany ? client.customerWallet.findMany({ where: { tenantId: scope.tenantId, customerId: { in: customerIds } }, select: { id: true, customerId: true, migratedLegacyAmount: true } }) : Promise.resolve([]),
     client.customerWalletTransaction?.groupBy ? client.customerWalletTransaction.groupBy({ by: ['walletId', 'direction'], where: { tenantId: scope.tenantId, wallet: { customerId: { in: customerIds } } }, _sum: { amount: true } }) : Promise.resolve([]),
+    includePropertySales && client.rentCharge?.findMany ? client.rentCharge.findMany({
+      where: { tenantId: scope.tenantId, tenancy: { customerId: { in: customerIds } }, status: { not: 'written_off' }, planAllocations: { none: { plan: { status: 'active' } } } },
+      select: { amount: true, amountPaid: true, writtenOffAmount: true, tenancy: { select: { customerId: true } } },
+    }) : Promise.resolve([]),
+    includePropertySales && client.propertyRentPaymentPlan?.findMany ? client.propertyRentPaymentPlan.findMany({
+      where: { tenantId: scope.tenantId, status: 'active', tenancy: { customerId: { in: customerIds } } },
+      select: { totalAmount: true, amountPaid: true, tenancy: { select: { customerId: true } } },
+    }) : Promise.resolve([]),
   ]);
 
   const { salesByCustomer, salePaymentsByCustomer, unlinkedPaymentsByCustomer, customerAccountAllocationsByCustomer, unappliedCustomerReceiptsByCustomer, paymentReconciliationIssuesByCustomer } =
@@ -382,6 +390,19 @@ export async function getCustomerReceivableBalanceMap(client, scope, customers =
   const walletBalanceById = new Map()
   for (const row of walletTransactions) walletBalanceById.set(row.walletId,
     roundMoney(toMoney(walletBalanceById.get(row.walletId)) + (row.direction === 'in' ? 1 : -1) * toMoney(row._sum?.amount)))
+  const rentReceivablesByCustomer = new Map()
+  for (const charge of rentCharges || []) {
+    const customerId = charge.tenancy?.customerId
+    if (!customerId) continue
+    const balance = Math.max(0, toMoney(charge.amount) - toMoney(charge.amountPaid) - toMoney(charge.writtenOffAmount))
+    if (balance > 0) rentReceivablesByCustomer.set(customerId, roundMoney(toMoney(rentReceivablesByCustomer.get(customerId)) + balance))
+  }
+  for (const plan of rentPaymentPlans || []) {
+    const customerId = plan.tenancy?.customerId
+    if (!customerId) continue
+    const balance = Math.max(0, toMoney(plan.totalAmount) - toMoney(plan.amountPaid))
+    if (balance > 0) rentReceivablesByCustomer.set(customerId, roundMoney(toMoney(rentReceivablesByCustomer.get(customerId)) + balance))
+  }
 
   return new Map(customerList.map((customer) => {
     const openingBalance = toMoney(customer.openingBalance);
@@ -398,10 +419,11 @@ export async function getCustomerReceivableBalanceMap(client, scope, customers =
     const propertyReceipts = propertySaleReceipts.get(customer.id) || 0
     const rentalReceivable = rentalReceivablesMap.get(customer.id) || 0
     const rentalRefundDue = rentalRefundDueMap.get(customer.id) || 0
+    const rentReceivable = rentReceivablesByCustomer.get(customer.id) || 0
     const wallet = walletByCustomer.get(customer.id)
     const walletBalance = wallet ? Math.max(0, toMoney(walletBalanceById.get(wallet.id))) : 0
     const walletLegacyReclassification = wallet ? toMoney(wallet.migratedLegacyAmount) : 0
-    const balance = roundMoney(openingBalance + receivableSales - salePayments + propertyReceivables - propertyReceipts + rentalReceivable - rentalRefundDue + customerWithdrawals - customerPayments - creditNoteTotal - creditReturnTotal + walletLegacyReclassification);
+    const balance = roundMoney(openingBalance + receivableSales - salePayments + propertyReceivables - propertyReceipts + rentalReceivable - rentalRefundDue + rentReceivable + customerWithdrawals - customerPayments - creditNoteTotal - creditReturnTotal + walletLegacyReclassification);
     return [customer.id, {
       customerId: customer.id,
       balance,
@@ -413,6 +435,7 @@ export async function getCustomerReceivableBalanceMap(client, scope, customers =
         propertySalePayments: propertyReceipts,
         rentalReceivables: rentalReceivable,
         rentalCreditRefundDue: rentalRefundDue,
+        rentReceivables: rentReceivable,
         paymentReconciliationIssues: paymentReconciliationIssuesByCustomer.get(customer.id) || [],
         customerPayments,
         customerAccountAllocations,
@@ -447,7 +470,7 @@ export async function calculateCustomerReceivableBalance(client, scope, customer
   const moduleFeatures = await tenantModuleFeatures(client, scope.tenantId)
   const includePropertySales = moduleFeatures.propertyManagement
   const rentalsEnabled = moduleFeatures.rentals
-  const [sales, payments, allocations, withdrawals, creditNotes, creditReturns, creditApplications, propertySales, propertySalePayments, rentalReceivables, rentalCreditNotes, cancelledRentalBalances, wallet, walletTransactions] = await Promise.all([
+  const [sales, payments, allocations, withdrawals, creditNotes, creditReturns, creditApplications, propertySales, propertySalePayments, rentalReceivables, rentalCreditNotes, cancelledRentalBalances, wallet, walletTransactions, rentCharges, rentPaymentPlans] = await Promise.all([
     client.saleRecord.findMany({
       where: { ...tenantCustomerWhere, status: { not: "cancelled" } },
       select: { id: true, customerId: true, total: true, subtotal: true, tax: true, discount: true, cashDiscount: true, amountPaid: true, balance: true, legacyPaidAmountAtCutover: true, status: true },
@@ -481,6 +504,14 @@ export async function calculateCustomerReceivableBalance(client, scope, customer
     rentalsEnabled && client.rental?.findMany ? client.rental.findMany({ where: { tenantId: scope.tenantId, customerId, status: 'cancelled', cancellationRefundDue: { gt: 0 } }, select: { cancellationRefundDue: true, cancellationRefundedAmount: true } }) : Promise.resolve([]),
     client.customerWallet?.findFirst ? client.customerWallet.findFirst({ where: { tenantId: scope.tenantId, customerId }, select: { id: true, migratedLegacyAmount: true } }) : Promise.resolve(null),
     client.customerWalletTransaction?.groupBy ? client.customerWalletTransaction.groupBy({ by: ['direction'], where: { tenantId: scope.tenantId, wallet: { customerId } }, _sum: { amount: true } }) : Promise.resolve([]),
+    includePropertySales && client.rentCharge?.findMany ? client.rentCharge.findMany({
+      where: { tenantId: scope.tenantId, tenancy: { customerId }, status: { not: 'written_off' }, planAllocations: { none: { plan: { status: 'active' } } } },
+      select: { amount: true, amountPaid: true, writtenOffAmount: true },
+    }) : Promise.resolve([]),
+    includePropertySales && client.propertyRentPaymentPlan?.findMany ? client.propertyRentPaymentPlan.findMany({
+      where: { tenantId: scope.tenantId, status: 'active', tenancy: { customerId } },
+      select: { totalAmount: true, amountPaid: true },
+    }) : Promise.resolve([]),
   ]);
 
   const { salesByCustomer, salePaymentsByCustomer, unlinkedPaymentsByCustomer, customerAccountAllocationsByCustomer, unappliedCustomerReceiptsByCustomer, paymentReconciliationIssuesByCustomer } =
@@ -504,10 +535,14 @@ export async function calculateCustomerReceivableBalance(client, scope, customer
     + cancelledRentalBalances.reduce((sum, rental) => sum + Math.max(0, toMoney(rental.cancellationRefundDue) - toMoney(rental.cancellationRefundedAmount)), 0))
   const walletBalance = wallet ? roundMoney(walletTransactions.reduce((sum, row) => sum + (row.direction === 'in' ? 1 : -1) * toMoney(row._sum?.amount), 0)) : 0
   const walletLegacyReclassification = wallet ? toMoney(wallet.migratedLegacyAmount) : 0
+  const rentReceivableTotal = roundMoney(
+    (rentCharges || []).reduce((sum, charge) => sum + Math.max(0, toMoney(charge.amount) - toMoney(charge.amountPaid) - toMoney(charge.writtenOffAmount)), 0)
+    + (rentPaymentPlans || []).reduce((sum, plan) => sum + Math.max(0, toMoney(plan.totalAmount) - toMoney(plan.amountPaid)), 0),
+  )
 
   return {
     customerId,
-    balance: roundMoney(openingBalance + receivableSales - salePayments + propertySaleReceivables - propertySaleReceipts + rentalReceivableTotal - rentalCreditRefundDue + customerWithdrawals - customerPayments - creditNoteTotal - creditReturnTotal + walletLegacyReclassification),
+    balance: roundMoney(openingBalance + receivableSales - salePayments + propertySaleReceivables - propertySaleReceipts + rentalReceivableTotal - rentalCreditRefundDue + rentReceivableTotal + customerWithdrawals - customerPayments - creditNoteTotal - creditReturnTotal + walletLegacyReclassification),
     components: {
       openingBalance,
       receivableSales,
@@ -516,6 +551,7 @@ export async function calculateCustomerReceivableBalance(client, scope, customer
       propertySalePayments: propertySaleReceipts,
       rentalReceivables: rentalReceivableTotal,
       rentalCreditRefundDue,
+      rentReceivables: rentReceivableTotal,
       paymentReconciliationIssues: paymentReconciliationIssuesByCustomer.get(customerId) || [],
       customerPayments,
       customerAccountAllocations,

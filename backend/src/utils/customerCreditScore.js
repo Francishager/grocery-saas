@@ -169,14 +169,16 @@ export async function getRepaymentTrustScores(client, scope, customers = []) {
         tenancy: { customerId: { in: customerIds }, ...(scope.branchId ? { unit: { property: { branchId: scope.branchId } } } : {}) },
       },
       select: {
-        amount: true, amountPaid: true, dueDate: true, createdAt: true, status: true,
+        amount: true, amountPaid: true, writtenOffAmount: true, dueDate: true, createdAt: true, status: true,
         tenancy: { select: { customerId: true } },
         allocations: { where: { payment: { status: 'posted' } }, select: { amount: true, payment: { select: { paymentDate: true } } } },
       },
     })
     for (const charge of charges) {
-      const balance = Math.max(0, toMoney(charge.amount) - toMoney(charge.amountPaid))
-      addObligation(charge.tenancy?.customerId, { total: charge.amount, amountPaid: charge.amountPaid, balance, createdAt: charge.createdAt, dueDate: charge.dueDate, status: balance <= 0.01 ? 'paid' : 'unpaid' })
+      const balance = charge.status === 'written_off' ? 0 : Math.max(0, toMoney(charge.amount) - toMoney(charge.amountPaid) - toMoney(charge.writtenOffAmount))
+      if (charge.status !== 'written_off') {
+        addObligation(charge.tenancy?.customerId, { total: charge.amount, amountPaid: charge.amountPaid, balance, createdAt: charge.createdAt, dueDate: charge.dueDate, status: balance <= 0.01 ? 'paid' : 'unpaid' })
+      }
       for (const allocation of charge.allocations || []) {
         if (charge.dueDate && allocation.payment?.paymentDate && new Date(allocation.payment.paymentDate) > new Date(charge.dueDate)) addLatePayment(charge.tenancy?.customerId, allocation.amount)
       }
