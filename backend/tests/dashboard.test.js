@@ -60,6 +60,8 @@ test('property dashboard derives rent due from amounts, avoids active-plan doubl
     { tenancyId: 'tenant-b', amount: 50, amountPaid: 0 },
     // Amounts are authoritative when legacy charge status is stale.
     { tenancyId: 'tenant-c', amount: 30, amountPaid: 0, status: 'paid' },
+    // Written-off rent is not collectible and must not inflate receivables.
+    { tenancyId: 'tenant-d', amount: 70, amountPaid: 0, status: 'written_off', writtenOffAmount: 70 },
     ];
   });
   t.mock.method(prisma.propertyRentPaymentPlan, 'findMany', async () => [

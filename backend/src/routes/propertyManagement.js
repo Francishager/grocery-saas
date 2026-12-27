@@ -431,7 +431,7 @@ router.get('/owners', requireAnyPermission(['canViewPropertyPortfolio', 'canView
   } catch (error) { console.error('List property owners failed:', error); res.status(500).json({ error: 'Could not load owners.' }) }
 })
 
-router.get('/payables/owners', requirePermission('canViewPayable'), async (req, res) => {
+router.get('/payables/owners', requireAnyPermission(['canViewPayable', 'canViewPropertyReports']), async (req, res) => {
   try {
     const tenantId = tenantIdOf(req)
     const [owners, rentTotals, payoutTotals] = await Promise.all([
@@ -2012,25 +2012,37 @@ router.post('/payments/:id/void', requireAnyPermission(['canVoidRentPayment', 'c
 router.get('/reports', requirePermission('canViewPropertyReports'), async (req, res) => {
   try {
     const tenantId = tenantIdOf(req)
-    const from = req.query.from ? new Date(`${req.query.from}T00:00:00`) : new Date(new Date().getFullYear(), new Date().getMonth(), 1)
-    const to = req.query.to ? new Date(`${req.query.to}T23:59:59.999`) : new Date()
-    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from > to) return badRequest(res, 'Choose a valid report date range.')
+    const from = req.query.from ? new Date(`${req.query.from}T00:00:00`) : null
+    const to = req.query.to ? new Date(`${req.query.to}T23:59:59.999`) : null
+    if ((from && Number.isNaN(from.getTime())) || (to && Number.isNaN(to.getTime())) || (from && to && from > to)) return badRequest(res, 'Choose a valid report date range.')
+    const dateRange = field => (from || to ? { [field]: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {})
     const ownerId = String(req.query.ownerId || '').trim()
     const propertyScope = ownerId ? { unit: { property: { ownerId } } } : {}
     const permissions = req.user?.permissions || []
     const canViewPlotSales = ['*', 'canViewPropertySales'].some(permission => permissions.includes(permission))
     const canViewPlotPurchases = ['*', 'canViewPropertyLandPurchases'].some(permission => permissions.includes(permission))
-    const canViewOwnerPayables = ['*', 'canViewPayable'].some(permission => permissions.includes(permission))
+    const canViewOwnerPayables = ['*', 'canViewPropertyReports', 'canViewPayable'].some(permission => permissions.includes(permission))
+    const planRange = from || to ? { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } : null
+    const paymentPlanWhere = {
+      tenantId,
+      ...(ownerId ? { tenancy: { unit: { property: { ownerId } } } } : {}),
+      ...(planRange ? { OR: [
+        { status: 'active' },
+        { createdAt: planRange },
+        { installments: { some: { dueDate: planRange } } },
+        { payments: { some: { paymentDate: planRange } } },
+      ] } : {}),
+    }
     const [charges, payments, tenancies, payouts, units, plotSales, plotPurchases, paymentPlans, ownerRentTotals, lifetimePayoutTotals] = await Promise.all([
-      prisma.rentCharge.findMany({ where: { tenantId, dueDate: { gte: from, lte: to }, tenancy: propertyScope }, include: { tenancy: { include: { unit: { include: { property: { include: { owner: true } } } } } }, allocations: true }, orderBy: { dueDate: 'asc' } }),
-      prisma.propertyRentPayment.findMany({ where: { tenantId, status: 'posted', paymentType: { in: ['rent', 'rent_plan'] }, paymentDate: { gte: from, lte: to }, tenancy: propertyScope }, include: { tenancy: { include: { unit: { include: { property: { include: { owner: true } } } } } } }, orderBy: { paymentDate: 'asc' } }),
+      prisma.rentCharge.findMany({ where: { tenantId, ...dateRange('dueDate'), tenancy: propertyScope }, include: { tenancy: { include: { unit: { include: { property: { include: { owner: true } } } } } }, allocations: true }, orderBy: { dueDate: 'asc' } }),
+      prisma.propertyRentPayment.findMany({ where: { tenantId, status: 'posted', paymentType: { in: ['rent', 'rent_plan'] }, ...dateRange('paymentDate'), tenancy: propertyScope }, include: { tenancy: { include: { unit: { include: { property: { include: { owner: true } } } } } } }, orderBy: { paymentDate: 'asc' } }),
       prisma.propertyTenancy.findMany({ where: { tenantId, status: 'active', ...(ownerId ? { unit: { property: { ownerId } } } : {}) }, include: { unit: { include: { property: { include: { owner: true } } } }, charges: { where: { status: { in: ['unpaid', 'partial', 'overdue'] } } } } }),
-      prisma.propertyOwnerPayout.findMany({ where: { tenantId, payoutType: 'rent', status: 'posted', payoutDate: { gte: from, lte: to }, ...(ownerId ? { ownerId } : {}) }, include: { owner: true, cashAccount: { select: { name: true } } }, orderBy: { payoutDate: 'asc' } }),
+      prisma.propertyOwnerPayout.findMany({ where: { tenantId, payoutType: 'rent', status: 'posted', ...dateRange('payoutDate'), ...(ownerId ? { ownerId } : {}) }, include: { owner: true, cashAccount: { select: { name: true } } }, orderBy: { payoutDate: 'asc' } }),
       prisma.propertyUnit.findMany({ where: { property: { tenantId, ...(ownerId ? { ownerId } : {}) } }, select: { status: true } }),
-      canViewPlotSales ? prisma.propertySale.findMany({ where: { tenantId, saleDate: { gte: from, lte: to }, ...(ownerId ? { ownerId } : {}) }, include: { property: { select: { name: true } }, unit: { select: { unitCode: true, currency: true } }, buyer: { select: { name: true } }, owner: { select: { name: true } }, payments: { where: { status: 'posted' }, select: { amount: true } } }, orderBy: { saleDate: 'asc' } }) : Promise.resolve([]),
-      canViewPlotPurchases ? prisma.propertyLandPurchase.findMany({ where: { tenantId, purchaseDate: { gte: from, lte: to }, ...(ownerId ? { property: { ownerId } } : {}) }, include: { property: { select: { name: true } }, unit: { select: { unitCode: true, currency: true } }, supplier: { select: { name: true } } }, orderBy: { purchaseDate: 'asc' } }) : Promise.resolve([]),
+      canViewPlotSales ? prisma.propertySale.findMany({ where: { tenantId, ...dateRange('saleDate'), ...(ownerId ? { ownerId } : {}) }, include: { property: { select: { name: true } }, unit: { select: { unitCode: true, currency: true } }, buyer: { select: { name: true } }, owner: { select: { name: true } }, payments: { where: { status: 'posted' }, select: { amount: true } } }, orderBy: { saleDate: 'asc' } }) : Promise.resolve([]),
+      canViewPlotPurchases ? prisma.propertyLandPurchase.findMany({ where: { tenantId, ...dateRange('purchaseDate'), ...(ownerId ? { property: { ownerId } } : {}) }, include: { property: { select: { name: true } }, unit: { select: { unitCode: true, currency: true } }, supplier: { select: { name: true } } }, orderBy: { purchaseDate: 'asc' } }) : Promise.resolve([]),
       prisma.propertyRentPaymentPlan.findMany({
-        where: { tenantId, createdAt: { gte: from, lte: to }, ...(ownerId ? { tenancy: { unit: { property: { ownerId } } } } : {}) },
+        where: paymentPlanWhere,
         include: {
           tenancy: {
             include: {
@@ -2069,7 +2081,7 @@ router.get('/reports', requirePermission('canViewPropertyReports'), async (req, 
       { status: 'Other status', units: units.filter(unit => !['occupied', 'vacant'].includes(unit.status)).length },
     ]
     const outstanding = money(charges.filter(charge => charge.status !== 'written_off').reduce((sum, charge) => sum + Math.max(0, charge.amount - charge.amountPaid), 0))
-    const rentWrittenOff = money(charges.filter(charge => charge.status === 'written_off' && charge.writtenOffAt && charge.writtenOffAt >= from && charge.writtenOffAt <= to).reduce((sum, charge) => sum + Number(charge.writtenOffAmount || 0), 0))
+    const rentWrittenOff = money(charges.filter(charge => charge.status === 'written_off' && charge.writtenOffAt && (!from || charge.writtenOffAt >= from) && (!to || charge.writtenOffAt <= to)).reduce((sum, charge) => sum + Number(charge.writtenOffAmount || 0), 0))
     const collections = payments.map(payment => ({ date: payment.paymentDate, receiptNo: payment.receiptNo, tenantName: payment.tenancy.tenantName, property: payment.tenancy.unit.property.name, unit: payment.tenancy.unit.unitCode, owner: payment.tenancy.unit.property.owner?.name || 'Own portfolio', paymentMethod: payment.paymentMethod, amount: payment.amount }))
     const collectionsByDate = [...collections.reduce((groups, row) => {
       const day = new Date(row.date).toISOString().slice(0, 10)

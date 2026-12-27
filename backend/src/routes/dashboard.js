@@ -111,7 +111,7 @@ async function moduleOperationalRevenue(scope, tenantFeatures, from, to) {
             dueDate: { gte: from, lt: to },
             tenancy: { unit: { property: { ownerId: { not: null } } } },
           },
-          select: { dueDate: true, amount: true },
+          select: { dueDate: true, amount: true, writtenOffAmount: true },
         })
       : [],
   ]);
@@ -131,7 +131,7 @@ async function moduleOperationalRevenue(scope, tenantFeatures, from, to) {
     add(appointment.completedAt, Math.max(0, Number(appointment.actualPrice || appointment.price || 0)) + Number(appointment.tipAmount || 0));
   }
   for (const purchase of purchases) add(purchase.purchasedAt, purchase.price);
-  for (const charge of managedCharges) add(charge.dueDate, charge.amount);
+  for (const charge of managedCharges) add(charge.dueDate, Number(charge.amount || 0) - Number(charge.writtenOffAmount || 0));
   return { total: Math.round(total * 100) / 100, byDay, byMonth };
 }
 
@@ -273,7 +273,7 @@ export async function propertyRentDashboardData(scope, dateRange, tenantCurrency
         planAllocations: { none: { plan: { status: 'active' } } },
         tenancy: { currency: { equals: tenantCurrency, mode: 'insensitive' } },
       },
-      select: { tenancyId: true, amount: true, amountPaid: true },
+      select: { tenancyId: true, amount: true, amountPaid: true, status: true, writtenOffAmount: true },
     }),
     prisma.propertyRentPaymentPlan.findMany({
       where: { tenantId: scope.tenantId, status: 'active', tenancy: { currency: { equals: tenantCurrency, mode: 'insensitive' } } },
@@ -292,13 +292,15 @@ export async function propertyRentDashboardData(scope, dateRange, tenantCurrency
     // not the rental income account, so sum the charges directly.
     prisma.rentCharge.aggregate({
       where: { tenantId: scope.tenantId, dueDate: dateRange, tenancy: { unit: { property: { ownerId: { not: null } } } } },
-      _sum: { amount: true },
+      _sum: { amount: true, writtenOffAmount: true },
     }),
   ]);
   const outstandingTenancies = new Set();
   let rentOutstanding = 0;
   for (const charge of charges) {
-    const due = Math.max(0, Number(charge.amount || 0) - Number(charge.amountPaid || 0));
+    const due = charge.status === 'written_off'
+      ? 0
+      : Math.max(0, Number(charge.amount || 0) - Number(charge.amountPaid || 0) - Number(charge.writtenOffAmount || 0));
     if (due > 0.01) { rentOutstanding += due; outstandingTenancies.add(charge.tenancyId); }
   }
   for (const plan of plans) {
@@ -322,7 +324,7 @@ export async function propertyRentDashboardData(scope, dateRange, tenantCurrency
     ownerPayables: Math.round(ownerPayables * 100) / 100,
     income: Math.round((((config?.rentIncomeAccountId
       ? ((rentIncomeBalances.get(config.rentIncomeAccountId)?.credit || 0) - (rentIncomeBalances.get(config.rentIncomeAccountId)?.debit || 0))
-      : 0) + Number(managedCharges._sum?.amount || 0)) * 100) / 100),
+      : 0) + Number(managedCharges._sum?.amount || 0) - Number(managedCharges._sum?.writtenOffAmount || 0)) * 100) / 100),
   };
 }
 
@@ -442,7 +444,7 @@ router.get("/kpis", authenticateToken, async (req, res) => {
     const propertyManagementEnabled = ['property_management.landlord', 'property_management.agent'].some(feature => hasFeatureAccess(tenantFeatures, feature));
     const canViewPropertyReports = propertyManagementEnabled && hasPermission(req, 'canViewPropertyReports');
     const canViewPropertyCollections = propertyManagementEnabled && hasPermission(req, 'canViewPropertyCollections');
-    const canViewPropertyPayables = canViewPropertyReports && hasPermission(req, 'canViewPayable');
+    const canViewPropertyPayables = canViewPropertyReports;
     const educationEnabled = hasFeatureAccess(tenantFeatures, 'education_management');
     const canViewSchoolFeesDashboard = educationEnabled && (hasPermission(req, 'canViewSchoolFees') || hasPermission(req, 'canViewSchoolReports'));
     const inventoryEnabled = hasFeatureAccess(tenantFeatures, 'inventory');
