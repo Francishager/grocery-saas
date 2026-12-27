@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import prisma from '../db.js'
 import { getTenantFeatures, hasFeatureAccess } from '../../middleware/featureCheck.js'
 import {
@@ -5,7 +6,9 @@ import {
   ensureFinancialServicesLedgerSetup,
   financialServiceRecordLines,
   postFinancialServiceJournal,
+  autoPostFinancialServiceRecord,
 } from './financialServicesAccountingService.js'
+import { insertAutoCommissionRecord } from './financialServiceAutoCommission.js'
 import { notifyFsCustomerBySms } from './financialServiceSms.js'
 
 const fail = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode })
@@ -64,7 +67,7 @@ export async function syncFinancialServiceRecordExecution(payment, { userId = nu
   const succeeded = ['SUCCESSFUL', 'SETTLED'].includes(payment.status)
   const failed = ['FAILED', 'EXPIRED', 'CANCELLED', 'REVERSED', 'REFUNDED'].includes(payment.status)
 
-  const record = await prisma.$queryRaw`SELECT id, "tenantId", "branchId", "userId", "postingStatus", "customerId", "counterpartyRef", kind, amount, "reportAmount", "reportCurrency", currency, reference, "walletBalanceAfter" FROM financial_service_records WHERE id = ${fsRecordId}`
+  const record = await prisma.$queryRaw`SELECT id, "tenantId", "branchId", "userId", "postingStatus", "customerId", "counterpartyRef", kind, amount, "reportAmount", "reportCurrency", currency, reference, "walletBalanceAfter", "providerId", "floatAccountId", "commissionAmount", "businessDate", description FROM financial_service_records WHERE id = ${fsRecordId}`
   if (!record.length) return null
   const rec = record[0]
 
@@ -82,6 +85,25 @@ export async function syncFinancialServiceRecordExecution(payment, { userId = nu
         } })
       }
     } catch { /* notifications are best-effort */ }
+  }
+
+  // Live parents earn their provider commission only on confirmation — book it
+  // as an auto 'commission' register row like manual records do. Runs on every
+  // successful sync (idempotent) so a record posted early via Post Pending
+  // still earns its commission once the provider confirms.
+  if (succeeded && Number(rec.commissionAmount) > 0) {
+    try {
+      const commissionUserId = userId || payment.createdByUserId || rec.userId
+      const day = rec.businessDate instanceof Date ? rec.businessDate.toISOString().slice(0, 10) : String(rec.businessDate).slice(0, 10)
+      await prisma.$transaction(async (tx) => insertAutoCommissionRecord(tx, {
+        tenantId: rec.tenantId, branchId: rec.branchId, userId: commissionUserId,
+        parentId: fsRecordId, providerId: rec.providerId, floatAccountId: rec.floatAccountId,
+        businessDate: day, reportCurrency: rec.reportCurrency, commissionAmount: rec.commissionAmount,
+        parentReference: rec.reference, parentKind: rec.kind,
+      }))
+    } catch (commissionError) {
+      console.error('FS auto commission booking failed', fsRecordId, commissionError?.message || commissionError)
+    }
   }
 
   if (succeeded && rec.postingStatus !== 'posted' && rec.postingStatus !== 'not_applicable') {

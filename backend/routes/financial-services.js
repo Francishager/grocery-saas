@@ -16,6 +16,7 @@ import { openCustomerWallet, getCustomerWalletBalance } from '../src/services/cu
 import * as pay from '../src/services/payments/payService.js';
 import { syncFinancialServiceRecordExecution, postFinancialServiceRecordCore } from '../src/services/financialServiceExecutionService.js';
 import { notifyFsCustomerBySms } from '../src/services/financialServiceSms.js';
+import { insertAutoCommissionRecord } from '../src/services/financialServiceAutoCommission.js';
 
 const router = Router();
 router.use(authenticateToken, requireFeature('financial_services'));
@@ -690,6 +691,18 @@ router.post('/records', requireRecordKindPermission, async (req, res) => {
       const fees = computeFees(provider, converted.toNumber());
       const hasFees = provider && customerFundsKinds.has(kind) && (fees.commissionAmount > 0 || fees.chargeAmount > 0);
       await tx.$executeRaw`INSERT INTO financial_service_records (id,"tenantId","branchId","providerId","userId",reference,kind,"businessDate",currency,amount,"reportCurrency","exchangeRate","rateDate","reportAmount",description,"sourceReference","counterpartyRef","customerId","customerName","commissionAmount","chargeAmount","floatAccountId","executionMode","executionStatus") VALUES (${id},${s.tenantId},${s.branchId},${providerId || null},${req.user.id},${String(reference).trim()},${kind},${day}::date,${original},${value.toFixed(6)}::numeric,${reporting},${rate.toFixed(6)}::numeric,${rateDay}::date,${converted.toFixed(6)}::numeric,${description || null},${sourceReference || null},${counterparty},${customerId},${customer ? String(customer.name) : null},${hasFees ? fees.commissionAmount.toFixed(6) : null}::numeric,${hasFees ? fees.chargeAmount.toFixed(6) : null}::numeric,${floatAccount?.id || null},${executionMode},${executionMode === 'live' ? 'initiating' : null})`;
+      // Provider commission (percent/fixed on the provider) is booked
+      // automatically as its own register row so it moves float and posts
+      // commission income — manual entries only; live parents earn it once the
+      // provider confirms (see the execution sync).
+      if (executionMode === 'manual' && customerFundsKinds.has(kind) && fees.commissionAmount > 0) {
+        await insertAutoCommissionRecord(tx, {
+          tenantId: s.tenantId, branchId: s.branchId, userId: req.user.id,
+          parentId: id, providerId: provider?.id || null, floatAccountId: floatAccount?.id || null,
+          businessDate: day, reportCurrency: reporting, commissionAmount: fees.commissionAmount,
+          parentReference: String(reference).trim(), parentKind: kind,
+        });
+      }
       if (wallet) {
         await tx.customerWalletTransaction.create({ data: {
           tenantId: s.tenantId,
@@ -874,14 +887,29 @@ router.post('/records/summary', async (req, res) => {
           }
         }
 
-        await tx.$executeRaw`INSERT INTO financial_service_records (id,"tenantId","branchId","providerId","userId",reference,kind,"businessDate",currency,amount,"reportCurrency","exchangeRate","rateDate","reportAmount",description,"sourceReference","counterpartyRef","customerId","customerName","commissionAmount","chargeAmount","floatAccountId","executionMode","executionStatus","entryMode","transactionCount") VALUES (${id},${s.tenantId},${s.branchId},${provider?.id || null},${req.user.id},${reference},${kind},${day}::date,${reporting},${converted.toFixed(6)}::numeric,${reporting},1::numeric,${day}::date,${converted.toFixed(6)}::numeric,${description},${null},${null},${null},${null},${null},${null},${floatAccount.id},'manual',NULL,'summary',${entry.transactionCount})`;
+        const fees = computeFees(provider, converted.toNumber());
+        const feeable = provider && customerFundsKinds.has(kind) && (fees.commissionAmount > 0 || fees.chargeAmount > 0);
+        await tx.$executeRaw`INSERT INTO financial_service_records (id,"tenantId","branchId","providerId","userId",reference,kind,"businessDate",currency,amount,"reportCurrency","exchangeRate","rateDate","reportAmount",description,"sourceReference","counterpartyRef","customerId","customerName","commissionAmount","chargeAmount","floatAccountId","executionMode","executionStatus","entryMode","transactionCount") VALUES (${id},${s.tenantId},${s.branchId},${provider?.id || null},${req.user.id},${reference},${kind},${day}::date,${reporting},${converted.toFixed(6)}::numeric,${reporting},1::numeric,${day}::date,${converted.toFixed(6)}::numeric,${description},${null},${null},${null},${null},${null},${null},${feeable ? fees.commissionAmount.toFixed(6) : null}::numeric,${feeable ? fees.chargeAmount.toFixed(6) : null}::numeric,${floatAccount.id},'manual',NULL,'summary',${entry.transactionCount})`;
 
         const record = { id, kind, businessDate: day, reportCurrency: reporting, reportAmount: converted.toNumber(), reference, description };
         const posting = await autoPostFinancialServiceRecord(tx, { tenantId: s.tenantId, branchId: s.branchId, userId: req.user.id, record });
         if (posting.journalId || posting.postingStatus !== 'unposted') {
           await tx.$executeRaw`UPDATE financial_service_records SET "postingStatus" = ${posting.postingStatus}, "journalId" = ${posting.journalId}, "postedAt" = ${posting.postingStatus === 'posted' ? new Date() : null}, "postedBy" = ${posting.postingStatus === 'posted' ? req.user.id : null} WHERE id = ${id}`;
         }
-        created.push({ id, kind, transactionCount: entry.transactionCount, reportAmount: converted.toNumber(), reference, postingStatus: posting.postingStatus });
+        // Same auto-commission rule as single records: the provider's percent /
+        // fixed commission on the day's totals posts as its own register row.
+        let commissionId = null;
+        if (feeable && fees.commissionAmount > 0) {
+          const comm = await insertAutoCommissionRecord(tx, {
+            tenantId: s.tenantId, branchId: s.branchId, userId: req.user.id,
+            parentId: id, providerId: provider?.id || null, floatAccountId: floatAccount.id,
+            businessDate: day, reportCurrency: reporting, commissionAmount: fees.commissionAmount,
+            parentReference: reference, parentKind: kind,
+            description: `Commission earned on ${kind} day summary ${reference}`,
+          });
+          commissionId = comm?.id || null;
+        }
+        created.push({ id, kind, transactionCount: entry.transactionCount, reportAmount: converted.toNumber(), reference, postingStatus: posting.postingStatus, commissionId });
       }
     });
 
@@ -1000,25 +1028,41 @@ router.post('/records/:id/reverse', requireFeature('financial_services.reversals
           walletAfter = await getCustomerWalletBalance(tx, s.tenantId, wallet.id);
         }
       }
+      // Auto-booked provider commissions reverse together with their parent so
+      // commission income cannot outlive the transaction that earned it.
+      const commissionChildren = await tx.$queryRaw`SELECT id, "providerId", reference, kind, amount, "reportAmount", "reportCurrency", "exchangeRate", currency, "rateDate", "businessDate", "floatAccountId", "executionMode", "postingStatus" FROM financial_service_records WHERE "tenantId" = ${s.tenantId} AND "commissionOfId" = ${orig.id} AND kind = 'commission' AND "reversalOfId" IS NULL`;
       // The reversal's effective float movement is the mirror of the original;
-      // when that draws the float down it must not overdraw it.
+      // when that draws the float down it must not overdraw it. Commission
+      // children always draw the float down on reversal (commission sign is +1).
       if (orig.floatAccountId) {
         const locked = await tx.$queryRaw`SELECT network, currency, "openingBalance" FROM financial_service_float_accounts WHERE id = ${orig.floatAccountId} FOR UPDATE`;
         const fnet = locked[0]?.network;
-        if (fnet && -floatMovementSign(orig.kind, fnet, orig.executionMode) < 0 && sameCurrency(locked[0]?.currency, orig.reportCurrency)) {
+        const origDraws = fnet ? -floatMovementSign(orig.kind, fnet, orig.executionMode) < 0 : false;
+        const childDraw = fnet ? commissionChildren
+          .filter((c) => c.floatAccountId === orig.floatAccountId)
+          .reduce((sum, c) => sum + (-floatMovementSign(c.kind, fnet, c.executionMode) < 0 ? Number(c.reportAmount) || 0 : 0), 0)
+          : 0;
+        if ((origDraws || childDraw > 0) && sameCurrency(locked[0]?.currency, orig.reportCurrency)) {
           const move = await tx.$queryRaw`SELECT kind, "executionMode", COALESCE(SUM(CASE WHEN "reversalOfId" IS NOT NULL THEN -"reportAmount" ELSE "reportAmount" END),0)::float AS amount
             FROM financial_service_records
             WHERE "tenantId" = ${s.tenantId} AND "floatAccountId" = ${orig.floatAccountId} AND "reportCurrency" = ${orig.reportCurrency}
             GROUP BY kind, "executionMode"`;
           let balance = Number(locked[0]?.openingBalance || 0);
           for (const m of move) balance += floatMovementSign(m.kind, fnet, m.executionMode) * (Number(m.amount) || 0);
-          const required = roundMoney(Number(orig.reportAmount));
+          const required = roundMoney((origDraws ? Number(orig.reportAmount) : 0) + childDraw);
           if (required > roundMoney(balance) + 0.005) {
             throw bad(`Reversing this record would overdraw the linked float — available ${roundMoney(balance)}, required ${required}.`);
           }
         }
       }
       await tx.$executeRaw`INSERT INTO financial_service_records (id,"tenantId","branchId","providerId","userId",reference,kind,"businessDate",currency,amount,"reportCurrency","exchangeRate","rateDate","reportAmount",description,"sourceReference","counterpartyRef","customerId","customerName","commissionAmount","chargeAmount","floatAccountId","executionMode","executionStatus","reversalOfId","reversalReason","walletBalanceAfter","commissionSettledAt","commissionSettledBy") VALUES (${rid},${s.tenantId},${s.branchId},${orig.providerId},${req.user.id},${reference},${orig.kind},${reversalDay}::date,${orig.currency},${orig.amount}::numeric,${orig.reportCurrency},${orig.exchangeRate}::numeric,${orig.rateDate}::date,${orig.reportAmount}::numeric,${`Reversal${reason ? `: ${reason}` : ''}`},${orig.sourceReference},${orig.counterpartyRef},${orig.customerId},${orig.customerName},${orig.commissionAmount === null ? null : (-Number(orig.commissionAmount)).toFixed(6)}::numeric,${orig.chargeAmount === null ? null : (-Number(orig.chargeAmount)).toFixed(6)}::numeric,${orig.floatAccountId},${orig.executionMode},NULL,${orig.id},${reason},${walletAfter === null ? null : walletAfter}::numeric,${orig.commissionSettledAt || null},${orig.commissionSettledBy || null})`;
+      const commissionReversalIds = [];
+      for (const child of commissionChildren) {
+        const crid = randomUUID();
+        const cref = `REV-${child.reference}`.slice(0, 80);
+        await tx.$executeRaw`INSERT INTO financial_service_records (id,"tenantId","branchId","providerId","userId",reference,kind,"businessDate",currency,amount,"reportCurrency","exchangeRate","rateDate","reportAmount",description,"sourceReference","counterpartyRef","customerId","customerName","commissionAmount","chargeAmount","floatAccountId","executionMode","executionStatus","reversalOfId","reversalReason","commissionOfId") VALUES (${crid},${s.tenantId},${s.branchId},${child.providerId},${req.user.id},${cref},'commission',${reversalDay}::date,${child.currency},${child.amount}::numeric,${child.reportCurrency},${child.exchangeRate}::numeric,${child.rateDate}::date,${child.reportAmount}::numeric,${`Reversal${reason ? `: ${reason}` : ''}`},${null},${null},${null},${null},${null},${null},${child.floatAccountId},${child.executionMode},NULL,${child.id},${reason},${orig.id})`;
+        commissionReversalIds.push({ id: crid, originalId: child.id, postingStatus: child.postingStatus });
+      }
       await tx.$executeRaw`UPDATE financial_service_records SET "reversedAt" = CURRENT_TIMESTAMP, "reversedBy" = ${req.user.id} WHERE id = ${orig.id}`;
       // Post the original first when it was never posted, then the mirrored
       // reversal — the ledger nets to zero either way. Failures leave the
@@ -1028,6 +1072,12 @@ router.post('/records/:id/reverse', requireFeature('financial_services.reversals
           await postFinancialServiceRecordCore(orig.id, { tenantId: s.tenantId, branchId: s.branchId }, req.user.id);
         }
         await postFinancialServiceRecordCore(rid, { tenantId: s.tenantId, branchId: s.branchId }, req.user.id);
+        for (const childRev of commissionReversalIds) {
+          if (childRev.postingStatus === 'unposted') {
+            await postFinancialServiceRecordCore(childRev.originalId, { tenantId: s.tenantId, branchId: s.branchId }, req.user.id);
+          }
+          await postFinancialServiceRecordCore(childRev.id, { tenantId: s.tenantId, branchId: s.branchId }, req.user.id);
+        }
       } catch { /* posting stays 'unposted' — retry via Post Pending */ }
       return { id: rid, reference };
     });

@@ -51,6 +51,9 @@ try {
   // 'adjustment' = day-close variance posted against the counted balance.
   await prisma.$executeRawUnsafe(`ALTER TABLE financial_service_records ADD COLUMN IF NOT EXISTS "entryMode" TEXT NOT NULL DEFAULT 'single'`);
   await prisma.$executeRawUnsafe(`ALTER TABLE financial_service_records ADD COLUMN IF NOT EXISTS "transactionCount" INTEGER`);
+  // Links an automatically booked provider-commission row to its parent transaction.
+  await prisma.$executeRawUnsafe(`ALTER TABLE financial_service_records ADD COLUMN IF NOT EXISTS "commissionOfId" TEXT`);
+  await prisma.$executeRawUnsafe(`CREATE INDEX IF NOT EXISTS financial_service_record_commission_of_idx ON financial_service_records ("tenantId", "commissionOfId")`);
   // One summary per float+kind+day so busy agents can't double-count a batch.
   await prisma.$executeRawUnsafe(`CREATE UNIQUE INDEX IF NOT EXISTS financial_service_records_summary_uniq ON financial_service_records ("tenantId", "floatAccountId", kind, "businessDate") WHERE "entryMode" = 'summary'`);
   await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS financial_service_day_closes (

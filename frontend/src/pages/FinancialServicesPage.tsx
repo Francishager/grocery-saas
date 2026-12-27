@@ -74,9 +74,11 @@ const AGENT_KIND_LABELS: Record<string, string> = {
 }
 // Expenses are recorded through Accounting → Expenses so they post through the
 // standard expense journal; the register only accepts agent-banking movements.
-const RECORD_KIND_OPTIONS = Object.entries(KIND_LABELS).filter(([k]) => k !== 'expense')
+// Commissions are auto-posted from the provider's percent/fixed settings, so
+// they are not offered as a manual entry kind — only viewed/filtered.
+const RECORD_KIND_OPTIONS = Object.entries(KIND_LABELS).filter(([k]) => k !== 'expense' && k !== 'commission')
 // Kinds that can be captured as an end-of-day aggregate (mirrors backend summaryKinds).
-const SUMMARY_KINDS = ['deposit', 'withdrawal', 'bill_payment', 'commission', 'income']
+const SUMMARY_KINDS = ['deposit', 'withdrawal', 'bill_payment', 'income']
 // Each record kind maps to its own create permission — no bundled grant.
 const RECORD_KIND_PERMISSION: Record<string, string> = {
   deposit: 'canCreateFinancialServiceDeposit',
@@ -599,7 +601,7 @@ export default function FinancialServicesPage() {
   const canReverse = canReverseRecord && canAccessFeature('financial_services.reversals')
   const summaryKindsPermitted = SUMMARY_KINDS.some(k => permittedRecordKinds.some(([pk]) => pk === k))
   const summaryBlockReason = !summaryKindsPermitted
-    ? 'You need permission to create at least one summarizable transaction type (deposit, withdrawal, bill payment, commission or income).'
+    ? 'You need permission to create at least one summarizable transaction type (deposit, withdrawal, bill payment or income).'
     : !floatAccounts.some(f => f.active !== false)
       ? 'Create an active float account first — day summaries post against a float.'
       : null
@@ -1018,11 +1020,21 @@ function OverviewSection({ overview, pendingCount, records, floats = [], livePen
               <span className="w-full break-words text-xs font-normal leading-relaxed text-primary-foreground/85">{KIND_HINTS[kind]}</span>
             </Button>
           ))}
+          {onDaySummary && (
+            <Button variant="default" className="h-auto min-h-24 min-w-0 flex-col items-start justify-start gap-2 whitespace-normal rounded-lg px-4 py-3 text-left shadow-sm transition-colors" onClick={onDaySummary}>
+              <span className="flex w-full items-center gap-2">
+                <ReceiptText className="h-5 w-5 shrink-0" />
+                <span className="min-w-0 break-words text-sm font-semibold">Day summary</span>
+                <ArrowRight className="ml-auto h-4 w-4 shrink-0" />
+              </span>
+              <span className="w-full break-words text-xs font-normal leading-relaxed text-primary-foreground/85">Too busy? Post the day's totals per type in one go.</span>
+            </Button>
+          )}
         </div>
       )}
-      {onDaySummary && (
+      {quickActions.length === 0 && onDaySummary && (
         <div className="flex justify-end">
-          <Button variant="outline" size="sm" onClick={onDaySummary}><ReceiptText className="mr-1.5 h-4 w-4" />Busy day? Record a day summary</Button>
+          <Button variant="secondary" size="sm" onClick={onDaySummary}><ReceiptText className="mr-1.5 h-4 w-4" />Day summary</Button>
         </div>
       )}
       <div className="grid gap-4 sm:grid-cols-3">
@@ -1147,7 +1159,7 @@ function TransactionsSection({ records, providers, filters, setFilters, pendingC
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div><CardTitle className="text-base">Transaction Register</CardTitle><p className="text-sm text-muted-foreground">Every agent banking movement, in transaction and reporting currency.</p></div>
           <div className="flex gap-2">
-            <Button variant="outline" size="sm" onClick={onOpenSummary} title={summaryBlockReason || undefined}><ReceiptText className="mr-1.5 h-4 w-4" />Day summary</Button>
+            <Button variant="default" size="sm" onClick={onOpenSummary} title={summaryBlockReason || undefined} className="shadow-sm"><ReceiptText className="mr-1.5 h-4 w-4" />Day summary</Button>
             {canPostRecords && pendingCount > 0 && <Button variant="outline" size="sm" onClick={onPostPending} disabled={postingAll}><Landmark className="mr-1.5 h-4 w-4" />{postingAll ? 'Posting…' : `Post ${pendingCount} pending`}</Button>}
           </div>
         </div>
