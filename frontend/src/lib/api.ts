@@ -998,6 +998,7 @@ export type ReportParams = Record<string, string | number | boolean | undefined>
 
 export const reportsApiV2 = {
   clinicOperations: (params?: ReportParams) => api.get<any>('/api/clinic/reports', { params }),
+  hospitalReports: (params?: ReportParams) => api.get<any>('/api/hospital/reports', { params }),
   pharmacyOperations: (params?: ReportParams) => api.get<any>('/api/pharmacy/reports', { params }),
   propertyManagement: (params?: ReportParams) => api.get<any>('/api/property-management/reports', { params }),
   schoolReports: (params?: ReportParams) => api.get<any>('/api/school/reports', { params }),

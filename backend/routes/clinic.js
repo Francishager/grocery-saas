@@ -370,18 +370,26 @@ router.get('/lab-orders', requirePermission('canViewClinicEncounters'), async (r
 
 router.post('/lab-orders', requirePermission('canCreateClinicEncounters'), async (req, res) => {
   const customerId = text(req.body.customerId);
-  const testName = text(req.body.testName);
-  if (!customerId || !testName) return res.status(400).json({ error: 'Select a patient and enter the test or panel name.' });
+  const catalogId = text(req.body.catalogId) || null;
+  let testName = text(req.body.testName);
+  if (!customerId || (!testName && !catalogId)) return res.status(400).json({ error: 'Select a patient and enter the test or panel name, or choose a catalog test.' });
   try {
     const patient = await prisma.$queryRaw`SELECT id FROM clinic_patient_profiles WHERE "tenantId" = ${tenantId(req)} AND "customerId" = ${customerId}`;
     if (!patient.length) return res.status(404).json({ error: 'Clinic patient not found.' });
+    let catalogTest = null;
+    if (catalogId) {
+      const catalogRows = await prisma.$queryRaw`SELECT id, name, category FROM lab_test_catalog WHERE id = ${catalogId} AND "tenantId" = ${tenantId(req)} AND "isActive"`;
+      catalogTest = catalogRows[0] || null;
+      if (!catalogTest) return res.status(400).json({ error: 'Choose an active test from the laboratory catalog.' });
+      if (!testName) testName = catalogTest.name;
+    }
     const encounterId = text(req.body.encounterId) || null;
     if (encounterId) {
       const encounter = await prisma.$queryRaw`SELECT id FROM clinic_encounters WHERE id = ${encounterId} AND "tenantId" = ${tenantId(req)} AND "customerId" = ${customerId}`;
       if (!encounter.length) return res.status(400).json({ error: 'Encounter does not belong to this patient and business.' });
     }
     const orderId = id();
-    await prisma.$executeRaw`INSERT INTO clinic_lab_orders (id, "tenantId", "customerId", "encounterId", "testName", category, notes, "orderedByUserId") VALUES (${orderId}, ${tenantId(req)}, ${customerId}, ${encounterId}, ${testName}, ${text(req.body.category) || null}, ${text(req.body.notes) || null}, ${req.user.id})`;
+    await prisma.$executeRaw`INSERT INTO clinic_lab_orders (id, "tenantId", "customerId", "encounterId", "testName", category, notes, "orderedByUserId", "catalogId") VALUES (${orderId}, ${tenantId(req)}, ${customerId}, ${encounterId}, ${testName}, ${catalogTest?.category || text(req.body.category) || null}, ${text(req.body.notes) || null}, ${req.user.id}, ${catalogId})`;
     res.status(201).json({ id: orderId, message: 'Laboratory order created.' });
   } catch (error) { fail(res, error, 'Could not create laboratory order.'); }
 });

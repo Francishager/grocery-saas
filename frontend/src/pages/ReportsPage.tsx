@@ -6,7 +6,7 @@ import {
   CreditCard, BarChart3, Calendar, Loader2,
   FileText, Printer, Download, FileSpreadsheet, ChevronDown, Wrench, Clock, WifiOff, Fuel, Factory, X,
   TrendingUp, TrendingDown, AlertTriangle, Info, Lightbulb, Award, ArrowUpRight, ArrowDownRight, DollarSign as DollarIcon, SlidersHorizontal,
-  GraduationCap, UtensilsCrossed, Wheat, Wallet
+  GraduationCap, UtensilsCrossed, Wheat, Wallet, BedDouble
 } from 'lucide-react'
 import { ResponsiveContainer, AreaChart, Area, CartesianGrid, XAxis, YAxis, Tooltip, BarChart, Bar, PieChart, Pie, Cell, LineChart, Line } from 'recharts'
 import { chartAxisLine, chartAxisTick, chartGrid, chartTooltip } from '@/lib/chartTheme'
@@ -628,6 +628,62 @@ const CATEGORIES: ReportCategory[] = [
           { key: 'prescriptions', label: 'Prescriptions', format: 'number' },
         ]
       },
+      { id: 'clinicAppointmentsByStatus', label: 'Appointments by Status', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.clinicOperations(params))?.appointmentsByStatus || [],
+        columns: [textCol('status', 'Status'), numberCol('count', 'Appointments')] },
+      { id: 'clinicPrescriptionsByStatus', label: 'Prescriptions by Status', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.clinicOperations(params))?.prescriptionsByStatus || [],
+        columns: [textCol('status', 'Status'), numberCol('count', 'Prescriptions')] },
+    ]
+  },
+  {
+    id: 'hospital', label: 'Hospital & Inpatient Reports', icon: BedDouble, permission: 'canViewHospitalReports', feature: 'clinic_management', capability: 'clinic',
+    items: [
+      { id: 'hospitalSummary', label: 'Hospital Operations Summary', renderType: 'summary',
+        apiFn: async (params) => (await reportsApiV2.hospitalReports(params))?.summary || {},
+        summaryKeys: [
+          { key: 'totalBeds', label: 'Total Beds', format: 'number' },
+          { key: 'occupiedBeds', label: 'Occupied Beds', format: 'number' },
+          { key: 'availableBeds', label: 'Available Beds', format: 'number' },
+          { key: 'activeAdmissions', label: 'Active Admissions', format: 'number' },
+          { key: 'admissionsInPeriod', label: 'Admissions (Period)', format: 'number' },
+          { key: 'dischargesInPeriod', label: 'Discharges (Period)', format: 'number' },
+          { key: 'avgStayDays', label: 'Avg. Length of Stay (days)', format: 'number' },
+          { key: 'claimsInPeriod', label: 'Insurance Claims (Period)', format: 'number' },
+          { key: 'billedInPeriod', label: 'Claims Billed', format: 'currency' },
+          { key: 'paidInPeriod', label: 'Claims Paid', format: 'currency' },
+        ]
+      },
+      { id: 'bedOccupancyByWard', label: 'Bed Occupancy by Ward', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.hospitalReports(params))?.occupancyByWard || [],
+        columns: [textCol('ward', 'Ward'), textCol('wardType', 'Type'), numberCol('beds', 'Beds'), numberCol('occupied', 'Occupied'), numberCol('available', 'Available'), numberCol('maintenance', 'Maintenance'), numberCol('occupancyRate', 'Occupancy %')] },
+      { id: 'admissionsRegister', label: 'Admissions Register', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.hospitalReports(params))?.admissions || [],
+        columns: [dateCol('admittedAt', 'Admitted'), textCol('patientName', 'Patient'), textCol('medicalRecordNo', 'Record No'), textCol('wardName', 'Ward'), textCol('bedLabel', 'Bed'), textCol('status', 'Status'), dateCol('dischargedAt', 'Discharged'), textCol('consultantName', 'Consultant')] },
+      { id: 'wardMovements', label: 'Ward Movements & Discharges', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.hospitalReports(params))?.wardEvents || [],
+        columns: [dateCol('createdAt', 'Date'), textCol('patientName', 'Patient'), textCol('event', 'Event'), textCol('fromWard', 'From Ward'), textCol('toWard', 'To Ward'), textCol('fromBed', 'From Bed'), textCol('toBed', 'To Bed'), textCol('userName', 'By'), textCol('note', 'Note')] },
+      { id: 'labOrdersByStatus', label: 'Lab Orders by Status', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.hospitalReports(params))?.labByStatus || [],
+        columns: [textCol('status', 'Status'), numberCol('count', 'Orders')] },
+      { id: 'labTopTests', label: 'Top Laboratory Tests', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.hospitalReports(params))?.labByTest || [],
+        columns: [textCol('test', 'Test'), numberCol('orders', 'Orders'), numberCol('resulted', 'Resulted')] },
+      { id: 'labCriticalResults', label: 'Critical Laboratory Results', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.hospitalReports(params))?.criticalResults || [],
+        columns: [dateCol('resultedAt', 'Resulted'), textCol('testName', 'Test'), textCol('patientName', 'Patient'), textCol('component', 'Component'), numberCol('valueNumeric', 'Value'), textCol('unit', 'Unit'), textCol('flag', 'Flag')] },
+      { id: 'claimsByStatus', label: 'Insurance Claims by Status', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.hospitalReports(params))?.claimsByStatus || [],
+        columns: [textCol('status', 'Status'), numberCol('count', 'Claims'), currencyCol('total', 'Billed')] },
+      { id: 'claimsByInsurer', label: 'Claims by Insurer', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.hospitalReports(params))?.claimsByInsurer || [],
+        columns: [textCol('insurerName', 'Insurer'), numberCol('claims', 'Claims'), currencyCol('billed', 'Billed'), numberCol('paid', 'Paid Claims')] },
+      { id: 'allergiesBySeverity', label: 'Allergies by Severity', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.hospitalReports(params))?.allergiesBySeverity || [],
+        columns: [textCol('severity', 'Severity'), numberCol('count', 'Allergy Records')] },
+      { id: 'topClinicalProblems', label: 'Most Common Active Problems', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.hospitalReports(params))?.topProblems || [],
+        columns: [textCol('label', 'Problem / Diagnosis'), numberCol('patients', 'Patients')] },
     ]
   },
   {
@@ -642,6 +698,12 @@ const CATEGORIES: ReportCategory[] = [
           { key: 'fulfillmentEvents', label: 'Prescription Fulfillments', format: 'number' },
         ]
       },
+      { id: 'pharmacyFulfillmentOutcomes', label: 'Dispensing Outcomes', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.pharmacyOperations(params))?.fulfillmentOutcomes || [],
+        columns: [textCol('outcome', 'Outcome'), numberCol('count', 'Events'), numberCol('quantity', 'Quantity')] },
+      { id: 'pharmacyTopMedicines', label: 'Top Dispensed Medicines', renderType: 'table',
+        apiFn: async (params) => (await reportsApiV2.pharmacyOperations(params))?.fulfilledProducts || [],
+        columns: [textCol('medicine', 'Medicine'), numberCol('quantity', 'Quantity Dispensed')] },
     ]
   },
   {
