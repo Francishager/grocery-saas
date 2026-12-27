@@ -538,9 +538,24 @@ async function ensureDemoRequestSchema() {
       message TEXT,
       status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'contacted', 'scheduled', 'closed')),
       email_status TEXT NOT NULL DEFAULT 'pending' CHECK (email_status IN ('pending', 'sent', 'failed')),
+      notes TEXT,
+      last_emailed_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )`)
+    await prisma.$executeRawUnsafe('ALTER TABLE public_demo_requests ADD COLUMN IF NOT EXISTS notes TEXT')
+    await prisma.$executeRawUnsafe('ALTER TABLE public_demo_requests ADD COLUMN IF NOT EXISTS last_emailed_at TIMESTAMPTZ')
+    await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS public_demo_request_emails (
+      id TEXT PRIMARY KEY,
+      request_id TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      body TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'sent' CHECK (status IN ('sent', 'failed')),
+      error TEXT,
+      sent_by TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`)
+    await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS public_demo_request_emails_request_idx ON public_demo_request_emails(request_id, created_at DESC)')
     await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS public_demo_requests_status_created_idx ON public_demo_requests(status, created_at DESC)')
   })().catch(error => { schemaReady = null; throw error })
   await schemaReady
@@ -582,7 +597,7 @@ router.post('/demo-requests', limitDemoRequests, async (req, res) => {
 router.get('/demo-requests', authenticateToken, requirePlatformAdmin, async (_req, res) => {
   try {
     await ensureDemoRequestSchema()
-    const requests = await prisma.$queryRaw`SELECT id, name, email, business_name AS "businessName", phone, business_type AS "businessType", message, status, email_status AS "emailStatus", created_at AS "createdAt", updated_at AS "updatedAt" FROM public_demo_requests ORDER BY created_at DESC LIMIT 500`
+    const requests = await prisma.$queryRaw`SELECT r.id, r.name, r.email, r.business_name AS "businessName", r.phone, r.business_type AS "businessType", r.message, r.status, r.email_status AS "emailStatus", r.notes, r.last_emailed_at AS "lastEmailedAt", r.created_at AS "createdAt", r.updated_at AS "updatedAt", (SELECT COUNT(*)::int FROM public_demo_request_emails e WHERE e.request_id = r.id) AS "emailCount" FROM public_demo_requests r ORDER BY r.created_at DESC LIMIT 500`
     res.json({ requests })
   } catch (error) {
     console.error('SaaS admin demo requests could not be loaded:', error?.code || error?.message)
@@ -592,15 +607,70 @@ router.get('/demo-requests', authenticateToken, requirePlatformAdmin, async (_re
 
 router.patch('/demo-requests/:id', authenticateToken, requirePlatformAdmin, async (req, res) => {
   try {
-    const status = clean(req.body?.status)
-    if (!['new', 'contacted', 'scheduled', 'closed'].includes(status)) return res.status(400).json({ error: 'Choose a valid request status.' })
+    const status = req.body?.status === undefined ? null : clean(req.body.status)
+    const notes = req.body?.notes === undefined ? undefined : clean(req.body.notes).slice(0, 2000) || null
+    if (status !== null && !['new', 'contacted', 'scheduled', 'closed'].includes(status)) return res.status(400).json({ error: 'Choose a valid request status.' })
+    const setStatus = status !== null
+    const setNotes = notes !== undefined
     await ensureDemoRequestSchema()
-    const rows = await prisma.$queryRaw`UPDATE public_demo_requests SET status = ${status}, updated_at = NOW() WHERE id = ${req.params.id} RETURNING id, status, updated_at AS "updatedAt"`
+    const rows = setStatus && setNotes
+      ? await prisma.$queryRaw`UPDATE public_demo_requests SET status = ${status}, notes = ${notes}, updated_at = NOW() WHERE id = ${req.params.id} RETURNING id, status, notes, updated_at AS "updatedAt"`
+      : setStatus
+        ? await prisma.$queryRaw`UPDATE public_demo_requests SET status = ${status}, updated_at = NOW() WHERE id = ${req.params.id} RETURNING id, status, notes, updated_at AS "updatedAt"`
+        : await prisma.$queryRaw`UPDATE public_demo_requests SET notes = ${notes}, updated_at = NOW() WHERE id = ${req.params.id} RETURNING id, status, notes, updated_at AS "updatedAt"`
     if (!rows.length) return res.status(404).json({ error: 'Demo request not found.' })
     res.json({ request: rows[0] })
   } catch (error) {
     console.error('SaaS admin demo request could not be updated:', error?.code || error?.message)
     res.status(503).json({ error: 'Demo request could not be updated.' })
+  }
+})
+
+// Send a follow-up email to a prospect and log it in the CRM history.
+router.post('/demo-requests/:id/email', authenticateToken, requirePlatformAdmin, async (req, res) => {
+  try {
+    const subject = clean(req.body?.subject).slice(0, 200)
+    const body = clean(req.body?.body).slice(0, 8000)
+    if (!subject || !body) return res.status(400).json({ error: 'Subject and message are required.' })
+    await ensureDemoRequestSchema()
+    const rows = await prisma.$queryRaw`SELECT id, name, email, business_name AS "businessName" FROM public_demo_requests WHERE id = ${req.params.id}`
+    const prospect = rows[0]
+    if (!prospect) return res.status(404).json({ error: 'Demo request not found.' })
+
+    const paragraphs = body.split(/\n{2,}/).map(part => `<p>${escapeHtml(part).replace(/\n/g, '<br>')}</p>`).join('')
+    const html = `<div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;color:#1f2937"><p>Hi ${escapeHtml(prospect.name)},</p>${paragraphs}<p style="margin-top:24px">Warm regards,<br>The JibuSales team</p><hr style="border:none;border-top:1px solid #e5e7eb;margin:24px 0 12px"><p style="font-size:12px;color:#6b7280">You received this email because you requested a JibuSales demo for ${escapeHtml(prospect.businessName)}.</p></div>`
+
+    const emailId = randomUUID()
+    let status = 'sent'
+    let errorText = null
+    const prospectFrom = process.env.PROSPECT_EMAIL_FROM || 'JibuSales <sales@jibusales.app>'
+    try {
+      await sendMail(prospect.email, subject, html, prospectFrom)
+    } catch (error) {
+      status = 'failed'
+      errorText = String(error?.message || error).slice(0, 500)
+      console.error('Prospect email failed:', error?.code || error?.message)
+    }
+    await prisma.$executeRaw`INSERT INTO public_demo_request_emails (id, request_id, subject, body, status, error, sent_by) VALUES (${emailId}, ${prospect.id}, ${subject}, ${body}, ${status}, ${errorText}, ${req.user?.id || req.user?.userId || null})`
+    if (status === 'sent') {
+      await prisma.$executeRaw`UPDATE public_demo_requests SET last_emailed_at = NOW(), status = CASE WHEN status = 'new' THEN 'contacted' ELSE status END, updated_at = NOW() WHERE id = ${prospect.id}`
+    }
+    if (status === 'failed') return res.status(502).json({ error: `Email could not be delivered: ${errorText}` })
+    res.status(201).json({ email: { id: emailId, subject, status, createdAt: new Date() } })
+  } catch (error) {
+    console.error('Prospect email could not be sent:', error?.code || error?.message)
+    res.status(503).json({ error: 'Email could not be sent right now.' })
+  }
+})
+
+router.get('/demo-requests/:id/emails', authenticateToken, requirePlatformAdmin, async (req, res) => {
+  try {
+    await ensureDemoRequestSchema()
+    const emails = await prisma.$queryRaw`SELECT id, subject, body, status, error, sent_by AS "sentBy", created_at AS "createdAt" FROM public_demo_request_emails WHERE request_id = ${req.params.id} ORDER BY created_at DESC LIMIT 100`
+    res.json({ emails })
+  } catch (error) {
+    console.error('Prospect email history could not be loaded:', error?.code || error?.message)
+    res.status(503).json({ error: 'Email history is temporarily unavailable.' })
   }
 })
 
