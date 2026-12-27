@@ -93,11 +93,11 @@ export async function propertyRentDashboardData(scope, dateRange, tenantCurrency
         planAllocations: { none: { plan: { status: 'active' } } },
         tenancy: { currency: { equals: tenantCurrency, mode: 'insensitive' } },
       },
-      select: { tenancyId: true, amount: true, amountPaid: true, status: true, writtenOffAmount: true },
+      select: { tenancyId: true, amount: true, amountPaid: true, status: true, writtenOffAmount: true, tenancy: { select: { customerId: true } } },
     }),
     prisma.propertyRentPaymentPlan.findMany({
       where: { tenantId: scope.tenantId, status: 'active', tenancy: { currency: { equals: tenantCurrency, mode: 'insensitive' } } },
-      select: { tenancyId: true, totalAmount: true, amountPaid: true },
+      select: { tenancyId: true, totalAmount: true, amountPaid: true, tenancy: { select: { customerId: true } } },
     }),
     prisma.propertyRentPayment.aggregate({
       where: { tenantId: scope.tenantId, status: 'posted', paymentType: { in: ['rent', 'rent_plan'] }, paymentDate: dateRange,
@@ -116,16 +116,30 @@ export async function propertyRentDashboardData(scope, dateRange, tenantCurrency
     }),
   ]);
   const outstandingTenancies = new Set();
+  const unlinkedTenancies = new Set();
   let rentOutstanding = 0;
+  let unlinkedRentOutstanding = 0;
+  // Rent on a tenancy linked to a customer is already inside that customer's
+  // reconciled balance, so only unlinked tenancies may be added on top of the
+  // customer receivables total without double counting.
+  const trackOutstanding = (tenancyId, customerId, due) => {
+    if (due <= 0.01) return;
+    rentOutstanding += due;
+    outstandingTenancies.add(tenancyId);
+    if (!customerId) {
+      unlinkedRentOutstanding += due;
+      unlinkedTenancies.add(tenancyId);
+    }
+  };
   for (const charge of charges) {
     const due = charge.status === 'written_off'
       ? 0
       : Math.max(0, Number(charge.amount || 0) - Number(charge.amountPaid || 0) - Number(charge.writtenOffAmount || 0));
-    if (due > 0.01) { rentOutstanding += due; outstandingTenancies.add(charge.tenancyId); }
+    trackOutstanding(charge.tenancyId, charge.tenancy?.customerId, due);
   }
   for (const plan of plans) {
     const due = Math.max(0, Number(plan.totalAmount || 0) - Number(plan.amountPaid || 0));
-    if (due > 0.01) { rentOutstanding += due; outstandingTenancies.add(plan.tenancyId); }
+    trackOutstanding(plan.tenancyId, plan.tenancy?.customerId, due);
   }
   const [ownerAccountBalances, rentIncomeBalances] = await Promise.all([
     postedControlAccountBalances(scope, [config?.ownerPayableAccountId, config?.saleOwnerPayableAccountId]),
@@ -139,7 +153,9 @@ export async function propertyRentDashboardData(scope, dateRange, tenantCurrency
     }, 0);
   return {
     receivables: Math.round(rentOutstanding * 100) / 100,
+    unlinkedReceivables: Math.round(unlinkedRentOutstanding * 100) / 100,
     tenantCount: outstandingTenancies.size,
+    unlinkedTenantCount: unlinkedTenancies.size,
     collected: Number(payments._sum?.amount || 0),
     ownerPayables: Math.round(ownerPayables * 100) / 100,
     income: Math.round((((config?.rentIncomeAccountId
@@ -406,10 +422,18 @@ router.get("/kpis", authenticateToken, async (req, res) => {
       })()
       : 0;
     const propertyPayables = canViewPropertyPayables ? propertyRent?.ownerPayables || 0 : 0;
+    // Customer balances already include rent for tenancies linked to a
+    // customer, so only unlinked rent may be added on top of that total.
+    const propertyReceivablesAdded = canViewPropertyReceivables
+      ? Number(canViewTradeReceivables ? (propertyRent?.unlinkedReceivables ?? propertyRent?.receivables) : propertyRent?.receivables) || 0
+      : 0;
+    const propertyTenantsAdded = canViewPropertyReceivables
+      ? Number(canViewReceivables ? (propertyRent?.unlinkedTenantCount ?? propertyRent?.tenantCount) : propertyRent?.tenantCount) || 0
+      : 0;
     const receivablesOutstanding = (canViewTradeReceivables ? Number(receivables._sum.balance || 0) : 0)
-      + (canViewPropertyReceivables ? Number(propertyRent?.receivables || 0) : 0);
+      + propertyReceivablesAdded;
     const receivablesCount = (canViewReceivables ? Number(receivables._count || 0) : 0)
-      + (canViewPropertyReceivables ? Number(propertyRent?.tenantCount || 0) : 0);
+      + propertyTenantsAdded;
 
     res.json({
       revenue: canViewBusinessRevenue ? revenueThisMonth : null,
