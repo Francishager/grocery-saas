@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { ChevronDown, ChevronUp, X } from 'lucide-react'
 import { cn, formatCurrency } from '@/lib/utils'
+import { getBusinessNouns, localizeBusinessLabel, type BusinessNouns } from '@/lib/businessNouns'
 
 export interface EnrichedTransaction {
   id: string
@@ -37,8 +38,9 @@ export interface EnrichedReportData {
 }
 
 interface EnrichedReportProps {
-  data: EnrichedReportData
+  data: EnrichedReportData & { displayTitle?: string; displayEntityType?: string }
   summaryKeys?: Array<{ key: string; label: string; format?: 'currency' | 'number' | 'text' }>
+  nouns?: BusinessNouns
 }
 
 const getTypeColor = (type: string): string => {
@@ -129,7 +131,9 @@ function EnrichedDetailModal({ title, rows, onClose }: { title: string; rows: an
     </div>
   )
 }
-export function EnrichedReport({ data, summaryKeys }: EnrichedReportProps) {
+export function EnrichedReport({ data, summaryKeys, nouns }: EnrichedReportProps) {
+  const businessNouns = nouns || getBusinessNouns()
+  const saleNoun = businessNouns.sale === 'Revenue' ? 'Revenue' : 'Sales'
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [detail, setDetail] = useState<{ title: string; rows: any[] } | null>(null)
   
@@ -159,7 +163,7 @@ export function EnrichedReport({ data, summaryKeys }: EnrichedReportProps) {
           <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div>
               <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                {data.entityType ? `${data.entityType} ` : ''}{data.title || 'Report'}
+                {data.displayEntityType ? `${data.displayEntityType} ` : data.entityType ? `${data.entityType} ` : ''}{data.displayTitle || data.title || 'Report'}
               </p>
               <p className="text-2xl font-bold mt-1">{data.entityName}</p>
               {data.headerInfo && (
@@ -224,8 +228,8 @@ export function EnrichedReport({ data, summaryKeys }: EnrichedReportProps) {
                   <th className="whitespace-nowrap px-3 py-3 text-left font-medium text-muted-foreground">Type</th>
                   <th className="min-w-56 px-3 py-3 text-left font-medium text-muted-foreground">Description</th>
                   <th className="whitespace-nowrap px-3 py-3 text-left font-medium text-muted-foreground">{isWeeklySalesReport ? 'Receipt' : 'Reference'}</th>
-                  {isWeeklySalesReport && <><th className="px-4 py-3 text-left font-medium text-muted-foreground">Customer</th><th className="px-4 py-3 text-left font-medium text-muted-foreground">Staff</th><th className="px-4 py-3 text-left font-medium text-muted-foreground">Branch</th><th className="px-4 py-3 text-left font-medium text-muted-foreground">Payment Method</th><th className="min-w-48 px-3 py-3 text-left font-medium text-muted-foreground">Item</th><th className="whitespace-nowrap px-3 py-3 text-right font-medium text-muted-foreground">Qty</th></>}
-                  {isWeeklySalesReport ? <><th className="whitespace-nowrap px-3 py-3 text-right font-medium text-muted-foreground">Gross Sales</th><th className="whitespace-nowrap px-3 py-3 text-right font-medium text-muted-foreground">Net Revenue</th><th className="whitespace-nowrap px-3 py-3 text-right font-medium text-muted-foreground">Tax</th><th className="whitespace-nowrap px-3 py-3 text-right font-medium text-muted-foreground">Discount</th></> : <><th className="px-3 py-3 text-right font-medium text-muted-foreground">Debit</th><th className="px-3 py-3 text-right font-medium text-muted-foreground">Credit</th></>}
+                  {isWeeklySalesReport && <><th className="px-4 py-3 text-left font-medium text-muted-foreground">{businessNouns.party}</th><th className="px-4 py-3 text-left font-medium text-muted-foreground">Staff</th><th className="px-4 py-3 text-left font-medium text-muted-foreground">Branch</th><th className="px-4 py-3 text-left font-medium text-muted-foreground">Payment Method</th><th className="min-w-48 px-3 py-3 text-left font-medium text-muted-foreground">{businessNouns.item}</th><th className="whitespace-nowrap px-3 py-3 text-right font-medium text-muted-foreground">Qty</th></>}
+                  {isWeeklySalesReport ? <><th className="whitespace-nowrap px-3 py-3 text-right font-medium text-muted-foreground">Gross {saleNoun}</th><th className="whitespace-nowrap px-3 py-3 text-right font-medium text-muted-foreground">Net Revenue</th><th className="whitespace-nowrap px-3 py-3 text-right font-medium text-muted-foreground">Tax</th><th className="whitespace-nowrap px-3 py-3 text-right font-medium text-muted-foreground">Discount</th></> : <><th className="px-3 py-3 text-right font-medium text-muted-foreground">Debit</th><th className="px-3 py-3 text-right font-medium text-muted-foreground">Credit</th></>}
                   {!isWeeklySalesReport && data.transactions.some(t => t.balance !== undefined) && (
                     <th className="px-4 py-3 text-right font-medium text-muted-foreground w-24">Balance</th>
                   )}

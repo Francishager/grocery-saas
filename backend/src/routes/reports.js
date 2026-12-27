@@ -2094,7 +2094,11 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
       ...(userId ? { userId } : {}),
     });
 
-    const [sales, creditSales, payments, expenses, branches, cashAccounts, cashTransactions, laterMovements, customersForLookup, creditNotes, saleReturns] = await Promise.all([
+    // Module revenue (rent, appointments, packages, journal-posted module
+    // income) is not attributable to a staff member, customer, or payment
+    // method, so it is only merged into the unfiltered day view.
+    const includeModuleActivity = !requestedMethod && !customerId && !userId;
+    const [sales, creditSales, payments, expenses, branches, cashAccounts, cashTransactions, laterMovements, customersForLookup, creditNotes, saleReturns, moduleRevenue, rentCollections] = await Promise.all([
       prisma.sale.findMany({
         where: saleWhere,
         include: {
@@ -2206,6 +2210,8 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
         },
         orderBy: { createdAt: "asc" },
       }),
+      includeModuleActivity ? moduleRevenueForRequest(req, scope, { gte: start, lte: end }) : Promise.resolve(EMPTY_MODULE_REVENUE),
+      includeModuleActivity ? loadRentCollectionRows(scope, { gte: start, lte: end }) : Promise.resolve([]),
     ]);
     const customerRecordsById = new Map()
     for (const customer of [
@@ -2721,11 +2727,70 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
       });
     }
 
+    // Module activity: accrued module revenue rows plus posted rent receipts.
+    // Rent receipts also exist as cash-account movements; their references are
+    // added to `knownReferences` below so they are not listed twice.
+    const rentCollectionReferences = [];
+    if (includeModuleActivity) {
+      for (const row of rentCollections || []) {
+        const amount = toMoney(row.amount);
+        if (!(amount > 0)) continue;
+        rentCollectionReferences.push(row.reference);
+        const movement = cashMovementsByReference.get(row.reference) || cashMovementsByReference.get(row.invoice);
+        const paymentStaff = movement?.User || null;
+        if (paymentStaff) addStaff(paymentStaff, { collections: amount });
+        const customerRow = addCustomer({ name: row.customer, id: row.customerId || null });
+        customerRow.payments += amount;
+        debtCollections += amount;
+        transactionRows.push({
+          id: `rent-payment-${row.reference || row.invoice || amount}`,
+          kind: "collection",
+          date: row.createdAt,
+          reference: row.reference || row.invoice || null,
+          customer: row.customer || "Unknown customer",
+          customerId: row.customerId || null,
+          customerBalance: customerRow.currentBalance,
+          amount,
+          debit: amount,
+          credit: 0,
+          paymentMethod: normalizedPaymentMethod(row.paymentMethod || "cash"),
+          staff: paymentStaff ? userLabel(paymentStaff) : "Recorded payment",
+          staffId: paymentStaff?.id || null,
+          branch: row.branch || "",
+          linkedSale: null,
+        });
+      }
+      for (const row of moduleRevenue.rows || []) {
+        const amount = toMoney(row.amount);
+        if (!(amount > 0)) continue;
+        transactionRows.push({
+          id: row.id,
+          kind: "module-revenue",
+          date: row.date,
+          reference: row.reference || null,
+          customer: row.customer || "",
+          module: row.module || "Operations",
+          description: row.description || "Module revenue",
+          amount,
+          revenue: amount,
+          taxAmount: 0,
+          cogs: 0,
+          cashAmount: 0,
+          creditAmount: 0,
+          debit: 0,
+          credit: amount,
+          paymentMethod: "accrual",
+          status: row.status || "Posted",
+        });
+      }
+    }
+
     const knownReferences = new Set([
       ...sales.flatMap((sale) => [sale.id, sale.receiptNo].filter(Boolean)),
       ...creditSales.flatMap((sale) => [sale.id, sale.receiptNo].filter(Boolean)),
       ...payments.flatMap((payment) => [payment.id, payment.reference, payment.transactionId, payment.sale?.receiptNo].filter(Boolean)),
       ...filteredExpenses.flatMap((expense) => [expense.id, expense.reference, expense.journalEntryId].filter(Boolean)),
+      ...rentCollectionReferences,
     ]);
     // Actual till movements determine cash, independently of sales adjustments.
     const accountMovementMap = new Map();
@@ -2791,7 +2856,11 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
     returnedTax = toMoney(returnedTax);
     const revenue = toMoney(netRevenue);
     cogs = toMoney(cogs);
-    const grossProfit = toMoney(revenue - cogs);
+    const moduleRevenueTotal = includeModuleActivity ? toMoney(moduleRevenue.revenue || 0) : 0;
+    const moduleCogsTotal = includeModuleActivity ? toMoney(moduleRevenue.cogs || 0) : 0;
+    const totalRevenue = toMoney(revenue + moduleRevenueTotal);
+    const totalCogs = toMoney(cogs + moduleCogsTotal);
+    const grossProfit = toMoney(totalRevenue - totalCogs);
     const netProfit = toMoney(grossProfit - expensesTotal);
     const staffTills = cashAccounts.map((account) => {
       const stats = accountMovementMap.get(account.id) || { cashIn: 0, cashOut: 0, transferIn: 0, transferOut: 0, debit: 0, credit: 0, lastBalance: null };
@@ -2841,9 +2910,11 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
         creditNoteAdjustments,
         posReturnAdjustments,
         returnedTax,
-        netSales: revenue,
+        netSales: totalRevenue,
         taxCollected: toMoney(taxCollected),
-        revenue,
+        revenue: totalRevenue,
+        salesRevenue: revenue,
+        moduleRevenue: moduleRevenueTotal,
         cashSales: toMoney(cashSales),
         creditSales: toMoney(salesBreakdown.credit),
         mobileMoneySales: toMoney(salesBreakdown.mobile_money),
@@ -2859,12 +2930,12 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
         operatingExpenses: expensesTotal,
         grossProfit,
         netProfit,
-        customersServed: customerMap.size,
+        customersServed: customerMap.size + (includeModuleActivity ? new Set((moduleRevenue.rows || []).map((row) => row.customer).filter(Boolean)).size : 0),
         transactionCount: transactionRows.length,
       },
       cashMovement,
       cashLedger,
-      profitability: { grossSales: toMoney(totalSales), salesReturns, creditNoteAdjustments, posReturnAdjustments, returnedTax, netSales: revenue, taxCollected: toMoney(taxCollected), revenue, cogs, costOfSales: cogs, returnedCogs: toMoney(returnedCogs), grossProfit, expenses: expensesTotal, operatingExpenses: expensesTotal, netProfit },
+      profitability: { grossSales: toMoney(totalSales), salesReturns, creditNoteAdjustments, posReturnAdjustments, returnedTax, netSales: totalRevenue, taxCollected: toMoney(taxCollected), revenue: totalRevenue, salesRevenue: revenue, moduleRevenue: moduleRevenueTotal, cogs: totalCogs, costOfSales: totalCogs, returnedCogs: toMoney(returnedCogs), grossProfit, expenses: expensesTotal, operatingExpenses: expensesTotal, netProfit },
       accountingReconciliation: {
         salesReturns: { creditNotes: creditNoteAdjustments, posReturns: posReturnAdjustments, total: salesReturns },
         tax: {
@@ -6073,9 +6144,14 @@ async function loadRentCollectionRows(scope, dateRange = null) {
   if (!prisma.propertyRentPayment?.findMany) return [];
   const range = dateRange && Object.keys(dateRange).length ? { paymentDate: dateRange } : {};
   const payments = await prisma.propertyRentPayment.findMany({
-    where: { tenantId: scope.tenantId, status: 'posted', ...range },
+    where: {
+      tenantId: scope.tenantId,
+      status: 'posted',
+      ...range,
+      ...(scope.branchId ? { tenancy: { unit: { property: { branchId: scope.branchId } } } } : {}),
+    },
     include: {
-      tenancy: { select: { tenantName: true, customer: { select: { name: true } }, unit: { select: { unitCode: true, property: { select: { name: true } } } } } },
+      tenancy: { select: { tenantName: true, customerId: true, customer: { select: { name: true } }, unit: { select: { unitCode: true, property: { select: { name: true } } } } } },
       cashAccount: { select: { name: true, type: true } },
     },
     orderBy: { paymentDate: 'desc' },
@@ -6083,6 +6159,7 @@ async function loadRentCollectionRows(scope, dateRange = null) {
   return payments.map((payment) => ({
     createdAt: payment.paymentDate,
     customer: payment.tenancy?.customer?.name || payment.tenancy?.tenantName || 'Tenant',
+    customerId: payment.tenancy?.customerId || null,
     branch: payment.tenancy?.unit?.property?.name ? `${payment.tenancy.unit.property.name} / ${payment.tenancy.unit.unitCode || 'Unit'}` : 'Property',
     staff: '',
     invoice: payment.receiptNo || '—',

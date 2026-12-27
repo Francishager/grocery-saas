@@ -32,7 +32,7 @@ import DailyBusinessReport from '@/components/DailyBusinessReport'
 import WeeklySalesCharts from '@/components/WeeklySalesCharts'
 import RentalReportView from '@/components/RentalReportView'
 import { canViewReportItem } from '@/lib/reportPermissions'
-import { getBusinessNouns, type BusinessNouns } from '@/lib/businessNouns'
+import { getBusinessNouns, localizeBusinessLabel, type BusinessNouns } from '@/lib/businessNouns'
 import { addDays, businessDayKey, type TradingHours } from '@/lib/tradingHours'
 import { getTenantTimezone } from '@/lib/utils'
 import { useBusinessProfile, type BusinessProfile } from '@/lib/businessProfile'
@@ -78,24 +78,7 @@ const weekRangeForInput = (anchorKey: string, offsetWeeks = 0) => {
   const value = (date: Date) => date.toISOString().slice(0, 10)
   return { from: value(start), to: value(end) }
 }
-const localizeReportLabel = (text: string, nouns: BusinessNouns): string => {
-  if (!text) return text
-  const replacements: Array<[RegExp, string]> = [
-    [/\bCustomers\b/g, nouns.parties],
-    [/\bCustomer\b/g, nouns.party],
-    [/\bSuppliers\b/g, nouns.suppliers],
-    [/\bSupplier\b/g, nouns.supplier],
-    [/\bProducts\b/g, nouns.items],
-    [/\bProduct\b/g, nouns.item],
-    [/\bItems\b/g, nouns.items],
-    [/\bItem\b/g, nouns.item],
-  ]
-  let out = replacements.reduce((acc, [pattern, replacement]) => acc.replace(pattern, replacement), text)
-  const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  out = out.replace(new RegExp(`${escapeRegExp(nouns.item)} & ${escapeRegExp(nouns.item)}`, 'g'), nouns.item)
-  out = out.replace(new RegExp(`${escapeRegExp(nouns.items)} & ${escapeRegExp(nouns.items)}`, 'g'), nouns.items)
-  return out
-}
+const localizeReportLabel = (text: string, nouns: BusinessNouns): string => localizeBusinessLabel(text, nouns)
 
 const saleJobColumns = [dateCol('date', 'Date'), textCol('cardNo', 'Job Card'), textCol('receiptNo', 'Receipt'), textCol('customer', 'Customer'), textCol('product', 'Product / Service Sold'), textCol('service', 'Service'), textCol('source', 'Service Type'), numberCol('quantity', 'Quantity'), textCol('cashier', 'Cashier'), textCol('technician', 'Technician'), textCol('status', 'Job Status'), textCol('saleStatus', 'Sale Status'), textCol('description', 'Job Details'), textCol('completionNotes', 'Completion Notes'), currencyCol('totalCost', 'Service Costs')]
 
@@ -1885,7 +1868,8 @@ function TrialBalanceReport({ data }: { data: any }) {
   )
 }
 
-function AgingReport({ data }: { data: any }) {
+function AgingReport({ data, nouns }: { data: any; nouns?: BusinessNouns }) {
+  const partyNouns = nouns || getBusinessNouns()
   if (!data) return <p className="text-center text-muted-foreground py-8">No data available.</p>
   const buckets = data.buckets || {}
   const bucketLabels: Record<string, string> = {
@@ -1900,7 +1884,7 @@ function AgingReport({ data }: { data: any }) {
         <p className="text-muted-foreground">Aging calculated from each document's due date as of <span className="font-medium text-foreground">{formatDisplayDate(data.asOfDate)}</span>.</p>
         <div className="flex flex-wrap gap-x-4 gap-y-1 font-semibold">
           <span>Open balance: {formatCurrency(Number(data.summary?.totalOutstanding || 0))}</span>
-          <span>{data.summary?.entityCount || 0} customers / suppliers</span>
+          <span>{data.summary?.entityCount || 0} {partyNouns.partiesLower} / {partyNouns.suppliersLower}</span>
           <span>{data.summary?.documentCount || 0} open documents</span>
         </div>
       </div>
@@ -1913,7 +1897,7 @@ function AgingReport({ data }: { data: any }) {
         ))}
       </div>
       <section className="space-y-2">
-        <h3 className="text-sm font-semibold">Balance by {data.title?.includes('Supplier') ? 'supplier' : 'customer'}</h3>
+        <h3 className="text-sm font-semibold">Balance by {data.title?.match(/supplier|landlord|vendor/i) ? partyNouns.supplier.toLowerCase() : partyNouns.party.toLowerCase()}</h3>
         <div className="overflow-x-auto rounded-lg border">
           <table className="min-w-[1000px] w-full text-sm">
             <thead className="bg-muted/50"><tr>
@@ -2300,6 +2284,18 @@ export default function ReportsPage() {
 
   const currentReport = useMemo(() => ALL_VISIBLE_REPORTS.find(r => r.id === selectedReport), [selectedReport, ALL_VISIBLE_REPORTS])
   const isWeeklySalesReport = currentReport?.id === 'salesWeekly'
+  // Backend report titles/entity types are generic ("Sales Report",
+  // "Customer Aging Report"); surface business-appropriate wording instead.
+  const localizedReportData = useMemo(() => {
+    if (!reportData || typeof reportData !== 'object' || Array.isArray(reportData)) return reportData
+    const displayTitle = reportData.title ? localizeReportLabel(reportData.title, nouns) : undefined
+    const displayEntityType = reportData.entityType === 'customer' ? nouns.partyLower
+      : reportData.entityType === 'supplier' ? nouns.supplierLower
+      : reportData.entityType === 'product' ? nouns.itemLower
+      : reportData.entityType
+    if (!displayTitle && displayEntityType === reportData.entityType) return reportData
+    return { ...reportData, displayTitle, displayEntityType }
+  }, [reportData, nouns])
 
   useEffect(() => {
     setShowAdvancedReportOptions(false)
@@ -2687,15 +2683,18 @@ export default function ReportsPage() {
     if (currentReport?.renderType === 'propertyManagement') {
       return getPropertyManagementChartSpecs(currentReport.id, reportData)
     }
-    if (currentReport?.id === 'salesWeekly' && reportData?.weeklyTrend?.length) return [{
-      title: 'Weekly sales and net revenue', labelKey: 'label', rows: reportData.weeklyTrend,
-      series: [{ key: 'grossSales', label: 'Gross sales', color: '#0f9f6e', format: 'currency' as const }, { key: 'revenue', label: 'Net revenue', color: '#3987d7', format: 'currency' as const }],
-    }]
+    if (currentReport?.id === 'salesWeekly' && reportData?.weeklyTrend?.length) {
+      const revenueBusiness = nouns.sale === 'Revenue'
+      return [{
+      title: revenueBusiness ? 'Weekly revenue trend' : 'Weekly sales and net revenue', labelKey: 'label', rows: reportData.weeklyTrend,
+      series: [{ key: 'grossSales', label: revenueBusiness ? 'Gross revenue' : 'Gross sales', color: '#0f9f6e', format: 'currency' as const }, { key: 'revenue', label: 'Net revenue', color: '#3987d7', format: 'currency' as const }],
+    }]}
     if (currentReport?.id === 'salesDaily') {
       const rows = buildDailySalesTrend(reportData?.transactions || [])
+      const revenueBusiness = nouns.sale === 'Revenue'
       return rows.length ? [{
-        title: 'Daily sales activity', labelKey: 'label', rows,
-        series: [{ key: 'sales', label: 'Sales', color: '#0f9f6e', format: 'currency' as const }, { key: 'collections', label: 'Customer repayments', color: '#e5a11a', format: 'currency' as const }, { key: 'returns', label: 'Returns', color: '#d65757', format: 'currency' as const }, { key: 'expenses', label: 'Operating expenses', color: '#8b6bc4', format: 'currency' as const }, { key: 'netRevenue', label: 'Net revenue', color: '#3987d7', format: 'currency' as const }],
+        title: revenueBusiness ? 'Daily revenue activity' : 'Daily sales activity', labelKey: 'label', rows,
+        series: [{ key: 'sales', label: revenueBusiness ? 'Revenue' : 'Sales', color: '#0f9f6e', format: 'currency' as const }, { key: 'collections', label: 'Customer repayments', color: '#e5a11a', format: 'currency' as const }, { key: 'returns', label: 'Returns', color: '#d65757', format: 'currency' as const }, { key: 'expenses', label: 'Operating expenses', color: '#8b6bc4', format: 'currency' as const }, { key: 'netRevenue', label: 'Net revenue', color: '#3987d7', format: 'currency' as const }],
       }] : []
     }
     return currentReport && ['performanceBranch', 'performanceProduct', 'performanceCategory', 'performanceTopProducts', 'performanceLeastProducts'].includes(currentReport.id)
@@ -2988,9 +2987,9 @@ export default function ReportsPage() {
                     {currentReport.renderType === 'table' && currentReport.id !== 'executiveSummary' && <ReportTable data={reportData.data || reportData} columns={currentReport.columns} />}
                     {currentReport.renderType === 'propertyManagement' && <ReportTable data={currentReport.dataKey ? reportData[currentReport.dataKey] || [] : []} columns={currentReport.columns} />}
                     {currentReport.id === 'executiveSummary' && <ExecutiveSummaryReport data={reportData} />}
-                    {currentReport.renderType === 'dailyBusiness' && <DailyBusinessReport data={reportData} />}
-                    {currentReport.id === 'salesWeekly' && <WeeklySalesCharts data={reportData} />}
-                    {currentReport.renderType === 'enriched' && currentReport.id !== 'salesWeekly' && <EnrichedReport data={reportData} summaryKeys={currentReport.summaryKeys} />}
+                    {currentReport.renderType === 'dailyBusiness' && <DailyBusinessReport data={reportData} nouns={nouns} />}
+                    {currentReport.id === 'salesWeekly' && <WeeklySalesCharts data={reportData} nouns={nouns} />}
+                    {currentReport.renderType === 'enriched' && currentReport.id !== 'salesWeekly' && <EnrichedReport data={localizedReportData} summaryKeys={currentReport.summaryKeys} nouns={nouns} />}
                     {currentReport.renderType === 'summary' && (
                       <>
                         {currentReport.id === 'salesSummary' ? (
@@ -3007,7 +3006,7 @@ export default function ReportsPage() {
                     {currentReport.renderType === 'pnL' && <PnLReport data={reportData} />}
                     {currentReport.renderType === 'balanceSheet' && <BalanceSheetReport data={reportData} />}
                     {currentReport.renderType === 'trialBalance' && <TrialBalanceReport data={reportData} />}
-                    {currentReport.renderType === 'aging' && <AgingReport data={reportData} />}
+                    {currentReport.renderType === 'aging' && <AgingReport data={reportData} nouns={nouns} />}
                     {currentReport.renderType === 'ledger' && currentReport.ledgerType && <LedgerReport data={reportData} columns={currentReport.columns} />}
                     {currentReport.renderType === 'ledger' && !currentReport.ledgerType && <ReportTable data={reportData.data || reportData} columns={currentReport.columns} />}
                     {currentReport.renderType === 'statement' && <StatementReport data={reportData} keys={currentReport.summaryKeys} />}

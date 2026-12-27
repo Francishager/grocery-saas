@@ -7,6 +7,7 @@ import { formatCurrency, formatDisplayDate } from '@/lib/utils'
 import { displayReference } from '@/lib/displayReference'
 import { buildDailySalesTrend } from '@/lib/salesReportChartData'
 import CustomerTransactionHistoryDialog, { type CustomerHistoryTarget } from '@/components/customer/CustomerTransactionHistoryDialog'
+import { getBusinessNouns, localizeBusinessLabel, type BusinessNouns } from '@/lib/businessNouns'
 import { Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { chartTooltip } from '@/lib/chartTheme'
 
@@ -38,7 +39,7 @@ export interface DailyBusinessData {
 }
 
 type Drilldown = { title: string; rows: any[]; closingBalance?: number } | null
-type SummaryCard = { label: string; value: number; kinds: string[]; methods?: string[]; icon: typeof BarChart3 }
+type SummaryCard = { label: string; openTitle?: string; value: number; kinds: string[]; methods?: string[]; icon: typeof BarChart3 }
 
 const today = () => new Date().toISOString().slice(0, 10)
 const decimalObjectValue = (value: unknown) => {
@@ -304,28 +305,30 @@ function DetailModal({ drilldown, onClose, onTransaction }: { drilldown: Drilldo
   )
 }
 
-function TransactionModal({ row, onClose }: { row: any; onClose: () => void }) {
+function TransactionModal({ row, onClose, nouns }: { row: any; onClose: () => void; nouns?: BusinessNouns }) {
+  const businessNouns = nouns || getBusinessNouns()
+  const L = (text: string) => localizeBusinessLabel(text, businessNouns)
   if (!row) return null
   const fields: [string, any][] = [
     ['Reference', displayReference(row.reference, row.id, row.type || row.kind || 'TRX')],
     ['Date / Time', row.date ? new Date(row.date).toLocaleString() : '-'],
-    ['Type', row.kind === 'credit-sale' ? 'Credit Sale' : row.kind === 'sales-adjustment' ? row.adjustmentType || 'Sales Return / Credit Note' : row.kind === 'collection' ? 'Customer Payment' : row.kind === 'expense' ? 'Expense' : row.kind === 'transfer' ? 'Cash Transfer' : 'Sale'],
-    ['Customer', row.customer || '-'],
+    ['Type', row.kind === 'module-revenue' ? (row.module || 'Module Revenue') : row.kind === 'credit-sale' ? L('Credit Sale') : row.kind === 'sales-adjustment' ? row.adjustmentType || L('Sales Return / Credit Note') : row.kind === 'collection' ? L('Customer Payment') : row.kind === 'expense' ? 'Expense' : row.kind === 'transfer' ? 'Cash Transfer' : L('Sale')],
+    [businessNouns.party, row.customer || '-'],
     ['Customer Balance', money(row.customerBalance)],
     ['Staff', row.staff || '-'],
     ['Server', row.servedBy || '-'],
     ['Branch', row.branch || '-'],
     ['Payment Method', text(row.paymentMethod)],
     ['Amount', money(row.amount)],
-    ...(row.taxAmount !== undefined ? [['Tax / Tax Reversal', money(row.taxAmount)]] : []),
+    ...(row.taxAmount !== undefined ? [['Tax / Tax Reversal', money(row.taxAmount)] as [string, any]] : []),
     ['Debit', money(row.debit)],
     ['Credit', money(row.credit)],
     ['Cash Portion', money(row.cashAmount)],
     ['Credit Portion', money(row.creditAmount)],
     ['Status', row.status || 'Completed'],
-    ...(row.linkedSale ? [['Original Sale', row.linkedSale]] : []),
-    ...(row.reason ? [['Reason', row.reason.replace(/_/g, ' ')]] : []),
-    ...(row.refundAmount !== undefined ? [['Cash Actually Refunded', money(row.refundAmount)]] : []),
+    ...(row.linkedSale ? [['Original Sale', row.linkedSale] as [string, any]] : []),
+    ...(row.reason ? [['Reason', row.reason.replace(/_/g, ' ')] as [string, any]] : []),
+    ...(row.refundAmount !== undefined ? [['Cash Actually Refunded', money(row.refundAmount)] as [string, any]] : []),
   ]
   return (
     <div className="fixed inset-0 z-[90] flex items-end justify-center bg-black/50 p-0 print:hidden sm:items-center sm:p-4" role="dialog" aria-modal="true">
@@ -372,7 +375,10 @@ function TransactionModal({ row, onClose }: { row: any; onClose: () => void }) {
   )
 }
 
-export default function DailyBusinessReport({ data: rawData }: { data: DailyBusinessData | any[] | any }) {
+export default function DailyBusinessReport({ data: rawData, nouns }: { data: DailyBusinessData | any[] | any; nouns?: BusinessNouns }) {
+  const businessNouns = nouns || getBusinessNouns()
+  const L = (text: string) => localizeBusinessLabel(text, businessNouns)
+  const isRevenueBusiness = businessNouns.sale === 'Revenue'
   const data = useMemo(() => normalizeDailyBusinessData(rawData), [rawData])
   const [drilldown, setDrilldown] = useState<Drilldown>(null)
   const [transaction, setTransaction] = useState<any>(null)
@@ -556,14 +562,14 @@ export default function DailyBusinessReport({ data: rawData }: { data: DailyBusi
   }, [cash, cashMovementRows, expenseRows, profitability, summary, transactions])
 
   const cards: SummaryCard[] = [
-    { label: 'Total Sales', value: cardTotals.totalSales, kinds: ['sale', 'credit-sale'], icon: BarChart3 },
-    { label: 'Cash Sales', value: cardTotals.cashSales, kinds: ['sale', 'credit-sale'], methods: ['cash'], icon: Banknote },
-    { label: 'Credit Sales', value: cardTotals.creditSales, kinds: ['credit-sale'], icon: CreditCard },
-    { label: 'Mobile Money Sales', value: cardTotals.mobileMoneySales, kinds: ['sale', 'credit-sale'], methods: ['mobile_money'], icon: Smartphone },
-    { label: 'Bank / Card Sales', value: cardTotals.bankSales + cardTotals.cardSales, kinds: ['sale', 'credit-sale'], methods: ['bank', 'card'], icon: ArrowUpFromLine },
-    { label: 'Debt Collections', value: cardTotals.debtCollections, kinds: ['collection'], icon: ReceiptText },
-    { label: 'Operating Expenses', value: cardTotals.expenses, kinds: ['expense'], icon: ArrowDownToLine },
-    { label: 'Sales Tax Collected', value: cardTotals.taxCollected, kinds: ['sale', 'credit-sale', 'sales-adjustment'], icon: ReceiptText },
+    { label: L('Total Sales'), value: isRevenueBusiness ? cardTotals.revenue : cardTotals.totalSales, kinds: ['sale', 'credit-sale', 'module-revenue'], icon: BarChart3 },
+    { label: L('Cash Sales'), value: cardTotals.cashSales, kinds: ['sale', 'credit-sale'], methods: ['cash'], icon: Banknote },
+    { label: L('Credit Sales'), openTitle: 'Credit Sales', value: cardTotals.creditSales, kinds: ['credit-sale'], icon: CreditCard },
+    { label: L('Mobile Money Sales'), value: cardTotals.mobileMoneySales, kinds: ['sale', 'credit-sale'], methods: ['mobile_money'], icon: Smartphone },
+    { label: L('Bank / Card Sales'), value: cardTotals.bankSales + cardTotals.cardSales, kinds: ['sale', 'credit-sale'], methods: ['bank', 'card'], icon: ArrowUpFromLine },
+    { label: L('Debt Collections'), value: cardTotals.debtCollections, kinds: ['collection'], icon: ReceiptText },
+    { label: L('Operating Expenses'), value: cardTotals.expenses, kinds: ['expense'], icon: ArrowDownToLine },
+    { label: L('Sales Tax Collected'), value: cardTotals.taxCollected, kinds: ['sale', 'credit-sale', 'sales-adjustment'], icon: ReceiptText },
   ]
   const salesMix = [
     { label: 'Cash', value: cardTotals.cashSales, color: '#0f9f6e' },
@@ -576,11 +582,11 @@ export default function DailyBusinessReport({ data: rawData }: { data: DailyBusi
   const cashRows = [
     ['Cash at Hand', cardTotals.cashAtHand],
     ['Opening Physical Cash', cash.openingCash],
-    ['Cash Sales', metricValue(cash.cashSales, cardTotals.cashSales)],
+    [L('Cash Sales'), metricValue(cash.cashSales, cardTotals.cashSales)],
     ['Cash Debt Collections', metricValue(cash.cashCollections, cardTotals.debtCollections)],
     ['Other Cash In', cash.otherCashIn],
     ['Cash Transfers In', cash.cashTransfersIn],
-    ['Cash Operating Expenses', metricValue(cash.cashExpenses, expenseRows.filter(hasRealCashExpenseImpact).reduce((total, row) => total + numberValue(row.amount), 0))],
+    [L('Cash Operating Expenses'), metricValue(cash.cashExpenses, expenseRows.filter(hasRealCashExpenseImpact).reduce((total, row) => total + numberValue(row.amount), 0))],
     ['Other Cash Out', cash.otherCashOut],
     ['Cash Transfers Out', cash.cashTransfersOut],
     ['Moved to Safe', cash.cashToSafe],
@@ -589,25 +595,25 @@ export default function DailyBusinessReport({ data: rawData }: { data: DailyBusi
     ['Net Cash Movement', cardTotals.netCashMovement],
     ['Cash Retained / Float', cash.cashRetained],
   ]
-  const balancingTotals = [
+  const balancingTotals: { label: string; openTitle?: string; value: number; note: string; kinds: string[]; methods?: string[] }[] = [
     { label: 'Cash at Hand', value: cardTotals.cashAtHand, note: 'Cash remaining in tills after outflows; safe, bank and mobile money are separate', kinds: ['sale', 'collection', 'expense', 'cash-movement', 'transfer'] },
-    { label: 'Cash Sales', value: cardTotals.cashSales, note: 'Sales paid by cash', kinds: ['sale', 'credit-sale'], methods: ['cash'] },
-    { label: 'Credit Sales', value: cardTotals.creditSales, note: 'Customer balances created', kinds: ['credit-sale'] },
-    { label: 'Sales Returns / Credit Notes', value: cardTotals.salesReturns, note: 'Issued customer sales adjustments; actual refunds appear in cash movements', kinds: ['sales-adjustment'] },
+    { label: L('Cash Sales'), value: cardTotals.cashSales, note: L('Sales paid by cash'), kinds: ['sale', 'credit-sale'], methods: ['cash'] },
+    { label: L('Credit Sales'), openTitle: 'Credit Sales', value: cardTotals.creditSales, note: L('Customer balances created'), kinds: ['credit-sale'] },
+    { label: L('Sales Returns / Credit Notes'), value: cardTotals.salesReturns, note: L('Issued customer sales adjustments; actual refunds appear in cash movements'), kinds: ['sales-adjustment'] },
     { label: 'Debt Collections', value: cardTotals.debtCollections, note: 'Payments on old credit', kinds: ['collection'] },
-    { label: 'Cost of Sales (COGS)', value: cardTotals.cogs, note: 'Inventory cost recognized for goods sold; not an operating expense', kinds: ['sale', 'credit-sale', 'sales-adjustment'] },
-    { label: 'Operating Expenses', value: cardTotals.expenses, note: 'Recognized running costs; excludes Cost of Sales (COGS)', kinds: ['expense'] },
+    { label: L('Cost of Sales (COGS)'), value: cardTotals.cogs, note: L('Inventory cost recognized for goods sold; not an operating expense'), kinds: ['sale', 'credit-sale', 'sales-adjustment'] },
+    { label: 'Operating Expenses', value: cardTotals.expenses, note: L('Recognized running costs; excludes Cost of Sales (COGS)'), kinds: ['expense'] },
     { label: 'Net Cash Movement', value: cardTotals.netCashMovement, note: 'Cash till receipts minus payments, refunds and transfers', kinds: ['sale', 'collection', 'expense', 'cash-movement', 'transfer'] },
-    { label: 'Gross Profit', value: cardTotals.grossProfit, note: 'Net revenue after returns less net COGS after returned inventory', kinds: ['sale', 'credit-sale', 'sales-adjustment'] },
-    { label: 'Net Profit', value: cardTotals.netProfit, note: 'Gross profit minus recognized expenses', kinds: ['sale', 'credit-sale', 'sales-adjustment', 'expense'] },
+    { label: 'Gross Profit', value: cardTotals.grossProfit, note: 'Net revenue after returns less net COGS after returned inventory', kinds: ['sale', 'credit-sale', 'sales-adjustment', 'module-revenue'] },
+    { label: 'Net Profit', value: cardTotals.netProfit, note: 'Gross profit minus recognized expenses', kinds: ['sale', 'credit-sale', 'sales-adjustment', 'expense', 'module-revenue'] },
   ]
   const cashFormulaRows = [
     { label: 'Opening Physical Cash', inflow: cash.openingCash, outflow: 0 },
-    { label: 'Cash Sales', inflow: metricValue(cash.cashSales, cardTotals.cashSales), outflow: 0 },
+    { label: L('Cash Sales'), inflow: metricValue(cash.cashSales, cardTotals.cashSales), outflow: 0 },
     { label: 'Cash Debt Collections', inflow: metricValue(cash.cashCollections ?? cash.debtCollections, cardTotals.debtCollections), outflow: 0 },
     { label: 'Other Cash In', inflow: cash.otherPhysicalCashIn ?? cash.otherCashIn, outflow: 0 },
     { label: 'Cash Transfers In', inflow: cash.cashTransfersIn, outflow: 0 },
-    { label: 'Cash Operating Expenses', inflow: 0, outflow: metricValue(cash.cashExpenses, expenseRows.filter(hasRealCashExpenseImpact).reduce((total, row) => total + numberValue(row.amount), 0)) },
+    { label: L('Cash Operating Expenses'), inflow: 0, outflow: metricValue(cash.cashExpenses, expenseRows.filter(hasRealCashExpenseImpact).reduce((total, row) => total + numberValue(row.amount), 0)) },
     { label: 'Other Cash Out', inflow: 0, outflow: cash.otherPhysicalCashOut ?? cash.otherCashOut },
     { label: 'Cash Transfers Out', inflow: 0, outflow: cash.cashTransfersOut },
   ].filter((row) => numberValue(row.inflow) || numberValue(row.outflow) || row.label === 'Opening Physical Cash')
@@ -649,7 +655,7 @@ export default function DailyBusinessReport({ data: rawData }: { data: DailyBusi
         </div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {balancingTotals.map((item) => (
-            <button key={item.label} className="min-w-0 text-left print:pointer-events-none" onClick={() => openKind(item.label, item.kinds, item.methods, item.value)}>
+            <button key={item.label} className="min-w-0 text-left print:pointer-events-none" onClick={() => openKind(item.openTitle ?? item.label, item.kinds, item.methods, item.value)}>
               <Card className={item.label === 'Cash at Hand' ? 'h-full border-primary/60 bg-primary/5' : 'h-full transition hover:border-primary hover:shadow-sm'}>
                 <CardContent className="p-4">
                   <p className="text-xs font-semibold uppercase text-muted-foreground">{item.label}</p>
@@ -665,8 +671,8 @@ export default function DailyBusinessReport({ data: rawData }: { data: DailyBusi
       <section>
         <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted-foreground">Sales and Collections</h2>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
-          {cards.map(({ label, value, kinds, methods, icon: Icon }) => (
-            <button key={label} className="min-w-0 text-left print:pointer-events-none" onClick={() => openKind(label, kinds, methods)}>
+          {cards.map(({ label, openTitle, value, kinds, methods, icon: Icon }) => (
+            <button key={label} className="min-w-0 text-left print:pointer-events-none" onClick={() => openKind(openTitle ?? label, kinds, methods)}>
               <Card className="h-full min-w-0 transition hover:border-primary hover:shadow-sm">
                 <CardContent className="min-w-0 p-4">
                   <div className="flex items-start justify-between gap-2"><p className="min-w-0 text-xs font-semibold uppercase text-muted-foreground">{label}</p><Icon className="h-4 w-4 shrink-0 text-primary" /></div>
@@ -745,14 +751,14 @@ export default function DailyBusinessReport({ data: rawData }: { data: DailyBusi
           <CardHeader><CardTitle className="flex items-center gap-2 text-base"><BriefcaseBusiness className="h-4 w-4" />Profitability</CardTitle></CardHeader>
           <CardContent className="grid gap-3 sm:grid-cols-2">
             {[
-              ['Sales Revenue Before Returns', cardTotals.revenue + cardTotals.salesReturns],
-              ['Sales Returns / Credit Notes', -cardTotals.salesReturns],
-              ['Sales Tax Collected (liability, excluded from income)', cardTotals.taxCollected],
+              [L('Sales Revenue Before Returns'), cardTotals.revenue + cardTotals.salesReturns],
+              [L('Sales Returns / Credit Notes'), -cardTotals.salesReturns],
+              [L('Sales Tax Collected (liability, excluded from income)'), cardTotals.taxCollected],
               ['Net Revenue', cardTotals.revenue],
-              ['Cost of Sales (COGS)', cardTotals.cogs],
+              [L('Cost of Sales (COGS)'), cardTotals.cogs],
               ['Gross Profit', cardTotals.grossProfit],
               ['Net Profit', cardTotals.netProfit],
-            ].map(([label, value]) => <button key={label} className="rounded-md border p-3 text-left hover:bg-muted/40" onClick={() => openKind(`${label} Support`, ['sale', 'credit-sale', 'sales-adjustment'])}><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 min-h-[1.5rem] whitespace-nowrap overflow-visible font-semibold tabular-nums" aria-label={`${label}: ${money(value)}`}>{money(value)}</p></button>)}
+            ].map(([label, value]) => <button key={label} className="rounded-md border p-3 text-left hover:bg-muted/40" onClick={() => openKind(`${label} Support`, ['sale', 'credit-sale', 'sales-adjustment', 'module-revenue'])}><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 min-h-[1.5rem] whitespace-nowrap overflow-visible font-semibold tabular-nums" aria-label={`${label}: ${money(value)}`}>{money(value)}</p></button>)}
           </CardContent>
         </Card>
       </section>
@@ -1033,7 +1039,7 @@ export default function DailyBusinessReport({ data: rawData }: { data: DailyBusi
       )}
 
       <DetailModal drilldown={drilldown} onClose={() => setDrilldown(null)} onTransaction={(row) => { setDrilldown(null); setTransaction(row) }} />
-      <TransactionModal row={transaction} onClose={() => setTransaction(null)} />
+      <TransactionModal row={transaction} onClose={() => setTransaction(null)} nouns={businessNouns} />
       <CustomerTransactionHistoryDialog
         customer={historyCustomer}
         open={!!historyCustomer}

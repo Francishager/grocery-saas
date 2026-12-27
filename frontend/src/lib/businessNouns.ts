@@ -19,6 +19,10 @@ export interface BusinessNouns {
   items: string
   itemLower: string
   itemsLower: string
+  sale: string
+  sales: string
+  saleLower: string
+  salesLower: string
 }
 
 const SERVICE_BUSINESS_TYPES = new Set(['service', 'salon_spa', 'repair_shop', 'consultancy', 'freelance'])
@@ -44,6 +48,10 @@ const GOODS_NOUNS: BusinessNouns = {
   items: 'Items',
   itemLower: 'item',
   itemsLower: 'items',
+  sale: 'Sale',
+  sales: 'Sales',
+  saleLower: 'sale',
+  salesLower: 'sales',
 }
 
 const SERVICE_NOUNS: BusinessNouns = {
@@ -67,6 +75,10 @@ const SERVICE_NOUNS: BusinessNouns = {
   items: 'Services',
   itemLower: 'service',
   itemsLower: 'services',
+  sale: 'Sale',
+  sales: 'Sales',
+  saleLower: 'sale',
+  salesLower: 'sales',
 }
 
 const CLINIC_NOUNS: BusinessNouns = {
@@ -139,6 +151,14 @@ const PROPERTY_NOUNS: BusinessNouns = {
   items: 'Units',
   itemLower: 'unit',
   itemsLower: 'units',
+  invoice: 'Invoice',
+  invoices: 'Invoices',
+  invoiceLower: 'invoice',
+  invoicesLower: 'invoices',
+  sale: 'Revenue',
+  sales: 'Revenue',
+  saleLower: 'revenue',
+  salesLower: 'revenue',
 }
 
 const EDUCATION_TYPES = new Set(['education', 'school', 'college', 'university', 'academy', 'institute', 'kindergarten', 'training'])
@@ -177,4 +197,30 @@ export function getBusinessNouns(businessType?: string | null, hasFeature?: (fea
     if (hasFeature?.('service') || hasFeature?.('service.contracts')) return SERVICE_NOUNS
   }
   return GOODS_NOUNS
+}
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+// Rewrites generic report wording (Customer/Product/Sale/Sales) into the
+// vocabulary of the tenant's business type so reports read naturally.
+export function localizeBusinessLabel(text: string, nouns: BusinessNouns): string {
+  if (!text) return text
+  const replacements: Array<[RegExp, string]> = [
+    [/\bCustomers\b/g, nouns.parties],
+    [/\bCustomer\b/g, nouns.party],
+    [/\bSuppliers\b/g, nouns.suppliers],
+    [/\bSupplier\b/g, nouns.supplier],
+    [/\bProducts\b/g, nouns.items],
+    [/\bProduct\b/g, nouns.item],
+    [/\bItems\b/g, nouns.items],
+    [/\bItem\b/g, nouns.item],
+    [/\bSales Tax\b/g, 'Tax'],
+    [/\bSales Revenue\b/g, nouns.sale === 'Revenue' ? 'Revenue' : 'Sales Revenue'],
+    [/\bSales\b/g, nouns.sales],
+    [/\bSale\b/g, nouns.sale],
+  ]
+  let out = replacements.reduce((acc, [pattern, replacement]) => acc.replace(pattern, replacement), text)
+  out = out.replace(new RegExp(`${escapeRegExp(nouns.item)} & ${escapeRegExp(nouns.item)}`, 'g'), nouns.item)
+  out = out.replace(new RegExp(`${escapeRegExp(nouns.items)} & ${escapeRegExp(nouns.items)}`, 'g'), nouns.items)
+  return out
 }
