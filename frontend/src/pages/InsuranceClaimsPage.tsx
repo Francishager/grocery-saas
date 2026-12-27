@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Loader2, Plus, RefreshCw, ShieldCheck } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
+import { appConfirm } from '@/lib/appFeedback'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -110,7 +111,7 @@ export default function InsuranceClaimsPage() {
             <Button type="submit" variant="outline" size="sm" disabled={saving}>Add line</Button>
           </form>}
           {can('canEditInsuranceClaims') && (NEXT[detail.claim.status] || []).length > 0 && <div className="flex flex-wrap gap-2">
-            {(NEXT[detail.claim.status] || []).map(s => <Button key={s} type="button" variant="outline" size="sm" disabled={saving} onClick={async () => { const note = window.prompt(`Note for ${s.replace(/_/g, ' ')} (optional)`) ?? ''; await run(`/api/hospital/claims/${detail.claim.id}/status`, { status: s, note }, 'PATCH', `Claim marked ${s.replace(/_/g, ' ')}.`) }}>{s === 'no_show' ? s : `Mark ${s.replace(/_/g, ' ')}`}</Button>)}
+            {(NEXT[detail.claim.status] || []).map(s => <Button key={s} type="button" variant="outline" size="sm" disabled={saving} onClick={async () => { if (!await appConfirm(`Mark claim ${detail.claim.claimNo} as ${s.replace(/_/g, ' ')}?`)) return; await run(`/api/hospital/claims/${detail.claim.id}/status`, { status: s }, 'PATCH', `Claim marked ${s.replace(/_/g, ' ')}.`) }}>{s === 'no_show' ? s : `Mark ${s.replace(/_/g, ' ')}`}</Button>)}
           </div>}
           <div className="space-y-1 border-t border-border pt-3">{detail.events.map(e => <p key={e.id} className="text-xs text-muted-foreground">{new Date(e.createdAt).toLocaleString()} · {e.event.replace(/_/g, ' ')}{e.fromStatus ? ` (${e.fromStatus} → ${e.toStatus})` : e.toStatus ? ` → ${e.toStatus}` : ''}{e.userName ? ` · ${e.userName}` : ''}{e.note ? ` · ${e.note}` : ''}</p>)}</div>
           <Button type="button" variant="ghost" size="sm" onClick={() => setDetail(null)}>Close</Button>

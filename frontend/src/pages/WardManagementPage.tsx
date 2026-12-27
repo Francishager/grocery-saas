@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { BedDouble, Building2, Loader2, Plus, RefreshCw, UserPlus } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
+import { appConfirm } from '@/lib/appFeedback'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -146,7 +147,7 @@ export default function WardManagementPage() {
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {draft.wardId && draft.bedId && <Button type="button" variant="outline" size="sm" disabled={saving} onClick={async () => { if (await run(`/api/hospital/admissions/${a.id}/transfer`, { toWardId: draft.wardId, toBedId: draft.bedId, note: draft.note }, 'POST', 'Patient transferred.')) setTransferDraft({ ...transferDraft, [a.id]: { wardId: '', bedId: '', note: '' } }) }}>Transfer</Button>}
-                      <Button type="button" variant="outline" size="sm" disabled={saving} onClick={async () => { const note = window.prompt('Discharge notes (optional)') ?? ''; await run(`/api/hospital/admissions/${a.id}/discharge`, { notes: note }, 'POST', 'Patient discharged.') }}>Discharge</Button>
+                      <Button type="button" variant="outline" size="sm" disabled={saving} onClick={async () => { if (!await appConfirm(`Discharge ${a.patientName} and free bed ${a.bedLabel}?`)) return; await run(`/api/hospital/admissions/${a.id}/discharge`, {}, 'POST', 'Patient discharged.') }}>Discharge</Button>
                     </div>
                   </div>}
                   {a.status === 'discharged' && <p className="mt-2 text-xs text-muted-foreground">Discharged {a.dischargedAt ? new Date(a.dischargedAt).toLocaleString() : ''}{a.notes ? ` · ${a.notes}` : ''}</p>}
