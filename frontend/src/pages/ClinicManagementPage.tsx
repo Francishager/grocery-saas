@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Activity, CalendarDays, ClipboardList, Download, FilePlus2, FlaskConical, Loader2, MoreHorizontal, Plus, RefreshCw, Syringe, Users } from 'lucide-react'
+import { Activity, CalendarDays, ClipboardList, Download, FilePlus2, FlaskConical, Loader2, MoreHorizontal, Plus, Syringe, Users } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { useFeatureAccess } from '@/services/featureAccessService'
@@ -10,15 +10,16 @@ import { Textarea } from '@/components/ui/textarea'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 
 type Row = Record<string, any>
-const tabs = ['Patients', 'Appointments', 'Encounters', 'Prescriptions', 'Laboratory', 'Immunizations'] as const
+const tabs = ['Patients', 'Appointments', 'Encounters', 'Prescriptions', 'Laboratory', 'Lab catalog', 'Immunizations'] as const
 type Tab = typeof tabs[number] | 'Overview'
-type ClinicSection = 'patients' | 'appointments' | 'encounters' | 'prescriptions' | 'labs' | 'immunizations'
+type ClinicSection = 'patients' | 'appointments' | 'encounters' | 'prescriptions' | 'labs' | 'labCatalog' | 'immunizations'
 const sectionTabs: Record<ClinicSection, Tab> = {
   patients: 'Patients',
   appointments: 'Appointments',
   encounters: 'Encounters',
   prescriptions: 'Prescriptions',
   labs: 'Laboratory',
+  labCatalog: 'Lab catalog',
   immunizations: 'Immunizations',
 }
 
@@ -99,11 +100,11 @@ export default function ClinicManagementPage({ section }: { section: ClinicSecti
       if (canLoadPatients && hasPermission('canCreateClinicPrescriptions')) jobs.push(request<any>('/api/clinic/patients').then(data => setPatients(data.patients || [])))
       if (hasPermission('canCreateClinicPrescriptions')) jobs.push(request<any>('/api/clinic/catalogue').then(data => setMedicines(data.medicines || [])).catch(() => {}))
     }
-    if (section === 'labs') {
-      if (hasPermission('canViewClinicEncounters')) jobs.push(request<any>('/api/clinic/lab-orders').then(data => setLabOrders(data.labOrders || [])))
-      if (canLoadPatients && hasPermission(['canCreateClinicEncounters', 'canEditClinicEncounters'])) jobs.push(request<any>('/api/clinic/patients').then(data => setPatients(data.patients || [])))
-      if (canLoadPatients && hasPermission('canCreateClinicEncounters')) jobs.push(request<any>('/api/clinic/encounters').then(data => setEncounters(data.encounters || [])).catch(() => {}))
-      if (hasPermission('canViewLabCatalog')) jobs.push(request<any>('/api/hospital/lab-catalog').then(data => setLabCatalog(data.tests || [])).catch(() => {}))
+    if (section === 'labs' || section === 'labCatalog') {
+      if (section === 'labs' && hasPermission('canViewClinicEncounters')) jobs.push(request<any>('/api/clinic/lab-orders').then(data => setLabOrders(data.labOrders || [])))
+      if (canLoadPatients && hasPermission(['canCreateClinicEncounters', 'canEditClinicEncounters']) && section === 'labs') jobs.push(request<any>('/api/clinic/patients').then(data => setPatients(data.patients || [])))
+      if (canLoadPatients && hasPermission('canCreateClinicEncounters') && section === 'labs') jobs.push(request<any>('/api/clinic/encounters').then(data => setEncounters(data.encounters || [])).catch(() => {}))
+      jobs.push(request<any>('/api/hospital/lab-catalog').then(data => setLabCatalog(data.tests || [])).catch(() => {}))
     }
     if (section === 'immunizations') {
       if (hasPermission(['canViewClinicPatients', 'canViewClinicEncounters'])) jobs.push(request<any>('/api/clinic/immunizations').then(data => setImmunizations(data.immunizations || [])))
@@ -253,7 +254,7 @@ export default function ClinicManagementPage({ section }: { section: ClinicSecti
     const body = { ...labCatalogForm }
     for (const key of ['referenceLow', 'referenceHigh', 'criticalLow', 'criticalHigh']) body[key] = body[key] === '' ? null : Number(body[key])
     const saved = await save('/api/hospital/lab-catalog', body, 'Laboratory test added to the catalog.')
-    if (saved) { setLabCatalogForm(emptyCatalogForm); if (hasPermission('canViewLabCatalog')) request<any>('/api/hospital/lab-catalog').then(data => setLabCatalog(data.tests || [])).catch(() => {}) }
+    if (saved) { setLabCatalogForm(emptyCatalogForm); request<any>('/api/hospital/lab-catalog').then(data => setLabCatalog(data.tests || [])).catch(() => {}) }
   }
   const submitLabResults = async (order: Row) => {
     const rows = (labResultForms[order.id] || []).filter(r => r.component.trim() && (r.valueNumeric !== '' || r.valueText.trim()))
@@ -313,7 +314,7 @@ export default function ClinicManagementPage({ section }: { section: ClinicSecti
   return <main className="mx-auto w-full max-w-screen-2xl space-y-5 p-4 md:p-6">
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
       <div><p className="text-xs font-semibold uppercase text-emerald-700">Care operations</p><h1 className="mt-1 text-2xl font-semibold text-foreground">Clinic Management</h1><p className="mt-1 text-sm text-muted-foreground">Patient records, appointments, clinical encounters and prescriptions.</p></div>
-      <Button variant="outline" onClick={() => void load()} disabled={loading}><RefreshCw className={`mr-2 h-4 w-4 ${loading ? 'animate-spin' : ''}`} />Refresh</Button>
+
     </header>
     {error && <div role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
     {notice && <div role="status" className="rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</div>}
@@ -406,8 +407,11 @@ export default function ClinicManagementPage({ section }: { section: ClinicSecti
             <Button type="button" size="sm" disabled={saving || !(labResultForms[o.id] || []).length} onClick={() => void submitLabResults(o)}>Submit structured results</Button>
           </div>
         </div>}{o.catalogId && <div className="mt-2"><Button type="button" variant="ghost" size="sm" onClick={() => void loadLabResults(o.id)}>{labOrderResults[o.id] ? 'Hide results' : 'View structured results'}</Button>{labOrderResults[o.id] && <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm"><thead className="text-muted-foreground"><tr><th className="p-2">Component</th><th className="p-2">Value</th><th className="p-2">Unit</th><th className="p-2">Flag</th></tr></thead><tbody>{labOrderResults[o.id].map(r => <tr key={r.id} className="border-t border-border"><td className="p-2">{r.component}</td><td className="p-2 font-medium">{r.valueNumeric ?? r.valueText ?? '—'}</td><td className="p-2">{r.unit || '—'}</td><td className="p-2"><Badge variant={r.flag === 'normal' ? 'secondary' : 'destructive'}>{String(r.flag).replace(/_/g, ' ')}</Badge></td></tr>)}</tbody></table></div>}</div>}</article>)}{!labOrders.length && <div className="rounded-md border border-border p-8 text-center text-muted-foreground">No laboratory orders recorded.</div>}</div>
-        {hasPermission('canManageLabCatalog') && <form className="space-y-3 rounded-md border border-border p-4 xl:col-span-2" onSubmit={saveLabCatalogTest}>
-          <h2 className="font-semibold">Laboratory test catalog</h2>
+      </div>}
+      {tab === 'Lab catalog' && <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(340px,0.8fr)]">
+        <div className="overflow-hidden rounded-md border border-border"><div className="border-b border-border px-4 py-3 font-semibold">Configured tests</div><div className="overflow-x-auto"><table className="w-full min-w-[640px] text-left text-sm"><thead className="bg-muted/50 text-muted-foreground"><tr><th className="p-3">Code</th><th className="p-3">Test</th><th className="p-3">Category</th><th className="p-3">Reference range</th><th className="p-3">Critical range</th><th className="p-3">Unit</th><th className="p-3">Status</th>{hasPermission('canManageLabCatalog') && <th className="p-3"></th>}</tr></thead><tbody>{labCatalog.map(t => <tr key={t.id} className="border-t border-border"><td className="p-3 font-mono text-xs">{t.code}</td><td className="p-3 font-medium">{t.name}</td><td className="p-3">{t.category || '—'}</td><td className="p-3">{t.referenceLow ?? '—'} – {t.referenceHigh ?? '—'}</td><td className="p-3">{t.criticalLow ?? '—'} – {t.criticalHigh ?? '—'}</td><td className="p-3">{t.unit || '—'}</td><td className="p-3"><Badge variant={t.isActive ? 'secondary' : 'outline'}>{t.isActive ? 'Active' : 'Inactive'}</Badge></td>{hasPermission('canManageLabCatalog') && <td className="p-3"><Button type="button" variant="ghost" size="sm" disabled={saving} onClick={async () => { setSaving(true); try { await request(`/api/hospital/lab-catalog/${t.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ isActive: !t.isActive }) }); await load() } catch (e) { setError(e instanceof Error ? e.message : 'Could not update test.') } finally { setSaving(false) } }}>{t.isActive ? 'Deactivate' : 'Activate'}</Button></td>}</tr>)}{!labCatalog.length && <tr><td colSpan={8} className="p-8 text-center text-muted-foreground">No catalog tests defined yet.</td></tr>}</tbody></table></div></div>
+        {hasPermission('canManageLabCatalog') && <form className="space-y-3 rounded-md border border-border p-4" onSubmit={saveLabCatalogTest}>
+          <h2 className="font-semibold">Add laboratory test</h2>
           <p className="text-xs text-muted-foreground">Define tests with reference and critical ranges — results entered against a catalog test are flagged automatically and critical values alert clinicians.</p>
           <div className="grid gap-3 sm:grid-cols-3"><Input required placeholder="Test code (e.g. CBC)" value={labCatalogForm.code} onChange={e => setLabCatalogForm({ ...labCatalogForm, code: e.target.value })} /><Input required placeholder="Test name" value={labCatalogForm.name} onChange={e => setLabCatalogForm({ ...labCatalogForm, name: e.target.value })} /><Input placeholder="Category" value={labCatalogForm.category} onChange={e => setLabCatalogForm({ ...labCatalogForm, category: e.target.value })} /></div>
           <div className="grid gap-3 sm:grid-cols-4"><Input placeholder="Specimen" value={labCatalogForm.specimenType} onChange={e => setLabCatalogForm({ ...labCatalogForm, specimenType: e.target.value })} /><Input placeholder="Method" value={labCatalogForm.method} onChange={e => setLabCatalogForm({ ...labCatalogForm, method: e.target.value })} /><Input placeholder="Unit" value={labCatalogForm.unit} onChange={e => setLabCatalogForm({ ...labCatalogForm, unit: e.target.value })} /><span /></div>

@@ -12,6 +12,9 @@ const permissions = [
   'canViewLabCatalog', 'canManageLabCatalog', 'canResultLabOrders',
   'canViewInsuranceClaims', 'canCreateInsuranceClaims', 'canEditInsuranceClaims',
   'canManageClinicalSafety', 'canViewHospitalReports',
+  'canViewReportHospitalSummary', 'canViewReportBedOccupancyByWard', 'canViewReportAdmissionsRegister', 'canViewReportWardMovements',
+  'canViewReportLabOrdersByStatus', 'canViewReportLabTopTests', 'canViewReportLabCriticalResults',
+  'canViewReportClaimsByStatus', 'canViewReportClaimsByInsurer', 'canViewReportAllergiesBySeverity', 'canViewReportTopClinicalProblems',
 ];
 
 try {

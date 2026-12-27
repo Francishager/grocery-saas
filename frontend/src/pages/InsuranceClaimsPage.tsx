@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Loader2, Plus, RefreshCw, ShieldCheck } from 'lucide-react'
+import { Loader2, Plus, ShieldCheck } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 import { appConfirm } from '@/lib/appFeedback'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
@@ -67,7 +67,7 @@ export default function InsuranceClaimsPage() {
         <h1 className="mt-1 text-2xl font-semibold text-foreground">Insurance Claims</h1>
         <p className="mt-1 text-sm text-muted-foreground">Claims raised from patient encounters through to settlement.</p>
       </div>
-      <Button variant="outline" onClick={() => void load()} disabled={loading}><RefreshCw className={`mr-2 h-4 w-4 ${loading ? 'animate-spin' : ''}`} />Refresh</Button>
+
     </header>
     {error && <div role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
     {notice && <div role="status" className="rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</div>}

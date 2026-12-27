@@ -69,7 +69,7 @@ router.get('/reports', requirePermission('canViewClinicReports'), async (req, re
   } catch (error) { fail(res, error, 'Could not load clinic reports.'); }
 });
 
-router.get('/patients', requireAnyPermission(['canViewClinicPatients', 'canEditClinicPatients']), async (req, res) => {
+router.get('/patients', requireAnyPermission(['canViewClinicPatients', 'canEditClinicPatients', 'canViewAdmissions', 'canCreateAdmissions', 'canEditAdmissions']), async (req, res) => {
   try {
     const rows = await prisma.$queryRaw`SELECT p.id, p."customerId", p."medicalRecordNo", p."dateOfBirth", p.gender, p."bloodGroup", p.allergies, p."emergencyContact", p."emergencyPhone", p."nationalId", p."insuranceProvider", p."insuranceNumber", p."chronicConditions", p."createdAt", c.name, c.phone, c.email, c.address FROM clinic_patient_profiles p JOIN customers c ON c.id = p."customerId" WHERE p."tenantId" = ${tenantId(req)} ORDER BY c.name ASC LIMIT 1000`;
     res.json({ patients: rows });
@@ -98,7 +98,7 @@ router.get('/patients/:customerId/medication-history', requirePermission('canVie
   } catch (error) { fail(res, error, 'Could not load patient medication history.'); }
 });
 
-router.get('/catalogue', requirePermission('canCreateClinicPrescriptions'), async (req, res) => {
+router.get('/catalogue', requireAnyPermission(['canCreateClinicPrescriptions', 'canViewClinicPrescriptions']), async (req, res) => {
   try {
     const medicines = await prisma.product.findMany({ where: { tenantId: tenantId(req), isActive: true, itemType: 'product' }, select: { id: true, name: true, sku: true, quantity: true, price: true, baseUnit: true, category: { select: { name: true } } }, orderBy: { name: 'asc' }, take: 2000 });
     res.json({ medicines });
@@ -350,7 +350,7 @@ router.post('/prescriptions', requirePermission('canCreateClinicPrescriptions'),
 });
 
 // ---------------------------------------------------------------- laboratory orders
-router.get('/lab-orders', requirePermission('canViewClinicEncounters'), async (req, res) => {
+router.get('/lab-orders', requireAnyPermission(['canViewClinicEncounters', 'canResultLabOrders']), async (req, res) => {
   try {
     const tenant = tenantId(req);
     const customerId = text(req.query.customerId);

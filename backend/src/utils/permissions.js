@@ -39,6 +39,7 @@ const REPORT_GROUPS = [
   ['reports_fuel', 'fuel_station.reports', [['fuelSalesSummary','Fuel Sales Summary'],['fuelByPump','Sales by Pump'],['fuelByTank','Tank Stock Report'],['fuelDeliveries','Fuel Deliveries Report'],['fuelShiftSummary','Shift Summary Report'],['fuelLubricantSales','Lubricant Sales Report'],['fuelCarWash','Car Wash Income Report'],['fuelMeterReadings','Meter Readings Report']]],
   ['reports_manufacturing', 'manufacturing.reports', [['mfgProductionSummary','Production Summary'],['mfgByProduct','Production by Product'],['mfgWasteReport','Waste Report'],['mfgCostAnalysis','Production Cost Analysis'],['mfgBOMReport','BOM / Recipe Report']]],
   ['reports_analysis', 'reports', [['executiveSummary','Executive Summary & Insights']]],
+  ['reports_hospital', 'clinic_management', [['hospitalSummary','Hospital Operations Summary'],['bedOccupancyByWard','Bed Occupancy by Ward'],['admissionsRegister','Admissions Register'],['wardMovements','Ward Movements & Discharges'],['labOrdersByStatus','Lab Orders by Status'],['labTopTests','Top Laboratory Tests'],['labCriticalResults','Critical Laboratory Results'],['claimsByStatus','Insurance Claims by Status'],['claimsByInsurer','Claims by Insurer'],['allergiesBySeverity','Allergies by Severity'],['topClinicalProblems','Most Common Active Problems']]],
 ];
 export const OTHER_REPORT_PERMISSION_ITEMS = REPORT_GROUPS.flatMap(([category, feature, items]) => items.map(([id, name]) => [id, name, category, feature]));
 export const REPORT_PERMISSION_ITEMS = [
@@ -594,6 +595,7 @@ export const LEGACY_COMBINED_PERMISSION_GRANTS = {
   canManageTenantNotes: ['canEditTenantNotes', 'canCompleteTenantNotes', 'canAddTenantNoteFollowUps'],
   canManageRentPromises: ['canCreateRentPromise', 'canEditRentPromiseNotes', 'canAddRentPromiseFollowUps', 'canCompleteRentPromiseFollowUps'],
   canManageFinancialYearClose: ['canViewFinancialYearClose', 'canCreateFinancialYearClose', 'canSignOffFinancialYearClose', 'canReopenFinancialYearClose'],
+  canViewHospitalReports: ['canViewReportHospitalSummary', 'canViewReportBedOccupancyByWard', 'canViewReportAdmissionsRegister', 'canViewReportWardMovements', 'canViewReportLabOrdersByStatus', 'canViewReportLabTopTests', 'canViewReportLabCriticalResults', 'canViewReportClaimsByStatus', 'canViewReportClaimsByInsurer', 'canViewReportAllergiesBySeverity', 'canViewReportTopClinicalProblems'],
   canManageStaffPermissions: ['canEditStaffPermissions'],
   canManageWorkingHours: ['canEditWorkingHours'],
   canManageCustomerCreditLimit: ['canCreateCustomerCreditLimit', 'canEditCustomerCreditLimit'],

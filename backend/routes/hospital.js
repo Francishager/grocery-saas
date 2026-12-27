@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import prisma from '../src/db.js';
 import { authenticateToken, requireAnyPermission, requirePermission, requireTenant } from '../middleware/auth.js';
-import { requireFeature } from '../middleware/featureCheck.js';
+import { requireFeature, getTenantFeatures } from '../middleware/featureCheck.js';
+import { resolveEffectivePermissions } from '../src/utils/permissions.js';
 import { createTenantNotification } from '../src/utils/notifications.js';
 
 const router = Router();
@@ -51,7 +52,7 @@ router.get('/wards/overview', requirePermission('canViewWards'), async (req, res
   } catch (error) { fail(res, error, 'Could not load ward overview.'); }
 });
 
-router.get('/wards', requirePermission('canViewWards'), async (req, res) => {
+router.get('/wards', requireAnyPermission(['canViewWards', 'canViewAdmissions', 'canCreateAdmissions', 'canEditAdmissions']), async (req, res) => {
   try {
     const tenant = tenantId(req);
     const wards = await prisma.$queryRaw`SELECT * FROM hospital_wards WHERE "tenantId" = ${tenant} ORDER BY name`;
@@ -238,7 +239,7 @@ router.get('/patients/:customerId/admissions', requireAnyPermission(['canViewAdm
 });
 
 // ================================================================ laboratory workflow
-router.get('/lab-catalog', requirePermission('canViewLabCatalog'), async (req, res) => {
+router.get('/lab-catalog', requireAnyPermission(['canViewLabCatalog', 'canManageLabCatalog', 'canViewClinicEncounters', 'canCreateClinicEncounters', 'canEditClinicEncounters']), async (req, res) => {
   try {
     const tests = await prisma.$queryRaw`SELECT * FROM lab_test_catalog WHERE "tenantId" = ${tenantId(req)} ORDER BY name`;
     res.json({ tests });
@@ -621,7 +622,11 @@ router.post('/prescriptions/safety-check', requireAnyPermission(['canViewClinicP
 
 // Hospital & inpatient reports — same shape as the other module report feeds:
 // a summary block plus breakdown tables, all scoped to the requested period.
-router.get('/reports', requirePermission('canViewHospitalReports'), async (req, res) => {
+const HOSPITAL_REPORT_IDS = ['hospitalSummary', 'bedOccupancyByWard', 'admissionsRegister', 'wardMovements', 'labOrdersByStatus', 'labTopTests', 'labCriticalResults', 'claimsByStatus', 'claimsByInsurer', 'allergiesBySeverity', 'topClinicalProblems'];
+const hospitalReportKey = reportId => `canViewReport${reportId[0].toUpperCase()}${reportId.slice(1)}`;
+const HOSPITAL_REPORT_PERMISSIONS = [...HOSPITAL_REPORT_IDS.map(hospitalReportKey), 'canViewHospitalReports'];
+
+router.get('/reports', requireAnyPermission(HOSPITAL_REPORT_PERMISSIONS), async (req, res) => {
   try {
     const tenant = tenantId(req);
     const from = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.from || '')) ? new Date(`${req.query.from}T00:00:00.000Z`) : new Date('1970-01-01T00:00:00.000Z');
@@ -702,8 +707,12 @@ router.get('/reports', requirePermission('canViewHospitalReports'), async (req, 
     ]);
     const bedCount = status => bedStatus.find(b => b.status === status)?.count || 0;
     const stats = admissionStats[0] || {};
+    const tenantFeatures = await getTenantFeatures(tenant);
+    const userPerm = await prisma.userPermission.findUnique({ where: { userId: req.user.id } });
+    const effective = resolveEffectivePermissions(req.user, userPerm, [], tenantFeatures);
+    const canReport = reportId => effective.includes('*') || effective.includes(hospitalReportKey(reportId)) || effective.includes('canViewHospitalReports');
     res.json({
-      summary: {
+      summary: canReport('hospitalSummary') ? {
         totalBeds: bedStatus.reduce((sum, b) => sum + Number(b.count || 0), 0),
         occupiedBeds: bedCount('occupied'),
         availableBeds: bedCount('available'),
@@ -715,13 +724,17 @@ router.get('/reports', requirePermission('canViewHospitalReports'), async (req, 
         claimsInPeriod: Number(claimsTotals[0]?.claimsInPeriod || 0),
         billedInPeriod: Number(claimsTotals[0]?.billedInPeriod || 0),
         paidInPeriod: Number(claimsTotals[0]?.paidInPeriod || 0),
-      },
-      occupancyByWard: occupancyByWard.map(w => ({ ...w, occupancyRate: w.beds ? Math.round((w.occupied / w.beds) * 100) : 0 })),
-      admissions: recentAdmissions,
-      wardEvents,
-      labByStatus, labByTest, criticalResults,
-      claimsByStatus, claimsByInsurer,
-      allergiesBySeverity, topProblems,
+      } : null,
+      occupancyByWard: canReport('bedOccupancyByWard') ? occupancyByWard.map(w => ({ ...w, occupancyRate: w.beds ? Math.round((w.occupied / w.beds) * 100) : 0 })) : [],
+      admissions: canReport('admissionsRegister') ? recentAdmissions : [],
+      wardEvents: canReport('wardMovements') ? wardEvents : [],
+      labByStatus: canReport('labOrdersByStatus') ? labByStatus : [],
+      labByTest: canReport('labTopTests') ? labByTest : [],
+      criticalResults: canReport('labCriticalResults') ? criticalResults : [],
+      claimsByStatus: canReport('claimsByStatus') ? claimsByStatus : [],
+      claimsByInsurer: canReport('claimsByInsurer') ? claimsByInsurer : [],
+      allergiesBySeverity: canReport('allergiesBySeverity') ? allergiesBySeverity : [],
+      topProblems: canReport('topClinicalProblems') ? topProblems : [],
       period: { from: req.query.from || null, to: req.query.to || null },
     });
   } catch (error) { fail(res, error, 'Could not load hospital reports.'); }

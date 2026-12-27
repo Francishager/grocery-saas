@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Activity, AlertTriangle, Loader2, Plus, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { Activity, AlertTriangle, Loader2, Plus, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { Badge } from '@/components/ui/badge'
@@ -18,7 +18,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 const inputClass = 'h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground'
 const severityBadge: Record<string, 'default' | 'secondary' | 'destructive' | 'outline'> = { critical: 'destructive', error: 'destructive', severe: 'destructive', life_threatening: 'destructive', warning: 'secondary', moderate: 'secondary', mild: 'outline', info: 'outline' }
 
-export default function ClinicalSafetyPage() {
+export default function ClinicalSafetyPage({ section = 'patient' }: { section?: 'patient' | 'rules' }) {
   const { hasPermission } = useJWTAuth()
   const can = (key: string | string[]) => (Array.isArray(key) ? key : [key]).some(hasPermission)
   const [loading, setLoading] = useState(true)
@@ -52,12 +52,15 @@ export default function ClinicalSafetyPage() {
   const load = useCallback(async () => {
     setLoading(true); setError('')
     const jobs: Promise<void>[] = []
-    jobs.push(request<any>('/api/clinic/patients').then(d => setPatients(d.patients || [])).catch(() => {}))
-    if (can(['canViewClinicPrescriptions', 'canCreateClinicPrescriptions'])) jobs.push(request<any>('/api/clinic/catalogue').then(d => setMedicines(d.medicines || [])).catch(() => {}))
-    if (can('canManageClinicalSafety')) jobs.push(request<any>('/api/hospital/safety-rules').then(d => setRules(d.rules || [])).catch(() => {}))
+    if (section === 'rules') {
+      if (can('canManageClinicalSafety')) jobs.push(request<any>('/api/hospital/safety-rules').then(d => setRules(d.rules || [])).catch(() => {}))
+    } else {
+      jobs.push(request<any>('/api/clinic/patients').then(d => setPatients(d.patients || [])).catch(() => {}))
+      if (can(['canViewClinicPrescriptions', 'canCreateClinicPrescriptions'])) jobs.push(request<any>('/api/clinic/catalogue').then(d => setMedicines(d.medicines || [])).catch(() => {}))
+    }
     await Promise.allSettled(jobs)
     setLoading(false)
-  }, [hasPermission])
+  }, [hasPermission, section])
 
   useEffect(() => { void load() }, [load])
   useEffect(() => { void loadPatient() }, [loadPatient])
@@ -83,13 +86,14 @@ export default function ClinicalSafetyPage() {
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
       <div>
         <p className="text-xs font-semibold uppercase text-emerald-700">Patient safety</p>
-        <h1 className="mt-1 text-2xl font-semibold text-foreground">Clinical Safety</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Allergies, problem lists, interaction rules and vitals trends.</p>
+        <h1 className="mt-1 text-2xl font-semibold text-foreground">{section === 'rules' ? 'Safety Rules' : 'Clinical Safety'}</h1>
+        <p className="mt-1 text-sm text-muted-foreground">{section === 'rules' ? 'Tenant interaction rules applied by the medication safety check.' : 'Allergies, problem lists, interaction rules and vitals trends.'}</p>
       </div>
-      <Button variant="outline" onClick={() => { void load(); void loadPatient() }} disabled={loading}><RefreshCw className={`mr-2 h-4 w-4 ${loading ? 'animate-spin' : ''}`} />Refresh</Button>
+
     </header>
     {error && <div role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
     {notice && <div role="status" className="rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</div>}
+    {section === 'patient' && <>
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <label className="grid gap-1 text-sm font-medium">Patient<select className={inputClass + ' w-full'} value={customerId} onChange={e => setCustomerId(e.target.value)}><option value="">Select patient…</option>{patients.map(p => <option key={p.customerId} value={p.customerId}>{p.name} · {p.medicalRecordNo}</option>)}</select></label>
     </div>
@@ -142,7 +146,11 @@ export default function ClinicalSafetyPage() {
             {!checkResult.alerts.length && <p className="rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-800">No alerts — selected medicines look safe for this patient's recorded allergies and rules.</p>}
           </div>}
         </section>
-        {can('canManageClinicalSafety') && <section className="rounded-md border border-border p-4 xl:col-span-2">
+      </div>
+    </>}
+    </>}
+    {section === 'rules' && <>
+      {loading ? <div className="flex min-h-48 items-center justify-center text-muted-foreground"><Loader2 className="mr-2 h-5 w-5 animate-spin" />Loading safety rules</div> : !can('canManageClinicalSafety') ? <div className="rounded-md border border-border p-8 text-center text-muted-foreground">You do not have permission to manage safety rules.</div> : <section className="max-w-4xl rounded-md border border-border p-4">
           <h2 className="font-semibold">Interaction rules</h2>
           <p className="mt-1 text-xs text-muted-foreground">Tenant-specific rules applied by the safety check. Platform-wide defaults appear alongside these.</p>
           <div className="mt-3 space-y-2">{rules.filter(r => r.tenantId).map(r => <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">
@@ -153,8 +161,7 @@ export default function ClinicalSafetyPage() {
             <div className="grid gap-2 sm:grid-cols-3"><Input required placeholder="Substance A" value={ruleForm.substanceA} onChange={e => setRuleForm({ ...ruleForm, substanceA: e.target.value })} /><Input placeholder="Substance B (optional)" value={ruleForm.substanceB} onChange={e => setRuleForm({ ...ruleForm, substanceB: e.target.value })} /><Input placeholder="Drug class" value={ruleForm.drugClass} onChange={e => setRuleForm({ ...ruleForm, drugClass: e.target.value })} /></div>
             <div className="grid gap-2 sm:grid-cols-[160px_1fr_auto]"><select className={inputClass + ' w-full'} value={ruleForm.severity} onChange={e => setRuleForm({ ...ruleForm, severity: e.target.value })}>{['info', 'warning', 'error', 'critical'].map(s => <option key={s} value={s}>{s}</option>)}</select><Input required placeholder="Alert message shown to clinicians" value={ruleForm.message} onChange={e => setRuleForm({ ...ruleForm, message: e.target.value })} /><Button type="submit" variant="outline" size="sm" disabled={saving}><Plus className="mr-1 h-3 w-3" />Add rule</Button></div>
           </form>
-        </section>}
-      </div>
+      </section>}
     </>}
   </main>
 }

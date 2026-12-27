@@ -21,6 +21,7 @@ export const GRANULAR_REPORT_IDS = [
   'rentalsSummary','rentalsList','rentalsByItem','rentalsByCustomer','rentalsByBranch','rentalsActive','rentalsOverdue','rentalsReturns','rentalsDaily','rentalsMonthly',
   'fuelSalesSummary','fuelByPump','fuelByTank','fuelDeliveries','fuelShiftSummary','fuelLubricantSales','fuelCarWash','fuelMeterReadings',
   'mfgProductionSummary','mfgByProduct','mfgWasteReport','mfgCostAnalysis','mfgBOMReport','executiveSummary',
+  'hospitalSummary','bedOccupancyByWard','admissionsRegister','wardMovements','labOrdersByStatus','labTopTests','labCriticalResults','claimsByStatus','claimsByInsurer','allergiesBySeverity','topClinicalProblems',
 ] as const
 export const GRANULAR_REPORT_PERMISSION_KEYS = GRANULAR_REPORT_IDS.map(salesReportPermissionKey)
 const LEGACY_REPORT_GROUP_PERMISSIONS = new Set([

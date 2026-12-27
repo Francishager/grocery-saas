@@ -65,7 +65,8 @@ test('hospital reports endpoint returns summary and breakdown sections for the p
   const source = await read('../routes/hospital.js');
   const reports = source.match(/router\.get\('\/reports'[\s\S]*?\n\}\);/)?.[0] || '';
 
-  assert.ok(reports.includes("requirePermission('canViewHospitalReports')"));
+  assert.ok(reports.includes("requireAnyPermission(HOSPITAL_REPORT_PERMISSIONS)"));
+  assert.ok(reports.includes('canViewHospitalReports'));
   for (const section of ['summary', 'occupancyByWard', 'admissions', 'wardEvents', 'labByStatus', 'labByTest', 'criticalResults', 'claimsByStatus', 'claimsByInsurer', 'allergiesBySeverity', 'topProblems']) {
     assert.ok(reports.includes(section), `missing report section ${section}`);
   }
@@ -80,6 +81,10 @@ test('canViewHospitalReports is registered in the permission source of truth', a
 
   assert.ok(permissions.includes('canViewHospitalReports'));
   assert.ok(schema.includes("'canViewHospitalReports'"));
+  for (const key of ['canViewReportHospitalSummary', 'canViewReportLabCriticalResults', 'canViewReportClaimsByInsurer', 'canViewReportTopClinicalProblems']) {
+    assert.ok(permissions.includes(key), `missing granular report permission ${key}`);
+    assert.ok(schema.includes(`'${key}'`), `missing schema column ${key}`);
+  }
 });
 
 test('schema script creates hospital tables and permission columns', async () => {

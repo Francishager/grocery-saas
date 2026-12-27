@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { BedDouble, Building2, Loader2, Plus, RefreshCw, UserPlus } from 'lucide-react'
+import { BedDouble, Building2, Loader2, Plus, UserPlus } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 import { appConfirm } from '@/lib/appFeedback'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
@@ -19,7 +19,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 const inputClass = 'h-10 rounded-md border border-input bg-background px-3 text-sm text-foreground'
 const statusBadge: Record<string, string> = { available: 'Available', occupied: 'Occupied', maintenance: 'Maintenance', reserved: 'Reserved' }
 
-export default function WardManagementPage() {
+export default function WardManagementPage({ section = 'wards' }: { section?: 'wards' | 'admissions' }) {
   const { hasPermission } = useJWTAuth()
   const can = (key: string | string[]) => (Array.isArray(key) ? key : [key]).some(hasPermission)
   const [loading, setLoading] = useState(true)
@@ -38,16 +38,19 @@ export default function WardManagementPage() {
   const load = useCallback(async () => {
     setLoading(true); setError('')
     const jobs: Promise<void>[] = []
-    if (can('canViewWards')) {
-      jobs.push(request<any>('/api/hospital/wards/overview').then(d => setOverview(d)))
+    const canSeeWards = can('canViewWards') || (section === 'admissions' && can(['canViewAdmissions', 'canCreateAdmissions', 'canEditAdmissions']))
+    if (canSeeWards) {
       jobs.push(request<any>('/api/hospital/wards').then(d => setWards(d.wards || [])))
+      if (section === 'wards') jobs.push(request<any>('/api/hospital/wards/overview').then(d => setOverview(d)))
     }
-    if (can('canViewAdmissions')) jobs.push(request<any>('/api/hospital/admissions').then(d => setAdmissions(d.admissions || [])))
-    if (can(['canCreateAdmissions', 'canViewAdmissions'])) jobs.push(request<any>('/api/clinic/patients').then(d => setPatients(d.patients || [])).catch(() => {}))
+    if (section === 'admissions') {
+      if (can('canViewAdmissions')) jobs.push(request<any>('/api/hospital/admissions').then(d => setAdmissions(d.admissions || [])))
+      if (can(['canCreateAdmissions', 'canViewAdmissions'])) jobs.push(request<any>('/api/clinic/patients').then(d => setPatients(d.patients || [])).catch(() => {}))
+    }
     const results = await Promise.allSettled(jobs)
     if (results.some(r => r.status === 'rejected')) setError('Some ward records could not be refreshed.')
     setLoading(false)
-  }, [hasPermission])
+  }, [hasPermission, section])
 
   useEffect(() => { void load() }, [load])
 
@@ -67,10 +70,10 @@ export default function WardManagementPage() {
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
       <div>
         <p className="text-xs font-semibold uppercase text-emerald-700">Inpatient care</p>
-        <h1 className="mt-1 text-2xl font-semibold text-foreground">Wards & Admissions</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Bed occupancy, admissions, transfers and discharges.</p>
+        <h1 className="mt-1 text-2xl font-semibold text-foreground">{section === 'wards' ? 'Wards & Beds' : 'Admissions'}</h1>
+        <p className="mt-1 text-sm text-muted-foreground">{section === 'wards' ? 'Bed occupancy and ward configuration.' : 'Admit, transfer and discharge inpatients.'}</p>
       </div>
-      <Button variant="outline" onClick={() => void load()} disabled={loading}><RefreshCw className={`mr-2 h-4 w-4 ${loading ? 'animate-spin' : ''}`} />Refresh</Button>
+
     </header>
     {error && <div role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
     {notice && <div role="status" className="rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</div>}
@@ -79,7 +82,7 @@ export default function WardManagementPage() {
         {[['Total beds', overview.totals?.beds || 0], ['Occupied', overview.totals?.occupied || 0], ['Available', overview.totals?.available || 0], ['Active admissions', overview.totals?.admissions || 0]].map(([label, value]) =>
           <div key={label as string} className="rounded-md border border-border bg-card p-4"><p className="text-sm text-muted-foreground">{label}</p><p className="mt-2 text-2xl font-semibold text-foreground">{value}</p></div>)}
       </section>}
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(340px,0.8fr)]">
+      {section === 'wards' && <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(340px,0.8fr)]">
         <div className="space-y-4">
           {can('canViewWards') && wards.map(ward => {
             const beds = wardBeds(ward.id)
@@ -116,6 +119,10 @@ export default function WardManagementPage() {
             <div className="grid gap-3 sm:grid-cols-2"><Input placeholder="Type (e.g. General, ICU, Maternity)" value={wardForm.wardType} onChange={e => setWardForm({ ...wardForm, wardType: e.target.value })} /><Input placeholder="Description" value={wardForm.description} onChange={e => setWardForm({ ...wardForm, description: e.target.value })} /></div>
             <Button className="w-full" disabled={saving}><Plus className="mr-2 h-4 w-4" />Create ward</Button>
           </form>}
+        </div>
+      </div>}
+      {section === 'admissions' && <div className="grid gap-5 xl:grid-cols-[minmax(340px,0.8fr)_minmax(0,1fr)]">
+        <div className="space-y-4">
           {can('canCreateAdmissions') && <form className="space-y-3 rounded-md border border-border p-4" onSubmit={async e => { e.preventDefault(); if (await run('/api/hospital/admissions', admitForm, 'POST', 'Patient admitted.')) setAdmitForm({ customerId: '', wardId: '', bedId: '', consultantName: '', diagnosis: '', notes: '' }) }}>
             <h2 className="flex items-center gap-2 font-semibold"><UserPlus className="h-4 w-4" />Admit patient</h2>
             <select required className={inputClass + ' w-full'} value={admitForm.customerId} onChange={e => setAdmitForm({ ...admitForm, customerId: e.target.value })}><option value="">Select patient</option>{patients.map(p => <option key={p.customerId} value={p.customerId}>{p.name} · {p.medicalRecordNo}</option>)}</select>
@@ -127,6 +134,8 @@ export default function WardManagementPage() {
             <Input placeholder="Notes" value={admitForm.notes} onChange={e => setAdmitForm({ ...admitForm, notes: e.target.value })} />
             <Button className="w-full" disabled={saving || !availableBeds.length}><UserPlus className="mr-2 h-4 w-4" />Admit</Button>
           </form>}
+        </div>
+        <div className="space-y-4">
           {can('canViewAdmissions') && <section className="rounded-md border border-border">
             <div className="border-b border-border px-4 py-3 font-semibold">Admissions</div>
             <div className="divide-y divide-border">
@@ -157,7 +166,7 @@ export default function WardManagementPage() {
             </div>
           </section>}
         </div>
-      </div>
+      </div>}
     </>}
   </main>
 }

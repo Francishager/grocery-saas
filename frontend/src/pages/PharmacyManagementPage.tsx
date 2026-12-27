@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { AlertTriangle, ArrowRight, BadgeCheck, Loader2, MoreHorizontal, Package, RefreshCw } from 'lucide-react'
+import { AlertTriangle, ArrowRight, BadgeCheck, Loader2, MoreHorizontal, Package } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { useFeatureAccess } from '@/services/featureAccessService'
@@ -116,7 +116,7 @@ export default function PharmacyManagementPage({ section }: { section: PharmacyS
   const dispense = async (_prescription?: Row) => setError('Prescription fulfillment is completed through Sales. Open the prescription queue and start a sale.')
 
   return <main className="mx-auto w-full max-w-screen-2xl space-y-5 p-4 md:p-6">
-    <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4"><div><p className="text-xs font-semibold uppercase text-cyan-700">Medicines & dispensing</p><h1 className="mt-1 text-2xl font-semibold text-foreground">Pharmacy Management</h1><p className="mt-1 text-sm text-muted-foreground">Inventory-linked medicines, batch traceability, expiry monitoring, and prescription dispensing.</p></div><Button variant="outline" onClick={() => void load()} disabled={loading}><RefreshCw className={`mr-2 h-4 w-4 ${loading ? 'animate-spin' : ''}`} />Refresh</Button></header>
+    <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4"><div><p className="text-xs font-semibold uppercase text-cyan-700">Medicines & dispensing</p><h1 className="mt-1 text-2xl font-semibold text-foreground">Pharmacy Management</h1><p className="mt-1 text-sm text-muted-foreground">Inventory-linked medicines, batch traceability, expiry monitoring, and prescription dispensing.</p></div></header>
     {error && <div role="alert" className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-800">{error}</div>}{notice && <div role="status" className="rounded-md border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</div>}
     {loading ? <div className="flex min-h-48 items-center justify-center text-muted-foreground"><Loader2 className="mr-2 h-5 w-5 animate-spin" />Loading pharmacy data</div> : <>
       {tab === 'Prescription queue' && clinicPharmacyLinkEnabled && canAccessPrescriptionQueue && <section className="space-y-4">

@@ -91,22 +91,25 @@ const salonSubItems = [
 ]
 
 const clinicSubItems = [
-  { to: '/tenant/clinic/patients', label: 'Patients', icon: Users, feature: 'clinic_management', permission: ['canViewClinicPatients', 'canCreateClinicPatients', 'canEditClinicPatients'] },
-  { to: '/tenant/clinic/appointments', label: 'Appointments', icon: CalendarClock, feature: 'clinic_management', permission: ['canViewClinicAppointments', 'canCreateClinicAppointments', 'canEditClinicAppointments'] },
-  { to: '/tenant/clinic/encounters', label: 'Clinical Encounters', icon: Activity, feature: 'clinic_management', permission: ['canViewClinicEncounters', 'canCreateClinicEncounters', 'canEditClinicEncounters'] },
-  { to: '/tenant/clinic/prescriptions', label: 'Prescriptions', icon: FileText, feature: 'clinic_management', permission: ['canViewClinicPrescriptions', 'canCreateClinicPrescriptions'] },
-  { to: '/tenant/clinic/labs', label: 'Laboratory', icon: FlaskConical, feature: 'clinic_management', permission: ['canViewClinicEncounters', 'canCreateClinicEncounters', 'canEditClinicEncounters'] },
-  { to: '/tenant/clinic/immunizations', label: 'Immunizations', icon: Syringe, feature: 'clinic_management', permission: ['canViewClinicPatients', 'canViewClinicEncounters', 'canCreateClinicPatients', 'canEditClinicPatients'] },
-  { to: '/tenant/clinic/wards', label: 'Wards & Admissions', icon: BedDouble, feature: 'clinic_management', permission: ['canViewWards', 'canViewAdmissions', 'canCreateWards', 'canEditWards', 'canCreateAdmissions', 'canEditAdmissions'] },
-  { to: '/tenant/clinic/claims', label: 'Insurance Claims', icon: ShieldCheck, feature: 'clinic_management', permission: ['canViewInsuranceClaims', 'canCreateInsuranceClaims', 'canEditInsuranceClaims'] },
-  { to: '/tenant/clinic/safety', label: 'Clinical Safety', icon: ShieldAlert, feature: 'clinic_management', permission: ['canViewClinicPatients', 'canViewClinicEncounters', 'canViewClinicPrescriptions', 'canManageClinicalSafety'] },
+  { group: 'Clinical', to: '/tenant/clinic/patients', label: 'Patients', icon: Users, feature: 'clinic_management', permission: ['canViewClinicPatients', 'canCreateClinicPatients', 'canEditClinicPatients'] },
+  { group: 'Clinical', to: '/tenant/clinic/appointments', label: 'Appointments', icon: CalendarClock, feature: 'clinic_management', permission: ['canViewClinicAppointments', 'canCreateClinicAppointments', 'canEditClinicAppointments'] },
+  { group: 'Clinical', to: '/tenant/clinic/encounters', label: 'Clinical Encounters', icon: Activity, feature: 'clinic_management', permission: ['canViewClinicEncounters', 'canCreateClinicEncounters', 'canEditClinicEncounters'] },
+  { group: 'Clinical', to: '/tenant/clinic/prescriptions', label: 'Prescriptions', icon: FileText, feature: 'clinic_management', permission: ['canViewClinicPrescriptions', 'canCreateClinicPrescriptions'] },
+  { group: 'Diagnostics', to: '/tenant/clinic/labs', label: 'Laboratory', icon: FlaskConical, feature: 'clinic_management', permission: ['canViewClinicEncounters', 'canCreateClinicEncounters', 'canEditClinicEncounters', 'canResultLabOrders'] },
+  { group: 'Diagnostics', to: '/tenant/clinic/lab-catalog', label: 'Lab Catalog', icon: BookOpen, feature: 'clinic_management', permission: ['canViewLabCatalog', 'canManageLabCatalog'] },
+  { group: 'Diagnostics', to: '/tenant/clinic/immunizations', label: 'Immunizations', icon: Syringe, feature: 'clinic_management', permission: ['canViewClinicPatients', 'canViewClinicEncounters', 'canCreateClinicPatients', 'canEditClinicPatients'] },
+  { group: 'Inpatient', to: '/tenant/clinic/wards', label: 'Wards & Beds', icon: BedDouble, feature: 'clinic_management', permission: ['canViewWards', 'canCreateWards', 'canEditWards'] },
+  { group: 'Inpatient', to: '/tenant/clinic/admissions', label: 'Admissions', icon: ClipboardCheck, feature: 'clinic_management', permission: ['canViewAdmissions', 'canCreateAdmissions', 'canEditAdmissions'] },
+  { group: 'Inpatient', to: '/tenant/clinic/claims', label: 'Insurance Claims', icon: ShieldCheck, feature: 'clinic_management', permission: ['canViewInsuranceClaims', 'canCreateInsuranceClaims', 'canEditInsuranceClaims'] },
+  { group: 'Safety', to: '/tenant/clinic/safety', label: 'Clinical Safety', icon: ShieldAlert, feature: 'clinic_management', permission: ['canViewClinicPatients', 'canViewClinicEncounters', 'canViewClinicPrescriptions'] },
+  { group: 'Safety', to: '/tenant/clinic/safety-rules', label: 'Safety Rules', icon: Settings, feature: 'clinic_management', permission: 'canManageClinicalSafety' },
 ]
 
 const pharmacySubItems = [
-  { to: '/tenant/pharmacy/queue', label: 'Prescription Queue', icon: ClipboardList, feature: 'pharmacy_management', allFeatures: ['clinic_management'], permission: ['canViewPharmacyPrescriptions', 'canDispensePharmacyPrescriptions'] },
-  { to: '/tenant/pharmacy/catalogue', label: 'Medicine Catalogue', icon: Package, feature: 'pharmacy_management', permission: ['canViewPharmacyCatalogue', 'canCreatePharmacyCatalogue', 'canEditPharmacyCatalogue'] },
-  { to: '/tenant/pharmacy/batches', label: 'Batches & Expiry', icon: Clock, feature: 'pharmacy_management', permission: ['canViewPharmacyBatches', 'canCreatePharmacyBatches'] },
-  { to: '/tenant/pharmacy/history', label: 'Dispensing History', icon: Receipt, feature: 'pharmacy_management', allFeatures: ['clinic_management'], permission: 'canViewPharmacyDispenses' },
+  { group: 'Dispensing', to: '/tenant/pharmacy/queue', label: 'Prescription Queue', icon: ClipboardList, feature: 'pharmacy_management', allFeatures: ['clinic_management'], permission: ['canViewPharmacyPrescriptions', 'canDispensePharmacyPrescriptions'] },
+  { group: 'Dispensing', to: '/tenant/pharmacy/history', label: 'Dispensing History', icon: Receipt, feature: 'pharmacy_management', allFeatures: ['clinic_management'], permission: 'canViewPharmacyDispenses' },
+  { group: 'Stock', to: '/tenant/pharmacy/catalogue', label: 'Medicine Catalogue', icon: Package, feature: 'pharmacy_management', permission: ['canViewPharmacyCatalogue', 'canCreatePharmacyCatalogue', 'canEditPharmacyCatalogue'] },
+  { group: 'Stock', to: '/tenant/pharmacy/batches', label: 'Batches & Expiry', icon: Clock, feature: 'pharmacy_management', permission: ['canViewPharmacyBatches', 'canCreatePharmacyBatches'] },
 ]
 
 const schoolSubItems = [
@@ -463,6 +466,17 @@ const settingsSubItems = [
   { to: '/tenant/receipt-settings', label: 'Receipt Settings', icon: FileText, feature: 'settings', permission: 'canViewReceipt' },
   { to: '/tenant/roles', label: 'Roles & Permissions', icon: Shield, feature: 'settings.roles', permission: 'canViewStaff' },
 ]
+
+function groupSubItems<T extends { group?: string }>(items: T[]): { label: string; items: T[] }[] {
+  const groups: { label: string; items: T[] }[] = []
+  for (const item of items) {
+    const label = item.group || ''
+    const last = groups[groups.length - 1]
+    if (last && last.label === label) last.items.push(item)
+    else groups.push({ label, items: [item] })
+  }
+  return groups
+}
 
 export function TenantLayout() {
   const { t } = useLanguage()
@@ -852,6 +866,8 @@ export function TenantLayout() {
   const visibleSalonSubItems = salonSubItems.filter(subItemVisible)
   const visibleClinicSubItems = clinicSubItems.filter(subItemVisible)
   const visiblePharmacySubItems = pharmacySubItems.filter(subItemVisible)
+  const clinicNavGroups = groupSubItems(visibleClinicSubItems)
+  const pharmacyNavGroups = groupSubItems(visiblePharmacySubItems)
   const visibleSchoolSubItems = schoolSubItems.filter(subItemVisible)
   const visibleRestaurantSubItems = restaurantSubItems.filter(subItemVisible).filter(item =>
     !waiterMode || ['/tenant/restaurant/orders', '/tenant/restaurant/menu'].includes(item.to)
@@ -1265,7 +1281,7 @@ export function TenantLayout() {
                     {clinicExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                   </button>
                   {clinicExpanded && <div className="ml-4 mt-1 space-y-1 border-l border-white/10 pl-2">
-                    {visibleClinicSubItems.map(sub => <NavLink key={sub.to} to={sub.to} onClick={() => setSidebarOpen(false)} className={({ isActive }) => cn('flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors', isActive ? 'bg-primary/20 font-medium text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white')}><sub.icon className="h-4 w-4" />{t(sub.label)}</NavLink>)}
+                    {clinicNavGroups.map(group => <div key={group.label || 'all'}>{group.label ? <p className="px-3 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">{group.label}</p> : null}{group.items.map(sub => <NavLink key={sub.to} to={sub.to} onClick={() => setSidebarOpen(false)} className={({ isActive }) => cn('flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors', isActive ? 'bg-primary/20 font-medium text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white')}><sub.icon className="h-4 w-4" />{t(sub.label)}</NavLink>)}</div>)}
                   </div>}
                 </div>
               ) : item.isPharmacy ? (
@@ -1276,7 +1292,7 @@ export function TenantLayout() {
                     {pharmacyExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                   </button>
                   {pharmacyExpanded && <div className="ml-4 mt-1 space-y-1 border-l border-white/10 pl-2">
-                    {visiblePharmacySubItems.map(sub => <NavLink key={sub.to} to={sub.to} onClick={() => setSidebarOpen(false)} className={({ isActive }) => cn('flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors', isActive ? 'bg-primary/20 font-medium text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white')}><sub.icon className="h-4 w-4" />{t(sub.label)}</NavLink>)}
+                    {pharmacyNavGroups.map(group => <div key={group.label || 'all'}>{group.label ? <p className="px-3 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">{group.label}</p> : null}{group.items.map(sub => <NavLink key={sub.to} to={sub.to} onClick={() => setSidebarOpen(false)} className={({ isActive }) => cn('flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors', isActive ? 'bg-primary/20 font-medium text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white')}><sub.icon className="h-4 w-4" />{t(sub.label)}</NavLink>)}</div>)}
                   </div>}
                 </div>
               ) : item.isSchool ? (
