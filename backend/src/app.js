@@ -48,7 +48,7 @@ import businessMessagesRouter from "../routes/business-messages.js";
 import jibuNetworkRouter from "../routes/jibu-network.js";
 import pushRouter from "./routes/push.js";
 import integrationsRouter from "../routes/integrations.js";
-import restaurantRouter from "../routes/restaurant.js";
+import restaurantRouter, { expireStaleRestaurantOrders } from "../routes/restaurant.js";
 import fuelRouter from "../routes/fuel.js";
 import manufacturingRouter from "../routes/manufacturing.js";
 import agricultureRouter from "../routes/agriculture.js";
@@ -324,6 +324,13 @@ smsStatusTimer.unref();
 const smsStatusInitialTimeout = setTimeout(() => {
   void runSingletonScheduledTask('Initial SMS delivery polling', 73110411, () => pollSmsDeliveryStatuses({ limit: 50 }));
 }, 45_000).unref();
+const restaurantOrderSweepTimer = setInterval(() => {
+  void runSingletonScheduledTask('Restaurant order expiry sweep', 73110412, () => expireStaleRestaurantOrders({ limit: 200 }));
+}, 15 * 60 * 1000);
+restaurantOrderSweepTimer.unref();
+const restaurantOrderSweepInitialTimeout = setTimeout(() => {
+  void runSingletonScheduledTask('Initial restaurant order expiry sweep', 73110412, () => expireStaleRestaurantOrders({ limit: 200 }));
+}, 60_000).unref();
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/ai", businessAdvisorRoutes);
 app.use("/api/ai-writing", aiWritingAssistRoutes);
@@ -434,9 +441,11 @@ async function shutdown(signal) {
   clearInterval(propertyRentAutomationTimer);
   clearInterval(plannerReminderTimer);
   clearInterval(emailCampaignTimer);
+  clearInterval(restaurantOrderSweepTimer);
   clearTimeout(propertyRentAutomationInitialTimeout);
   clearTimeout(plannerReminderInitialTimeout);
   clearTimeout(emailCampaignInitialTimeout);
+  clearTimeout(restaurantOrderSweepInitialTimeout);
 
   const forceExit = setTimeout(() => {
     console.error('Graceful shutdown timed out.');

@@ -8,12 +8,12 @@ test('table merge and unmerge are edit-permission protected and tenant/branch sc
   const source = await read('../routes/restaurant.js');
   const merge = source.match(/router\.post\('\/tables\/merge'[\s\S]*?\n\}\)/)?.[0] || '';
   const unmerge = source.match(/router\.post\('\/tables\/:id\/unmerge'[\s\S]*?\n\}\)/)?.[0] || '';
-  assert.ok(merge.includes("requireAnyPermission(['canEditRestaurant', 'canEditBarOrders'])"));
+  assert.ok(merge.includes("requireRestaurantOrBarPermission(['canEditRestaurant'], ['canMergeBarTables'])"));
   assert.ok(merge.includes('resolveBranchScope(prisma, req)'));
   assert.ok(merge.includes('scopedWhere(scope, { id: { in: tableIds } })'));
   assert.ok(merge.includes('tableIds.length > 10'));
   assert.ok(merge.includes("status: { in: ACTIVE_TABLE_ORDER_STATUSES }"));
-  assert.ok(unmerge.includes("requireAnyPermission(['canEditRestaurant', 'canEditBarOrders'])"));
+  assert.ok(unmerge.includes("requireRestaurantOrBarPermission(['canEditRestaurant'], ['canMergeBarTables'])"));
   assert.ok(unmerge.includes('scopedWhere(scope, { id: req.params.id })'));
   assert.ok(unmerge.includes('Complete or move the group’s active orders before separating this table.'));
 });
@@ -42,7 +42,7 @@ test('joined table links cannot be changed through generic edit or deletion', as
 test('cleaning tables have a branch-scoped release action that refuses active orders', async () => {
   const source = await read('../routes/restaurant.js');
   const release = source.match(/router\.put\('\/tables\/:id\/status'[\s\S]*?\n\}\)/)?.[0] || '';
-  assert.ok(release.includes("requireAnyPermission(['canEditRestaurant', 'canEditBarOrders'])"));
+  assert.ok(release.includes("requireRestaurantOrBarPermission(['canEditRestaurant'], ['canEditBarTables'])"));
   assert.ok(release.includes('resolveBranchScope(prisma, req)'));
   assert.ok(release.includes("current.status !== 'cleaning'"));
   assert.ok(release.includes('status: { in: ACTIVE_TABLE_ORDER_STATUSES }'));

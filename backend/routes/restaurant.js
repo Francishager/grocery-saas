@@ -15,11 +15,12 @@ import { createRateLimiter } from '../src/middleware/rateLimit.js'
 import { requireTransactionQuota } from '../middleware/transactionQuota.js'
 import { ensureTransactionAccounts, syncLinkedTransactionAccountBalance, linkedCashAccountId } from '../src/utils/accountingSync.js'
 import { cashSaleRecognitionLines, getReceivablesAccountingConfig, postReceivablesJournal, reverseReceivablesJournal } from '../src/services/receivablesAccountingService.js'
-import { deductRestaurantOrderInventory } from '../src/services/restaurantOrderInventoryService.js'
+import { attachMenuStockAvailability, deductRestaurantOrderInventory } from '../src/services/restaurantOrderInventoryService.js'
 import { createTenantNotification, notifyOwnerOfSale } from '../src/utils/notifications.js'
 import { summarizeBarOrders } from '../src/utils/barReportSummary.js'
 import { annotateHappyHourEntries, applyHappyHourToItems, loadActiveHappyHourRules } from '../src/utils/happyHourPricing.js'
 import { businessTradingDateRange, businessDayKey, normalizeTradingHours } from '../src/utils/tradingHours.js'
+import { auditLog } from '../src/utils/audit.js'
 
 const router = express.Router()
 const ACTIVE_TABLE_ORDER_STATUSES = ['pending', 'preparing', 'ready', 'served']
@@ -786,6 +787,7 @@ router.get('/waiter-session/menu', waiterSessionRequired, async (req, res) => {
       hasActiveOrders: table.orders.length > 0 || tables.some(child => child.mergedWith === table.id && child.orders.length > 0),
       mergedTables: tables.filter(child => child.mergedWith === table.id).map(({ id, name, capacity }) => ({ id, name, capacity })),
     })) : []
+    await attachMenuStockAvailability(prisma, tenant.id, entries)
     res.json({ entries: annotateHappyHourEntries(entries, happyHourRules), tables: availableTables, tableManagement, barOnly, happyHourEnabled: hasFeatureAccess(features, 'bar.happy_hour') || hasFeatureAccess(features, 'restaurant.happy_hour'), waiter: { id: waiter.id, name: waiter.name, canManageTables: waiter.canManageTables }, business: { name: tenant.name, address: tenant.address, phone: tenant.phone, email: tenant.email, logo: tenant.logo, currency: tenant.currency, receiptFooter: tenant.receiptFooter, timezone: tenant.timezone } })
   } catch (error) { handleBranchError(res, error) }
 })
@@ -1317,6 +1319,7 @@ router.get('/menu', authenticateToken, requireRestaurantOrBarPermission(['canVie
     const happyHourRules = hasFeatureAccess(features, happyHourFeature)
       ? await loadActiveHappyHourRules(prisma, { tenantId: scope.tenantId, branchId: scope.branchId, timezone: tenant?.timezone })
       : []
+    await attachMenuStockAvailability(prisma, scope.tenantId, entries)
     res.json(annotateHappyHourEntries(entries, happyHourRules))
   } catch (error) { handleBranchError(res, error) }
 })
@@ -1818,10 +1821,12 @@ router.post('/orders/:id/complete', authenticateToken, requireRestaurantOrBarPer
         sale: { ...collectedSale, items: order.items.map((item, index) => ({ ...item, cost: saleItems[index]?.cost })) },
       })
 
+      let deductedStockNow = false
       if (settlingServedSale) {
         await tx.sale.update({ where: { id: sale.id }, data: { paymentMethod: method, total: collectedSale.total, amountPaid: collectedSale.total, notes: `Served ${barOnlyOrder ? 'Bar' : 'Restaurant'} order ${order.orderNo}; balance settled by ${method}.` } })
       } else if (!order.stockDeductedAt) {
         await deductRestaurantOrderInventory(tx, order.tenantId, order.items)
+        deductedStockNow = true
       }
       let tipWaiter = null
       if (finalTip > 0 && tipWaiterId) {
@@ -1835,7 +1840,7 @@ router.post('/orders/:id/complete', authenticateToken, requireRestaurantOrBarPer
       }
       const updatedOrder = await tx.restaurantOrder.update({
         where: { id: order.id },
-        data: { status: 'completed', paymentStatus: 'paid', paymentMethod, discount: promotionDiscount + finalDiscount, tipAmount: finalTip, total, saleId: sale.id }
+        data: { status: 'completed', paymentStatus: 'paid', paymentMethod, discount: promotionDiscount + finalDiscount, tipAmount: finalTip, total, saleId: sale.id, ...(deductedStockNow ? { stockDeductedAt: new Date() } : {}) }
       })
       if (order.tableId) await updateTableAfterOrderChange(tx, order.tableId, order.tenantId, order.branchId, 'cleaning')
       return { order: updatedOrder, sale }
@@ -2679,5 +2684,198 @@ router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermissio
     })
   } catch (error) { handleBranchError(res, error) }
 })
+
+// Stale-order hygiene: orders a waiter never serves keep their stock
+// committed (see attachMenuStockAvailability) and their tables occupied.
+// Pending/preparing orders untouched for 3 hours are auto-expired; the
+// business-day rollover clears anything still open from a previous service
+// day, and a 12-hour backstop catches ready orders left behind. Served and
+// completed orders are untouched: their stock was already relieved and their
+// sale kept. Every sweep writes a tenant notification and audit record with
+// the order numbers that were cancelled.
+const STALE_UNTOUCHED_STATUSES = ['pending', 'preparing']
+const STALE_OPEN_STATUSES = ['pending', 'preparing', 'ready']
+const SWEEP_ORDER_STATUSES = ['pending', 'preparing', 'ready']
+const SWEEP_ITEM_STATUSES = ['pending', 'preparing', 'ready']
+const SWEEP_ORDER_SELECT = {
+  id: true,
+  tenantId: true,
+  branchId: true,
+  tableId: true,
+  status: true,
+  orderNo: true,
+  orderType: true,
+  total: true,
+  createdAt: true,
+}
+
+function sweepOrderRecord(order, reason, sweptAt) {
+  return {
+    id: order.id,
+    tenantId: order.tenantId,
+    branchId: order.branchId || null,
+    orderNo: order.orderNo || null,
+    status: order.status,
+    orderType: order.orderType || null,
+    total: Number(order.total || 0),
+    createdAt: order.createdAt instanceof Date ? order.createdAt.toISOString() : order.createdAt,
+    reason,
+    sweptAt,
+  }
+}
+
+function businessDayStartForTenant(tenant, now) {
+  const timeZone = tenant?.timezone || 'Africa/Kampala'
+  const tradingHours = tenant?.tradingHours || null
+  const dayKey = businessDayKey(now, tradingHours, timeZone)
+  if (!dayKey) return null
+  return businessTradingDateRange(dayKey, dayKey, timeZone, tradingHours).from
+}
+
+async function cancelRestaurantOrdersForSweep(orders, reason, sweptAt) {
+  const cancelled = []
+  for (const order of orders) {
+    try {
+      const didCancel = await prisma.$transaction(async tx => {
+        await tx.$queryRaw`SELECT id FROM restaurant_orders WHERE id = ${order.id} AND "tenantId" = ${order.tenantId} FOR UPDATE`
+        const updated = await tx.restaurantOrder.updateMany({
+          where: { id: order.id, tenantId: order.tenantId, status: order.status, stockDeductedAt: null, saleId: null },
+          data: { status: 'cancelled' },
+        })
+        if (!updated.count) return false
+        await tx.restaurantOrderItem.updateMany({ where: { orderId: order.id, status: { in: SWEEP_ITEM_STATUSES } }, data: { status: 'cancelled' } })
+        await updateTableAfterOrderChange(tx, order.tableId, order.tenantId, order.branchId, 'available')
+        return true
+      })
+      if (didCancel) cancelled.push(sweepOrderRecord(order, typeof reason === 'function' ? reason(order) : reason, sweptAt.toISOString()))
+    } catch (error) {
+      console.error('Restaurant order sweep cancellation failed', order.id, error?.message || error)
+    }
+  }
+  return cancelled
+}
+
+async function recordRestaurantOrderSweep(cancelledOrders) {
+  const byTenant = new Map()
+  for (const order of cancelledOrders) {
+    if (!byTenant.has(order.tenantId)) byTenant.set(order.tenantId, [])
+    byTenant.get(order.tenantId).push(order)
+  }
+  for (const [tenantId, orders] of byTenant) {
+    const labels = orders.map(order => order.orderNo || order.id.slice(0, 8)).slice(0, 8)
+    const remaining = orders.length - labels.length
+    try {
+      const [owners, permitted] = await Promise.all([
+        prisma.user.findMany({ where: { tenantId, role: 'owner', isActive: true, isSystemUser: false }, select: { id: true } }),
+        prisma.userPermission.findMany({
+          where: {
+            OR: [
+              { canEditRestaurant: true },
+              { canCancelRestaurantOrders: true },
+              { canEditBarOrders: true },
+              { canCancelBarOrders: true },
+              { canUpdateBarQueue: true },
+            ],
+            user: { tenantId, isActive: true, isSystemUser: false },
+          },
+          select: { userId: true },
+        }),
+      ])
+      const recipientIds = [...new Set([...owners.map(({ id }) => id), ...permitted.map(({ userId }) => userId)])]
+      await Promise.all(recipientIds.map(userId => createTenantNotification({
+        tenantId,
+        userId,
+        title: 'Stale orders auto-cancelled',
+        message: `${orders.length} open restaurant/bar order${orders.length === 1 ? '' : 's'} were cancelled by the stale-order sweep: ${labels.join(', ')}${remaining > 0 ? ` and ${remaining} more` : ''}. Their stock holds were released and tables freed.`,
+        type: 'warning',
+        metadata: {
+          link: orders.every(order => order.orderType === 'bar') ? '/tenant/bar/orders' : '/tenant/restaurant/orders',
+          restaurantOrderSweep: true,
+          sweptAt: orders[0]?.sweptAt || null,
+          orders,
+        },
+      })))
+    } catch (error) {
+      console.error('Restaurant order sweep notification failed', tenantId, error?.message || error)
+    }
+    try {
+      await auditLog({
+        tenantId,
+        userId: 'system:restaurant-order-sweep',
+        userEmail: 'system',
+        action: 'auto_cancel',
+        model: 'RestaurantOrder',
+        changes: { sweep: 'restaurant_order_expiry', orders },
+        severity: 'warning',
+      })
+    } catch (error) {
+      console.error('Restaurant order sweep audit failed', tenantId, error?.message || error)
+    }
+  }
+}
+
+async function findOrdersBeforeBusinessDayStart({ now, limit }) {
+  const candidates = await prisma.restaurantOrder.findMany({
+    where: { status: { in: SWEEP_ORDER_STATUSES }, stockDeductedAt: null, saleId: null },
+    select: SWEEP_ORDER_SELECT,
+    orderBy: { createdAt: 'asc' },
+    take: limit,
+  })
+  const tenantIds = [...new Set(candidates.map(order => order.tenantId))]
+  if (!tenantIds.length) return []
+  const tenants = await prisma.tenant.findMany({
+    where: { id: { in: tenantIds } },
+    select: { id: true, timezone: true, tradingHours: true },
+  })
+  const tenantById = new Map(tenants.map(tenant => [tenant.id, tenant]))
+  return candidates.filter(order => {
+    const tenant = tenantById.get(order.tenantId)
+    const dayStart = tenant ? businessDayStartForTenant(tenant, now) : null
+    return Boolean(dayStart && order.createdAt < dayStart)
+  })
+}
+
+export async function expireStaleRestaurantOrders({ untouchedHours = 3, openHours = 12, limit = 200, now = new Date() } = {}) {
+  const nowDate = now instanceof Date ? now : new Date(now)
+  const nowMs = nowDate.getTime()
+  const untouchedCutoff = new Date(nowMs - untouchedHours * 60 * 60 * 1000)
+  const openCutoff = new Date(nowMs - openHours * 60 * 60 * 1000)
+  const [timedCandidates, dayCloseCandidates] = await Promise.all([
+    prisma.restaurantOrder.findMany({
+      where: {
+        stockDeductedAt: null,
+        saleId: null,
+        OR: [
+          { status: { in: STALE_UNTOUCHED_STATUSES }, createdAt: { lt: untouchedCutoff } },
+          { status: { in: STALE_OPEN_STATUSES }, createdAt: { lt: openCutoff } },
+        ],
+      },
+      select: SWEEP_ORDER_SELECT,
+      orderBy: { createdAt: 'asc' },
+      take: limit,
+    }),
+    findOrdersBeforeBusinessDayStart({ now: nowDate, limit }),
+  ])
+  const timedStale = timedCandidates.filter(order => (
+    (STALE_UNTOUCHED_STATUSES.includes(order.status) && order.createdAt < untouchedCutoff) ||
+    (STALE_OPEN_STATUSES.includes(order.status) && order.createdAt < openCutoff)
+  ))
+  const timedCancelled = await cancelRestaurantOrdersForSweep(timedStale, order => (
+    STALE_UNTOUCHED_STATUSES.includes(order.status) && order.createdAt < untouchedCutoff ? 'auto_expired' : 'open_backstop'
+  ), nowDate)
+  const dayCloseCancelled = await cancelRestaurantOrdersForSweep(dayCloseCandidates, 'day_close', nowDate)
+  const cancelled = [...timedCancelled, ...dayCloseCancelled]
+  if (cancelled.length) {
+    await recordRestaurantOrderSweep(cancelled)
+    console.log(`Expired ${cancelled.length} stale restaurant/bar order(s).`)
+  }
+  return {
+    scanned: timedCandidates.length + dayCloseCandidates.length,
+    expired: cancelled.length,
+    autoExpired: timedCancelled.filter(order => order.reason === 'auto_expired').length,
+    dayCloseCancelled: dayCloseCancelled.length,
+    orders: cancelled,
+  }
+}
 
 export default router
