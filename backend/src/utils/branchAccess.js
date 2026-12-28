@@ -148,6 +148,14 @@ export function scopedWhere(scope, extra = {}) {
   };
 }
 
+// Customers can be tenant-wide (branchId null, e.g. clinic/hospital patients
+// created without a branch), so branch-scoped lookups must also match them.
+export function customerScopedWhere(scope, extra = {}) {
+  const where = { ...extra, tenantId: scope.tenantId };
+  if (scope.branchId) where.OR = [{ branchId: scope.branchId }, { branchId: null }];
+  return where;
+}
+
 export function ensureSameBranch(record, scope, label = "Record") {
   if (!record) throw httpError(404, `${label} not found`);
   if (scope.branchId && record.branchId && record.branchId !== scope.branchId) {

@@ -142,9 +142,26 @@ router.post('/patients', requirePermission('canCreateClinicPatients'), async (re
   const medicalRecordNo = text(req.body.medicalRecordNo);
   if (!name || !medicalRecordNo) return res.status(400).json({ error: 'Patient name and medical record number are required.' });
   try {
+    const tenant = tenantId(req);
+    let branchId = text(req.body.branchId) || req.user.branchId || req.user.branch_id || null;
+    if (!branchId) {
+      const assignment = await prisma.userBranch.findFirst({
+        where: { userId: req.user.id, branch: { tenantId: tenant, isActive: true } },
+        orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+        select: { branchId: true },
+      });
+      branchId = assignment?.branchId || (await prisma.branch.findFirst({
+        where: { tenantId: tenant, isActive: true },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true },
+      }))?.id || null;
+    }
+    if (branchId && !await prisma.branch.findFirst({ where: { id: branchId, tenantId: tenant }, select: { id: true } })) {
+      return res.status(400).json({ error: 'Choose a branch belonging to this business.' });
+    }
     const created = await prisma.$transaction(async tx => {
       const customer = await tx.customer.create({ data: {
-        id: id(), tenantId: tenantId(req), name, phone: text(req.body.phone) || null,
+        id: id(), tenantId: tenant, branchId, name, phone: text(req.body.phone) || null,
         email: text(req.body.email) || null, address: text(req.body.address) || null,
         notes: 'Clinic patient record',
       } });

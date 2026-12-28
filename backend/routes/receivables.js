@@ -4,7 +4,7 @@ import prisma from '../src/db.js'
 import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 import { authenticateToken, requirePermission, requireAnyPermission, requireTenant, requireFeature, canUsePaymentMethodOrAssignedCash, canUseTransactionAccountForPayment, loadUserPermissions } from '../middleware/auth.js'
-import { handleBranchError, resolveBranchScope, salesUserWhere, scopedWhere, tenantIdFromUser } from '../src/utils/branchAccess.js'
+import { customerScopedWhere, handleBranchError, resolveBranchScope, salesUserWhere, scopedWhere, tenantIdFromUser } from '../src/utils/branchAccess.js'
 import { checkUsageLimit } from '../src/utils/usageLimits.js'
 import { syncLinkedTransactionAccountBalance } from '../src/utils/accountingSync.js'
 import { attachRepaymentTrustScores, getRepaymentTrustScore } from '../src/utils/customerCreditScore.js'
@@ -537,7 +537,7 @@ router.delete('/customers/:id', authenticateToken, requirePermission('canDeleteC
 
     await prisma.$transaction(async (tx) => {
       const customer = await tx.customer.findFirst({
-        where: scopedWhere(scope, { id }),
+        where: customerScopedWhere(scope, { id }),
         include: {
           _count: { select: customerHistoryCounts },
           procurementCounterpartyLink: { select: { id: true } },
@@ -584,7 +584,7 @@ router.get('/customers/:id/credit-info', authenticateToken, requirePermission('c
     const access = await getTenantCustomerProfileAccess(req, scope.tenantId)
 
     const customer = await prisma.customer.findFirst({
-      where: scopedWhere(scope, { id }),
+      where: customerScopedWhere(scope, { id }),
       select: {
         id: true,
         name: true,
@@ -757,7 +757,7 @@ router.get('/customers/:id/history', authenticateToken, requirePermission('canVi
     const limit = Math.min(Math.max(Number(req.query.limit || 250), 25), 1000)
 
     const customer = await prisma.customer.findFirst({
-      where: scopedWhere(scope, { id }),
+      where: customerScopedWhere(scope, { id }),
       include: { branch: { select: { id: true, name: true } } }
     })
 
@@ -1728,7 +1728,7 @@ router.get('/customers/:id/history', authenticateToken, requirePermission('canVi
 router.get('/customers/:id/wallet', authenticateToken, requirePermission('canViewCustomerWallet'), requireFeature('customers.wallet'), requireTenant, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: 'query', allowOwnerAll: true })
-    const customer = await prisma.customer.findFirst({ where: scopedWhere(scope, { id: req.params.id }) })
+    const customer = await prisma.customer.findFirst({ where: customerScopedWhere(scope, { id: req.params.id }) })
     if (!customer) return res.status(404).json({ error: 'Customer not found' })
     let wallet = await prisma.customerWallet.findFirst({ where: { tenantId: scope.tenantId, customerId: customer.id } })
     let migrated = false
@@ -1763,7 +1763,7 @@ router.get('/customers/:id/wallet', authenticateToken, requirePermission('canVie
 router.post('/customers/:id/wallet/activate', authenticateToken, requirePermission('canActivateCustomerWallet'), requireFeature('customers.wallet'), requireTenant, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: 'body', allowOwnerAll: true })
-    const customer = await prisma.customer.findFirst({ where: scopedWhere(scope, { id: req.params.id }) })
+    const customer = await prisma.customer.findFirst({ where: customerScopedWhere(scope, { id: req.params.id }) })
     if (!customer) return res.status(404).json({ error: 'Customer not found' })
     const result = await prisma.$transaction(tx => openCustomerWallet(tx, { scope, customerId: customer.id, userId: req.user.id, branchId: customer.branchId }))
     res.status(201).json({ active: result.wallet.isActive, migrated: result.migrated, walletId: result.wallet.id })
@@ -2171,7 +2171,7 @@ router.post('/customers/email-consent', authenticateToken, requireAnyPermission(
       return res.status(400).json({ error: 'customerIds must contain at least one customer id' })
     }
     const result = await prisma.customer.updateMany({
-      where: scopedWhere(scope, customerIds ? { id: { in: customerIds } } : {}),
+      where: customerScopedWhere(scope, customerIds ? { id: { in: customerIds } } : {}),
       data: {
         emailConsent: consent,
         emailConsentAt: consent ? new Date() : null,
@@ -2191,7 +2191,7 @@ router.put('/customers/:id', authenticateToken, requireAnyPermission(['canEditCu
 
     // Check if customer belongs to tenant
     const existingCustomer = await prisma.customer.findFirst({
-      where: scopedWhere(scope, { id })
+      where: customerScopedWhere(scope, { id })
     })
 
     if (!existingCustomer) {
@@ -2529,7 +2529,7 @@ router.post('/sales', authenticateToken, requireTenant, loadUserPermissions, (re
     }
 
     const customer = await prisma.customer.findFirst({
-      where: scopedWhere(scope, { id: customerId })
+      where: customerScopedWhere(scope, { id: customerId })
     })
 
     if (!customer) return res.status(404).json({ error: 'Customer not found' })
@@ -4029,7 +4029,7 @@ router.post('/fuel-cards', authenticateToken, requirePermission('canCreateReceiv
 
     // Validate customer if provided
     if (customerId) {
-      const customer = await prisma.customer.findFirst({ where: scopedWhere(scope, { id: customerId }) })
+      const customer = await prisma.customer.findFirst({ where: customerScopedWhere(scope, { id: customerId }) })
       if (!customer) return res.status(404).json({ error: 'Customer not found' })
     }
 
@@ -4182,7 +4182,7 @@ router.put('/credit-accounts/:id', authenticateToken, requirePermission('canEdit
     const { id } = req.params
     const { creditLimit, status, notes } = req.body
 
-    const existing = await prisma.customer.findFirst({ where: scopedWhere(scope, { id }) })
+    const existing = await prisma.customer.findFirst({ where: customerScopedWhere(scope, { id }) })
     if (!existing) return res.status(404).json({ error: 'Customer not found' })
 
     let creditLimitAmount
