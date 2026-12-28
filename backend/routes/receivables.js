@@ -2439,7 +2439,7 @@ router.get('/sales', authenticateToken, requirePermission('canViewReceivable'), 
 router.get('/source-invoices', authenticateToken, requirePermission('canCreateReceivable'), requireFeature('receivables'), requireTenant, async (req, res) => {
   const sourceType = String(req.query.sourceType || '')
   const sourceIds = [...new Set(String(req.query.sourceIds || '').split(',').map(value => value.trim()).filter(Boolean))].slice(0, 500)
-  if (!['service_appointment', 'service_work_order', 'clinic_encounter', 'service_contract_period', 'restaurant_order'].includes(sourceType)) return res.status(400).json({ error: 'Choose a supported invoice source.' })
+  if (!['service_appointment', 'service_work_order', 'clinic_encounter', 'service_contract_period', 'restaurant_order', 'hospital_charges'].includes(sourceType)) return res.status(400).json({ error: 'Choose a supported invoice source.' })
   if (!sourceIds.length) return res.json({ invoices: [] })
   try {
     const invoices = await prisma.saleRecord.findMany({
@@ -2621,7 +2621,7 @@ router.post('/sales', authenticateToken, requireTenant, loadUserPermissions, (re
     })
 
     if (Boolean(sourceType) !== Boolean(sourceId)) return res.status(400).json({ error: 'A source type and source record are both required.' })
-    if (sourceType && !['service_appointment', 'service_work_order', 'clinic_encounter', 'service_contract_period', 'restaurant_order', 'quotation'].includes(sourceType)) {
+    if (sourceType && !['service_appointment', 'service_work_order', 'clinic_encounter', 'service_contract_period', 'restaurant_order', 'quotation', 'hospital_charges'].includes(sourceType)) {
       return res.status(400).json({ error: 'This invoice source is not supported.' })
     }
     let linkedServiceAppointment = null

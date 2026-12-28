@@ -149,6 +149,7 @@ export default function HospitalBillingPage({ section = 'bills' }: { section?: '
     try {
       const sale = await request<any>('/api/receivables/sales', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
         customerId,
+        branchId: localStorage.getItem('selectedBranchId') || undefined,
         items: picked.map(c => ({ name: c.description, quantity: Number(c.quantity) || 1, price: Number(c.unitPrice) || 0 })),
         paymentMethod: 'credit',
         amountPaid: 0,
