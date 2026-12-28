@@ -312,6 +312,7 @@ try {
     "consultationFee" NUMERIC(12,2),
     "chargeConsultationOnEncounter" BOOLEAN NOT NULL DEFAULT TRUE,
     "requireConsultationPayment" BOOLEAN NOT NULL DEFAULT FALSE,
+    "admissionFee" NUMERIC(12,2),
     "admissionDeposit" NUMERIC(12,2),
     "requireAdmissionDeposit" BOOLEAN NOT NULL DEFAULT FALSE,
     "billWardDaysOnDischarge" BOOLEAN NOT NULL DEFAULT TRUE,
@@ -337,9 +338,12 @@ try {
     "createdByUserId" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT hospital_charge_type_check CHECK ("chargeType" IN ('consultation', 'admission_deposit', 'ward_days', 'lab_test', 'procedure', 'other')),
+    CONSTRAINT hospital_charge_type_check CHECK ("chargeType" IN ('consultation', 'admission_fee', 'admission_deposit', 'ward_days', 'lab_test', 'procedure', 'other')),
     CONSTRAINT hospital_charge_status_check CHECK (status IN ('pending', 'invoiced', 'waived'))
   )`);
+  await prisma.$executeRawUnsafe('ALTER TABLE hospital_billing_rules ADD COLUMN IF NOT EXISTS "admissionFee" NUMERIC(12,2)');
+  await prisma.$executeRawUnsafe('ALTER TABLE hospital_charges DROP CONSTRAINT IF EXISTS hospital_charge_type_check');
+  await prisma.$executeRawUnsafe(`ALTER TABLE hospital_charges ADD CONSTRAINT hospital_charge_type_check CHECK ("chargeType" IN ('consultation', 'admission_fee', 'admission_deposit', 'ward_days', 'lab_test', 'procedure', 'other'))`);
   await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS hospital_charges_patient_idx ON hospital_charges("tenantId", "customerId", "createdAt" DESC)');
   await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS hospital_charges_status_idx ON hospital_charges("tenantId", status)');
   await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS hospital_charges_admission_idx ON hospital_charges("tenantId", "admissionId")');

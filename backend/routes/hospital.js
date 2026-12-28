@@ -190,6 +190,9 @@ router.post('/admissions', requirePermission('canCreateAdmissions'), async (req,
       await tx.$executeRaw`INSERT INTO hospital_admission_events (id, "tenantId", "admissionId", event, "toWardId", "toBedId", "userId") VALUES (${id()}, ${tenant}, ${admissionId}, 'admitted', ${wardId}, ${bedId}, ${req.user.id})`;
     });
     const rules = await getBillingRules(tenant);
+    if (rules.admissionFee !== null && Number(rules.admissionFee) > 0) {
+      await addHospitalCharge({ tenantId: tenant, customerId, admissionId, chargeType: 'admission_fee', description: `Admission fee — ${wardName || 'ward'}`, unitPrice: rules.admissionFee, createdByUserId: req.user.id }).catch(error => console.error('Admission fee charge failed:', error?.message || error));
+    }
     if (rules.admissionDeposit !== null && Number(rules.admissionDeposit) > 0) {
       await addHospitalCharge({ tenantId: tenant, customerId, admissionId, chargeType: 'admission_deposit', description: `Admission deposit — ${wardName || 'ward'}`, unitPrice: rules.admissionDeposit, createdByUserId: req.user.id }).catch(error => console.error('Admission deposit charge failed:', error?.message || error));
     }
@@ -863,15 +866,17 @@ router.put('/billing/rules', requirePermission('canEditHospitalBilling'), async 
     return Number.isFinite(n) && n >= 0 ? n : undefined;
   };
   const consultationFee = money(req.body.consultationFee);
+  const admissionFee = money(req.body.admissionFee);
   const admissionDeposit = money(req.body.admissionDeposit);
-  if (consultationFee === undefined || admissionDeposit === undefined) return res.status(400).json({ error: 'Fees must be non-negative numbers.' });
+  if (consultationFee === undefined || admissionFee === undefined || admissionDeposit === undefined) return res.status(400).json({ error: 'Fees must be non-negative numbers.' });
   const flag = key => req.body[key] === undefined ? null : Boolean(req.body[key]);
   try {
-    await prisma.$executeRaw`INSERT INTO hospital_billing_rules (id, "tenantId", "consultationFee", "chargeConsultationOnEncounter", "requireConsultationPayment", "admissionDeposit", "requireAdmissionDeposit", "billWardDaysOnDischarge", "autoLabCharges", "updatedByUserId", "updatedAt") VALUES (${id()}, ${tenant}, ${consultationFee ?? null}, ${flag('chargeConsultationOnEncounter') ?? true}, ${flag('requireConsultationPayment') ?? false}, ${admissionDeposit ?? null}, ${flag('requireAdmissionDeposit') ?? false}, ${flag('billWardDaysOnDischarge') ?? true}, ${flag('autoLabCharges') ?? true}, ${req.user.id}, NOW())
+    await prisma.$executeRaw`INSERT INTO hospital_billing_rules (id, "tenantId", "consultationFee", "chargeConsultationOnEncounter", "requireConsultationPayment", "admissionFee", "admissionDeposit", "requireAdmissionDeposit", "billWardDaysOnDischarge", "autoLabCharges", "updatedByUserId", "updatedAt") VALUES (${id()}, ${tenant}, ${consultationFee ?? null}, ${flag('chargeConsultationOnEncounter') ?? true}, ${flag('requireConsultationPayment') ?? false}, ${admissionFee ?? null}, ${admissionDeposit ?? null}, ${flag('requireAdmissionDeposit') ?? false}, ${flag('billWardDaysOnDischarge') ?? true}, ${flag('autoLabCharges') ?? true}, ${req.user.id}, NOW())
       ON CONFLICT ("tenantId") DO UPDATE SET
         "consultationFee" = COALESCE(${consultationFee === undefined ? null : consultationFee}, hospital_billing_rules."consultationFee"),
         "chargeConsultationOnEncounter" = COALESCE(${flag('chargeConsultationOnEncounter')}, hospital_billing_rules."chargeConsultationOnEncounter"),
         "requireConsultationPayment" = COALESCE(${flag('requireConsultationPayment')}, hospital_billing_rules."requireConsultationPayment"),
+        "admissionFee" = COALESCE(${admissionFee === undefined ? null : admissionFee}, hospital_billing_rules."admissionFee"),
         "admissionDeposit" = COALESCE(${admissionDeposit === undefined ? null : admissionDeposit}, hospital_billing_rules."admissionDeposit"),
         "requireAdmissionDeposit" = COALESCE(${flag('requireAdmissionDeposit')}, hospital_billing_rules."requireAdmissionDeposit"),
         "billWardDaysOnDischarge" = COALESCE(${flag('billWardDaysOnDischarge')}, hospital_billing_rules."billWardDaysOnDischarge"),
@@ -915,7 +920,7 @@ router.post('/billing/charges', requirePermission('canCreateHospitalBilling'), a
   const quantity = num(req.body.quantity) ?? 1;
   const unitPrice = num(req.body.unitPrice);
   if (!customerId || !description) return res.status(400).json({ error: 'Select a patient and describe the charge.' });
-  if (!['consultation', 'admission_deposit', 'ward_days', 'lab_test', 'procedure', 'other'].includes(chargeType)) return res.status(400).json({ error: 'Choose a valid charge type.' });
+  if (!['consultation', 'admission_fee', 'admission_deposit', 'ward_days', 'lab_test', 'procedure', 'other'].includes(chargeType)) return res.status(400).json({ error: 'Choose a valid charge type.' });
   if (quantity <= 0 || unitPrice === null || unitPrice < 0 || quantity * unitPrice <= 0) return res.status(400).json({ error: 'Quantity and price must produce a charge above zero.' });
   const tenant = tenantId(req);
   const encounterId = text(req.body.encounterId) || null;

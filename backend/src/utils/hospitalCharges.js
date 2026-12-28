@@ -5,6 +5,7 @@ export const BILLING_RULE_DEFAULTS = {
   consultationFee: null,
   chargeConsultationOnEncounter: true,
   requireConsultationPayment: false,
+  admissionFee: null,
   admissionDeposit: null,
   requireAdmissionDeposit: false,
   billWardDaysOnDischarge: true,
@@ -19,6 +20,7 @@ export const getBillingRules = async tenantId => {
     consultationFee: row.consultationFee === null || row.consultationFee === undefined ? null : Number(row.consultationFee),
     chargeConsultationOnEncounter: Boolean(row.chargeConsultationOnEncounter),
     requireConsultationPayment: Boolean(row.requireConsultationPayment),
+    admissionFee: row.admissionFee === null || row.admissionFee === undefined ? null : Number(row.admissionFee),
     admissionDeposit: row.admissionDeposit === null || row.admissionDeposit === undefined ? null : Number(row.admissionDeposit),
     requireAdmissionDeposit: Boolean(row.requireAdmissionDeposit),
     billWardDaysOnDischarge: Boolean(row.billWardDaysOnDischarge),
@@ -26,7 +28,7 @@ export const getBillingRules = async tenantId => {
   };
 };
 
-const CHARGE_TYPES = ['consultation', 'admission_deposit', 'ward_days', 'lab_test', 'procedure', 'other'];
+const CHARGE_TYPES = ['consultation', 'admission_fee', 'admission_deposit', 'ward_days', 'lab_test', 'procedure', 'other'];
 
 // Inserts a pending charge unless an active (pending/invoiced) charge already exists
 // for the same source record and charge type. Returns the new charge id or null.
@@ -37,7 +39,7 @@ export const addHospitalCharge = async ({ tenantId, customerId, chargeType, desc
   if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(price) || price < 0) return null;
   const amount = Math.round(qty * price * 100) / 100;
   if (amount <= 0) return null;
-  const autoTyped = ['consultation', 'admission_deposit', 'ward_days', 'lab_test'].includes(chargeType);
+  const autoTyped = ['consultation', 'admission_fee', 'admission_deposit', 'ward_days', 'lab_test'].includes(chargeType);
   if (autoTyped) {
     const existing = await prisma.$queryRaw`
     SELECT id FROM hospital_charges

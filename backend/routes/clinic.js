@@ -37,6 +37,25 @@ const encounterVitals = body => ({
   followUpDate: body.followUpDate ? (new Date(body.followUpDate).toISOString().slice(0, 10)) : null,
 });
 
+// Medical record numbers look like "TH-20241228-0007": a short facility code
+// derived from the tenant name, the registration date, and a per-tenant
+// sequence. The (tenantId, medicalRecordNo) unique constraint guarantees
+// uniqueness; retries absorb concurrent registrations.
+const nextMedicalRecordNo = async tenant => {
+  const tenantRow = await prisma.tenant.findUnique({ where: { id: tenant }, select: { name: true } });
+  const words = String(tenantRow?.name || 'CLINIC').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+  const code = (words.length > 1 ? words.slice(0, 2).map(word => word[0]).join('') : (words[0] || 'CLINIC').slice(0, 4)) || 'CLINIC';
+  const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const prefix = `${code}-${datePart}`;
+  for (let attempt = 1; attempt <= 8; attempt++) {
+    const rows = await prisma.$queryRaw`SELECT COUNT(*)::int AS count FROM clinic_patient_profiles WHERE "tenantId" = ${tenant}`;
+    const candidate = `${prefix}-${String(Number(rows[0]?.count || 0) + attempt).padStart(4, '0')}`;
+    const existing = await prisma.$queryRaw`SELECT 1 FROM clinic_patient_profiles WHERE "tenantId" = ${tenant} AND "medicalRecordNo" = ${candidate} LIMIT 1`;
+    if (!existing.length) return candidate;
+  }
+  return `${prefix}-${Date.now().toString(36).toUpperCase()}`;
+};
+
 router.use(authenticateToken, requireTenant, requireFeature('clinic_management'));
 
 router.get('/dashboard', requirePermission('canViewClinic'), async (req, res) => {
@@ -121,6 +140,7 @@ router.get('/billing-services', requirePermission('canCreateReceivable'), requir
 router.patch('/patients/:customerId', requirePermission('canEditClinicPatients'), async (req, res) => {
   const name = req.body.name === undefined ? undefined : text(req.body.name);
   if (name !== undefined && !name) return res.status(400).json({ error: 'Patient name cannot be empty.' });
+  if (req.body.nationalId !== undefined && text(req.body.nationalId).length > 30) return res.status(400).json({ error: 'National ID / NHIF number is too long (30 characters max).' });
   try {
     const profile = await prisma.$queryRaw`SELECT id FROM clinic_patient_profiles WHERE "tenantId" = ${tenantId(req)} AND "customerId" = ${req.params.customerId}`;
     if (!profile.length) return res.status(404).json({ error: 'Clinic patient not found.' });
@@ -139,10 +159,12 @@ router.patch('/patients/:customerId', requirePermission('canEditClinicPatients')
 
 router.post('/patients', requirePermission('canCreateClinicPatients'), async (req, res) => {
   const name = text(req.body.name);
-  const medicalRecordNo = text(req.body.medicalRecordNo);
-  if (!name || !medicalRecordNo) return res.status(400).json({ error: 'Patient name and medical record number are required.' });
+  const nationalId = text(req.body.nationalId);
+  if (!name) return res.status(400).json({ error: 'Patient name is required.' });
+  if (nationalId && nationalId.length > 30) return res.status(400).json({ error: 'National ID / NHIF number is too long (30 characters max).' });
   try {
     const tenant = tenantId(req);
+    const medicalRecordNo = text(req.body.medicalRecordNo) || await nextMedicalRecordNo(tenant);
     let branchId = text(req.body.branchId) || req.user.branchId || req.user.branch_id || null;
     if (!branchId) {
       const assignment = await prisma.userBranch.findFirst({

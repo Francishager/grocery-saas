@@ -21,6 +21,7 @@ const inputClass = 'h-10 rounded-md border border-input bg-background px-3 text-
 const money = (value: unknown) => Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const CHARGE_TYPES = [
   ['consultation', 'Consultation'],
+  ['admission_fee', 'Admission fee'],
   ['admission_deposit', 'Admission deposit'],
   ['ward_days', 'Ward days'],
   ['lab_test', 'Laboratory test'],
@@ -62,6 +63,7 @@ export default function HospitalBillingPage({ section = 'bills' }: { section?: '
       consultationFee: data.rules?.consultationFee ?? '',
       chargeConsultationOnEncounter: data.rules?.chargeConsultationOnEncounter !== false,
       requireConsultationPayment: Boolean(data.rules?.requireConsultationPayment),
+      admissionFee: data.rules?.admissionFee ?? '',
       admissionDeposit: data.rules?.admissionDeposit ?? '',
       requireAdmissionDeposit: Boolean(data.rules?.requireAdmissionDeposit),
       billWardDaysOnDischarge: data.rules?.billWardDaysOnDischarge !== false,
@@ -120,6 +122,7 @@ export default function HospitalBillingPage({ section = 'bills' }: { section?: '
         consultationFee: rulesForm.consultationFee === '' ? null : Number(rulesForm.consultationFee),
         chargeConsultationOnEncounter: Boolean(rulesForm.chargeConsultationOnEncounter),
         requireConsultationPayment: Boolean(rulesForm.requireConsultationPayment),
+        admissionFee: rulesForm.admissionFee === '' ? null : Number(rulesForm.admissionFee),
         admissionDeposit: rulesForm.admissionDeposit === '' ? null : Number(rulesForm.admissionDeposit),
         requireAdmissionDeposit: Boolean(rulesForm.requireAdmissionDeposit),
         billWardDaysOnDischarge: Boolean(rulesForm.billWardDaysOnDischarge),
@@ -203,6 +206,7 @@ export default function HospitalBillingPage({ section = 'bills' }: { section?: '
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="grid gap-1 text-sm font-medium">Consultation fee<Input type="number" min="0" step="0.01" placeholder="0.00" value={rulesForm.consultationFee ?? ''} onChange={e => setRulesForm({ ...rulesForm, consultationFee: e.target.value })} /></label>
+          <label className="grid gap-1 text-sm font-medium">Admission fee<Input type="number" min="0" step="0.01" placeholder="0.00" value={rulesForm.admissionFee ?? ''} onChange={e => setRulesForm({ ...rulesForm, admissionFee: e.target.value })} /></label>
           <label className="grid gap-1 text-sm font-medium">Admission deposit<Input type="number" min="0" step="0.01" placeholder="0.00" value={rulesForm.admissionDeposit ?? ''} onChange={e => setRulesForm({ ...rulesForm, admissionDeposit: e.target.value })} /></label>
         </div>
         {[
@@ -247,7 +251,7 @@ export default function HospitalBillingPage({ section = 'bills' }: { section?: '
                 <div className="grid gap-3 sm:grid-cols-2">
                   <select className={inputClass + ' w-full'} value={chargeForm.chargeType} onChange={e => {
                     const chargeType = e.target.value
-                    const preset = chargeType === 'consultation' ? rules.consultationFee : chargeType === 'admission_deposit' ? rules.admissionDeposit : null
+                    const preset = chargeType === 'consultation' ? rules.consultationFee : chargeType === 'admission_fee' ? rules.admissionFee : chargeType === 'admission_deposit' ? rules.admissionDeposit : null
                     setChargeForm({ ...chargeForm, chargeType, unitPrice: preset !== null && preset !== undefined && preset !== '' ? String(preset) : chargeForm.unitPrice })
                   }}>{CHARGE_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
                   <Input required placeholder="Description" value={chargeForm.description} onChange={e => setChargeForm({ ...chargeForm, description: e.target.value })} />
@@ -262,7 +266,7 @@ export default function HospitalBillingPage({ section = 'bills' }: { section?: '
               <div className="border-b border-border px-4 py-3 font-semibold">Pending charges across patients</div>
               <div className="divide-y divide-border">
                 {recentCharges.slice(0, 50).map(c => <button key={c.id} type="button" className="flex w-full items-center justify-between gap-3 p-3 text-left text-sm hover:bg-muted/40" onClick={() => selectPatient(c.customerId)}>
-                  <span><span className="font-medium">{c.patientName}</span><span className="block text-xs text-muted-foreground">{c.description} · {CHARGE_TYPES.find(t => t[0] === c.chargeType)?.[1] || c.chargeType} · {new Date(c.createdAt).toLocaleDateString()}</span></span>
+                  <span><span className="font-medium">{c.patientName}</span><span className="block text-xs text-muted-foreground">{c.description} · {CHARGE_TYPES.find(t => t[0] === c.chargeType)?.[1] || c.chargeType} · {new Date(c.createdAt).toLocaleString()}</span></span>
                   <span className="font-medium">{money(c.amount)}</span>
                 </button>)}
                 {!recentCharges.length && <p className="p-6 text-center text-sm text-muted-foreground">No pending charges.</p>}

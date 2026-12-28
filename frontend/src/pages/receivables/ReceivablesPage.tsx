@@ -1942,7 +1942,7 @@ export default function ReceivablesPage() {
                           {renderCustomerNameButton(sale.customer, `Walk-in ${nouns.partyLower}`)}
                         </p>
                         <p className="text-xs text-muted-foreground">
-                          {formatDisplayDate(sale.createdAt)}
+                          {formatDisplayDate(sale.createdAt, { hour: '2-digit', minute: '2-digit' })}
                         </p>
                       </div>
                     </div>
@@ -2026,7 +2026,7 @@ export default function ReceivablesPage() {
                           From {renderCustomerNameButton(payment.customer, nouns.party)}
                         </p>
                         <p className="text-xs text-muted-foreground">
-                          {formatDisplayDate(payment.createdAt)}
+                          {formatDisplayDate(payment.createdAt, { hour: '2-digit', minute: '2-digit' })}
                         </p>
                       </div>
                     </div>
