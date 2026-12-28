@@ -14,7 +14,10 @@ const id = () => randomUUID();
 const text = value => String(value ?? '').trim();
 const fail = (res, error, fallback) => {
   console.error(fallback, error?.code || error?.message || error);
-  return res.status(error?.statusCode || 500).json({ error: error?.statusCode ? error.message : fallback });
+  const duplicate = !error?.statusCode && error?.code === 'P2010' && /already exists|duplicate key/i.test(String(error?.message || ''));
+  if (error?.statusCode) return res.status(error.statusCode).json({ error: error.message });
+  if (duplicate) return res.status(409).json({ error: 'A record with these details already exists.' });
+  return res.status(500).json({ error: fallback });
 };
 const num = value => {
   if (value === undefined || value === null || value === '') return null;
@@ -73,6 +76,12 @@ router.post('/wards', requirePermission('canCreateWards'), async (req, res) => {
   try {
     const branchId = text(req.body.branchId) || req.user.branchId || req.user.branch_id || null;
     if (branchId && !await prisma.branch.findFirst({ where: { id: branchId, tenantId: tenantId(req) }, select: { id: true } })) return res.status(400).json({ error: 'Choose a branch belonging to this business.' });
+    const existing = await prisma.$queryRaw`SELECT id, "isActive" FROM hospital_wards WHERE "tenantId" = ${tenantId(req)} AND name = ${name}`;
+    if (existing.length) {
+      if (existing[0].isActive) return res.status(409).json({ error: 'A ward with this name already exists.' });
+      await prisma.$executeRaw`UPDATE hospital_wards SET "isActive" = TRUE, "wardType" = COALESCE(${text(req.body.wardType) || null}, "wardType"), description = COALESCE(${text(req.body.description)}, description), "dayRate" = COALESCE(${num(req.body.dayRate)}, "dayRate"), "updatedAt" = NOW() WHERE id = ${existing[0].id}`;
+      return res.status(201).json({ id: existing[0].id, message: 'Ward restored.' });
+    }
     const wardId = id();
     await prisma.$executeRaw`INSERT INTO hospital_wards (id, "tenantId", "branchId", name, "wardType", description, "dayRate") VALUES (${wardId}, ${tenantId(req)}, ${branchId}, ${name}, ${text(req.body.wardType) || null}, ${text(req.body.description) || null}, ${num(req.body.dayRate)})`;
     res.status(201).json({ id: wardId, message: 'Ward created.' });
@@ -93,6 +102,12 @@ router.post('/wards/:id/beds', requirePermission('canEditWards'), async (req, re
   try {
     const ward = await prisma.$queryRaw`SELECT id FROM hospital_wards WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)} AND "isActive"`;
     if (!ward.length) return res.status(404).json({ error: 'Ward not found.' });
+    const existing = await prisma.$queryRaw`SELECT id, "isActive" FROM hospital_beds WHERE "tenantId" = ${tenantId(req)} AND "wardId" = ${req.params.id} AND label = ${label}`;
+    if (existing.length) {
+      if (existing[0].isActive) return res.status(409).json({ error: `Bed "${label}" already exists in this ward.` });
+      await prisma.$executeRaw`UPDATE hospital_beds SET "isActive" = TRUE, "bedType" = COALESCE(${text(req.body.bedType) || null}, "bedType"), notes = COALESCE(${text(req.body.notes)}, notes), "updatedAt" = NOW() WHERE id = ${existing[0].id}`;
+      return res.status(201).json({ id: existing[0].id, message: 'Bed restored.' });
+    }
     const bedId = id();
     await prisma.$executeRaw`INSERT INTO hospital_beds (id, "tenantId", "wardId", label, "bedType", notes) VALUES (${bedId}, ${tenantId(req)}, ${req.params.id}, ${label}, ${text(req.body.bedType) || null}, ${text(req.body.notes) || null})`;
     res.status(201).json({ id: bedId, message: 'Bed added.' });
