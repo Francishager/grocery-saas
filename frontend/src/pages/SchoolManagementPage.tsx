@@ -4,6 +4,7 @@ import {
   GraduationCap, Loader2, Mail, Plus, Receipt, Search, Trash2, Users, Wallet,
 } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
+import { appConfirm } from '@/lib/appFeedback'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { useFeatureAccess } from '@/services/featureAccessService'
 import { Button } from '@/components/ui/button'
@@ -1014,7 +1015,7 @@ function SchoolCalendarPanel({ canManage }: { canManage: boolean }) {
   }
 
   const remove = async (ev: Row) => {
-    if (!window.confirm(`Delete "${ev.title}"?`)) return
+    if (!(await appConfirm(`Delete "${ev.title}"?`))) return
     try {
       await request(`/api/school/calendar/events/${ev.id}`, { method: 'DELETE' })
       await load()
