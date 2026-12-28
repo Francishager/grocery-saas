@@ -6,6 +6,7 @@ import { authenticateToken, requireAnyPermission, requirePermission, requireTena
 import { requireFeature, getTenantFeatures } from '../middleware/featureCheck.js';
 import { resolveEffectivePermissions } from '../src/utils/permissions.js';
 import { createTenantNotification } from '../src/utils/notifications.js';
+import { addHospitalCharge, getBillingRules } from '../src/utils/hospitalCharges.js';
 
 const router = Router();
 const tenantId = req => req.user.tenantId || req.user.tenant_id || req.user.business_id;
@@ -73,14 +74,14 @@ router.post('/wards', requirePermission('canCreateWards'), async (req, res) => {
     const branchId = text(req.body.branchId) || req.user.branchId || req.user.branch_id || null;
     if (branchId && !await prisma.branch.findFirst({ where: { id: branchId, tenantId: tenantId(req) }, select: { id: true } })) return res.status(400).json({ error: 'Choose a branch belonging to this business.' });
     const wardId = id();
-    await prisma.$executeRaw`INSERT INTO hospital_wards (id, "tenantId", "branchId", name, "wardType", description) VALUES (${wardId}, ${tenantId(req)}, ${branchId}, ${name}, ${text(req.body.wardType) || null}, ${text(req.body.description) || null})`;
+    await prisma.$executeRaw`INSERT INTO hospital_wards (id, "tenantId", "branchId", name, "wardType", description, "dayRate") VALUES (${wardId}, ${tenantId(req)}, ${branchId}, ${name}, ${text(req.body.wardType) || null}, ${text(req.body.description) || null}, ${num(req.body.dayRate)})`;
     res.status(201).json({ id: wardId, message: 'Ward created.' });
   } catch (error) { fail(res, error, 'Could not create ward. Check that the name is not already used.'); }
 });
 
 router.patch('/wards/:id', requirePermission('canEditWards'), async (req, res) => {
   try {
-    const result = await prisma.$executeRaw`UPDATE hospital_wards SET name = COALESCE(${req.body.name === undefined ? null : text(req.body.name) || null}, name), "wardType" = COALESCE(${req.body.wardType === undefined ? null : text(req.body.wardType)}, "wardType"), description = COALESCE(${req.body.description === undefined ? null : text(req.body.description)}, description), "isActive" = COALESCE(${req.body.isActive === undefined ? null : Boolean(req.body.isActive)}, "isActive"), "updatedAt" = NOW() WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
+    const result = await prisma.$executeRaw`UPDATE hospital_wards SET name = COALESCE(${req.body.name === undefined ? null : text(req.body.name) || null}, name), "wardType" = COALESCE(${req.body.wardType === undefined ? null : text(req.body.wardType)}, "wardType"), description = COALESCE(${req.body.description === undefined ? null : text(req.body.description)}, description), "isActive" = COALESCE(${req.body.isActive === undefined ? null : Boolean(req.body.isActive)}, "isActive"), "dayRate" = CASE WHEN ${req.body.dayRate === undefined} THEN "dayRate" WHEN ${req.body.dayRate === null} THEN NULL ELSE ${num(req.body.dayRate)} END, "updatedAt" = NOW() WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
     if (!result) return res.status(404).json({ error: 'Ward not found.' });
     res.json({ message: 'Ward updated.' });
   } catch (error) { fail(res, error, 'Could not update ward.'); }
@@ -128,7 +129,9 @@ router.get('/admissions', requirePermission('canViewAdmissions'), async (req, re
     const customerId = text(req.query.customerId);
     const rows = await prisma.$queryRaw`
       SELECT a.*, c.name AS "patientName", p."medicalRecordNo", w.name AS "wardName", w."wardType", b.label AS "bedLabel",
-        CONCAT_WS(' ', u.fname, u.lname) AS "admittedByName"
+        CONCAT_WS(' ', u.fname, u.lname) AS "admittedByName",
+        (SELECT COALESCE(SUM(c.amount), 0) FROM hospital_charges c WHERE c."admissionId" = a.id AND c.status = 'pending') AS "pendingCharges",
+        (SELECT COUNT(*) FROM hospital_charges c WHERE c."admissionId" = a.id AND c.status = 'pending')::int AS "pendingChargeCount"
       FROM hospital_admissions a
       JOIN customers c ON c.id = a."customerId"
       JOIN clinic_patient_profiles p ON p."customerId" = c.id AND p."tenantId" = a."tenantId"
@@ -158,9 +161,11 @@ router.post('/admissions', requirePermission('canCreateAdmissions'), async (req,
       if (!encounter.length) return res.status(400).json({ error: 'Encounter does not belong to this patient and business.' });
     }
     const admissionId = id();
+    let wardName = null;
     await prisma.$transaction(async tx => {
-      const ward = await tx.$queryRaw`SELECT id FROM hospital_wards WHERE id = ${wardId} AND "tenantId" = ${tenant} AND "isActive" FOR UPDATE`;
+      const ward = await tx.$queryRaw`SELECT id, name FROM hospital_wards WHERE id = ${wardId} AND "tenantId" = ${tenant} AND "isActive" FOR UPDATE`;
       if (!ward.length) throw Object.assign(new Error('Ward not found or inactive.'), { statusCode: 404 });
+      wardName = ward[0].name;
       const beds = await tx.$queryRaw`SELECT id, status FROM hospital_beds WHERE id = ${bedId} AND "wardId" = ${wardId} AND "tenantId" = ${tenant} AND "isActive" FOR UPDATE`;
       const bed = beds[0];
       if (!bed) throw Object.assign(new Error('Bed not found in this ward.'), { statusCode: 404 });
@@ -169,6 +174,10 @@ router.post('/admissions', requirePermission('canCreateAdmissions'), async (req,
       await tx.$executeRaw`UPDATE hospital_beds SET status = 'occupied', "updatedAt" = NOW() WHERE id = ${bedId}`;
       await tx.$executeRaw`INSERT INTO hospital_admission_events (id, "tenantId", "admissionId", event, "toWardId", "toBedId", "userId") VALUES (${id()}, ${tenant}, ${admissionId}, 'admitted', ${wardId}, ${bedId}, ${req.user.id})`;
     });
+    const rules = await getBillingRules(tenant);
+    if (rules.admissionDeposit !== null && Number(rules.admissionDeposit) > 0) {
+      await addHospitalCharge({ tenantId: tenant, customerId, admissionId, chargeType: 'admission_deposit', description: `Admission deposit — ${wardName || 'ward'}`, unitPrice: rules.admissionDeposit, createdByUserId: req.user.id }).catch(error => console.error('Admission deposit charge failed:', error?.message || error));
+    }
     res.status(201).json({ id: admissionId, message: 'Patient admitted.' });
   } catch (error) { fail(res, error, 'Could not admit patient.'); }
 });
@@ -203,16 +212,56 @@ router.post('/admissions/:id/transfer', requirePermission('canEditAdmissions'), 
 
 router.post('/admissions/:id/discharge', requirePermission('canEditAdmissions'), async (req, res) => {
   const tenant = tenantId(req);
+  let discharged = null;
   try {
     await prisma.$transaction(async tx => {
       const rows = await tx.$queryRaw`SELECT * FROM hospital_admissions WHERE id = ${req.params.id} AND "tenantId" = ${tenant} FOR UPDATE`;
       const admission = rows[0];
       if (!admission) throw Object.assign(new Error('Admission not found.'), { statusCode: 404 });
       if (admission.status !== 'admitted') throw Object.assign(new Error('This admission is already discharged.'), { statusCode: 409 });
+      discharged = admission;
       await tx.$executeRaw`UPDATE hospital_admissions SET status = 'discharged', "dischargedAt" = NOW(), diagnosis = COALESCE(${req.body.diagnosis === undefined ? null : text(req.body.diagnosis) || null}, diagnosis), notes = COALESCE(${req.body.notes === undefined ? null : text(req.body.notes)}, notes), "updatedAt" = NOW() WHERE id = ${admission.id}`;
       await tx.$executeRaw`UPDATE hospital_beds SET status = 'available', "updatedAt" = NOW() WHERE id = ${admission.bedId}`;
       await tx.$executeRaw`INSERT INTO hospital_admission_events (id, "tenantId", "admissionId", event, note, "userId") VALUES (${id()}, ${tenant}, ${admission.id}, 'discharged', ${text(req.body.notes) || null}, ${req.user.id})`;
     });
+    if (discharged) {
+      const rules = await getBillingRules(tenant);
+      if (rules.billWardDaysOnDischarge) {
+        const startTime = new Date(discharged.admittedAt).getTime();
+        const events = await prisma.$queryRaw`SELECT event, "toWardId", "createdAt" FROM hospital_admission_events WHERE "admissionId" = ${discharged.id} AND "tenantId" = ${tenant} AND event IN ('admitted', 'transferred', 'discharged') ORDER BY "createdAt"`;
+        const dischargedEvent = [...events].reverse().find(e => e.event === 'discharged');
+        const endTime = dischargedEvent ? new Date(dischargedEvent.createdAt).getTime() : Date.now();
+        const moves = events.filter(e => (e.event === 'admitted' || e.event === 'transferred') && e.toWardId);
+        const segments = [];
+        for (let i = 0; i < moves.length; i += 1) {
+          const segStart = i === 0 ? startTime : new Date(moves[i].createdAt).getTime();
+          const segEnd = i + 1 < moves.length ? new Date(moves[i + 1].createdAt).getTime() : endTime;
+          if (segEnd > segStart) segments.push({ wardId: moves[i].toWardId, start: segStart, end: segEnd });
+        }
+        if (!segments.length && discharged.wardId) segments.push({ wardId: discharged.wardId, start: startTime, end: endTime });
+        const billableDays = Math.max(1, Math.ceil((endTime - startTime) / 86400000));
+        const totalFloatDays = segments.reduce((sum, seg) => sum + (seg.end - seg.start) / 86400000, 0) || 1;
+        const allocated = segments.map(seg => {
+          const exact = ((seg.end - seg.start) / 86400000) / totalFloatDays * billableDays;
+          return { ...seg, days: Math.floor(exact), fraction: exact - Math.floor(exact) };
+        });
+        let remaining = billableDays - allocated.reduce((sum, seg) => sum + seg.days, 0);
+        for (const seg of [...allocated].sort((a, b) => b.fraction - a.fraction)) {
+          if (remaining <= 0) break;
+          seg.days += 1; remaining -= 1;
+        }
+        const wardIds = [...new Set(allocated.map(seg => seg.wardId))];
+        const wardRows = wardIds.length ? await prisma.$queryRaw`SELECT id, name, "dayRate" FROM hospital_wards WHERE id IN (${Prisma.join(wardIds)}) AND "tenantId" = ${tenant}` : [];
+        const wardMap = new Map(wardRows.map(w => [w.id, w]));
+        for (const seg of allocated) {
+          if (!seg.days) continue;
+          const ward = wardMap.get(seg.wardId);
+          const dayRate = ward?.dayRate === null || ward?.dayRate === undefined ? null : Number(ward.dayRate);
+          if (!ward || dayRate === null || !(dayRate > 0)) continue;
+          await addHospitalCharge({ tenantId: tenant, customerId: discharged.customerId, admissionId: discharged.id, chargeType: 'ward_days', description: `Ward stay — ${ward.name} (${seg.days} day${seg.days === 1 ? '' : 's'})`, quantity: seg.days, unitPrice: dayRate, createdByUserId: req.user.id }).catch(error => console.error('Ward-day charge failed:', error?.message || error));
+        }
+      }
+    }
     res.json({ message: 'Patient discharged and bed freed.' });
   } catch (error) { fail(res, error, 'Could not discharge patient.'); }
 });
@@ -255,7 +304,7 @@ router.post('/lab-catalog', requirePermission('canManageLabCatalog'), async (req
   if ((low !== null && high !== null && low > high) || (critLow !== null && critHigh !== null && critLow > critHigh)) return res.status(400).json({ error: 'Reference ranges must have a low value below the high value.' });
   try {
     const testId = id();
-    await prisma.$executeRaw`INSERT INTO lab_test_catalog (id, "tenantId", code, name, category, "specimenType", method, unit, "referenceLow", "referenceHigh", "criticalLow", "criticalHigh") VALUES (${testId}, ${tenantId(req)}, ${code}, ${name}, ${text(req.body.category) || null}, ${text(req.body.specimenType) || null}, ${text(req.body.method) || null}, ${text(req.body.unit) || null}, ${low}, ${high}, ${critLow}, ${critHigh})`;
+    await prisma.$executeRaw`INSERT INTO lab_test_catalog (id, "tenantId", code, name, category, "specimenType", method, unit, "referenceLow", "referenceHigh", "criticalLow", "criticalHigh", price) VALUES (${testId}, ${tenantId(req)}, ${code}, ${name}, ${text(req.body.category) || null}, ${text(req.body.specimenType) || null}, ${text(req.body.method) || null}, ${text(req.body.unit) || null}, ${low}, ${high}, ${critLow}, ${critHigh}, ${num(req.body.price)})`;
     res.status(201).json({ id: testId, message: 'Laboratory test added to the catalog.' });
   } catch (error) { fail(res, error, 'Could not add laboratory test. Check that the code is unique.'); }
 });
@@ -265,7 +314,7 @@ router.patch('/lab-catalog/:id', requirePermission('canManageLabCatalog'), async
   const critLow = num(req.body.criticalLow); const critHigh = num(req.body.criticalHigh);
   if ((low !== null && high !== null && low > high) || (critLow !== null && critHigh !== null && critLow > critHigh)) return res.status(400).json({ error: 'Reference ranges must have a low value below the high value.' });
   try {
-    const result = await prisma.$executeRaw`UPDATE lab_test_catalog SET code = COALESCE(${req.body.code === undefined ? null : text(req.body.code) || null}, code), name = COALESCE(${req.body.name === undefined ? null : text(req.body.name) || null}, name), category = COALESCE(${req.body.category === undefined ? null : text(req.body.category)}, category), "specimenType" = COALESCE(${req.body.specimenType === undefined ? null : text(req.body.specimenType)}, "specimenType"), method = COALESCE(${req.body.method === undefined ? null : text(req.body.method)}, method), unit = COALESCE(${req.body.unit === undefined ? null : text(req.body.unit)}, unit), "referenceLow" = COALESCE(${low}, "referenceLow"), "referenceHigh" = COALESCE(${high}, "referenceHigh"), "criticalLow" = COALESCE(${critLow}, "criticalLow"), "criticalHigh" = COALESCE(${critHigh}, "criticalHigh"), "isActive" = COALESCE(${req.body.isActive === undefined ? null : Boolean(req.body.isActive)}, "isActive"), "updatedAt" = NOW() WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
+    const result = await prisma.$executeRaw`UPDATE lab_test_catalog SET code = COALESCE(${req.body.code === undefined ? null : text(req.body.code) || null}, code), name = COALESCE(${req.body.name === undefined ? null : text(req.body.name) || null}, name), category = COALESCE(${req.body.category === undefined ? null : text(req.body.category)}, category), "specimenType" = COALESCE(${req.body.specimenType === undefined ? null : text(req.body.specimenType)}, "specimenType"), method = COALESCE(${req.body.method === undefined ? null : text(req.body.method)}, method), unit = COALESCE(${req.body.unit === undefined ? null : text(req.body.unit)}, unit), "referenceLow" = COALESCE(${low}, "referenceLow"), "referenceHigh" = COALESCE(${high}, "referenceHigh"), "criticalLow" = COALESCE(${critLow}, "criticalLow"), "criticalHigh" = COALESCE(${critHigh}, "criticalHigh"), price = CASE WHEN ${req.body.price === undefined} THEN price WHEN ${req.body.price === null} THEN NULL ELSE ${num(req.body.price)} END, "isActive" = COALESCE(${req.body.isActive === undefined ? null : Boolean(req.body.isActive)}, "isActive"), "updatedAt" = NOW() WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
     if (!result) return res.status(404).json({ error: 'Laboratory test not found.' });
     res.json({ message: 'Laboratory test updated.' });
   } catch (error) { fail(res, error, 'Could not update laboratory test.'); }
@@ -779,6 +828,120 @@ router.delete('/safety-rules/:id', requirePermission('canManageClinicalSafety'),
     if (!result) return res.status(404).json({ error: 'Safety rule not found.' });
     res.json({ message: 'Safety rule deactivated.' });
   } catch (error) { fail(res, error, 'Could not deactivate safety rule.'); }
+});
+
+// ================================================================ hospital billing
+const BILLING_VIEW_PERMS = ['canViewWards', 'canViewAdmissions', 'canViewClinicEncounters', 'canResultLabOrders', 'canViewLabCatalog', 'canViewHospitalBilling', 'canCreateHospitalBilling', 'canEditHospitalBilling', 'canCreateReceivable', 'canViewReceivable'];
+
+router.get('/billing/rules', requireAnyPermission(BILLING_VIEW_PERMS), async (req, res) => {
+  try {
+    res.json({ rules: await getBillingRules(tenantId(req)) });
+  } catch (error) { fail(res, error, 'Could not load billing rules.'); }
+});
+
+router.put('/billing/rules', requirePermission('canEditHospitalBilling'), async (req, res) => {
+  const tenant = tenantId(req);
+  const money = value => {
+    if (value === undefined) return undefined;
+    if (value === null || value === '') return null;
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0 ? n : undefined;
+  };
+  const consultationFee = money(req.body.consultationFee);
+  const admissionDeposit = money(req.body.admissionDeposit);
+  if (consultationFee === undefined || admissionDeposit === undefined) return res.status(400).json({ error: 'Fees must be non-negative numbers.' });
+  const flag = key => req.body[key] === undefined ? null : Boolean(req.body[key]);
+  try {
+    await prisma.$executeRaw`INSERT INTO hospital_billing_rules (id, "tenantId", "consultationFee", "chargeConsultationOnEncounter", "requireConsultationPayment", "admissionDeposit", "requireAdmissionDeposit", "billWardDaysOnDischarge", "autoLabCharges", "updatedByUserId", "updatedAt") VALUES (${id()}, ${tenant}, ${consultationFee ?? null}, ${flag('chargeConsultationOnEncounter') ?? true}, ${flag('requireConsultationPayment') ?? false}, ${admissionDeposit ?? null}, ${flag('requireAdmissionDeposit') ?? false}, ${flag('billWardDaysOnDischarge') ?? true}, ${flag('autoLabCharges') ?? true}, ${req.user.id}, NOW())
+      ON CONFLICT ("tenantId") DO UPDATE SET
+        "consultationFee" = COALESCE(${consultationFee === undefined ? null : consultationFee}, hospital_billing_rules."consultationFee"),
+        "chargeConsultationOnEncounter" = COALESCE(${flag('chargeConsultationOnEncounter')}, hospital_billing_rules."chargeConsultationOnEncounter"),
+        "requireConsultationPayment" = COALESCE(${flag('requireConsultationPayment')}, hospital_billing_rules."requireConsultationPayment"),
+        "admissionDeposit" = COALESCE(${admissionDeposit === undefined ? null : admissionDeposit}, hospital_billing_rules."admissionDeposit"),
+        "requireAdmissionDeposit" = COALESCE(${flag('requireAdmissionDeposit')}, hospital_billing_rules."requireAdmissionDeposit"),
+        "billWardDaysOnDischarge" = COALESCE(${flag('billWardDaysOnDischarge')}, hospital_billing_rules."billWardDaysOnDischarge"),
+        "autoLabCharges" = COALESCE(${flag('autoLabCharges')}, hospital_billing_rules."autoLabCharges"),
+        "updatedByUserId" = ${req.user.id}, "updatedAt" = NOW()`;
+    res.json({ message: 'Billing rules saved.', rules: await getBillingRules(tenant) });
+  } catch (error) { fail(res, error, 'Could not save billing rules.'); }
+});
+
+router.get('/billing/charges', requireAnyPermission(BILLING_VIEW_PERMS), async (req, res) => {
+  try {
+    const tenant = tenantId(req);
+    const customerId = text(req.query.customerId);
+    const admissionId = text(req.query.admissionId);
+    const encounterId = text(req.query.encounterId);
+    const labOrderId = text(req.query.labOrderId);
+    const status = text(req.query.status);
+    const rows = await prisma.$queryRaw`
+      SELECT c.*, cu.name AS "patientName", p."medicalRecordNo",
+        w.name AS "wardName", a.status AS "admissionStatus"
+      FROM hospital_charges c
+      JOIN customers cu ON cu.id = c."customerId"
+      LEFT JOIN clinic_patient_profiles p ON p."customerId" = c."customerId" AND p."tenantId" = c."tenantId"
+      LEFT JOIN hospital_admissions a ON a.id = c."admissionId"
+      LEFT JOIN hospital_wards w ON w.id = a."wardId"
+      WHERE c."tenantId" = ${tenant}
+        AND (${customerId || null}::text IS NULL OR c."customerId" = ${customerId || null})
+        AND (${admissionId || null}::text IS NULL OR c."admissionId" = ${admissionId || null})
+        AND (${encounterId || null}::text IS NULL OR c."encounterId" = ${encounterId || null})
+        AND (${labOrderId || null}::text IS NULL OR c."labOrderId" = ${labOrderId || null})
+        AND (${status || null}::text IS NULL OR c.status = ${status || null})
+      ORDER BY c."createdAt" DESC LIMIT 1000`;
+    res.json({ charges: rows });
+  } catch (error) { fail(res, error, 'Could not load patient charges.'); }
+});
+
+router.post('/billing/charges', requirePermission('canCreateHospitalBilling'), async (req, res) => {
+  const customerId = text(req.body.customerId);
+  const chargeType = text(req.body.chargeType) || 'other';
+  const description = text(req.body.description);
+  const quantity = num(req.body.quantity) ?? 1;
+  const unitPrice = num(req.body.unitPrice);
+  if (!customerId || !description) return res.status(400).json({ error: 'Select a patient and describe the charge.' });
+  if (!['consultation', 'admission_deposit', 'ward_days', 'lab_test', 'procedure', 'other'].includes(chargeType)) return res.status(400).json({ error: 'Choose a valid charge type.' });
+  if (quantity <= 0 || unitPrice === null || unitPrice < 0 || quantity * unitPrice <= 0) return res.status(400).json({ error: 'Quantity and price must produce a charge above zero.' });
+  const tenant = tenantId(req);
+  const encounterId = text(req.body.encounterId) || null;
+  const admissionId = text(req.body.admissionId) || null;
+  const labOrderId = text(req.body.labOrderId) || null;
+  try {
+    if (!await requireClinicPatient(tenant, customerId)) return res.status(404).json({ error: 'Clinic patient not found.' });
+    if (encounterId) {
+      const rows = await prisma.$queryRaw`SELECT id FROM clinic_encounters WHERE id = ${encounterId} AND "tenantId" = ${tenant} AND "customerId" = ${customerId}`;
+      if (!rows.length) return res.status(400).json({ error: 'Encounter does not belong to this patient.' });
+    }
+    if (admissionId) {
+      const rows = await prisma.$queryRaw`SELECT id FROM hospital_admissions WHERE id = ${admissionId} AND "tenantId" = ${tenant} AND "customerId" = ${customerId}`;
+      if (!rows.length) return res.status(400).json({ error: 'Admission does not belong to this patient.' });
+    }
+    if (labOrderId) {
+      const rows = await prisma.$queryRaw`SELECT id FROM clinic_lab_orders WHERE id = ${labOrderId} AND "tenantId" = ${tenant} AND "customerId" = ${customerId}`;
+      if (!rows.length) return res.status(400).json({ error: 'Laboratory order does not belong to this patient.' });
+    }
+    const chargeId = await addHospitalCharge({ tenantId: tenant, customerId, chargeType, description, quantity, unitPrice, encounterId, admissionId, labOrderId, createdByUserId: req.user.id });
+    if (!chargeId) return res.status(409).json({ error: 'An active charge of this type already exists for the linked record.' });
+    res.status(201).json({ id: chargeId, message: 'Charge added.' });
+  } catch (error) { fail(res, error, 'Could not add charge.'); }
+});
+
+router.post('/billing/charges/:id/waive', requirePermission('canEditHospitalBilling'), async (req, res) => {
+  try {
+    const result = await prisma.$executeRaw`UPDATE hospital_charges SET status = 'waived', "waivedReason" = ${text(req.body.reason) || null}, "updatedAt" = NOW() WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)} AND status = 'pending'`;
+    if (!result) return res.status(404).json({ error: 'Pending charge not found.' });
+    res.json({ message: 'Charge waived.' });
+  } catch (error) { fail(res, error, 'Could not waive charge.'); }
+});
+
+router.post('/billing/charges/mark-invoiced', requireAnyPermission(['canEditHospitalBilling', 'canCreateReceivable']), async (req, res) => {
+  const saleId = text(req.body.saleId);
+  const chargeIds = Array.isArray(req.body.chargeIds) ? req.body.chargeIds.map(text).filter(Boolean).slice(0, 500) : [];
+  if (!saleId || !chargeIds.length) return res.status(400).json({ error: 'An invoice and at least one charge are required.' });
+  try {
+    const updated = await prisma.$executeRaw`UPDATE hospital_charges SET status = 'invoiced', "invoiceSaleId" = ${saleId}, "updatedAt" = NOW() WHERE "tenantId" = ${tenantId(req)} AND status = 'pending' AND id IN (${Prisma.join(chargeIds)})`;
+    res.json({ message: `${updated} charge(s) linked to the invoice.`, updated });
+  } catch (error) { fail(res, error, 'Could not link charges to the invoice.'); }
 });
 
 export default router;

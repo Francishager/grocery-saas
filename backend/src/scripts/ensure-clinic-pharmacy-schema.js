@@ -12,14 +12,20 @@ const permissions = [
   'canViewLabCatalog', 'canManageLabCatalog', 'canResultLabOrders',
   'canViewInsuranceClaims', 'canCreateInsuranceClaims', 'canEditInsuranceClaims',
   'canManageClinicalSafety', 'canViewHospitalReports',
+  'canViewHospitalBilling', 'canCreateHospitalBilling', 'canEditHospitalBilling',
   'canViewReportHospitalSummary', 'canViewReportBedOccupancyByWard', 'canViewReportAdmissionsRegister', 'canViewReportWardMovements',
   'canViewReportLabOrdersByStatus', 'canViewReportLabTopTests', 'canViewReportLabCriticalResults',
   'canViewReportClaimsByStatus', 'canViewReportClaimsByInsurer', 'canViewReportAllergiesBySeverity', 'canViewReportTopClinicalProblems',
 ];
 
+const retiredPermissions = ['canManageHospitalBilling'];
+
 try {
   for (const permission of permissions) {
     await prisma.$executeRawUnsafe(`ALTER TABLE user_permissions ADD COLUMN IF NOT EXISTS "${permission}" BOOLEAN NOT NULL DEFAULT FALSE`);
+  }
+  for (const permission of retiredPermissions) {
+    await prisma.$executeRawUnsafe(`ALTER TABLE user_permissions DROP COLUMN IF EXISTS "${permission}"`);
   }
 
   await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS clinic_patient_profiles (
@@ -208,6 +214,7 @@ try {
   await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS hospital_admissions_patient_idx ON hospital_admissions("tenantId", "customerId", "admittedAt" DESC)');
   await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS hospital_admissions_status_idx ON hospital_admissions("tenantId", status)');
   await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS hospital_admission_events_idx ON hospital_admission_events("tenantId", "admissionId", "createdAt")');
+  await prisma.$executeRawUnsafe('ALTER TABLE hospital_wards ADD COLUMN IF NOT EXISTS "dayRate" NUMERIC(12,2)');
 
   // ------------------------------------------------------- structured laboratory workflow
   await prisma.$executeRawUnsafe('ALTER TABLE clinic_lab_orders ADD COLUMN IF NOT EXISTS "catalogId" TEXT');
@@ -217,6 +224,7 @@ try {
     unit TEXT, "referenceLow" NUMERIC(14,4), "referenceHigh" NUMERIC(14,4),
     "criticalLow" NUMERIC(14,4), "criticalHigh" NUMERIC(14,4),
     "isActive" BOOLEAN NOT NULL DEFAULT TRUE,
+    price NUMERIC(12,2),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT lab_test_catalog_tenant_code_key UNIQUE ("tenantId", code)
@@ -231,6 +239,7 @@ try {
     CONSTRAINT lab_result_flag_check CHECK (flag IN ('normal', 'low', 'high', 'critical_low', 'critical_high'))
   )`);
   await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS lab_results_order_idx ON lab_results("tenantId", "labOrderId")');
+  await prisma.$executeRawUnsafe('ALTER TABLE lab_test_catalog ADD COLUMN IF NOT EXISTS price NUMERIC(12,2)');
   await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS lab_test_catalog_idx ON lab_test_catalog("tenantId", "isActive", name)');
 
   // ------------------------------------------------------------------ insurance claims
@@ -296,6 +305,44 @@ try {
   await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS patient_problems_patient_idx ON patient_problems("tenantId", "customerId", status)');
   await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS patient_allergies_patient_idx ON patient_allergy_entries("tenantId", "customerId")');
   await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS clinical_safety_rules_idx ON clinical_safety_rules("isActive")');
+
+  // ------------------------------------------------------------------ hospital billing
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS hospital_billing_rules (
+    id TEXT PRIMARY KEY, "tenantId" TEXT NOT NULL UNIQUE REFERENCES tenants(id) ON DELETE CASCADE,
+    "consultationFee" NUMERIC(12,2),
+    "chargeConsultationOnEncounter" BOOLEAN NOT NULL DEFAULT TRUE,
+    "requireConsultationPayment" BOOLEAN NOT NULL DEFAULT FALSE,
+    "admissionDeposit" NUMERIC(12,2),
+    "requireAdmissionDeposit" BOOLEAN NOT NULL DEFAULT FALSE,
+    "billWardDaysOnDischarge" BOOLEAN NOT NULL DEFAULT TRUE,
+    "autoLabCharges" BOOLEAN NOT NULL DEFAULT TRUE,
+    "updatedByUserId" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`);
+  await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS hospital_charges (
+    id TEXT PRIMARY KEY, "tenantId" TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    "customerId" TEXT NOT NULL REFERENCES customers(id) ON DELETE RESTRICT,
+    "encounterId" TEXT REFERENCES clinic_encounters(id) ON DELETE SET NULL,
+    "admissionId" TEXT REFERENCES hospital_admissions(id) ON DELETE SET NULL,
+    "labOrderId" TEXT REFERENCES clinic_lab_orders(id) ON DELETE SET NULL,
+    "chargeType" TEXT NOT NULL,
+    description TEXT NOT NULL,
+    quantity NUMERIC(12,2) NOT NULL DEFAULT 1,
+    "unitPrice" NUMERIC(12,2) NOT NULL,
+    amount NUMERIC(12,2) NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    "invoiceSaleId" TEXT,
+    "waivedReason" TEXT,
+    "createdByUserId" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT hospital_charge_type_check CHECK ("chargeType" IN ('consultation', 'admission_deposit', 'ward_days', 'lab_test', 'procedure', 'other')),
+    CONSTRAINT hospital_charge_status_check CHECK (status IN ('pending', 'invoiced', 'waived'))
+  )`);
+  await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS hospital_charges_patient_idx ON hospital_charges("tenantId", "customerId", "createdAt" DESC)');
+  await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS hospital_charges_status_idx ON hospital_charges("tenantId", status)');
+  await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS hospital_charges_admission_idx ON hospital_charges("tenantId", "admissionId")');
 
   for (const feature of [
     { name: 'clinic_management', displayName: 'Clinic Management', description: 'Patient records with insurance and clinical history, appointments, encounters with vitals, lab orders, immunizations, prescriptions and clinic reporting.' },

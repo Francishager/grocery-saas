@@ -26,6 +26,7 @@ const ClinicManagementPage = lazy(() => import('@/pages/ClinicManagementPage'))
 const WardManagementPage = lazy(() => import('@/pages/WardManagementPage'))
 const InsuranceClaimsPage = lazy(() => import('@/pages/InsuranceClaimsPage'))
 const ClinicalSafetyPage = lazy(() => import('@/pages/ClinicalSafetyPage'))
+const HospitalBillingPage = lazy(() => import('@/pages/HospitalBillingPage'))
 const PharmacyManagementPage = lazy(() => import('@/pages/PharmacyManagementPage'))
 const SchoolManagementPage = lazy(() => import('@/pages/SchoolManagementPage'))
 const StudentAdmissionPage = lazy(() => import('@/pages/StudentAdmissionPage'))
@@ -451,6 +452,8 @@ function App() {
           <Route path="clinic/claims" element={<FeatureGuard feature="clinic_management" permission={['canViewInsuranceClaims', 'canCreateInsuranceClaims', 'canEditInsuranceClaims']}><InsuranceClaimsPage /></FeatureGuard>} />
           <Route path="clinic/safety" element={<FeatureGuard feature="clinic_management" permission={['canViewClinicPatients', 'canViewClinicEncounters', 'canViewClinicPrescriptions']}><ClinicalSafetyPage section="patient" /></FeatureGuard>} />
           <Route path="clinic/safety-rules" element={<FeatureGuard feature="clinic_management" permission="canManageClinicalSafety"><ClinicalSafetyPage section="rules" /></FeatureGuard>} />
+          <Route path="clinic/billing" element={<FeatureGuard feature="clinic_management" permission={['canViewWards', 'canViewAdmissions', 'canViewClinicEncounters', 'canResultLabOrders', 'canViewLabCatalog', 'canViewHospitalBilling', 'canCreateHospitalBilling', 'canEditHospitalBilling', 'canCreateReceivable', 'canViewReceivable']}><HospitalBillingPage section="bills" /></FeatureGuard>} />
+          <Route path="clinic/billing-rules" element={<FeatureGuard feature="clinic_management" permission="canEditHospitalBilling"><HospitalBillingPage section="rules" /></FeatureGuard>} />
           <Route path="pharmacy" element={<Navigate to="/tenant/pharmacy/catalogue" replace />} />
           <Route path="pharmacy/queue" element={<FeatureGuard feature="pharmacy_management"><FeatureGuard feature="clinic_management" permission={['canViewPharmacyPrescriptions', 'canDispensePharmacyPrescriptions']}><PharmacyManagementPage section="queue" /></FeatureGuard></FeatureGuard>} />
           <Route path="pharmacy/catalogue" element={<FeatureGuard feature="pharmacy_management" permission={['canViewPharmacyCatalogue', 'canCreatePharmacyCatalogue', 'canEditPharmacyCatalogue']}><PharmacyManagementPage section="catalogue" /></FeatureGuard>} />

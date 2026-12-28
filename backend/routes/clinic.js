@@ -5,6 +5,7 @@ import prisma from '../src/db.js';
 import { authenticateToken, requireAnyPermission, requirePermission, requireTenant } from '../middleware/auth.js';
 import { requireFeature } from '../middleware/featureCheck.js';
 import { requireTransactionQuota } from '../middleware/transactionQuota.js';
+import { addHospitalCharge, getBillingRules } from '../src/utils/hospitalCharges.js';
 
 const router = Router();
 const tenantId = req => req.user.tenantId || req.user.tenant_id || req.user.business_id;
@@ -190,7 +191,7 @@ router.patch('/appointments/:id/status', requirePermission('canEditClinicAppoint
 
 router.get('/encounters', requirePermission('canViewClinicEncounters'), async (req, res) => {
   try {
-    const rows = await prisma.$queryRaw`SELECT e.*, c.name AS "patientName", p."medicalRecordNo" FROM clinic_encounters e JOIN customers c ON c.id = e."customerId" JOIN clinic_patient_profiles p ON p."customerId" = c.id WHERE e."tenantId" = ${tenantId(req)} ORDER BY e."createdAt" DESC LIMIT 500`;
+    const rows = await prisma.$queryRaw`SELECT e.*, c.name AS "patientName", p."medicalRecordNo", (SELECT ch.status FROM hospital_charges ch WHERE ch."encounterId" = e.id AND ch."chargeType" = 'consultation' ORDER BY ch."createdAt" DESC LIMIT 1) AS "consultationChargeStatus" FROM clinic_encounters e JOIN customers c ON c.id = e."customerId" JOIN clinic_patient_profiles p ON p."customerId" = c.id WHERE e."tenantId" = ${tenantId(req)} ORDER BY e."createdAt" DESC LIMIT 500`;
     res.json({ encounters: rows });
   } catch (error) { fail(res, error, 'Could not load clinical encounters.'); }
 });
@@ -210,6 +211,10 @@ router.post('/encounters', requirePermission('canCreateClinicEncounters'), async
     }
     const vitals = encounterVitals(req.body);
     await prisma.$executeRaw`INSERT INTO clinic_encounters (id, "tenantId", "customerId", "appointmentId", "clinicianName", "chiefComplaint", assessment, diagnosis, "treatmentPlan", notes, "bpSystolic", "bpDiastolic", temperature, pulse, "respiratoryRate", spo2, "weightKg", "heightCm", "followUpDate", "createdByUserId") VALUES (${encounterId}, ${tenantId(req)}, ${customerId}, ${appointmentId}, ${text(req.body.clinicianName) || null}, ${chiefComplaint}, ${text(req.body.assessment) || null}, ${text(req.body.diagnosis) || null}, ${text(req.body.treatmentPlan) || null}, ${text(req.body.notes) || null}, ${vitals.bpSystolic}, ${vitals.bpDiastolic}, ${vitals.temperature}, ${vitals.pulse}, ${vitals.respiratoryRate}, ${vitals.spo2}, ${vitals.weightKg}, ${vitals.heightCm}, ${vitals.followUpDate}, ${req.user.id})`;
+    const rules = await getBillingRules(tenantId(req));
+    if (rules.chargeConsultationOnEncounter && rules.consultationFee !== null && Number(rules.consultationFee) > 0) {
+      await addHospitalCharge({ tenantId: tenantId(req), customerId, encounterId, chargeType: 'consultation', description: 'Consultation fee', unitPrice: rules.consultationFee, createdByUserId: req.user.id }).catch(error => console.error('Consultation charge failed:', error?.message || error));
+    }
     res.status(201).json({ id: encounterId, message: 'Clinical encounter saved.' });
   } catch (error) { fail(res, error, 'Could not save clinical encounter.'); }
 });
@@ -356,7 +361,8 @@ router.get('/lab-orders', requireAnyPermission(['canViewClinicEncounters', 'canR
     const customerId = text(req.query.customerId);
     const status = text(req.query.status);
     const rows = await prisma.$queryRaw`
-      SELECT l.*, c.name AS "patientName", p."medicalRecordNo"
+      SELECT l.*, c.name AS "patientName", p."medicalRecordNo",
+        (SELECT ch.status FROM hospital_charges ch WHERE ch."labOrderId" = l.id AND ch."chargeType" = 'lab_test' ORDER BY ch."createdAt" DESC LIMIT 1) AS "labChargeStatus"
       FROM clinic_lab_orders l
       JOIN customers c ON c.id = l."customerId"
       JOIN clinic_patient_profiles p ON p."customerId" = c.id AND p."tenantId" = l."tenantId"
@@ -378,7 +384,7 @@ router.post('/lab-orders', requirePermission('canCreateClinicEncounters'), async
     if (!patient.length) return res.status(404).json({ error: 'Clinic patient not found.' });
     let catalogTest = null;
     if (catalogId) {
-      const catalogRows = await prisma.$queryRaw`SELECT id, name, category FROM lab_test_catalog WHERE id = ${catalogId} AND "tenantId" = ${tenantId(req)} AND "isActive"`;
+      const catalogRows = await prisma.$queryRaw`SELECT id, name, category, price FROM lab_test_catalog WHERE id = ${catalogId} AND "tenantId" = ${tenantId(req)} AND "isActive"`;
       catalogTest = catalogRows[0] || null;
       if (!catalogTest) return res.status(400).json({ error: 'Choose an active test from the laboratory catalog.' });
       if (!testName) testName = catalogTest.name;
@@ -390,6 +396,11 @@ router.post('/lab-orders', requirePermission('canCreateClinicEncounters'), async
     }
     const orderId = id();
     await prisma.$executeRaw`INSERT INTO clinic_lab_orders (id, "tenantId", "customerId", "encounterId", "testName", category, notes, "orderedByUserId", "catalogId") VALUES (${orderId}, ${tenantId(req)}, ${customerId}, ${encounterId}, ${testName}, ${catalogTest?.category || text(req.body.category) || null}, ${text(req.body.notes) || null}, ${req.user.id}, ${catalogId})`;
+    const rules = await getBillingRules(tenantId(req));
+    const testPrice = catalogTest?.price === null || catalogTest?.price === undefined ? null : Number(catalogTest.price);
+    if (rules.autoLabCharges && testPrice !== null && testPrice > 0) {
+      await addHospitalCharge({ tenantId: tenantId(req), customerId, labOrderId: orderId, chargeType: 'lab_test', description: `Laboratory test — ${testName}`, unitPrice: testPrice, createdByUserId: req.user.id }).catch(error => console.error('Lab charge failed:', error?.message || error));
+    }
     res.status(201).json({ id: orderId, message: 'Laboratory order created.' });
   } catch (error) { fail(res, error, 'Could not create laboratory order.'); }
 });

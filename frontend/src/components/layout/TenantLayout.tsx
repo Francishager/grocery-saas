@@ -101,6 +101,8 @@ const clinicSubItems = [
   { group: 'Inpatient', to: '/tenant/clinic/wards', label: 'Wards & Beds', icon: BedDouble, feature: 'clinic_management', permission: ['canViewWards', 'canCreateWards', 'canEditWards'] },
   { group: 'Inpatient', to: '/tenant/clinic/admissions', label: 'Admissions', icon: ClipboardCheck, feature: 'clinic_management', permission: ['canViewAdmissions', 'canCreateAdmissions', 'canEditAdmissions'] },
   { group: 'Inpatient', to: '/tenant/clinic/claims', label: 'Insurance Claims', icon: ShieldCheck, feature: 'clinic_management', permission: ['canViewInsuranceClaims', 'canCreateInsuranceClaims', 'canEditInsuranceClaims'] },
+  { group: 'Billing', to: '/tenant/clinic/billing', label: 'Patient Bills', icon: Receipt, feature: 'clinic_management', permission: ['canViewWards', 'canViewAdmissions', 'canViewClinicEncounters', 'canResultLabOrders', 'canViewLabCatalog', 'canViewHospitalBilling', 'canCreateHospitalBilling', 'canEditHospitalBilling', 'canCreateReceivable', 'canViewReceivable'] },
+  { group: 'Billing', to: '/tenant/clinic/billing-rules', label: 'Billing Rules', icon: Settings, feature: 'clinic_management', permission: 'canEditHospitalBilling' },
   { group: 'Safety', to: '/tenant/clinic/safety', label: 'Clinical Safety', icon: ShieldAlert, feature: 'clinic_management', permission: ['canViewClinicPatients', 'canViewClinicEncounters', 'canViewClinicPrescriptions'] },
   { group: 'Safety', to: '/tenant/clinic/safety-rules', label: 'Safety Rules', icon: Settings, feature: 'clinic_management', permission: 'canManageClinicalSafety' },
 ]

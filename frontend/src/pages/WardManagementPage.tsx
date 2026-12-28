@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { BedDouble, Building2, Loader2, Plus, UserPlus } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { BedDouble, Building2, Loader2, Plus, Receipt, UserPlus } from 'lucide-react'
 import { apiFetch } from '@/lib/api'
 import { appConfirm } from '@/lib/appFeedback'
 import { useJWTAuth } from '@/contexts/JWTAuthContext'
@@ -30,7 +31,7 @@ export default function WardManagementPage({ section = 'wards' }: { section?: 'w
   const [wards, setWards] = useState<Row[]>([])
   const [admissions, setAdmissions] = useState<Row[]>([])
   const [patients, setPatients] = useState<Row[]>([])
-  const [wardForm, setWardForm] = useState({ name: '', wardType: '', description: '' })
+  const [wardForm, setWardForm] = useState({ name: '', wardType: '', description: '', dayRate: '' })
   const [bedDrafts, setBedDrafts] = useState<Record<string, string>>({})
   const [admitForm, setAdmitForm] = useState({ customerId: '', wardId: '', bedId: '', consultantName: '', diagnosis: '', notes: '' })
   const [transferDraft, setTransferDraft] = useState<Record<string, { wardId: string; bedId: string; note: string }>>({})
@@ -95,7 +96,7 @@ export default function WardManagementPage({ section = 'wards' }: { section?: 'w
             return <section key={ward.id} className="rounded-md border border-border p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div><h2 className="font-semibold text-foreground">{ward.name}{ward.wardType ? <span className="ml-2 text-xs font-normal text-muted-foreground">{ward.wardType}</span> : null}</h2>
-                  <p className="text-xs text-muted-foreground">{beds.length} beds · {occupied} occupied{ward.description ? ` · ${ward.description}` : ''}</p></div>
+                  <p className="text-xs text-muted-foreground">{beds.length} beds · {occupied} occupied{ward.dayRate ? ` · ${Number(ward.dayRate).toLocaleString()}/day` : ''}{ward.description ? ` · ${ward.description}` : ''}</p></div>
                 <Badge variant={occupied ? 'default' : 'secondary'}>{beds.length ? `${Math.round((occupied / beds.length) * 100)}% full` : 'No beds'}</Badge>
               </div>
               <div className="mt-3 flex flex-wrap gap-2">
@@ -109,6 +110,10 @@ export default function WardManagementPage({ section = 'wards' }: { section?: 'w
                 </div>)}
                 {!beds.length && <p className="text-sm text-muted-foreground">No beds configured yet.</p>}
               </div>
+              {can('canEditWards') && <div className="mt-3 flex flex-wrap items-center gap-2">
+                <Input className="h-9 w-36" type="number" min="0" step="0.01" placeholder="Daily bed rate" defaultValue={ward.dayRate ?? ''} onBlur={async e => { const value = e.target.value === '' ? null : Number(e.target.value); if (value !== null && !Number.isFinite(value)) return; const current = ward.dayRate === null || ward.dayRate === undefined || ward.dayRate === '' ? null : Number(ward.dayRate); if (value !== current) await run(`/api/hospital/wards/${ward.id}`, { dayRate: value }, 'PATCH', 'Ward rate updated.') }} />
+                <span className="text-xs text-muted-foreground">per day · billed at discharge</span>
+              </div>}
               {can('canEditWards') && <div className="mt-3 flex gap-2">
                 <Input className="h-9 max-w-40" placeholder="Bed label (e.g. A1)" value={bedDrafts[ward.id] || ''} onChange={e => setBedDrafts({ ...bedDrafts, [ward.id]: e.target.value })} />
                 <Button type="button" variant="outline" size="sm" disabled={saving || !bedDrafts[ward.id]?.trim()} onClick={async () => { if (await run(`/api/hospital/wards/${ward.id}/beds`, { label: bedDrafts[ward.id] }, 'POST', 'Bed added.')) setBedDrafts({ ...bedDrafts, [ward.id]: '' }) }}><Plus className="mr-1 h-3 w-3" />Add bed</Button>
@@ -118,10 +123,11 @@ export default function WardManagementPage({ section = 'wards' }: { section?: 'w
           {!wards.length && <div className="rounded-md border border-border p-8 text-center text-muted-foreground">No wards configured. Create one to start admitting patients.</div>}
         </div>
         <div className="space-y-4">
-          {can('canCreateWards') && <form className="space-y-3 rounded-md border border-border p-4" onSubmit={async e => { e.preventDefault(); if (await run('/api/hospital/wards', wardForm, 'POST', 'Ward created.')) setWardForm({ name: '', wardType: '', description: '' }) }}>
+          {can('canCreateWards') && <form className="space-y-3 rounded-md border border-border p-4" onSubmit={async e => { e.preventDefault(); if (await run('/api/hospital/wards', { ...wardForm, dayRate: wardForm.dayRate === '' ? null : Number(wardForm.dayRate) }, 'POST', 'Ward created.')) setWardForm({ name: '', wardType: '', description: '', dayRate: '' }) }}>
             <h2 className="flex items-center gap-2 font-semibold"><Building2 className="h-4 w-4" />New ward</h2>
             <Input required placeholder="Ward name (e.g. General Ward)" value={wardForm.name} onChange={e => setWardForm({ ...wardForm, name: e.target.value })} />
             <div className="grid gap-3 sm:grid-cols-2"><Input placeholder="Type (e.g. General, ICU, Maternity)" value={wardForm.wardType} onChange={e => setWardForm({ ...wardForm, wardType: e.target.value })} /><Input placeholder="Description" value={wardForm.description} onChange={e => setWardForm({ ...wardForm, description: e.target.value })} /></div>
+            <Input type="number" min="0" step="0.01" placeholder="Daily bed rate (charged at discharge)" value={wardForm.dayRate} onChange={e => setWardForm({ ...wardForm, dayRate: e.target.value })} />
             <Button className="w-full" disabled={saving}><Plus className="mr-2 h-4 w-4" />Create ward</Button>
           </form>}
         </div>
@@ -152,7 +158,10 @@ export default function WardManagementPage({ section = 'wards' }: { section?: 'w
                     <div><p className="font-medium">{a.patientName} <span className="font-normal text-muted-foreground">· {a.medicalRecordNo}</span></p>
                       <p className="mt-1 text-sm text-muted-foreground">{a.wardName} · Bed {a.bedLabel} · admitted {new Date(a.admittedAt).toLocaleString()}{a.consultantName ? ` · ${a.consultantName}` : ''}</p>
                       {a.diagnosis && <p className="mt-1 text-xs text-muted-foreground">Dx: {a.diagnosis}</p>}</div>
-                    <Badge variant={a.status === 'admitted' ? 'default' : 'secondary'}>{a.status}</Badge>
+                    <div className="flex items-center gap-2">
+                      <Badge variant={a.status === 'admitted' ? 'default' : 'secondary'}>{a.status}</Badge>
+                      {Number(a.pendingCharges || 0) > 0 && <Link to={`/tenant/clinic/billing?customerId=${a.customerId}`} className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 hover:underline"><Receipt className="h-3 w-3" />{Number(a.pendingCharges).toLocaleString()} pending</Link>}
+                    </div>
                   </div>
                   {a.status === 'admitted' && can('canEditAdmissions') && <div className="mt-3 space-y-2 rounded-md bg-muted/40 p-3">
                     <div className="flex flex-wrap items-center gap-2">
