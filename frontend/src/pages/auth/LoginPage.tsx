@@ -263,8 +263,9 @@ export default function LoginPage() {
                 Forgot password?
               </Link>
             </div>
-            <div className="text-center">
+            <div className="flex items-center justify-center gap-4 text-center">
               <Link to="/waiter/login" className="text-sm font-medium text-primary hover:underline">Waiter sign-in</Link>
+              <Link to="/parent" className="text-sm font-medium text-primary hover:underline">Parent portal</Link>
             </div>
             <div className="border-t pt-4">
               <p className="mb-2 text-center text-xs text-muted-foreground">Need help with your business account?</p>

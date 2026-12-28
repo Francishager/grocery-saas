@@ -42,8 +42,9 @@ function Select({ value, onChange, children, className = '' }: { value: string; 
 
 export default function SchoolManagementPage({ section }: { section: SchoolSection }) {
   const { hasPermission: granted } = useJWTAuth()
-  const { isFeatureEnabled } = useFeatureAccess()
+  const { isFeatureEnabled, hasFeature } = useFeatureAccess()
   const guardianNotificationsEnabled = isFeatureEnabled('school.notifications')
+  const featureOn = useCallback((name: string) => hasFeature(name), [hasFeature])
   const hasPermission = useCallback((key: string | string[]) => {
     const keys = Array.isArray(key) ? key : [key]
     return keys.some(granted)
@@ -121,33 +122,33 @@ export default function SchoolManagementPage({ section }: { section: SchoolSecti
   }, [canViewAcademics, canManageAcademics, canViewStudents, canViewAttendance, canViewAssessments, canViewFees])
 
   const loadStudents = useCallback(async () => {
-    if (!canViewStudents && !canManageStudents) return
+    if (!featureOn('school.students') || (!canViewStudents && !canManageStudents)) return
     const params = new URLSearchParams()
     if (classFilter) params.set('classId', classFilter)
     if (studentQuery.trim()) params.set('q', studentQuery.trim())
     const data = await request<any>(`/api/school/students?${params}`)
     setStudents(data.students || [])
-  }, [canViewStudents, canManageStudents, classFilter, studentQuery])
+  }, [featureOn, canViewStudents, canManageStudents, classFilter, studentQuery])
 
   const loadAttendance = useCallback(async () => {
-    if (!canViewAttendance && !canManageAttendance) return
+    if (!featureOn('school.attendance') || (!canViewAttendance && !canManageAttendance)) return
     if (!attClassId || !attDate) return
     const data = await request<any>(`/api/school/attendance?classId=${attClassId}&date=${attDate}`)
     setAttendance(data)
     setAttMarks(Object.fromEntries((data.roster || []).map((s: Row) => [s.id, { status: s.status || 'present', note: s.note || '' }])))
-  }, [canViewAttendance, canManageAttendance, attClassId, attDate])
+  }, [featureOn, canViewAttendance, canManageAttendance, attClassId, attDate])
 
   const loadAssessments = useCallback(async () => {
-    if (!canViewAssessments && !canManageAssessments) return
+    if (!featureOn('school.assessments') || (!canViewAssessments && !canManageAssessments)) return
     const params = new URLSearchParams()
     if (classFilter) params.set('classId', classFilter)
     if (termFilter) params.set('termId', termFilter)
     const data = await request<any>(`/api/school/assessments?${params}`)
     setAssessments(data.assessments || [])
-  }, [canViewAssessments, canManageAssessments, classFilter, termFilter])
+  }, [featureOn, canViewAssessments, canManageAssessments, classFilter, termFilter])
 
   const loadFees = useCallback(async () => {
-    if (!canViewFees && !canManageFees) return
+    if (!featureOn('school.fees') || (!canViewFees && !canManageFees)) return
     const params = new URLSearchParams()
     if (feeStatusFilter) params.set('status', feeStatusFilter)
     if (classFilter) params.set('classId', classFilter)
@@ -158,19 +159,19 @@ export default function SchoolManagementPage({ section }: { section: SchoolSecti
     setFeeItems(items.feeItems || [])
     const accounts = await request<any>('/api/expenses/cash-accounts').catch(() => null)
     setCashAccounts(accounts?.accounts || accounts || [])
-  }, [canViewFees, canManageFees, feeStatusFilter, classFilter, termFilter])
+  }, [featureOn, canViewFees, canManageFees, feeStatusFilter, classFilter, termFilter])
 
   const load = useCallback(async () => {
     setLoading(true); setError('')
     try {
       const jobs: Promise<void>[] = []
       if (hasPermission('canViewSchool')) jobs.push(request<any>('/api/school/dashboard').then(setDashboard))
-      if (section === 'fees' && (canViewFees || canManageFees)) jobs.push(request<any>('/api/school/notifications').then(d => setNotifications(d.notifications || [])))
+      if (section === 'fees' && guardianNotificationsEnabled && (canViewFees || canManageFees)) jobs.push(request<any>('/api/school/notifications').then(d => setNotifications(d.notifications || [])))
       await Promise.all([loadAcademics(), loadStudents(), loadAttendance(), loadAssessments(), loadFees(), ...jobs])
     } catch (e: any) {
       setError(e.message || 'Could not load school data.')
     } finally { setLoading(false) }
-  }, [hasPermission, section, canViewFees, canManageFees, loadAcademics, loadStudents, loadAttendance, loadAssessments, loadFees])
+  }, [hasPermission, section, canViewFees, canManageFees, guardianNotificationsEnabled, loadAcademics, loadStudents, loadAttendance, loadAssessments, loadFees])
 
   useEffect(() => { load() }, [load])
 
@@ -198,10 +199,10 @@ export default function SchoolManagementPage({ section }: { section: SchoolSecti
         <Header title="School Overview" subtitle="Students, attendance, academics and fee collection at a glance" />
         {error && <Alert msg={error} />}{notice && <Notice msg={notice} />}
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <Stat icon={<GraduationCap className="h-5 w-5" />} label="Active Students" value={dashboard?.activeStudents ?? '—'} />
-          <Stat icon={<BookOpen className="h-5 w-5" />} label="Active Classes" value={dashboard?.activeClasses ?? '—'} />
-          <Stat icon={<ClipboardList className="h-5 w-5" />} label="Present Today" value={dashboard?.attendanceToday ? `${dashboard.attendanceToday.present}/${dashboard.attendanceToday.marked}` : '—'} hint={dashboard?.attendanceToday?.absent ? `${dashboard.attendanceToday.absent} absent` : undefined} />
-          <Stat icon={<Wallet className="h-5 w-5" />} label="Fees Outstanding" value={dashboard ? fmtMoney(dashboard.fees.outstanding) : '—'} hint={dashboard ? `${fmtMoney(dashboard.fees.collected)} collected` : undefined} />
+          {dashboard?.features?.students !== false && <Stat icon={<GraduationCap className="h-5 w-5" />} label="Active Students" value={dashboard?.activeStudents ?? '—'} />}
+          {dashboard?.features?.academics !== false && <Stat icon={<BookOpen className="h-5 w-5" />} label="Active Classes" value={dashboard?.activeClasses ?? '—'} />}
+          {dashboard?.features?.attendance !== false && <Stat icon={<ClipboardList className="h-5 w-5" />} label="Present Today" value={dashboard?.attendanceToday ? `${dashboard.attendanceToday.present}/${dashboard.attendanceToday.marked}` : '—'} hint={dashboard?.attendanceToday?.absent ? `${dashboard.attendanceToday.absent} absent` : undefined} />}
+          {dashboard?.features?.fees !== false && <Stat icon={<Wallet className="h-5 w-5" />} label="Fees Outstanding" value={dashboard ? fmtMoney(dashboard.fees.outstanding) : '—'} hint={dashboard ? `${fmtMoney(dashboard.fees.collected)} collected` : undefined} />}
         </div>
         <div className={cardClass}>
           <h3 className="mb-3 text-sm font-semibold">Quick actions</h3>
@@ -352,6 +353,7 @@ export default function SchoolManagementPage({ section }: { section: SchoolSecti
                     if (res) loadAttendance()
                   }}>{saving ? 'Saving…' : `Save register (${attendance.roster.length})`}</Button>
                   <Button size="sm" variant="outline" onClick={() => setAttMarks(Object.fromEntries(attendance.roster.map((s: Row) => [s.id, { status: 'present', note: '' }]))) }>Mark all present</Button>
+                  <span className="text-xs text-muted-foreground">Guardians of students marked absent are notified automatically when the register is saved.</span>
                 </div>
               )}
             </>
@@ -505,6 +507,7 @@ export default function SchoolManagementPage({ section }: { section: SchoolSecti
             </div>
           </div>
         </div>
+        <SchoolCalendarPanel canManage={canManageAcademics} />
       </div>
     )
   }
@@ -966,6 +969,118 @@ function ReportCardPanel({ students, terms, studentId, setStudentId, termId, set
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+/* ================= School Calendar ================= */
+
+const CALENDAR_TYPES = ['event', 'holiday', 'exam', 'meeting', 'sports', 'other'] as const
+
+function SchoolCalendarPanel({ canManage }: { canManage: boolean }) {
+  const [events, setEvents] = useState<Row[]>([])
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [form, setForm] = useState({ title: '', type: 'event', eventDate: '', endDate: '', startTime: '', endTime: '', location: '', description: '', isPublished: true })
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    try {
+      const d = await request<any>('/api/school/calendar/events')
+      setEvents(d.events || [])
+    } catch (e: any) { setError(e.message) } finally { setLoading(false) }
+  }, [])
+
+  useEffect(() => { void load() }, [load])
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSaving(true); setError(''); setNotice('')
+    try {
+      await request('/api/school/calendar/events', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) })
+      setNotice('Event added to the school calendar.')
+      setForm({ title: '', type: 'event', eventDate: '', endDate: '', startTime: '', endTime: '', location: '', description: '', isPublished: true })
+      await load()
+    } catch (err: any) { setError(err.message) } finally { setSaving(false) }
+  }
+
+  const togglePublish = async (ev: Row) => {
+    try {
+      await request(`/api/school/calendar/events/${ev.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ isPublished: !ev.isPublished }) })
+      await load()
+    } catch (e: any) { setError(e.message) }
+  }
+
+  const remove = async (ev: Row) => {
+    if (!window.confirm(`Delete "${ev.title}"?`)) return
+    try {
+      await request(`/api/school/calendar/events/${ev.id}`, { method: 'DELETE' })
+      await load()
+    } catch (e: any) { setError(e.message) }
+  }
+
+  const typeTone: Record<string, string> = { holiday: 'bg-sky-100 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300', exam: 'bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300', meeting: 'bg-violet-100 text-violet-700 dark:bg-violet-950/50 dark:text-violet-300', sports: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' }
+
+  return (
+    <div className={cardClass}>
+      <div className="mb-3 flex items-center justify-between">
+        <div>
+          <h3 className="flex items-center gap-2 text-sm font-semibold"><CalendarDays className="h-4 w-4" /> School calendar</h3>
+          <p className="text-xs text-muted-foreground">Published events are visible to parents in the parent portal.</p>
+        </div>
+      </div>
+      {error && <Alert msg={error} />}{notice && <Notice msg={notice} />}
+      <div className="grid gap-4 lg:grid-cols-5">
+        {canManage && (
+          <form className="space-y-2 lg:col-span-2" onSubmit={submit}>
+            <Input required placeholder="Event title *" className={inputClass} value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} />
+            <div className="grid grid-cols-2 gap-2">
+              <Select value={form.type} onChange={v => setForm({ ...form, type: v })}>{CALENDAR_TYPES.map(t => <option key={t} value={t} className="capitalize">{t}</option>)}</Select>
+              <Input required type="date" className={inputClass} value={form.eventDate} onChange={e => setForm({ ...form, eventDate: e.target.value })} />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <Input type="date" className={inputClass} value={form.endDate} onChange={e => setForm({ ...form, endDate: e.target.value })} />
+              <Input className={inputClass} placeholder="Location" value={form.location} onChange={e => setForm({ ...form, location: e.target.value })} />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <Input type="time" className={inputClass} value={form.startTime} onChange={e => setForm({ ...form, startTime: e.target.value })} />
+              <Input type="time" className={inputClass} value={form.endTime} onChange={e => setForm({ ...form, endTime: e.target.value })} />
+            </div>
+            <Textarea rows={2} placeholder="Description (optional)" value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} />
+            <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={form.isPublished} onChange={e => setForm({ ...form, isPublished: e.target.checked })} /> Publish to parent portal</label>
+            <Button size="sm" type="submit" disabled={saving}><Plus className="mr-1 h-4 w-4" />{saving ? 'Saving…' : 'Add event'}</Button>
+          </form>
+        )}
+        <div className="lg:col-span-3">
+          {loading ? <p className="py-6 text-center text-sm text-muted-foreground">Loading…</p> : (
+            <ul className="max-h-96 space-y-1 overflow-y-auto text-sm">
+              {events.map(ev => (
+                <li key={ev.id} className="flex items-start justify-between gap-2 rounded-md bg-muted/50 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="font-medium">{ev.title} <span className={`ml-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium capitalize ${typeTone[ev.type] || 'bg-muted text-muted-foreground'}`}>{ev.type}</span></p>
+                    <p className="text-xs text-muted-foreground">
+                      {fmtDate(ev.eventDate)}{ev.endDate && ev.endDate !== ev.eventDate ? ` → ${fmtDate(ev.endDate)}` : ''}
+                      {ev.startTime ? ` · ${String(ev.startTime).slice(0, 5)}` : ''}{ev.endTime ? `–${String(ev.endTime).slice(0, 5)}` : ''}
+                      {ev.location ? ` · ${ev.location}` : ''}
+                    </p>
+                  </div>
+                  {canManage && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button type="button" onClick={() => togglePublish(ev)} className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${ev.isPublished ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' : 'bg-muted text-muted-foreground'}`}>
+                        {ev.isPublished ? 'published' : 'draft'}
+                      </button>
+                      <button type="button" onClick={() => remove(ev)} className="text-muted-foreground hover:text-red-600"><Trash2 className="h-3.5 w-3.5" /></button>
+                    </div>
+                  )}
+                </li>
+              ))}
+              {!events.length && <li className="py-6 text-center text-muted-foreground">No calendar events yet.</li>}
+            </ul>
+          )}
+        </div>
+      </div>
     </div>
   )
 }

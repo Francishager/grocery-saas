@@ -45,7 +45,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const publicPage = isPublicAppearanceRoute(pathname)
-    const appliedTheme = user && !publicPage ? theme : 'light'
+    const parentPage = pathname === '/parent' || pathname.startsWith('/parent/')
+    const appliedTheme = parentPage
+      ? (localStorage.getItem('app-theme:parent') === 'dark' ? 'dark' : 'light')
+      : user && !publicPage ? theme : 'light'
     const root = document.documentElement
     root.classList.toggle('dark', appliedTheme === 'dark')
     root.style.colorScheme = appliedTheme

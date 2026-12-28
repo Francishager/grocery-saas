@@ -29,6 +29,8 @@ const ClinicalSafetyPage = lazy(() => import('@/pages/ClinicalSafetyPage'))
 const HospitalBillingPage = lazy(() => import('@/pages/HospitalBillingPage'))
 const PharmacyManagementPage = lazy(() => import('@/pages/PharmacyManagementPage'))
 const SchoolManagementPage = lazy(() => import('@/pages/SchoolManagementPage'))
+const SchoolCarePage = lazy(() => import('@/pages/SchoolCarePage'))
+const ParentPortalPage = lazy(() => import('@/pages/ParentPortalPage'))
 const StudentAdmissionPage = lazy(() => import('@/pages/StudentAdmissionPage'))
 const ReportsPage = lazy(() => import('@/pages/ReportsPage'))
 const SalesPage = lazy(() => import('@/pages/SalesPage'))
@@ -144,7 +146,7 @@ const PUBLIC_HOSTNAMES = new Set(['jibusales.app', 'www.jibusales.app'])
 const PUBLIC_SITE_ORIGIN = 'https://jibusales.app'
 const APP_ORIGIN = 'https://core.jibusales.app'
 // Paths that belong to the business app and must live on core.jibusales.app.
-const APP_ROUTE_PREFIXES = ['/tenant', '/saas', '/login', '/register', '/forgot-password', '/waiter', '/unauthorized', '/accept-invitation', '/settings/email-verify']
+const APP_ROUTE_PREFIXES = ['/tenant', '/saas', '/login', '/register', '/forgot-password', '/waiter', '/parent', '/unauthorized', '/accept-invitation', '/settings/email-verify']
 
 function isAppPath(pathname: string) {
   return APP_ROUTE_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))
@@ -229,7 +231,7 @@ function SecurityEnrollmentGate({ children }: { children: ReactNode }) {
     return () => window.removeEventListener(SECURITY_SETUP_REQUIRED_EVENT, handleRequired)
   }, [updateUser, user?.role])
 
-  if (location.pathname.startsWith('/waiter/')) return <>{children}</>
+  if (location.pathname.startsWith('/waiter/') || location.pathname.startsWith('/parent')) return <>{children}</>
 
   const shouldCheckSecurity = BUSINESS_SWITCH_SECURITY_ENABLED && (user?.role === 'owner' || Boolean(user?.securitySetupRequired))
   if (!isAuthenticated || !shouldCheckSecurity || isPlatformUser()) return <>{children}</>
@@ -245,7 +247,7 @@ function SecurityEnrollmentGate({ children }: { children: ReactNode }) {
 
 function App() {
   const location = useLocation()
-  const isWaiterRoute = location.pathname.startsWith('/waiter/')
+  const isWaiterRoute = location.pathname.startsWith('/waiter/') || location.pathname.startsWith('/parent')
   const { isAuthenticated, isPlatformUser, user } = useJWTAuth()
   const redirectToApp = useAppHostOnly(location.pathname, location.search, location.hash)
   useEffect(() => {
@@ -282,6 +284,8 @@ function App() {
         <Route path="/waiter/login" element={<WaiterPortalPage />} />
         <Route path="/waiter/orders" element={<WaiterPortalPage />} />
         <Route path="/waiter/*" element={<Navigate to="/waiter/login" replace />} />
+        <Route path="/parent" element={<ParentPortalPage />} />
+        <Route path="/parent/*" element={<ParentPortalPage />} />
         <Route path="/tenant/login" element={<LoginPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/saas/login" element={
@@ -460,13 +464,14 @@ function App() {
           <Route path="pharmacy/batches" element={<FeatureGuard feature="pharmacy_management" permission={['canViewPharmacyBatches', 'canCreatePharmacyBatches']}><PharmacyManagementPage section="batches" /></FeatureGuard>} />
           <Route path="pharmacy/history" element={<FeatureGuard feature="pharmacy_management"><FeatureGuard feature="clinic_management" permission="canViewPharmacyDispenses"><PharmacyManagementPage section="history" /></FeatureGuard></FeatureGuard>} />
           <Route path="school" element={<Navigate to="/tenant/school/overview" replace />} />
-          <Route path="school/overview" element={<FeatureGuard feature="education_management" permission={['canViewSchool', 'canViewSchoolStudents', 'canViewSchoolFees']}><SchoolManagementPage section="overview" /></FeatureGuard>} />
-          <Route path="school/students" element={<FeatureGuard feature="education_management" permission={['canViewSchoolStudents', 'canCreateSchoolStudents', 'canEditSchoolStudents']}><SchoolManagementPage section="students" /></FeatureGuard>} />
-          <Route path="school/students/new" element={<FeatureGuard feature="education_management" permission={['canCreateSchoolStudents']}><StudentAdmissionPage /></FeatureGuard>} />
-          <Route path="school/attendance" element={<FeatureGuard feature="education_management" permission={['canViewSchoolAttendance', 'canCreateSchoolAttendance', 'canEditSchoolAttendance']}><SchoolManagementPage section="attendance" /></FeatureGuard>} />
-          <Route path="school/academics" element={<FeatureGuard feature="education_management" permission={['canViewSchoolAcademics', 'canCreateSchoolAcademics', 'canEditSchoolAcademics', 'canDeleteSchoolAcademics']}><SchoolManagementPage section="academics" /></FeatureGuard>} />
-          <Route path="school/assessments" element={<FeatureGuard feature="education_management" permission={['canViewSchoolAssessments', 'canCreateSchoolAssessments', 'canEditSchoolAssessments', 'canDeleteSchoolAssessments', 'canViewSchoolReports']}><SchoolManagementPage section="assessments" /></FeatureGuard>} />
-          <Route path="school/fees" element={<FeatureGuard feature="education_management" permission={['canViewSchoolFees', 'canCreateSchoolFees', 'canEditSchoolFees', 'canDeleteSchoolFees']}><SchoolManagementPage section="fees" /></FeatureGuard>} />
+          <Route path="school/overview" element={<FeatureGuard feature={['school.students', 'school.attendance', 'school.academics', 'school.assessments', 'school.fees', 'school.wellness', 'school.transport', 'school.pickups', 'school.messages']} permission={['canViewSchool', 'canViewSchoolStudents', 'canViewSchoolFees']}><SchoolManagementPage section="overview" /></FeatureGuard>} />
+          <Route path="school/students" element={<FeatureGuard feature="school.students" permission={['canViewSchoolStudents', 'canCreateSchoolStudents', 'canEditSchoolStudents']}><SchoolManagementPage section="students" /></FeatureGuard>} />
+          <Route path="school/students/new" element={<FeatureGuard feature="school.students" permission={['canCreateSchoolStudents']}><StudentAdmissionPage /></FeatureGuard>} />
+          <Route path="school/attendance" element={<FeatureGuard feature="school.attendance" permission={['canViewSchoolAttendance', 'canCreateSchoolAttendance', 'canEditSchoolAttendance']}><SchoolManagementPage section="attendance" /></FeatureGuard>} />
+          <Route path="school/care" element={<FeatureGuard feature={['school.wellness', 'school.transport', 'school.pickups', 'school.messages']} permission={['canViewSchoolWellness', 'canCreateSchoolWellness', 'canEditSchoolWellness', 'canViewSchoolTransport', 'canCreateSchoolTransport', 'canEditSchoolTransport', 'canDeleteSchoolTransport', 'canViewSchoolPickups', 'canCreateSchoolPickups', 'canEditSchoolPickups', 'canDeleteSchoolPickups', 'canViewSchoolParentMessages', 'canCreateSchoolParentMessages']}><SchoolCarePage /></FeatureGuard>} />
+          <Route path="school/academics" element={<FeatureGuard feature="school.academics" permission={['canViewSchoolAcademics', 'canCreateSchoolAcademics', 'canEditSchoolAcademics', 'canDeleteSchoolAcademics']}><SchoolManagementPage section="academics" /></FeatureGuard>} />
+          <Route path="school/assessments" element={<FeatureGuard feature="school.assessments" permission={['canViewSchoolAssessments', 'canCreateSchoolAssessments', 'canEditSchoolAssessments', 'canDeleteSchoolAssessments', 'canViewSchoolReports']}><SchoolManagementPage section="assessments" /></FeatureGuard>} />
+          <Route path="school/fees" element={<FeatureGuard feature="school.fees" permission={['canViewSchoolFees', 'canCreateSchoolFees', 'canEditSchoolFees', 'canDeleteSchoolFees']}><SchoolManagementPage section="fees" /></FeatureGuard>} />
           <Route path="salon/appointments" element={<FeatureGuard feature="salon_spa" permission={servicePagePermissions('appointments')}><ServiceBusinessPage initialTab="appointments" /></FeatureGuard>} />
           <Route path="salon/stylists" element={<FeatureGuard feature="salon_spa" permission={['canViewSalonStylist', 'canViewSalonAssistant', 'canCreateSalonStylist', 'canCreateSalonAssistant', 'canEditSalonStylist', 'canEditSalonAssistant', 'canDeactivateSalonStylist', 'canDeactivateSalonAssistant']}><SalonStylistsPage /></FeatureGuard>} />
           <Route path="salon/chairs" element={<FeatureGuard feature="salon_spa"><FeatureGuard feature="salon.chair_scheduling" permission="canViewSalonChair"><SalonPage section="chairs" /></FeatureGuard></FeatureGuard>} />

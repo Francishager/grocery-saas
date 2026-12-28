@@ -3,7 +3,7 @@ import { canViewReportItem, GRANULAR_REPORT_PERMISSION_KEYS } from '@/lib/report
 import { Outlet, NavLink, useNavigate, useSearchParams, useLocation } from 'react-router-dom'
 import { Fingerprint, MessageSquare, Trash2 } from 'lucide-react'
 import { trashPermissions } from '@/lib/trashPermissions'
-import { LayoutDashboard, ShoppingCart, Package, TrendingUp, LogOut, Menu, Users, ClipboardList, CreditCard, Building2, Wallet, GitBranch, ChevronDown, ChevronRight, DollarSign, FileText, BarChart3, Settings, Shield, Upload, Clock, Wrench, RotateCcw, Calculator, ArrowRightLeft, Bell, Plug, UtensilsCrossed, Sun, Moon, Gift, Fuel, Factory, Sprout, FileSpreadsheet, Gauge, Truck, TrendingUp as TrendingUpIcon, ClipboardList as ClipboardIcon, BadgeDollarSign, CreditCard as CardIcon, Droplet, ClipboardCheck, UserCog, Tags, Award, Leaf, ShoppingBag, Wrench as WrenchIcon, Receipt, CalendarClock, CalendarDays, Star, Badge, Calendar, Store, Handshake, Table2, Beaker, ChefHat, Wine, Home, Activity, Globe2, Warehouse, GraduationCap, BookOpen, FlaskConical, Syringe, BedDouble, ShieldCheck, ShieldAlert } from 'lucide-react'
+import { LayoutDashboard, ShoppingCart, Package, TrendingUp, LogOut, Menu, Users, ClipboardList, CreditCard, Building2, Wallet, GitBranch, ChevronDown, ChevronRight, DollarSign, FileText, BarChart3, Settings, Shield, Upload, Clock, Wrench, RotateCcw, Calculator, ArrowRightLeft, Bell, Plug, UtensilsCrossed, Sun, Moon, Gift, Fuel, Factory, Sprout, FileSpreadsheet, Gauge, Truck, TrendingUp as TrendingUpIcon, ClipboardList as ClipboardIcon, BadgeDollarSign, CreditCard as CardIcon, Droplet, ClipboardCheck, UserCog, Tags, Award, Leaf, ShoppingBag, Wrench as WrenchIcon, Receipt, CalendarClock, CalendarDays, Star, Badge, Calendar, Store, Handshake, Table2, Beaker, ChefHat, Wine, Home, Activity, Globe2, Warehouse, GraduationCap, BookOpen, FlaskConical, Syringe, BedDouble, ShieldCheck, ShieldAlert, Bus } from 'lucide-react'
 import { useState, useEffect, useRef, type ComponentType } from 'react'
 import { cacheTenantFormattingSettings, cn } from '@/lib/utils'
 import { getApiBaseUrl } from '@/lib/apiConfig'
@@ -115,13 +115,14 @@ const pharmacySubItems = [
 ]
 
 const schoolSubItems = [
-  { to: '/tenant/school/overview', label: 'Overview', icon: LayoutDashboard, feature: 'education_management', permission: ['canViewSchool', 'canViewSchoolStudents', 'canViewSchoolFees'] },
-  { to: '/tenant/school/students', label: 'Students & Guardians', icon: GraduationCap, feature: 'education_management', permission: ['canViewSchoolStudents', 'canCreateSchoolStudents', 'canEditSchoolStudents'] },
-  { to: '/tenant/school/students/new', label: 'New Admission', icon: Users, feature: 'education_management', permission: ['canCreateSchoolStudents'] },
-  { to: '/tenant/school/attendance', label: 'Attendance', icon: ClipboardCheck, feature: 'education_management', permission: ['canViewSchoolAttendance', 'canCreateSchoolAttendance', 'canEditSchoolAttendance'] },
-  { to: '/tenant/school/academics', label: 'Academics', icon: BookOpen, feature: 'education_management', permission: ['canViewSchoolAcademics', 'canCreateSchoolAcademics', 'canEditSchoolAcademics', 'canDeleteSchoolAcademics'] },
-  { to: '/tenant/school/assessments', label: 'Assessments & Reports', icon: FileSpreadsheet, feature: 'education_management', permission: ['canViewSchoolAssessments', 'canCreateSchoolAssessments', 'canEditSchoolAssessments', 'canDeleteSchoolAssessments', 'canViewSchoolReports'] },
-  { to: '/tenant/school/fees', label: 'School Fees', icon: Wallet, feature: 'education_management', permission: ['canViewSchoolFees', 'canCreateSchoolFees', 'canEditSchoolFees', 'canDeleteSchoolFees'] },
+  { to: '/tenant/school/overview', label: 'Overview', icon: LayoutDashboard, feature: ['school.students', 'school.attendance', 'school.academics', 'school.assessments', 'school.fees', 'school.wellness', 'school.transport', 'school.pickups', 'school.messages'], permission: ['canViewSchool', 'canViewSchoolStudents', 'canViewSchoolFees'] },
+  { to: '/tenant/school/students', label: 'Students & Guardians', icon: GraduationCap, feature: 'school.students', permission: ['canViewSchoolStudents', 'canCreateSchoolStudents', 'canEditSchoolStudents'] },
+  { to: '/tenant/school/students/new', label: 'New Admission', icon: Users, feature: 'school.students', permission: ['canCreateSchoolStudents'] },
+  { to: '/tenant/school/attendance', label: 'Attendance', icon: ClipboardCheck, feature: 'school.attendance', permission: ['canViewSchoolAttendance', 'canCreateSchoolAttendance', 'canEditSchoolAttendance'] },
+  { to: '/tenant/school/care', label: 'Care & Transport', icon: Bus, feature: ['school.wellness', 'school.transport', 'school.pickups', 'school.messages'], permission: ['canViewSchoolWellness', 'canCreateSchoolWellness', 'canEditSchoolWellness', 'canViewSchoolTransport', 'canCreateSchoolTransport', 'canEditSchoolTransport', 'canDeleteSchoolTransport', 'canViewSchoolPickups', 'canCreateSchoolPickups', 'canEditSchoolPickups', 'canDeleteSchoolPickups', 'canViewSchoolParentMessages', 'canCreateSchoolParentMessages'] },
+  { to: '/tenant/school/academics', label: 'Academics', icon: BookOpen, feature: 'school.academics', permission: ['canViewSchoolAcademics', 'canCreateSchoolAcademics', 'canEditSchoolAcademics', 'canDeleteSchoolAcademics'] },
+  { to: '/tenant/school/assessments', label: 'Assessments & Reports', icon: FileSpreadsheet, feature: 'school.assessments', permission: ['canViewSchoolAssessments', 'canCreateSchoolAssessments', 'canEditSchoolAssessments', 'canDeleteSchoolAssessments', 'canViewSchoolReports'] },
+  { to: '/tenant/school/fees', label: 'School Fees', icon: Wallet, feature: 'school.fees', permission: ['canViewSchoolFees', 'canCreateSchoolFees', 'canEditSchoolFees', 'canDeleteSchoolFees'] },
 ]
 
 const procurementBuyerItems = [

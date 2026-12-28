@@ -1,19 +1,27 @@
 import { Router } from 'express';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
 import multer from 'multer';
 import PDFDocument from 'pdfkit';
 import { Prisma } from '@prisma/client';
 import prisma from '../src/db.js';
 import { sendMail } from '../mailer.js';
+import { sendSms } from '../src/services/sms/smsService.js';
 import { authenticateToken, requireAnyPermission, requirePermission, requireTenant } from '../middleware/auth.js';
 import { requireTransactionQuota } from '../middleware/transactionQuota.js';
-import { requireFeature } from '../middleware/featureCheck.js';
+import { requireFeature, requireSchoolFeature, requireAnySchoolFeature, SCHOOL_AREA_FEATURES, getTenantFeatures, hasFeatureAccess } from '../middleware/featureCheck.js';
 import { safeCloudinaryId, uploadBufferToCloudinary } from '../src/utils/cloudinaryUpload.js';
+import { getJwtSecret } from '../src/utils/jwtSecret.js';
+import { createRateLimiter } from '../src/middleware/rateLimit.js';
 import { getReceivablesAccountingConfig, postReceivablesJournal } from '../src/services/receivablesAccountingService.js';
 import { ensurePropertyCashLedgerAccount } from '../src/services/propertyAccountingService.js';
 import { syncLinkedTransactionAccountBalance } from '../src/utils/accountingSync.js';
 
 const router = Router();
+// Parent-portal routes live on their own router mounted BEFORE the staff
+// authenticateToken/requireTenant middleware — parents are not tenant users.
+const parentRouter = Router();
 const tenantId = req => req.user.tenantId || req.user.tenant_id || req.user.business_id;
 const id = () => randomUUID();
 const text = value => String(value ?? '').trim();
@@ -94,11 +102,12 @@ const schoolFeeWaiverJournal = async (tx, { tenant, userId, feeId, amount, descr
   });
 };
 
+router.use(parentRouter);
 router.use(authenticateToken, requireTenant, requireFeature('education_management'));
 
 // ---------------------------------------------------------------- image uploads (student/guardian photos)
 const imageUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
-router.post('/uploads/image', requirePermission('canCreateSchoolStudents'), imageUpload.single('file'), async (req, res) => {
+router.post('/uploads/image', requireSchoolFeature('school.students'), requirePermission('canCreateSchoolStudents'), imageUpload.single('file'), async (req, res) => {
   try {
     if (!req.file || !String(req.file.mimetype || '').startsWith('image/')) {
       return res.status(400).json({ error: 'Choose an image file (JPEG, PNG or WebP).' });
@@ -116,14 +125,21 @@ router.post('/uploads/image', requirePermission('canCreateSchoolStudents'), imag
 router.get('/dashboard', requirePermission('canViewSchool'), async (req, res) => {
   try {
     const tenant = tenantId(req);
+    const features = req.tenantFeatures || await getTenantFeatures(tenant);
+    const area = (name) => hasFeatureAccess(features, name);
     const [students, classes, attendance, fees] = await Promise.all([
-      prisma.$queryRaw`SELECT COUNT(*)::int AS count FROM school_students WHERE "tenantId" = ${tenant} AND status = 'active'`,
-      prisma.$queryRaw`SELECT COUNT(*)::int AS count FROM school_classes c WHERE c."tenantId" = ${tenant} AND c."isActive" AND EXISTS (SELECT 1 FROM school_academic_years y WHERE y.id = c."academicYearId" AND y."isCurrent")`,
-      prisma.$queryRaw`SELECT COUNT(*)::int AS marked, COUNT(*) FILTER (WHERE status = 'present')::int AS present, COUNT(*) FILTER (WHERE status = 'absent')::int AS absent FROM school_attendance WHERE "tenantId" = ${tenant} AND "sessionDate" = CURRENT_DATE`,
-      prisma.$queryRaw`SELECT COALESCE(SUM(amount - "paidAmount"), 0)::float AS outstanding, COALESCE(SUM("paidAmount"), 0)::float AS collected FROM school_fees WHERE "tenantId" = ${tenant} AND status IN ('pending', 'partial')`,
+      area('school.students') ? prisma.$queryRaw`SELECT COUNT(*)::int AS count FROM school_students WHERE "tenantId" = ${tenant} AND status = 'active'` : Promise.resolve([{ count: 0 }]),
+      area('school.academics') ? prisma.$queryRaw`SELECT COUNT(*)::int AS count FROM school_classes c WHERE c."tenantId" = ${tenant} AND c."isActive" AND EXISTS (SELECT 1 FROM school_academic_years y WHERE y.id = c."academicYearId" AND y."isCurrent")` : Promise.resolve([{ count: 0 }]),
+      area('school.attendance') ? prisma.$queryRaw`SELECT COUNT(*)::int AS marked, COUNT(*) FILTER (WHERE status = 'present')::int AS present, COUNT(*) FILTER (WHERE status = 'absent')::int AS absent FROM school_attendance WHERE "tenantId" = ${tenant} AND "sessionDate" = CURRENT_DATE` : Promise.resolve([{ marked: 0, present: 0, absent: 0 }]),
+      area('school.fees') ? prisma.$queryRaw`SELECT COALESCE(SUM(amount - "paidAmount"), 0)::float AS outstanding, COALESCE(SUM("paidAmount"), 0)::float AS collected FROM school_fees WHERE "tenantId" = ${tenant} AND status IN ('pending', 'partial')` : Promise.resolve([{ outstanding: 0, collected: 0 }]),
     ]);
     const att = attendance[0] || {};
     res.json({
+      features: {
+        students: area('school.students'), attendance: area('school.attendance'), academics: area('school.academics'),
+        assessments: area('school.assessments'), fees: area('school.fees'), wellness: area('school.wellness'),
+        transport: area('school.transport'), pickups: area('school.pickups'), messages: area('school.messages'),
+      },
       activeStudents: students[0]?.count || 0,
       activeClasses: classes[0]?.count || 0,
       attendanceToday: { marked: att.marked || 0, present: att.present || 0, absent: att.absent || 0 },
@@ -133,7 +149,7 @@ router.get('/dashboard', requirePermission('canViewSchool'), async (req, res) =>
 });
 
 // ---------------------------------------------------------------- reports
-router.get('/reports', requireAnyPermission(['canViewSchoolReports', 'canViewSchoolFees', 'canViewSchoolAttendance', 'canViewSchoolAcademics', 'canViewSchoolAssessments']), async (req, res) => {
+router.get('/reports', requireAnySchoolFeature(['school.students','school.attendance','school.academics','school.assessments','school.fees']), requireAnyPermission(['canViewSchoolReports', 'canViewSchoolFees', 'canViewSchoolAttendance', 'canViewSchoolAcademics', 'canViewSchoolAssessments']), async (req, res) => {
   try {
     const tenant = tenantId(req);
     const from = dateOrNull(req.query.from);
@@ -231,7 +247,7 @@ router.get('/reports', requireAnyPermission(['canViewSchoolReports', 'canViewSch
 });
 
 // ---------------------------------------------------------------- academics
-router.get('/academics', requireAnyPermission(['canViewSchoolAcademics', 'canCreateSchoolAcademics', 'canEditSchoolAcademics', 'canDeleteSchoolAcademics', 'canViewSchoolStudents', 'canViewSchoolAttendance', 'canViewSchoolAssessments', 'canViewSchoolFees']), async (req, res) => {
+router.get('/academics', requireAnySchoolFeature(SCHOOL_AREA_FEATURES.filter((f) => f !== 'school.notifications')), requireAnyPermission(['canViewSchoolAcademics', 'canCreateSchoolAcademics', 'canEditSchoolAcademics', 'canDeleteSchoolAcademics', 'canViewSchoolStudents', 'canViewSchoolAttendance', 'canViewSchoolAssessments', 'canViewSchoolFees']), async (req, res) => {
   try {
     const tenant = tenantId(req);
     const [years, terms, classes, subjects, classSubjects] = await Promise.all([
@@ -247,7 +263,7 @@ router.get('/academics', requireAnyPermission(['canViewSchoolAcademics', 'canCre
 
 // Staff directory for teacher assignment — links class/subject teachers to
 // employee records so payroll and staff attendance stay integrated.
-router.get('/staff', requireAnyPermission(['canViewSchoolAcademics', 'canCreateSchoolAcademics', 'canEditSchoolAcademics', 'canViewSchoolStudents', 'canViewSchoolAttendance', 'canViewSchoolAssessments', 'canViewSchoolFees', 'canViewHR']), async (req, res) => {
+router.get('/staff', requireAnySchoolFeature(SCHOOL_AREA_FEATURES.filter((f) => f !== 'school.notifications')), requireAnyPermission(['canViewSchoolAcademics', 'canCreateSchoolAcademics', 'canEditSchoolAcademics', 'canViewSchoolStudents', 'canViewSchoolAttendance', 'canViewSchoolAssessments', 'canViewSchoolFees', 'canViewHR']), async (req, res) => {
   try {
     const employees = await prisma.employee.findMany({
       where: { tenantId: tenantId(req), status: { in: EMPLOYABLE_STATUSES } },
@@ -259,7 +275,7 @@ router.get('/staff', requireAnyPermission(['canViewSchoolAcademics', 'canCreateS
   } catch (error) { fail(res, error, 'Could not load school staff.'); }
 });
 
-router.post('/academic-years', requireAnyPermission(['canCreateSchoolAcademics']), async (req, res) => {
+router.post('/academic-years', requireSchoolFeature('school.academics'), requireAnyPermission(['canCreateSchoolAcademics']), async (req, res) => {
   const name = text(req.body.name);
   const startDate = dateOrNull(req.body.startDate);
   const endDate = dateOrNull(req.body.endDate);
@@ -274,7 +290,7 @@ router.post('/academic-years', requireAnyPermission(['canCreateSchoolAcademics']
   } catch (error) { fail(res, error, 'Could not create academic year.'); }
 });
 
-router.post('/terms', requireAnyPermission(['canCreateSchoolAcademics']), async (req, res) => {
+router.post('/terms', requireSchoolFeature('school.academics'), requireAnyPermission(['canCreateSchoolAcademics']), async (req, res) => {
   const academicYearId = text(req.body.academicYearId);
   const name = text(req.body.name);
   const startDate = dateOrNull(req.body.startDate);
@@ -293,7 +309,7 @@ router.post('/terms', requireAnyPermission(['canCreateSchoolAcademics']), async 
   } catch (error) { fail(res, error, 'Could not create term.'); }
 });
 
-router.post('/classes', requireAnyPermission(['canCreateSchoolAcademics']), async (req, res) => {
+router.post('/classes', requireSchoolFeature('school.academics'), requireAnyPermission(['canCreateSchoolAcademics']), async (req, res) => {
   const academicYearId = text(req.body.academicYearId);
   const name = text(req.body.name);
   if (!academicYearId || !name) return res.status(400).json({ error: 'Class name and academic year are required.' });
@@ -313,7 +329,7 @@ router.post('/classes', requireAnyPermission(['canCreateSchoolAcademics']), asyn
   } catch (error) { fail(res, error, 'Could not create class.'); }
 });
 
-router.patch('/classes/:id', requireAnyPermission(['canEditSchoolAcademics']), async (req, res) => {
+router.patch('/classes/:id', requireSchoolFeature('school.academics'), requireAnyPermission(['canEditSchoolAcademics']), async (req, res) => {
   try {
     if (req.body.classTeacherEmployeeId !== undefined) {
       const employeeId = text(req.body.classTeacherEmployeeId) || null;
@@ -331,7 +347,7 @@ router.patch('/classes/:id', requireAnyPermission(['canEditSchoolAcademics']), a
   } catch (error) { fail(res, error, 'Could not update class.'); }
 });
 
-router.post('/subjects', requireAnyPermission(['canCreateSchoolAcademics']), async (req, res) => {
+router.post('/subjects', requireSchoolFeature('school.academics'), requireAnyPermission(['canCreateSchoolAcademics']), async (req, res) => {
   const name = text(req.body.name);
   if (!name) return res.status(400).json({ error: 'Subject name is required.' });
   try {
@@ -341,7 +357,7 @@ router.post('/subjects', requireAnyPermission(['canCreateSchoolAcademics']), asy
   } catch (error) { fail(res, error, 'Could not create subject.'); }
 });
 
-router.put('/classes/:id/subjects', requireAnyPermission(['canEditSchoolAcademics']), async (req, res) => {
+router.put('/classes/:id/subjects', requireSchoolFeature('school.academics'), requireAnyPermission(['canEditSchoolAcademics']), async (req, res) => {
   const classId = text(req.params.id);
   const subjects = Array.isArray(req.body.subjects) ? req.body.subjects.slice(0, 100) : [];
   try {
@@ -369,7 +385,90 @@ router.put('/classes/:id/subjects', requireAnyPermission(['canEditSchoolAcademic
 });
 
 // ---------------------------------------------------------------- students & guardians
-router.get('/students', requireAnyPermission(['canViewSchoolStudents', 'canCreateSchoolStudents', 'canEditSchoolStudents']), async (req, res) => {
+// Guardian dedupe: siblings share one guardian record (and one portal account)
+// when email or phone matches an existing guardian in the same tenant.
+const guardianDisplayName = g => text(g.name) || [g.firstName, g.middleName, g.lastName].map(text).filter(Boolean).join(' ').trim() || 'Parent/Guardian';
+
+async function findGuardianMatch(tx, tenant, { email, phone }) {
+  const e = text(email).toLowerCase() || null;
+  const p = text(phone) || null;
+  if (!e && !p) return null;
+  const rows = await tx.$queryRaw`
+    SELECT id, email, phone FROM school_guardians
+    WHERE "tenantId" = ${tenant}
+      AND ((${e}::text IS NOT NULL AND lower(email) = ${e}) OR (${p}::text IS NOT NULL AND phone = ${p}))
+    ORDER BY "createdAt" ASC LIMIT 1`;
+  return rows[0] || null;
+}
+
+async function upsertGuardian(tx, tenant, g) {
+  const email = text(g.email) || null;
+  const phone = text(g.phone) || null;
+  const existing = await findGuardianMatch(tx, tenant, { email, phone });
+  if (existing) {
+    await tx.$executeRaw`UPDATE school_guardians SET
+      email = COALESCE(email, ${email}), phone = COALESCE(phone, ${phone}),
+      "nationalId" = COALESCE("nationalId", ${text(g.nationalId) || null}),
+      "photoUrl" = COALESCE("photoUrl", ${text(g.photoUrl) || null}),
+      "receivesSms" = "receivesSms" OR ${g.receivesSms !== false},
+      "receivesEmail" = "receivesEmail" OR ${g.receivesEmail !== false},
+      "updatedAt" = NOW()
+      WHERE id = ${existing.id}`;
+    return { guardianId: existing.id, email: existing.email || email, matched: true };
+  }
+  const guardianId = id();
+  await tx.$executeRaw`INSERT INTO school_guardians (id, "tenantId", name, relationship, phone, email, "nationalId", "photoUrl", "receivesSms", "receivesEmail")
+    VALUES (${guardianId}, ${tenant}, ${guardianDisplayName(g)}, ${text(g.relationship) || 'parent'}, ${phone}, ${email}, ${text(g.nationalId) || null}, ${text(g.photoUrl) || null}, ${g.receivesSms !== false}, ${g.receivesEmail !== false})`;
+  return { guardianId, email, matched: false };
+}
+
+async function linkGuardianToStudent(tx, tenant, studentId, guardianId, isPrimary) {
+  await tx.$executeRaw`INSERT INTO school_student_guardians (id, "tenantId", "studentId", "guardianId", "isPrimary", "canPayFees")
+    VALUES (${id()}, ${tenant}, ${studentId}, ${guardianId}, ${isPrimary}, TRUE)
+    ON CONFLICT ("studentId", "guardianId") DO UPDATE SET "isPrimary" = school_student_guardians."isPrimary" OR EXCLUDED."isPrimary"`;
+}
+
+// Creates (or resets) a parent portal password on the guardian record and emails
+// the login credentials. Existing portal accounts keep their password.
+async function provisionParentPortal({ guardianId, tenant, email, studentName }) {
+  const [guardian] = await prisma.$queryRaw`SELECT id, "passwordHash" FROM school_guardians WHERE id = ${guardianId} AND "tenantId" = ${tenant}`;
+  if (!guardian || guardian.passwordHash) return { provisioned: false };
+  const tempPassword = `Jibu-${randomInt(100000, 999999)}`;
+  const passwordHash = await bcrypt.hash(tempPassword, 10);
+  await prisma.$executeRaw`UPDATE school_guardians SET "passwordHash" = ${passwordHash}, "portalEnabled" = TRUE, "portalCredentialsSentAt" = NOW(), "updatedAt" = NOW() WHERE id = ${guardianId}`;
+  const [tenantRow] = await prisma.$queryRaw`SELECT name FROM tenants WHERE id = ${tenant}`;
+  const schoolName = tenantRow?.name || 'your school';
+  const portalUrl = `${String(process.env.FRONTEND_URL || '').replace(/\/$/, '')}/parent`;
+  try {
+    await sendMail(email, `Your ${schoolName} parent portal access`,
+      `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#1f2937">
+        <h2>${escapeHtml(schoolName)} — Parent Portal</h2>
+        <p>Hello,</p>
+        <p>A parent portal account has been created for you${studentName ? ` following the registration of <b>${escapeHtml(studentName)}</b>` : ''}.</p>
+        <p>Sign in at <a href="${escapeHtml(portalUrl)}">${escapeHtml(portalUrl)}</a> with:</p>
+        <p><b>Email:</b> ${escapeHtml(email)}<br/><b>Temporary password:</b> <code>${escapeHtml(tempPassword)}</code></p>
+        <p>You can view your child's attendance, transport and pick-up updates, sick bay visits and fee balance, and you will receive SMS/email notifications about your child.</p>
+        <p style="color:#6b7280;font-size:13px">If you did not expect this, please contact the school office.</p>
+      </div>`);
+  } catch (mailError) {
+    console.error('Parent portal credentials email failed:', mailError?.message || mailError);
+  }
+  return { provisioned: true };
+}
+
+async function runPortalJobs(jobs) {
+  let provisioned = 0;
+  for (const job of jobs) {
+    try {
+      const result = await provisionParentPortal(job);
+      if (result.provisioned) provisioned += 1;
+    } catch (error) {
+      console.error('Parent portal provisioning failed:', error?.message || error);
+    }
+  }
+  return provisioned;
+}
+router.get('/students', requireAnySchoolFeature(['school.students','school.attendance','school.academics','school.assessments','school.fees','school.wellness','school.transport','school.pickups','school.messages']), requireAnyPermission(['canViewSchoolStudents', 'canCreateSchoolStudents', 'canEditSchoolStudents']), async (req, res) => {
   try {
     const tenant = tenantId(req);
     const classId = text(req.query.classId);
@@ -392,7 +491,7 @@ router.get('/students', requireAnyPermission(['canViewSchoolStudents', 'canCreat
   } catch (error) { fail(res, error, 'Could not load students.'); }
 });
 
-router.post('/students', requirePermission('canCreateSchoolStudents'), async (req, res) => {
+router.post('/students', requireSchoolFeature('school.students'), requirePermission('canCreateSchoolStudents'), async (req, res) => {
   const firstName = text(req.body.firstName);
   const lastName = text(req.body.lastName);
   const admissionNo = text(req.body.admissionNo);
@@ -402,7 +501,6 @@ router.post('/students', requirePermission('canCreateSchoolStudents'), async (re
     const klass = await prisma.$queryRaw`SELECT id FROM school_classes WHERE id = ${classId} AND "tenantId" = ${tenantId(req)}`;
     if (!klass.length) return res.status(400).json({ error: 'Choose a class belonging to this school.' });
   }
-  const fullName = parts => parts.map(text).filter(Boolean).join(' ').trim();
   const entranceScores = Array.isArray(req.body.entranceScores)
     ? JSON.stringify(req.body.entranceScores.filter(s => text(s?.subject) && s?.score !== undefined && s?.score !== '').map(s => ({ subject: text(s.subject), score: text(s.score), maxScore: text(s.maxScore) || null })).slice(0, 50))
     : (text(req.body.entranceScores) || null);
@@ -416,21 +514,21 @@ router.post('/students', requirePermission('canCreateSchoolStudents'), async (re
   if (legacyGuardian && (text(legacyGuardian.name) || text(legacyGuardian.phone)) && !guardianRows.length) {
     guardianRows.push({ ...legacyGuardian, isPrimary: true });
   }
+  const portalJobs = [];
   try {
     const studentId = id();
     const tenant = tenantId(req);
+    const studentName = `${firstName} ${lastName}`.trim();
     await prisma.$transaction(async tx => {
       await tx.$executeRaw`INSERT INTO school_students (id, "tenantId", "admissionNo", "firstName", "middleName", "lastName", gender, "dateOfBirth", "nationalId", "classId", "enrollmentDate", "studentEmail", address, "previousSchool", "entranceScores", "backgroundInfo", "photoUrl", notes)
         VALUES (${studentId}, ${tenant}, ${admissionNo}, ${firstName}, ${text(req.body.middleName) || null}, ${lastName}, ${text(req.body.gender) || null}, ${dateOrNull(req.body.dateOfBirth) ?? null}, ${text(req.body.nationalId) || null}, ${classId}, ${dateOrNull(req.body.enrollmentDate) ?? null}, ${text(req.body.studentEmail) || null}, ${text(req.body.address) || null}, ${text(req.body.previousSchool) || null}, ${entranceScores}, ${text(req.body.backgroundInfo) || null}, ${text(req.body.photoUrl) || null}, ${text(req.body.notes) || null})`;
       let primaryAssigned = false;
       for (const [index, guardian] of guardianRows.entries()) {
-        const guardianName = text(guardian.name) || fullName([guardian.firstName, guardian.middleName, guardian.lastName]) || `${firstName} ${lastName} guardian`;
-        const guardianId = id();
         const isPrimary = guardian.isPrimary === true || (!primaryAssigned && (index === 0 || guardianRows.length === 1));
         if (isPrimary) primaryAssigned = true;
-        await tx.$executeRaw`INSERT INTO school_guardians (id, "tenantId", name, relationship, phone, email, "nationalId", "photoUrl", "receivesSms", "receivesEmail")
-          VALUES (${guardianId}, ${tenant}, ${guardianName}, ${text(guardian.relationship) || 'parent'}, ${text(guardian.phone) || null}, ${text(guardian.email) || null}, ${text(guardian.nationalId) || null}, ${text(guardian.photoUrl) || null}, ${guardian.receivesSms !== false}, ${guardian.receivesEmail !== false})`;
-        await tx.$executeRaw`INSERT INTO school_student_guardians (id, "tenantId", "studentId", "guardianId", "isPrimary", "canPayFees") VALUES (${id()}, ${tenant}, ${studentId}, ${guardianId}, ${isPrimary}, TRUE)`;
+        const { guardianId, email: guardianEmail } = await upsertGuardian(tx, tenant, guardian);
+        await linkGuardianToStudent(tx, tenant, studentId, guardianId, isPrimary);
+        if (guardian.portalAccess === true && guardianEmail) portalJobs.push({ guardianId, tenant, email: guardianEmail, studentName });
         // Link the guardian's other children already enrolled in this school.
         const linkedIds = Array.isArray(guardian.studentIds) ? guardian.studentIds.map(text).filter(Boolean).slice(0, 50) : [];
         if (linkedIds.length) {
@@ -441,11 +539,12 @@ router.post('/students', requirePermission('canCreateSchoolStudents'), async (re
         }
       }
     });
-    res.status(201).json({ id: studentId, message: 'Student registered.' });
+    const portalAccess = portalJobs.length ? await runPortalJobs(portalJobs) : 0;
+    res.status(201).json({ id: studentId, portalAccess, message: portalAccess ? 'Student registered. Parent portal login details were emailed to the guardian.' : 'Student registered.' });
   } catch (error) { fail(res, error, 'Could not register student. The admission number may already be in use.'); }
 });
 
-router.get('/students/:id', requireAnyPermission(['canViewSchoolStudents', 'canEditSchoolStudents']), async (req, res) => {
+router.get('/students/:id', requireSchoolFeature('school.students'), requireAnyPermission(['canViewSchoolStudents', 'canEditSchoolStudents']), async (req, res) => {
   try {
     const tenant = tenantId(req);
     const [student] = await prisma.$queryRaw`
@@ -459,7 +558,7 @@ router.get('/students/:id', requireAnyPermission(['canViewSchoolStudents', 'canE
   } catch (error) { fail(res, error, 'Could not load student.'); }
 });
 
-router.patch('/students/:id', requirePermission('canEditSchoolStudents'), async (req, res) => {
+router.patch('/students/:id', requireSchoolFeature('school.students'), requirePermission('canEditSchoolStudents'), async (req, res) => {
   const firstName = req.body.firstName === undefined ? undefined : text(req.body.firstName);
   const lastName = req.body.lastName === undefined ? undefined : text(req.body.lastName);
   if (firstName !== undefined && !firstName) return res.status(400).json({ error: 'First name cannot be empty.' });
@@ -493,7 +592,7 @@ router.patch('/students/:id', requirePermission('canEditSchoolStudents'), async 
   } catch (error) { fail(res, error, 'Could not update student.'); }
 });
 
-router.post('/students/:id/status', requireAnyPermission(['canCreateSchoolStudents', 'canEditSchoolStudents']), async (req, res) => {
+router.post('/students/:id/status', requireSchoolFeature('school.students'), requireAnyPermission(['canCreateSchoolStudents', 'canEditSchoolStudents']), async (req, res) => {
   const status = text(req.body.status);
   if (!['active', 'inactive', 'graduated', 'transferred', 'suspended'].includes(status)) return res.status(400).json({ error: 'Choose a valid student status.' });
   try {
@@ -505,7 +604,7 @@ router.post('/students/:id/status', requireAnyPermission(['canCreateSchoolStuden
 
 // Bulk student actions: end-of-year promotion, graduation, transfer, suspension.
 // Used for class allocation at scale — e.g. promote every active student in P5 to P6.
-router.post('/students/bulk-action', requireAnyPermission(['canCreateSchoolStudents', 'canEditSchoolStudents']), async (req, res) => {
+router.post('/students/bulk-action', requireSchoolFeature('school.students'), requireAnyPermission(['canCreateSchoolStudents', 'canEditSchoolStudents']), async (req, res) => {
   const action = text(req.body.action);
   const validActions = { promote: 'active', graduate: 'graduated', transfer: 'transferred', suspend: 'suspended', reactivate: 'active' };
   if (!validActions[action]) return res.status(400).json({ error: 'Choose a valid action: promote, graduate, transfer, suspend or reactivate.' });
@@ -541,26 +640,60 @@ router.post('/students/bulk-action', requireAnyPermission(['canCreateSchoolStude
   } catch (error) { fail(res, error, 'Could not apply student action.'); }
 });
 
-router.post('/students/:id/guardians', requirePermission('canEditSchoolStudents'), async (req, res) => {
+router.post('/students/:id/guardians', requireSchoolFeature('school.students'), requirePermission('canEditSchoolStudents'), async (req, res) => {
   const name = text(req.body.name);
   const phone = text(req.body.phone);
   if (!name && !phone) return res.status(400).json({ error: 'Guardian name or phone is required.' });
+  const portalJobs = [];
   try {
-    const student = await prisma.$queryRaw`SELECT id FROM school_students WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
-    if (!student.length) return res.status(404).json({ error: 'Student not found.' });
-    const guardianId = id();
-    const linkId = id();
+    const tenant = tenantId(req);
+    const [student] = await prisma.$queryRaw`SELECT id, "firstName" || ' ' || "lastName" AS name FROM school_students WHERE id = ${req.params.id} AND "tenantId" = ${tenant}`;
+    if (!student) return res.status(404).json({ error: 'Student not found.' });
+    let linkId = null;
     await prisma.$transaction(async tx => {
-      if (req.body.isPrimary) await tx.$executeRaw`UPDATE school_student_guardians SET "isPrimary" = FALSE WHERE "studentId" = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
-      await tx.$executeRaw`INSERT INTO school_guardians (id, "tenantId", name, relationship, phone, email, "receivesSms", "receivesEmail")
-        VALUES (${guardianId}, ${tenantId(req)}, ${name || 'Guardian'}, ${text(req.body.relationship) || 'guardian'}, ${phone || null}, ${text(req.body.email) || null}, ${req.body.receivesSms !== false}, ${req.body.receivesEmail !== false})`;
-      await tx.$executeRaw`INSERT INTO school_student_guardians (id, "tenantId", "studentId", "guardianId", "isPrimary", "canPayFees") VALUES (${linkId}, ${tenantId(req)}, ${req.params.id}, ${guardianId}, ${Boolean(req.body.isPrimary)}, ${req.body.canPayFees !== false})`;
+      if (req.body.isPrimary) await tx.$executeRaw`UPDATE school_student_guardians SET "isPrimary" = FALSE WHERE "studentId" = ${req.params.id} AND "tenantId" = ${tenant}`;
+      const { guardianId, email: guardianEmail } = await upsertGuardian(tx, tenant, { ...req.body, name: name || 'Guardian', relationship: text(req.body.relationship) || 'guardian' });
+      const inserted = await tx.$queryRaw`INSERT INTO school_student_guardians (id, "tenantId", "studentId", "guardianId", "isPrimary", "canPayFees") VALUES (${id()}, ${tenant}, ${req.params.id}, ${guardianId}, ${Boolean(req.body.isPrimary)}, ${req.body.canPayFees !== false}) ON CONFLICT ("studentId", "guardianId") DO NOTHING RETURNING id`;
+      linkId = inserted[0]?.id || (await tx.$queryRaw`SELECT id FROM school_student_guardians WHERE "studentId" = ${req.params.id} AND "guardianId" = ${guardianId}`)[0]?.id || null;
+      if (req.body.portalAccess === true && guardianEmail) portalJobs.push({ guardianId, tenant, email: guardianEmail, studentName: student.name });
     });
-    res.status(201).json({ id: linkId, message: 'Guardian added.' });
+    const portalAccess = portalJobs.length ? await runPortalJobs(portalJobs) : 0;
+    res.status(201).json({ id: linkId, portalAccess, message: portalAccess ? 'Guardian added. Parent portal login details were emailed.' : 'Guardian added.' });
   } catch (error) { fail(res, error, 'Could not add guardian.'); }
 });
 
-router.delete('/students/:id/guardians/:linkId', requirePermission('canEditSchoolStudents'), async (req, res) => {
+// (Re)send parent portal credentials for an existing guardian — used when the
+// welcome email was missed or the parent lost their temporary password.
+router.post('/guardians/:id/portal-credentials', requireSchoolFeature('school.students'), requirePermission('canEditSchoolStudents'), async (req, res) => {
+  try {
+    const tenant = tenantId(req);
+    const [guardian] = await prisma.$queryRaw`SELECT id, name, email FROM school_guardians WHERE id = ${req.params.id} AND "tenantId" = ${tenant}`;
+    if (!guardian) return res.status(404).json({ error: 'Guardian not found.' });
+    if (!guardian.email) return res.status(400).json({ error: 'This guardian has no email address on record.' });
+    const temp = `Jibu-${randomInt(100000, 999999)}`;
+    const hash = await bcrypt.hash(temp, 10);
+    await prisma.$executeRaw`UPDATE school_guardians SET "passwordHash" = ${hash}, "portalEnabled" = TRUE, "portalCredentialsSentAt" = NOW(), "updatedAt" = NOW() WHERE id = ${guardian.id}`;
+    const [tenantRow] = await prisma.$queryRaw`SELECT name FROM tenants WHERE id = ${tenant}`;
+    const schoolName = tenantRow?.name || 'your school';
+    const portalUrl = `${String(process.env.FRONTEND_URL || '').replace(/\/$/, '')}/parent`;
+    try {
+      await sendMail(guardian.email, `Your ${schoolName} parent portal access`,
+        `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#1f2937">
+          <h2>${escapeHtml(schoolName)} — Parent Portal</h2>
+          <p>Hello ${escapeHtml(guardian.name || '')},</p>
+          <p>Your parent portal password was reset. Sign in at <a href="${escapeHtml(portalUrl)}">${escapeHtml(portalUrl)}</a> with:</p>
+          <p><b>Email:</b> ${escapeHtml(guardian.email)}<br/><b>Temporary password:</b> <code>${escapeHtml(temp)}</code></p>
+          <p style="color:#6b7280;font-size:13px">If you did not request this, please contact the school office.</p>
+        </div>`);
+    } catch (mailError) {
+      console.error('Portal credentials email failed:', mailError?.message || mailError);
+      return res.status(502).json({ error: 'Password was reset but the credentials email could not be sent. Check email configuration.' });
+    }
+    res.json({ message: `New portal credentials sent to ${guardian.email}.` });
+  } catch (error) { fail(res, error, 'Could not send portal credentials.'); }
+});
+
+router.delete('/students/:id/guardians/:linkId', requireSchoolFeature('school.students'), requirePermission('canEditSchoolStudents'), async (req, res) => {
   try {
     const result = await prisma.$executeRaw`DELETE FROM school_student_guardians WHERE id = ${req.params.linkId} AND "studentId" = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
     if (!result) return res.status(404).json({ error: 'Guardian link not found.' });
@@ -569,7 +702,7 @@ router.delete('/students/:id/guardians/:linkId', requirePermission('canEditSchoo
 });
 
 // ---------------------------------------------------------------- attendance
-router.get('/attendance', requireAnyPermission(['canViewSchoolAttendance', 'canCreateSchoolAttendance', 'canEditSchoolAttendance']), async (req, res) => {
+router.get('/attendance', requireSchoolFeature('school.attendance'), requireAnyPermission(['canViewSchoolAttendance', 'canCreateSchoolAttendance', 'canEditSchoolAttendance']), async (req, res) => {
   try {
     const tenant = tenantId(req);
     const classId = text(req.query.classId);
@@ -590,7 +723,7 @@ router.get('/attendance', requireAnyPermission(['canViewSchoolAttendance', 'canC
   } catch (error) { fail(res, error, 'Could not load attendance register.'); }
 });
 
-router.post('/attendance/bulk', requireAnyPermission(['canCreateSchoolAttendance', 'canEditSchoolAttendance']), async (req, res) => {
+router.post('/attendance/bulk', requireSchoolFeature('school.attendance'), requireAnyPermission(['canCreateSchoolAttendance', 'canEditSchoolAttendance']), async (req, res) => {
   const classId = text(req.body.classId);
   const sessionDate = dateOrNull(req.body.date);
   const records = Array.isArray(req.body.records) ? req.body.records.slice(0, 500) : [];
@@ -603,24 +736,52 @@ router.post('/attendance/bulk', requireAnyPermission(['canCreateSchoolAttendance
     ]);
     if (!klass.length) return res.status(404).json({ error: 'Class not found.' });
     const studentIds = new Set(students.map(s => s.id));
+    const incoming = records.filter(r => studentIds.has(text(r.studentId)) && validStatuses.has(text(r.status)));
     const term = await prisma.$queryRaw`SELECT id FROM school_terms WHERE "tenantId" = ${tenantId(req)} AND "isCurrent" LIMIT 1`;
+    const previous = incoming.length
+      ? await prisma.$queryRaw`SELECT "studentId", status FROM school_attendance WHERE "tenantId" = ${tenantId(req)} AND "sessionDate" = ${sessionDate} AND "studentId" IN (${Prisma.join(incoming.map(r => text(r.studentId)))})`
+      : [];
+    const previousStatus = new Map(previous.map(r => [r.studentId, r.status]));
     let saved = 0;
     await prisma.$transaction(async tx => {
-      for (const record of records) {
+      for (const record of incoming) {
         const studentId = text(record.studentId);
         const status = text(record.status);
-        if (!studentIds.has(studentId) || !validStatuses.has(status)) continue;
         await tx.$executeRaw`INSERT INTO school_attendance (id, "tenantId", "studentId", "classId", "sessionDate", "termId", status, note, "markedByUserId")
           VALUES (${id()}, ${tenantId(req)}, ${studentId}, ${classId}, ${sessionDate}, ${term[0]?.id || null}, ${status}, ${text(record.note) || null}, ${req.user.id})
           ON CONFLICT ("studentId", "sessionDate") DO UPDATE SET status = EXCLUDED.status, note = EXCLUDED.note, "classId" = EXCLUDED."classId", "termId" = COALESCE(EXCLUDED."termId", school_attendance."termId"), "markedByUserId" = EXCLUDED."markedByUserId", "updatedAt" = NOW()`;
         saved += 1;
       }
     });
-    res.json({ message: `${saved} attendance record(s) saved.`, saved });
+    // Automatically notify guardians of students newly marked absent (transitions only — re-saving a register does not resend).
+    const sessionDateLabel = sessionDate instanceof Date ? sessionDate.toLocaleDateString('en-GB') : String(sessionDate).slice(0, 10);
+    const newlyAbsent = [...new Set(incoming.filter(r => text(r.status) === 'absent' && previousStatus.get(text(r.studentId)) !== 'absent').map(r => text(r.studentId)))];
+    let noticesSent = 0;
+    let noticesFailed = 0;
+    await Promise.allSettled(newlyAbsent.map(async studentId => {
+      const student = await studentLabel(tenantId(req), studentId);
+      const notified = await notifyStudentGuardians({
+        tenant: tenantId(req), studentId, type: 'attendance',
+        subject: `Absence notice — ${student?.name || 'student'} (${student?.className || 'School'})`,
+        smsBody: `${student?.name || 'Your child'} was marked absent on ${sessionDateLabel}. Please contact the school if this is unexpected.`,
+        html: guardianEmailHtml({
+          schoolName: '', studentName: student?.name || 'student',
+          heading: `Absence notice — ${student?.name || 'student'} was absent`,
+          lines: [`Date: ${sessionDateLabel}`, student?.className ? `Class: ${student.className}` : null, 'Please contact the school office if you believe this is a mistake or to explain the absence.'].filter(Boolean),
+        }),
+        createdBy: req.user.id,
+      });
+      noticesSent += notified.email + notified.sms;
+      noticesFailed += notified.failed;
+    }));
+    res.json({
+      message: `${saved} attendance record(s) saved.${newlyAbsent.length ? ` Absence notices sent for ${newlyAbsent.length} student(s).` : ''}`,
+      saved, absenceNotices: { students: newlyAbsent.length, sent: noticesSent, failed: noticesFailed },
+    });
   } catch (error) { fail(res, error, 'Could not save attendance.'); }
 });
 
-router.get('/attendance/summary', requireAnyPermission(['canViewSchoolAttendance', 'canViewSchoolReports', 'canViewSchoolAssessments']), async (req, res) => {
+router.get('/attendance/summary', requireSchoolFeature('school.attendance'), requireAnyPermission(['canViewSchoolAttendance', 'canViewSchoolReports', 'canViewSchoolAssessments']), async (req, res) => {
   try {
     const tenant = tenantId(req);
     const studentId = text(req.query.studentId);
@@ -633,7 +794,7 @@ router.get('/attendance/summary', requireAnyPermission(['canViewSchoolAttendance
 });
 
 // ---------------------------------------------------------------- assessments & grades
-router.get('/assessments', requireAnyPermission(['canViewSchoolAssessments', 'canCreateSchoolAssessments', 'canEditSchoolAssessments']), async (req, res) => {
+router.get('/assessments', requireSchoolFeature('school.assessments'), requireAnyPermission(['canViewSchoolAssessments', 'canCreateSchoolAssessments', 'canEditSchoolAssessments']), async (req, res) => {
   try {
     const tenant = tenantId(req);
     const classId = text(req.query.classId);
@@ -643,7 +804,7 @@ router.get('/assessments', requireAnyPermission(['canViewSchoolAssessments', 'ca
   } catch (error) { fail(res, error, 'Could not load assessments.'); }
 });
 
-router.post('/assessments', requireAnyPermission(['canCreateSchoolAssessments']), async (req, res) => {
+router.post('/assessments', requireSchoolFeature('school.assessments'), requireAnyPermission(['canCreateSchoolAssessments']), async (req, res) => {
   const classId = text(req.body.classId);
   const name = text(req.body.name);
   const type = ['exam', 'quiz', 'assignment', 'project', 'test'].includes(text(req.body.type)) ? text(req.body.type) : 'exam';
@@ -664,7 +825,7 @@ router.post('/assessments', requireAnyPermission(['canCreateSchoolAssessments'])
   } catch (error) { fail(res, error, 'Could not create assessment.'); }
 });
 
-router.get('/assessments/:id', requireAnyPermission(['canViewSchoolAssessments', 'canCreateSchoolAssessments', 'canEditSchoolAssessments']), async (req, res) => {
+router.get('/assessments/:id', requireSchoolFeature('school.assessments'), requireAnyPermission(['canViewSchoolAssessments', 'canCreateSchoolAssessments', 'canEditSchoolAssessments']), async (req, res) => {
   try {
     const tenant = tenantId(req);
     const [assessment] = await prisma.$queryRaw`SELECT a.*, c.name AS "className", c."academicYearId", s.name AS "subjectName", t.name AS "termName" FROM school_assessments a JOIN school_classes c ON c.id = a."classId" LEFT JOIN school_subjects s ON s.id = a."subjectId" LEFT JOIN school_terms t ON t.id = a."termId" WHERE a.id = ${req.params.id} AND a."tenantId" = ${tenant}`;
@@ -676,7 +837,7 @@ router.get('/assessments/:id', requireAnyPermission(['canViewSchoolAssessments',
   } catch (error) { fail(res, error, 'Could not load assessment.'); }
 });
 
-router.put('/assessments/:id/grades', requireAnyPermission(['canEditSchoolAssessments']), async (req, res) => {
+router.put('/assessments/:id/grades', requireSchoolFeature('school.assessments'), requireAnyPermission(['canEditSchoolAssessments']), async (req, res) => {
   const grades = Array.isArray(req.body.grades) ? req.body.grades.slice(0, 500) : [];
   if (!grades.length) return res.status(400).json({ error: 'At least one grade is required.' });
   try {
@@ -706,14 +867,14 @@ router.put('/assessments/:id/grades', requireAnyPermission(['canEditSchoolAssess
 });
 
 // ---------------------------------------------------------------- fees
-router.get('/fee-items', requireAnyPermission(['canViewSchoolFees', 'canCreateSchoolFees', 'canEditSchoolFees', 'canDeleteSchoolFees']), async (req, res) => {
+router.get('/fee-items', requireSchoolFeature('school.fees'), requireAnyPermission(['canViewSchoolFees', 'canCreateSchoolFees', 'canEditSchoolFees', 'canDeleteSchoolFees']), async (req, res) => {
   try {
     const rows = await prisma.$queryRaw`SELECT f.*, c.name AS "className", t.name AS "termName" FROM school_fee_items f LEFT JOIN school_classes c ON c.id = f."classId" LEFT JOIN school_terms t ON t.id = f."termId" WHERE f."tenantId" = ${tenantId(req)} ORDER BY f.name`;
     res.json({ feeItems: rows });
   } catch (error) { fail(res, error, 'Could not load fee items.'); }
 });
 
-router.post('/fee-items', requireAnyPermission(['canCreateSchoolFees']), async (req, res) => {
+router.post('/fee-items', requireSchoolFeature('school.fees'), requireAnyPermission(['canCreateSchoolFees']), async (req, res) => {
   const name = text(req.body.name);
   const amount = num(req.body.amount);
   if (!name || amount === null || amount < 0) return res.status(400).json({ error: 'Fee item name and a valid amount are required.' });
@@ -724,7 +885,7 @@ router.post('/fee-items', requireAnyPermission(['canCreateSchoolFees']), async (
   } catch (error) { fail(res, error, 'Could not create fee item.'); }
 });
 
-router.patch('/fee-items/:id', requireAnyPermission(['canEditSchoolFees']), async (req, res) => {
+router.patch('/fee-items/:id', requireSchoolFeature('school.fees'), requireAnyPermission(['canEditSchoolFees']), async (req, res) => {
   try {
     const result = await prisma.$executeRaw`UPDATE school_fee_items SET name = COALESCE(${req.body.name === undefined ? null : text(req.body.name) || null}, name), amount = COALESCE(${req.body.amount === undefined ? null : num(req.body.amount)}, amount), "isActive" = COALESCE(${req.body.isActive === undefined ? null : Boolean(req.body.isActive)}, "isActive"), "updatedAt" = NOW() WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
     if (!result) return res.status(404).json({ error: 'Fee item not found.' });
@@ -733,7 +894,7 @@ router.patch('/fee-items/:id', requireAnyPermission(['canEditSchoolFees']), asyn
 });
 
 // Generate fee invoices for active students from the fee structure.
-router.post('/fees/generate', requireAnyPermission(['canCreateSchoolFees']), async (req, res) => {
+router.post('/fees/generate', requireSchoolFeature('school.fees'), requireAnyPermission(['canCreateSchoolFees']), async (req, res) => {
   const termId = text(req.body.termId);
   const classId = text(req.body.classId) || null;
   if (!termId) return res.status(400).json({ error: 'A term is required to generate fees.' });
@@ -762,7 +923,7 @@ router.post('/fees/generate', requireAnyPermission(['canCreateSchoolFees']), asy
   } catch (error) { fail(res, error, 'Could not generate fees.'); }
 });
 
-router.get('/fees', requireAnyPermission(['canViewSchoolFees', 'canCreateSchoolFees', 'canEditSchoolFees', 'canDeleteSchoolFees']), async (req, res) => {
+router.get('/fees', requireSchoolFeature('school.fees'), requireAnyPermission(['canViewSchoolFees', 'canCreateSchoolFees', 'canEditSchoolFees', 'canDeleteSchoolFees']), async (req, res) => {
   try {
     const tenant = tenantId(req);
     const status = text(req.query.status);
@@ -774,7 +935,7 @@ router.get('/fees', requireAnyPermission(['canViewSchoolFees', 'canCreateSchoolF
   } catch (error) { fail(res, error, 'Could not load fees.'); }
 });
 
-router.post('/fees', requireAnyPermission(['canCreateSchoolFees']), async (req, res) => {
+router.post('/fees', requireSchoolFeature('school.fees'), requireAnyPermission(['canCreateSchoolFees']), async (req, res) => {
   const studentId = text(req.body.studentId);
   const description = text(req.body.description);
   const amount = num(req.body.amount);
@@ -792,7 +953,7 @@ router.post('/fees', requireAnyPermission(['canCreateSchoolFees']), async (req, 
   } catch (error) { fail(res, error, 'Could not create fee charge.'); }
 });
 
-router.post('/fees/:id/payments', requireAnyPermission(['canCreateSchoolFees']), requireTransactionQuota, async (req, res) => {
+router.post('/fees/:id/payments', requireSchoolFeature('school.fees'), requireAnyPermission(['canCreateSchoolFees']), requireTransactionQuota, async (req, res) => {
   const amount = num(req.body.amount);
   if (amount === null || amount <= 0) return res.status(400).json({ error: 'A positive payment amount is required.' });
   try {
@@ -859,7 +1020,7 @@ router.post('/fees/:id/payments', requireAnyPermission(['canCreateSchoolFees']),
   } catch (error) { fail(res, error, 'Could not record fee payment.'); }
 });
 
-router.post('/fees/:id/waive', requireAnyPermission(['canEditSchoolFees']), async (req, res) => {
+router.post('/fees/:id/waive', requireSchoolFeature('school.fees'), requireAnyPermission(['canEditSchoolFees']), async (req, res) => {
   const reason = text(req.body.reason);
   try {
     const tenant = tenantId(req);
@@ -878,7 +1039,7 @@ router.post('/fees/:id/waive', requireAnyPermission(['canEditSchoolFees']), asyn
   } catch (error) { fail(res, error, 'Could not waive fee charge.'); }
 });
 
-router.get('/fees/statement/:studentId', requireAnyPermission(['canViewSchoolFees', 'canViewSchoolStudents']), async (req, res) => {
+router.get('/fees/statement/:studentId', requireSchoolFeature('school.fees'), requireAnyPermission(['canViewSchoolFees', 'canViewSchoolStudents']), async (req, res) => {
   try {
     const tenant = tenantId(req);
     const [student] = await prisma.$queryRaw`SELECT s.*, c.name AS "className" FROM school_students s LEFT JOIN school_classes c ON c.id = s."classId" WHERE s.id = ${req.params.studentId} AND s."tenantId" = ${tenant}`;
@@ -892,7 +1053,7 @@ router.get('/fees/statement/:studentId', requireAnyPermission(['canViewSchoolFee
 });
 
 // Official receipt for a recorded fee payment — guardians need proof for MoMo/bank reconciliation.
-router.get('/fees/payments/:paymentId/receipt', requireAnyPermission(['canViewSchoolFees', 'canViewSchoolStudents']), async (req, res) => {
+router.get('/fees/payments/:paymentId/receipt', requireSchoolFeature('school.fees'), requireAnyPermission(['canViewSchoolFees', 'canViewSchoolStudents']), async (req, res) => {
   try {
     const tenant = tenantId(req);
     const [row] = await prisma.$queryRaw`
@@ -1050,13 +1211,13 @@ async function loadReportCardData(tenant, studentId, termId) {
   };
 }
 
-router.get('/students/:id/report-card', requireAnyPermission(['canViewSchoolReports', 'canViewSchoolAssessments', 'canViewSchoolStudents']), async (req, res) => {
+router.get('/students/:id/report-card', requireSchoolFeature('school.assessments'), requireAnyPermission(['canViewSchoolReports', 'canViewSchoolAssessments', 'canViewSchoolStudents']), async (req, res) => {
   try {
     res.json(await loadReportCardData(tenantId(req), req.params.id, text(req.query.termId)));
   } catch (error) { fail(res, error, 'Could not generate report card.'); }
 });
 
-router.get('/students/:id/report-card/pdf', requireAnyPermission(['canViewSchoolReports', 'canViewSchoolAssessments', 'canViewSchoolStudents']), async (req, res) => {
+router.get('/students/:id/report-card/pdf', requireSchoolFeature('school.assessments'), requireAnyPermission(['canViewSchoolReports', 'canViewSchoolAssessments', 'canViewSchoolStudents']), async (req, res) => {
   try {
     const tenant = tenantId(req);
     const data = await loadReportCardData(tenant, req.params.id, text(req.query.termId));
@@ -1130,7 +1291,7 @@ router.get('/students/:id/report-card/pdf', requireAnyPermission(['canViewSchool
 
 // ---------------------------------------------------------------- notifications (Africa-focused)
 // Fee reminders & report-card delivery to guardians over email (SMS-ready channel field).
-router.get('/notifications', requireAnyPermission(['canViewSchoolFees', 'canViewSchoolReports', 'canCreateSchoolFees', 'canEditSchoolFees', 'canDeleteSchoolFees']), async (req, res) => {
+router.get('/notifications', requireSchoolFeature('school.notifications'), requireAnyPermission(['canViewSchoolFees', 'canViewSchoolReports', 'canCreateSchoolFees', 'canEditSchoolFees', 'canDeleteSchoolFees']), async (req, res) => {
   try {
     const rows = await prisma.$queryRaw`SELECT n.*, st."firstName" || ' ' || st."lastName" AS "studentName", g.name AS "guardianName" FROM school_notifications n LEFT JOIN school_students st ON st.id = n."studentId" LEFT JOIN school_guardians g ON g.id = n."guardianId" WHERE n."tenantId" = ${tenantId(req)} ORDER BY n."createdAt" DESC LIMIT 300`;
     res.json({ notifications: rows });
@@ -1151,7 +1312,7 @@ async function guardianContacts(tenant, { classId = null, studentId = null } = {
       AND (g.email IS NOT NULL OR g.phone IS NOT NULL)`;
 }
 
-router.post('/notifications/fee-reminders', requireAnyPermission(['canEditSchoolFees']), requireFeature('school.notifications'), async (req, res) => {
+router.post('/notifications/fee-reminders', requireSchoolFeature('school.fees','school.notifications'), requireAnyPermission(['canEditSchoolFees']), async (req, res) => {
   try {
     const tenant = tenantId(req);
     const classId = text(req.body.classId) || null;
@@ -1194,7 +1355,7 @@ router.post('/notifications/fee-reminders', requireAnyPermission(['canEditSchool
   } catch (error) { fail(res, error, 'Could not send fee reminders.'); }
 });
 
-router.post('/notifications/report-card', requireAnyPermission(['canEditSchoolFees', 'canCreateSchoolAssessments', 'canEditSchoolAssessments']), requireFeature('school.notifications'), async (req, res) => {
+router.post('/notifications/report-card', requireSchoolFeature('school.assessments','school.notifications'), requireAnyPermission(['canEditSchoolFees', 'canCreateSchoolAssessments', 'canEditSchoolAssessments']), async (req, res) => {
   try {
     const tenant = tenantId(req);
     const studentId = text(req.body.studentId);
@@ -1233,6 +1394,877 @@ router.post('/notifications/report-card', requireAnyPermission(['canEditSchoolFe
     }
     res.json({ message: `Report card notifications processed: ${results.sent} sent, ${results.failed} failed, ${results.skipped} skipped.`, ...results });
   } catch (error) { fail(res, error, 'Could not send report card notifications.'); }
+});
+
+// ---------------------------------------------------------------- school care: sick bay, transport, pick-ups
+// Shared guardian notification helper — emails via sendMail and SMS via the
+// SMS orchestrator, logging every attempt into school_notifications.
+async function studentGuardianContacts(tenant, studentId) {
+  return prisma.$queryRaw`
+    SELECT g.id AS "guardianId", g.name AS "guardianName", g.phone, g.email, g."receivesEmail", g."receivesSms"
+    FROM school_guardians g
+    JOIN school_student_guardians sg ON sg."guardianId" = g.id
+    WHERE sg."tenantId" = ${tenant} AND sg."studentId" = ${studentId}`;
+}
+
+async function studentLabel(tenant, studentId) {
+  const [row] = await prisma.$queryRaw`
+    SELECT st."firstName" || ' ' || st."lastName" AS name, st."admissionNo", c.name AS "className"
+    FROM school_students st LEFT JOIN school_classes c ON c.id = st."classId"
+    WHERE st.id = ${studentId} AND st."tenantId" = ${tenant}`;
+  return row || null;
+}
+
+async function notifyStudentGuardians({ tenant, studentId, type, subject, smsBody, html, createdBy }) {
+  // Guardian comms are a separately gated school area — when the tenant's plan
+  // does not include school.notifications, record nothing and send nothing.
+  const features = await getTenantFeatures(tenant);
+  if (!hasFeatureAccess(features, 'school.notifications')) {
+    return { guardians: 0, email: 0, sms: 0, failed: 0, skipped: 0, schoolName: '', disabled: true };
+  }
+  const guardians = await studentGuardianContacts(tenant, studentId);
+  const [tenantRow] = await prisma.$queryRaw`SELECT name FROM tenants WHERE id = ${tenant}`;
+  const schoolName = tenantRow?.name || 'School';
+  const results = { guardians: guardians.length, email: 0, sms: 0, failed: 0, skipped: 0 };
+  for (const guardian of guardians) {
+    if (guardian.email && guardian.receivesEmail !== false) {
+      const notificationId = id();
+      await prisma.$executeRaw`INSERT INTO school_notifications (id, "tenantId", type, "studentId", "guardianId", channel, recipient, subject, status, "createdByUserId") VALUES (${notificationId}, ${tenant}, ${type}, ${studentId}, ${guardian.guardianId}, 'email', ${guardian.email}, ${subject}, 'queued', ${createdBy || null})`;
+      try {
+        await sendMail(guardian.email, subject, html);
+        await prisma.$executeRaw`UPDATE school_notifications SET status = 'sent', "sentAt" = NOW() WHERE id = ${notificationId}`;
+        results.email += 1;
+      } catch (mailError) {
+        await prisma.$executeRaw`UPDATE school_notifications SET status = 'failed', "error" = ${String(mailError?.message || mailError).slice(0, 500)} WHERE id = ${notificationId}`;
+        results.failed += 1;
+      }
+    }
+    if (guardian.phone && guardian.receivesSms !== false) {
+      const notificationId = id();
+      await prisma.$executeRaw`INSERT INTO school_notifications (id, "tenantId", type, "studentId", "guardianId", channel, recipient, subject, status, "createdByUserId") VALUES (${notificationId}, ${tenant}, ${type}, ${studentId}, ${guardian.guardianId}, 'sms', ${guardian.phone}, ${subject}, 'queued', ${createdBy || null})`;
+      try {
+        await sendSms({ tenantId: tenant, to: guardian.phone, body: smsBody, source: 'school', createdBy: createdBy || null });
+        await prisma.$executeRaw`UPDATE school_notifications SET status = 'sent', "sentAt" = NOW() WHERE id = ${notificationId}`;
+        results.sms += 1;
+      } catch (smsError) {
+        await prisma.$executeRaw`UPDATE school_notifications SET status = 'failed', "error" = ${String(smsError?.message || smsError).slice(0, 500)} WHERE id = ${notificationId}`;
+        results.failed += 1;
+      }
+    }
+    if ((!guardian.email || guardian.receivesEmail === false) && (!guardian.phone || guardian.receivesSms === false)) results.skipped += 1;
+  }
+  return { ...results, schoolName };
+}
+
+const guardianEmailHtml = ({ schoolName, studentName, heading, lines }) => `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#1f2937">
+  ${schoolName ? `<h2 style="margin-bottom:4px">${escapeHtml(schoolName)}</h2>` : ''}
+  <p>Dear Parent/Guardian,</p>
+  <p><b>${escapeHtml(heading)}</b> for <b>${escapeHtml(studentName)}</b>.</p>
+  ${lines.map(line => `<p>${escapeHtml(line)}</p>`).join('')}
+  <p style="color:#6b7280;font-size:13px">Sent by ${escapeHtml(schoolName)} via JibuSales.</p>
+</div>`;
+
+// ---- Sick bay / school health room ----
+const WELLNESS_STATUSES = ['in_bay', 'sent_home', 'referred', 'discharged'];
+
+router.get('/wellness', requireSchoolFeature('school.wellness'), requireAnyPermission(['canViewSchoolWellness', 'canCreateSchoolWellness', 'canEditSchoolWellness']), async (req, res) => {
+  try {
+    const tenant = tenantId(req);
+    const { studentId, status, from, to, q } = req.query;
+    const rows = await prisma.$queryRaw`
+      SELECT v.*, st."firstName" || ' ' || st."lastName" AS "studentName", st."admissionNo", c.name AS "className"
+      FROM school_medical_visits v
+      JOIN school_students st ON st.id = v."studentId"
+      LEFT JOIN school_classes c ON c.id = st."classId"
+      WHERE v."tenantId" = ${tenant}
+        AND (${studentId || null}::text IS NULL OR v."studentId" = ${studentId || null})
+        AND (${status || null}::text IS NULL OR v.status = ${status || null})
+        AND (${from || null}::date IS NULL OR v."visitDate" >= ${from || null}::date)
+        AND (${to || null}::date IS NULL OR v."visitDate" <= ${to || null}::date)
+        AND (${q || null}::text IS NULL OR st."firstName" ILIKE ${'%' + (q || '') + '%'} OR st."lastName" ILIKE ${'%' + (q || '') + '%'} OR st."admissionNo" ILIKE ${'%' + (q || '') + '%'})
+      ORDER BY v."visitDate" DESC, v."timeIn" DESC LIMIT 500`;
+    const active = await prisma.$queryRaw`
+      SELECT v.*, st."firstName" || ' ' || st."lastName" AS "studentName", st."admissionNo", c.name AS "className"
+      FROM school_medical_visits v
+      JOIN school_students st ON st.id = v."studentId"
+      LEFT JOIN school_classes c ON c.id = st."classId"
+      WHERE v."tenantId" = ${tenant} AND v.status = 'in_bay'
+      ORDER BY v."timeIn" ASC`;
+    res.json({ visits: rows, active });
+  } catch (error) { fail(res, error, 'Could not load sick bay records.'); }
+});
+
+router.post('/wellness', requireSchoolFeature('school.wellness'), requireAnyPermission(['canCreateSchoolWellness']), async (req, res) => {
+  try {
+    const tenant = tenantId(req);
+    const studentId = text(req.body.studentId);
+    if (!studentId) return res.status(400).json({ error: 'studentId is required.' });
+    const student = await studentLabel(tenant, studentId);
+    if (!student) return res.status(404).json({ error: 'Student not found.' });
+    const visitId = id();
+    const temperature = num(req.body.temperature);
+    await prisma.$executeRaw`INSERT INTO school_medical_visits (id, "tenantId", "studentId", "visitDate", temperature, symptoms, notes, "recordedByUserId")
+      VALUES (${visitId}, ${tenant}, ${studentId}, CURRENT_DATE, ${temperature}, ${text(req.body.symptoms) || null}, ${text(req.body.notes) || null}, ${req.user.id})`;
+    res.status(201).json({ id: visitId, message: `${student.name} checked into the sick bay.` });
+  } catch (error) { fail(res, error, 'Could not record the sick bay visit.'); }
+});
+
+router.patch('/wellness/:id', requireSchoolFeature('school.wellness'), requireAnyPermission(['canEditSchoolWellness']), async (req, res) => {
+  try {
+    const tenant = tenantId(req);
+    const visit = (await prisma.$queryRaw`SELECT * FROM school_medical_visits WHERE id = ${req.params.id} AND "tenantId" = ${tenant}`)[0];
+    if (!visit) return res.status(404).json({ error: 'Visit not found.' });
+    const status = WELLNESS_STATUSES.includes(text(req.body.status)) ? text(req.body.status) : visit.status;
+    const closing = ['sent_home', 'referred', 'discharged'].includes(status) && visit.status === 'in_bay';
+    await prisma.$executeRaw`UPDATE school_medical_visits SET
+      temperature = COALESCE(${num(req.body.temperature)}, temperature),
+      symptoms = COALESCE(${text(req.body.symptoms) || null}, symptoms),
+      diagnosis = COALESCE(${text(req.body.diagnosis) || null}, diagnosis),
+      treatment = COALESCE(${text(req.body.treatment) || null}, treatment),
+      notes = COALESCE(${text(req.body.notes) || null}, notes),
+      status = ${status},
+      "timeOut" = CASE WHEN ${closing} THEN COALESCE("timeOut", NOW()) ELSE "timeOut" END,
+      "updatedAt" = NOW()
+      WHERE id = ${visit.id}`;
+    let notified = null;
+    if (closing && visit.notifyParentOnDischarge && !visit.parentNotifiedAt) {
+      const student = await studentLabel(tenant, visit.studentId);
+      const outcome = status === 'sent_home' ? 'was treated in the sick bay and sent home' : status === 'referred' ? 'was referred for further medical attention' : 'was discharged from the sick bay';
+      const lines = [
+        `Visit date: ${new Date(visit.visitDate).toLocaleDateString('en-GB')}`,
+        visit.symptoms ? `Symptoms noted: ${visit.symptoms}` : null,
+        visit.diagnosis ? `Assessment: ${visit.diagnosis}` : null,
+        visit.treatment ? `Treatment given: ${visit.treatment}` : null,
+        'Please contact the school office if you have questions.',
+      ].filter(Boolean);
+      notified = await notifyStudentGuardians({
+        tenant, studentId: visit.studentId, type: 'wellness',
+        subject: `Sick bay update — ${student?.name || 'student'} (${student?.className || 'School'})`,
+        smsBody: `${student?.name || 'Your child'} ${outcome} at school on ${new Date(visit.visitDate).toLocaleDateString('en-GB')}. Please contact the school office if needed.`,
+        html: guardianEmailHtml({ schoolName: '', studentName: student?.name || 'student', heading: `Sick bay update — ${outcome}`, lines }),
+        createdBy: req.user.id,
+      });
+      await prisma.$executeRaw`UPDATE school_medical_visits SET "parentNotifiedAt" = NOW() WHERE id = ${visit.id}`;
+    }
+    res.json({ message: 'Visit updated.', notified });
+  } catch (error) { fail(res, error, 'Could not update the sick bay visit.'); }
+});
+
+// ---- Transport: vehicles, routes, stops, assignments, trip events ----
+router.get('/transport', requireSchoolFeature('school.transport'), requireAnyPermission(['canViewSchoolTransport', 'canCreateSchoolTransport', 'canEditSchoolTransport', 'canDeleteSchoolTransport', 'canViewSchoolPickups', 'canCreateSchoolPickups', 'canEditSchoolPickups', 'canDeleteSchoolPickups', 'canViewSchoolStudents']), async (req, res) => {
+  try {
+    const tenant = tenantId(req);
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || '')) ? String(req.query.date) : null;
+    const [vehicles, routes, stops, assignments, events, students, staff] = await Promise.all([
+      prisma.$queryRaw`SELECT v.*, ds.name AS "assignedDriverName", ds."photoUrl" AS "assignedDriverPhoto", cs.name AS "assignedConductorName", cs."photoUrl" AS "assignedConductorPhoto"
+        FROM school_transport_vehicles v
+        LEFT JOIN school_transport_staff ds ON ds.id = v."driverId"
+        LEFT JOIN school_transport_staff cs ON cs.id = v."conductorId"
+        WHERE v."tenantId" = ${tenant} ORDER BY v.name`,
+      prisma.$queryRaw`SELECT r.*, v.name AS "vehicleName", v."driverName" AS "vehicleDriverName", v."driverPhone" FROM school_transport_routes r LEFT JOIN school_transport_vehicles v ON v.id = r."vehicleId" WHERE r."tenantId" = ${tenant} ORDER BY r.name`,
+      prisma.$queryRaw`SELECT s.*, r.name AS "routeName" FROM school_transport_stops s JOIN school_transport_routes r ON r.id = s."routeId" WHERE s."tenantId" = ${tenant} ORDER BY r.name, s."sequence", s.name`,
+      prisma.$queryRaw`SELECT a.*, st."firstName" || ' ' || st."lastName" AS "studentName", st."admissionNo", r.name AS "routeName", sp.name AS "stopName" FROM school_transport_assignments a JOIN school_students st ON st.id = a."studentId" JOIN school_transport_routes r ON r.id = a."routeId" LEFT JOIN school_transport_stops sp ON sp.id = a."stopId" WHERE a."tenantId" = ${tenant} ORDER BY st."lastName", st."firstName"`,
+      prisma.$queryRaw`SELECT e.*, st."firstName" || ' ' || st."lastName" AS "studentName", st."admissionNo", r.name AS "routeName", v.name AS "vehicleName",
+          ds.name AS "driverName", ds."photoUrl" AS "driverPhoto", cs.name AS "conductorName", cs."photoUrl" AS "conductorPhoto", v."vehicleType"
+        FROM school_transport_events e JOIN school_students st ON st.id = e."studentId"
+        LEFT JOIN school_transport_routes r ON r.id = e."routeId"
+        LEFT JOIN school_transport_vehicles v ON v.id = e."vehicleId"
+        LEFT JOIN school_transport_staff ds ON ds.id = e."driverId"
+        LEFT JOIN school_transport_staff cs ON cs.id = e."conductorId"
+        WHERE e."tenantId" = ${tenant} AND (${date}::date IS NULL OR e."eventDate" = ${date}::date) ORDER BY e."eventTime" DESC LIMIT 500`,
+      prisma.$queryRaw`SELECT id, "firstName", "lastName", "admissionNo", "classId" FROM school_students WHERE "tenantId" = ${tenant} AND status = 'active' ORDER BY "lastName", "firstName" LIMIT 2000`,
+      prisma.$queryRaw`SELECT * FROM school_transport_staff WHERE "tenantId" = ${tenant} ORDER BY "isActive" DESC, name`,
+    ]);
+    res.json({ vehicles, routes, stops, assignments, events, students, staff });
+  } catch (error) { fail(res, error, 'Could not load transport data.'); }
+});
+
+router.post('/transport/vehicles', requireSchoolFeature('school.transport'), requireAnyPermission(['canCreateSchoolTransport']), async (req, res) => {
+  try {
+    const name = text(req.body.name);
+    if (!name) return res.status(400).json({ error: 'Vehicle name is required.' });
+    const vehicleId = id();
+    const vehicleType = ['bus', 'van', 'minibus', 'car', 'other'].includes(text(req.body.vehicleType)) ? text(req.body.vehicleType) : 'other';
+    await prisma.$executeRaw`INSERT INTO school_transport_vehicles (id, "tenantId", name, "registrationNo", capacity, "vehicleType", "driverName", "driverPhone", "driverId", "conductorId") VALUES (${vehicleId}, ${tenantId(req)}, ${name}, ${text(req.body.registrationNo) || null}, ${num(req.body.capacity)}, ${vehicleType}, ${text(req.body.driverName) || null}, ${text(req.body.driverPhone) || null}, ${text(req.body.driverId) || null}, ${text(req.body.conductorId) || null})`;
+    res.status(201).json({ id: vehicleId });
+  } catch (error) { fail(res, error, 'Could not save the vehicle.'); }
+});
+router.patch('/transport/vehicles/:id', requireSchoolFeature('school.transport'), requireAnyPermission(['canEditSchoolTransport']), async (req, res) => {
+  try {
+    const updated = await prisma.$executeRaw`UPDATE school_transport_vehicles SET name = COALESCE(${text(req.body.name) || null}, name), "registrationNo" = COALESCE(${text(req.body.registrationNo) || null}, "registrationNo"), capacity = COALESCE(${num(req.body.capacity)}, capacity), "driverName" = COALESCE(${text(req.body.driverName) || null}, "driverName"), "driverPhone" = COALESCE(${text(req.body.driverPhone) || null}, "driverPhone"), "driverId" = COALESCE(${text(req.body.driverId) || null}, "driverId"), "conductorId" = COALESCE(${text(req.body.conductorId) || null}, "conductorId"), "vehicleType" = COALESCE(${['bus', 'van', 'minibus', 'car', 'other'].includes(text(req.body.vehicleType)) ? text(req.body.vehicleType) : null}, "vehicleType"), "isActive" = COALESCE(${typeof req.body.isActive === 'boolean' ? req.body.isActive : null}, "isActive"), "updatedAt" = NOW() WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
+    if (!updated) return res.status(404).json({ error: 'Vehicle not found.' });
+    res.json({ message: 'Vehicle updated.' });
+  } catch (error) { fail(res, error, 'Could not update the vehicle.'); }
+});
+
+router.post('/transport/routes', requireSchoolFeature('school.transport'), requireAnyPermission(['canCreateSchoolTransport']), async (req, res) => {
+  try {
+    const name = text(req.body.name);
+    if (!name) return res.status(400).json({ error: 'Route name is required.' });
+    const routeId = id();
+    await prisma.$executeRaw`INSERT INTO school_transport_routes (id, "tenantId", name, "vehicleId", description) VALUES (${routeId}, ${tenantId(req)}, ${name}, ${text(req.body.vehicleId) || null}, ${text(req.body.description) || null})`;
+    res.status(201).json({ id: routeId });
+  } catch (error) { fail(res, error, 'Could not save the route.'); }
+});
+router.patch('/transport/routes/:id', requireSchoolFeature('school.transport'), requireAnyPermission(['canEditSchoolTransport']), async (req, res) => {
+  try {
+    const updated = await prisma.$executeRaw`UPDATE school_transport_routes SET name = COALESCE(${text(req.body.name) || null}, name), "vehicleId" = COALESCE(${text(req.body.vehicleId) || null}, "vehicleId"), description = COALESCE(${text(req.body.description) || null}, description), "isActive" = COALESCE(${typeof req.body.isActive === 'boolean' ? req.body.isActive : null}, "isActive"), "updatedAt" = NOW() WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
+    if (!updated) return res.status(404).json({ error: 'Route not found.' });
+    res.json({ message: 'Route updated.' });
+  } catch (error) { fail(res, error, 'Could not update the route.'); }
+});
+
+router.post('/transport/stops', requireSchoolFeature('school.transport'), requireAnyPermission(['canCreateSchoolTransport']), async (req, res) => {
+  try {
+    const routeId = text(req.body.routeId), name = text(req.body.name);
+    if (!routeId || !name) return res.status(400).json({ error: 'routeId and stop name are required.' });
+    const route = (await prisma.$queryRaw`SELECT id FROM school_transport_routes WHERE id = ${routeId} AND "tenantId" = ${tenantId(req)}`)[0];
+    if (!route) return res.status(404).json({ error: 'Route not found.' });
+    const stopId = id();
+    await prisma.$executeRaw`INSERT INTO school_transport_stops (id, "tenantId", "routeId", name, landmark, "sequence") VALUES (${stopId}, ${tenantId(req)}, ${routeId}, ${name}, ${text(req.body.landmark) || null}, ${num(req.body.sequence) ?? 0})`;
+    res.status(201).json({ id: stopId });
+  } catch (error) { fail(res, error, 'Could not save the stop.'); }
+});
+router.patch('/transport/stops/:id', requireSchoolFeature('school.transport'), requireAnyPermission(['canEditSchoolTransport']), async (req, res) => {
+  try {
+    const updated = await prisma.$executeRaw`UPDATE school_transport_stops SET name = COALESCE(${text(req.body.name) || null}, name), landmark = COALESCE(${text(req.body.landmark) || null}, landmark), "sequence" = COALESCE(${num(req.body.sequence)}, "sequence") WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
+    if (!updated) return res.status(404).json({ error: 'Stop not found.' });
+    res.json({ message: 'Stop updated.' });
+  } catch (error) { fail(res, error, 'Could not update the stop.'); }
+});
+router.delete('/transport/stops/:id', requireSchoolFeature('school.transport'), requireAnyPermission(['canDeleteSchoolTransport']), async (req, res) => {
+  try {
+    await prisma.$executeRaw`DELETE FROM school_transport_stops WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
+    res.json({ message: 'Stop removed.' });
+  } catch (error) { fail(res, error, 'Could not remove the stop.'); }
+});
+
+router.post('/transport/assignments', requireSchoolFeature('school.transport'), requireAnyPermission(['canCreateSchoolTransport']), async (req, res) => {
+  try {
+    const tenant = tenantId(req);
+    const studentId = text(req.body.studentId), routeId = text(req.body.routeId);
+    const direction = ['both', 'pickup', 'dropoff'].includes(text(req.body.direction)) ? text(req.body.direction) : 'both';
+    if (!studentId || !routeId) return res.status(400).json({ error: 'studentId and routeId are required.' });
+    const [student, route, stop] = await Promise.all([
+      prisma.$queryRaw`SELECT id FROM school_students WHERE id = ${studentId} AND "tenantId" = ${tenant}`,
+      prisma.$queryRaw`SELECT id FROM school_transport_routes WHERE id = ${routeId} AND "tenantId" = ${tenant}`,
+      text(req.body.stopId) ? prisma.$queryRaw`SELECT id FROM school_transport_stops WHERE id = ${text(req.body.stopId)} AND "tenantId" = ${tenant}` : Promise.resolve([null]),
+    ]);
+    if (!student.length) return res.status(404).json({ error: 'Student not found.' });
+    if (!route.length) return res.status(404).json({ error: 'Route not found.' });
+    if (text(req.body.stopId) && !stop.length) return res.status(404).json({ error: 'Stop not found.' });
+    const stopIdValue = text(req.body.stopId) || null;
+    const existing = await prisma.$queryRaw`SELECT id FROM school_transport_assignments WHERE "tenantId" = ${tenant} AND "studentId" = ${studentId} AND "routeId" = ${routeId} AND "stopId" IS NOT DISTINCT FROM ${stopIdValue}`;
+    let assignmentId;
+    if (existing.length) {
+      assignmentId = existing[0].id;
+      await prisma.$executeRaw`UPDATE school_transport_assignments SET direction = ${direction}, "isActive" = TRUE, "updatedAt" = NOW() WHERE id = ${assignmentId}`;
+    } else {
+      assignmentId = id();
+      await prisma.$executeRaw`INSERT INTO school_transport_assignments (id, "tenantId", "studentId", "routeId", "stopId", direction) VALUES (${assignmentId}, ${tenant}, ${studentId}, ${routeId}, ${stopIdValue}, ${direction})`;
+    }
+    res.status(201).json({ id: assignmentId });
+  } catch (error) { fail(res, error, 'Could not save the transport assignment.'); }
+});
+router.patch('/transport/assignments/:id', requireSchoolFeature('school.transport'), requireAnyPermission(['canEditSchoolTransport']), async (req, res) => {
+  try {
+    const updated = await prisma.$executeRaw`UPDATE school_transport_assignments SET direction = COALESCE(${['both', 'pickup', 'dropoff'].includes(text(req.body.direction)) ? text(req.body.direction) : null}, direction), "isActive" = COALESCE(${typeof req.body.isActive === 'boolean' ? req.body.isActive : null}, "isActive"), "updatedAt" = NOW() WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
+    if (!updated) return res.status(404).json({ error: 'Assignment not found.' });
+    res.json({ message: 'Assignment updated.' });
+  } catch (error) { fail(res, error, 'Could not update the assignment.'); }
+});
+router.delete('/transport/assignments/:id', requireSchoolFeature('school.transport'), requireAnyPermission(['canDeleteSchoolTransport']), async (req, res) => {
+  try {
+    await prisma.$executeRaw`DELETE FROM school_transport_assignments WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
+    res.json({ message: 'Assignment removed.' });
+  } catch (error) { fail(res, error, 'Could not remove the assignment.'); }
+});
+
+const TRANSPORT_EVENT_LABELS = { picked_up: 'was picked up from school transport', dropped_off: 'was dropped off by school transport', no_show: 'did not board the school transport' };
+
+router.post('/transport/events', requireSchoolFeature('school.transport'), requireAnyPermission(['canCreateSchoolTransport']), async (req, res) => {
+  try {
+    const tenant = tenantId(req);
+    const studentId = text(req.body.studentId);
+    const eventType = text(req.body.eventType);
+    if (!studentId || !TRANSPORT_EVENT_LABELS[eventType]) return res.status(400).json({ error: 'A valid studentId and eventType (picked_up, dropped_off, no_show) are required.' });
+    const student = await studentLabel(tenant, studentId);
+    if (!student) return res.status(404).json({ error: 'Student not found.' });
+    const eventId = id();
+    const eventAt = dateOrNull(req.body.eventAt) || new Date();
+    const routeId = text(req.body.routeId) || null;
+    const vehicleId = text(req.body.vehicleId) || null;
+    const stopName = text(req.body.stopName) || null;
+    const notes = text(req.body.notes) || null;
+    // Resolve driver: explicit pick, else the vehicle's assigned driver; conductor optional.
+    let driverId = text(req.body.driverId) || null;
+    let conductorId = text(req.body.conductorId) || null;
+    if (vehicleId && (!driverId || !conductorId)) {
+      const [veh] = await prisma.$queryRaw`SELECT "driverId", "conductorId" FROM school_transport_vehicles WHERE id = ${vehicleId} AND "tenantId" = ${tenant}`;
+      driverId = driverId || veh?.driverId || null;
+      conductorId = conductorId || veh?.conductorId || null;
+    }
+    for (const staffId of [driverId, conductorId].filter(Boolean)) {
+      const [member] = await prisma.$queryRaw`SELECT id FROM school_transport_staff WHERE id = ${staffId} AND "tenantId" = ${tenant}`;
+      if (!member) return res.status(404).json({ error: 'Driver/conductor not found.' });
+    }
+    await prisma.$executeRaw`INSERT INTO school_transport_events (id, "tenantId", "studentId", "routeId", "vehicleId", "driverId", "conductorId", "eventType", "eventDate", "eventTime", "stopName", notes, "recordedByUserId") VALUES (${eventId}, ${tenant}, ${studentId}, ${routeId}, ${vehicleId}, ${driverId}, ${conductorId}, ${eventType}, ${eventAt.toISOString().slice(0, 10)}::date, ${eventAt}, ${stopName}, ${notes}, ${req.user.id})`;
+    const [routeRow, vehicleRow, driverRow, conductorRow] = await Promise.all([
+      routeId ? prisma.$queryRaw`SELECT name FROM school_transport_routes WHERE id = ${routeId}` : Promise.resolve([null]),
+      vehicleId ? prisma.$queryRaw`SELECT name, "driverName" FROM school_transport_vehicles WHERE id = ${vehicleId}` : Promise.resolve([null]),
+      driverId ? prisma.$queryRaw`SELECT name FROM school_transport_staff WHERE id = ${driverId}` : Promise.resolve([null]),
+      conductorId ? prisma.$queryRaw`SELECT name FROM school_transport_staff WHERE id = ${conductorId}` : Promise.resolve([null]),
+    ]);
+    const when = eventAt.toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const detail = [routeRow?.name ? `Route: ${routeRow.name}` : null, vehicleRow?.name ? `Vehicle: ${vehicleRow.name}` : null, driverRow?.name ? `Driver: ${driverRow.name}` : (vehicleRow?.driverName ? `Driver: ${vehicleRow.driverName}` : null), conductorRow?.name ? `Conductor: ${conductorRow.name}` : null, stopName ? `Stop: ${stopName}` : null].filter(Boolean).join('. ');
+    const notified = await notifyStudentGuardians({
+      tenant, studentId, type: 'transport',
+      subject: `Transport update — ${student.name} (${student.className || 'School'})`,
+      smsBody: `${student.name} ${TRANSPORT_EVENT_LABELS[eventType]} at ${when}.${detail ? ' ' + detail + '.' : ''} ${notes ? 'Note: ' + notes : ''}`.trim(),
+      html: guardianEmailHtml({
+        schoolName: '', studentName: student.name,
+        heading: `Transport update — ${student.name} ${TRANSPORT_EVENT_LABELS[eventType]}`,
+        lines: [`When: ${when}`, detail || null, notes ? `Note: ${notes}` : null, 'Please contact the school office if you have questions.'].filter(Boolean),
+      }),
+      createdBy: req.user.id,
+    });
+    await prisma.$executeRaw`UPDATE school_transport_events SET "notifiedChannels" = ${JSON.stringify({ email: notified.email, sms: notified.sms })} WHERE id = ${eventId}`;
+    res.status(201).json({ id: eventId, notified });
+  } catch (error) { fail(res, error, 'Could not record the transport event.'); }
+});
+
+// ---- Drivers & conductors registry ----
+const TRANSPORT_STAFF_ROLES = ['driver', 'conductor', 'driver_conductor'];
+
+router.post('/transport/staff', requireSchoolFeature('school.transport'), requireAnyPermission(['canCreateSchoolTransport']), async (req, res) => {
+  try {
+    const name = text(req.body.name);
+    if (!name) return res.status(400).json({ error: 'Staff name is required.' });
+    const role = TRANSPORT_STAFF_ROLES.includes(text(req.body.role)) ? text(req.body.role) : 'driver';
+    const staffId = id();
+    await prisma.$executeRaw`INSERT INTO school_transport_staff (id, "tenantId", name, role, phone, email, "licenseNo", "nationalId", notes) VALUES (${staffId}, ${tenantId(req)}, ${name}, ${role}, ${text(req.body.phone) || null}, ${text(req.body.email) || null}, ${text(req.body.licenseNo) || null}, ${text(req.body.nationalId) || null}, ${text(req.body.notes) || null})`;
+    res.status(201).json({ id: staffId });
+  } catch (error) { fail(res, error, 'Could not save the staff member.'); }
+});
+
+router.patch('/transport/staff/:id', requireSchoolFeature('school.transport'), requireAnyPermission(['canEditSchoolTransport']), async (req, res) => {
+  try {
+    const role = TRANSPORT_STAFF_ROLES.includes(text(req.body.role)) ? text(req.body.role) : null;
+    const updated = await prisma.$executeRaw`UPDATE school_transport_staff SET
+      name = COALESCE(${text(req.body.name) || null}, name),
+      role = COALESCE(${role}, role),
+      phone = COALESCE(${text(req.body.phone) || null}, phone),
+      email = COALESCE(${text(req.body.email) || null}, email),
+      "licenseNo" = COALESCE(${text(req.body.licenseNo) || null}, "licenseNo"),
+      "nationalId" = COALESCE(${text(req.body.nationalId) || null}, "nationalId"),
+      notes = COALESCE(${text(req.body.notes) || null}, notes),
+      "isActive" = COALESCE(${typeof req.body.isActive === 'boolean' ? req.body.isActive : null}, "isActive"),
+      "updatedAt" = NOW()
+      WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
+    if (!updated) return res.status(404).json({ error: 'Staff member not found.' });
+    res.json({ message: 'Staff member updated.' });
+  } catch (error) { fail(res, error, 'Could not update the staff member.'); }
+});
+
+router.delete('/transport/staff/:id', requireSchoolFeature('school.transport'), requireAnyPermission(['canDeleteSchoolTransport']), async (req, res) => {
+  try {
+    await prisma.$executeRaw`DELETE FROM school_transport_staff WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
+    res.json({ message: 'Staff member removed.' });
+  } catch (error) { fail(res, error, 'Could not remove the staff member.'); }
+});
+
+router.post('/transport/staff/:id/photo', requireSchoolFeature('school.transport'), requireAnyPermission(['canEditSchoolTransport']), imageUpload.single('file'), async (req, res) => {
+  try {
+    if (!req.file || !String(req.file.mimetype || '').startsWith('image/')) {
+      return res.status(400).json({ error: 'Choose an image file (JPEG, PNG or WebP).' });
+    }
+    const [member] = await prisma.$queryRaw`SELECT id FROM school_transport_staff WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
+    if (!member) return res.status(404).json({ error: 'Staff member not found.' });
+    const result = await uploadBufferToCloudinary(req.file.buffer, {
+      folder: `jibusales/school/${tenantId(req)}/transport`,
+      publicId: `${Date.now()}-${safeCloudinaryId(req.file.originalname)}`,
+      resourceType: 'image',
+    });
+    await prisma.$executeRaw`UPDATE school_transport_staff SET "photoUrl" = ${result.secure_url}, "updatedAt" = NOW() WHERE id = ${req.params.id}`;
+    res.status(201).json({ url: result.secure_url });
+  } catch (error) { fail(res, error, 'Could not upload the photo.'); }
+});
+
+// ---- Authorized pickups & gate events ----
+router.get('/pickups', requireSchoolFeature('school.pickups'), requireAnyPermission(['canViewSchoolPickups', 'canCreateSchoolPickups', 'canEditSchoolPickups', 'canDeleteSchoolPickups', 'canViewSchoolTransport', 'canCreateSchoolTransport', 'canEditSchoolTransport', 'canDeleteSchoolTransport', 'canViewSchoolStudents']), async (req, res) => {
+  try {
+    const tenant = tenantId(req);
+    const [authorized, events, students] = await Promise.all([
+      prisma.$queryRaw`SELECT p.*, st."firstName" || ' ' || st."lastName" AS "studentName", st."admissionNo", c.name AS "className" FROM school_authorized_pickups p JOIN school_students st ON st.id = p."studentId" LEFT JOIN school_classes c ON c.id = st."classId" WHERE p."tenantId" = ${tenant} ORDER BY st."lastName", st."firstName", p."isPrimary" DESC, p.name`,
+      prisma.$queryRaw`SELECT e.*, st."firstName" || ' ' || st."lastName" AS "studentName", st."admissionNo" FROM school_pickup_events e JOIN school_students st ON st.id = e."studentId" WHERE e."tenantId" = ${tenant} ORDER BY e."eventAt" DESC LIMIT 500`,
+      prisma.$queryRaw`SELECT id, "firstName", "lastName", "admissionNo" FROM school_students WHERE "tenantId" = ${tenant} AND status = 'active' ORDER BY "lastName", "firstName" LIMIT 2000`,
+    ]);
+    res.json({ authorized, events, students });
+  } catch (error) { fail(res, error, 'Could not load pick-up data.'); }
+});
+
+router.post('/pickups/authorized', requireSchoolFeature('school.pickups'), requireAnyPermission(['canCreateSchoolPickups']), async (req, res) => {
+  try {
+    const tenant = tenantId(req);
+    const studentId = text(req.body.studentId), name = text(req.body.name);
+    if (!studentId || !name) return res.status(400).json({ error: 'studentId and person name are required.' });
+    const student = (await prisma.$queryRaw`SELECT id FROM school_students WHERE id = ${studentId} AND "tenantId" = ${tenant}`)[0];
+    if (!student) return res.status(404).json({ error: 'Student not found.' });
+    const pickupId = id();
+    await prisma.$executeRaw`INSERT INTO school_authorized_pickups (id, "tenantId", "studentId", name, relationship, phone, "idNumber", "permitNumber", "vehiclePlate", "vehicleType", "isPrimary", notes) VALUES (${pickupId}, ${tenant}, ${studentId}, ${name}, ${text(req.body.relationship) || null}, ${text(req.body.phone) || null}, ${text(req.body.idNumber) || null}, ${text(req.body.permitNumber) || null}, ${text(req.body.vehiclePlate) || null}, ${text(req.body.vehicleType) || null}, ${req.body.isPrimary === true}, ${text(req.body.notes) || null})`;
+    res.status(201).json({ id: pickupId });
+  } catch (error) { fail(res, error, 'Could not save the authorized pickup person.'); }
+});
+router.patch('/pickups/authorized/:id', requireSchoolFeature('school.pickups'), requireAnyPermission(['canEditSchoolPickups']), async (req, res) => {
+  try {
+    const updated = await prisma.$executeRaw`UPDATE school_authorized_pickups SET name = COALESCE(${text(req.body.name) || null}, name), relationship = COALESCE(${text(req.body.relationship) || null}, relationship), phone = COALESCE(${text(req.body.phone) || null}, phone), "idNumber" = COALESCE(${text(req.body.idNumber) || null}, "idNumber"), "permitNumber" = COALESCE(${text(req.body.permitNumber) || null}, "permitNumber"), "vehiclePlate" = COALESCE(${text(req.body.vehiclePlate) || null}, "vehiclePlate"), "vehicleType" = COALESCE(${text(req.body.vehicleType) || null}, "vehicleType"), "isPrimary" = COALESCE(${typeof req.body.isPrimary === 'boolean' ? req.body.isPrimary : null}, "isPrimary"), "isActive" = COALESCE(${typeof req.body.isActive === 'boolean' ? req.body.isActive : null}, "isActive"), notes = COALESCE(${text(req.body.notes) || null}, notes), "updatedAt" = NOW() WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
+    if (!updated) return res.status(404).json({ error: 'Pickup person not found.' });
+    res.json({ message: 'Pickup person updated.' });
+  } catch (error) { fail(res, error, 'Could not update the pickup person.'); }
+});
+router.delete('/pickups/authorized/:id', requireSchoolFeature('school.pickups'), requireAnyPermission(['canDeleteSchoolPickups']), async (req, res) => {
+  try {
+    await prisma.$executeRaw`DELETE FROM school_authorized_pickups WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
+    res.json({ message: 'Pickup person removed.' });
+  } catch (error) { fail(res, error, 'Could not remove the pickup person.'); }
+});
+
+const PICKUP_EVENT_LABELS = { picked_up: 'was picked up from school', dropped_off: 'was dropped off at school' };
+
+router.post('/pickups/events', requireSchoolFeature('school.pickups'), requireAnyPermission(['canCreateSchoolPickups']), async (req, res) => {
+  try {
+    const tenant = tenantId(req);
+    const studentId = text(req.body.studentId);
+    const eventType = text(req.body.eventType);
+    const personName = text(req.body.personName);
+    if (!studentId || !personName || !PICKUP_EVENT_LABELS[eventType]) {
+      return res.status(400).json({ error: 'studentId, personName and eventType (picked_up or dropped_off) are required.' });
+    }
+    const student = await studentLabel(tenant, studentId);
+    if (!student) return res.status(404).json({ error: 'Student not found.' });
+    const pickupPersonId = text(req.body.pickupPersonId) || null;
+    let authorized = false;
+    let matched = null;
+    if (pickupPersonId) {
+      matched = (await prisma.$queryRaw`SELECT * FROM school_authorized_pickups WHERE id = ${pickupPersonId} AND "tenantId" = ${tenant} AND "isActive" = TRUE`)[0];
+      authorized = Boolean(matched);
+    } else {
+      const phone = text(req.body.phone);
+      const candidates = await prisma.$queryRaw`SELECT * FROM school_authorized_pickups WHERE "tenantId" = ${tenant} AND "studentId" = ${studentId} AND "isActive" = TRUE`;
+      matched = candidates.find(p => p.name.trim().toLowerCase() === personName.trim().toLowerCase() && (!phone || !p.phone || p.phone === phone)) || null;
+      authorized = Boolean(matched);
+    }
+    const eventId = id();
+    const eventAt = dateOrNull(req.body.eventAt) || new Date();
+    const relationship = text(req.body.relationship) || matched?.relationship || null;
+    const phone = text(req.body.phone) || matched?.phone || null;
+    const permitNumber = text(req.body.permitNumber) || matched?.permitNumber || null;
+    const vehiclePlate = text(req.body.vehiclePlate) || matched?.vehiclePlate || null;
+    const vehicleType = text(req.body.vehicleType) || matched?.vehicleType || null;
+    const staffName = text(req.body.staffName) || null;
+    const notes = text(req.body.notes) || null;
+    await prisma.$executeRaw`INSERT INTO school_pickup_events (id, "tenantId", "studentId", "pickupPersonId", "personName", relationship, phone, "permitNumber", "vehiclePlate", "vehicleType", "staffName", "eventType", "eventAt", notes, authorized, "recordedByUserId") VALUES (${eventId}, ${tenant}, ${studentId}, ${pickupPersonId || matched?.id || null}, ${personName}, ${relationship}, ${phone}, ${permitNumber}, ${vehiclePlate}, ${vehicleType}, ${staffName}, ${eventType}, ${eventAt}, ${notes}, ${authorized}, ${req.user.id})`;
+    const when = eventAt.toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const vehicleInfo = [vehicleType, vehiclePlate ? `plate ${vehiclePlate}` : null, permitNumber ? `permit ${permitNumber}` : null].filter(Boolean).join(', ');
+    const authNote = authorized ? '' : ' (not on the authorized list — please verify)';
+    const notified = await notifyStudentGuardians({
+      tenant, studentId, type: 'pickup',
+      subject: `Pick-up update — ${student.name} (${student.className || 'School'})`,
+      smsBody: `${student.name} ${PICKUP_EVENT_LABELS[eventType]} by ${personName}${relationship ? ` (${relationship})` : ''} at ${when}.${vehicleInfo ? ' Vehicle: ' + vehicleInfo + '.' : ''}${staffName ? ' Staff: ' + staffName + '.' : ''}${authNote} ${notes ? 'Note: ' + notes : ''}`.trim(),
+      html: guardianEmailHtml({
+        schoolName: '', studentName: student.name,
+        heading: `Pick-up update — ${student.name} ${PICKUP_EVENT_LABELS[eventType]}`,
+        lines: [`Collected/dropped by: ${personName}${relationship ? ` (${relationship})` : ''}`, vehicleInfo ? `Vehicle: ${vehicleInfo}` : null, staffName ? `Accompanying staff: ${staffName}` : null, `When: ${when}`, authNote ? authNote.trim() : null, notes ? `Note: ${notes}` : null, 'Please contact the school office if you have questions.'].filter(Boolean),
+      }),
+      createdBy: req.user.id,
+    });
+    await prisma.$executeRaw`UPDATE school_pickup_events SET "notifiedChannels" = ${JSON.stringify({ email: notified.email, sms: notified.sms })} WHERE id = ${eventId}`;
+    res.status(201).json({ id: eventId, authorized, notified });
+  } catch (error) { fail(res, error, 'Could not record the pick-up event.'); }
+});
+
+// Notify guardians of students marked absent for a session date.
+router.post('/attendance/notify-absent', requireSchoolFeature('school.attendance'), requireAnyPermission(['canCreateSchoolAttendance', 'canEditSchoolAttendance']), async (req, res) => {
+  try {
+    const tenant = tenantId(req);
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body.date || '')) ? String(req.body.date) : null;
+    if (!date) return res.status(400).json({ error: 'A valid date (YYYY-MM-DD) is required.' });
+    const classId = text(req.body.classId) || null;
+    const absent = await prisma.$queryRaw`
+      SELECT a."studentId", st."firstName" || ' ' || st."lastName" AS "studentName", st."admissionNo", c.name AS "className"
+      FROM school_attendance a
+      JOIN school_students st ON st.id = a."studentId"
+      LEFT JOIN school_classes c ON c.id = a."classId"
+      WHERE a."tenantId" = ${tenant} AND a."sessionDate" = ${date}::date AND a.status = 'absent'
+        AND (${classId}::text IS NULL OR a."classId" = ${classId})`;
+    const results = { students: absent.length, guardiansNotified: 0, failed: 0 };
+    for (const record of absent) {
+      try {
+        const notified = await notifyStudentGuardians({
+          tenant, studentId: record.studentId, type: 'attendance',
+          subject: `Absence notice — ${record.studentName} (${record.className || 'School'})`,
+          smsBody: `${record.studentName} was marked absent on ${new Date(date).toLocaleDateString('en-GB')}. Please contact the school if this is unexpected.`,
+          html: guardianEmailHtml({
+            schoolName: '', studentName: record.studentName,
+            heading: `Absence notice — ${record.studentName} was absent`,
+            lines: [`Date: ${new Date(date).toLocaleDateString('en-GB')}`, record.className ? `Class: ${record.className}` : null, 'Please contact the school office if you believe this is a mistake or to explain the absence.'],
+          }),
+          createdBy: req.user.id,
+        });
+        results.guardiansNotified += notified.email + notified.sms;
+        results.failed += notified.failed;
+      } catch (notifyError) {
+        results.failed += 1;
+        console.error('Absent notification failed:', notifyError?.message || notifyError);
+      }
+    }
+    res.json({ message: `Absence notices processed for ${absent.length} student(s): ${results.guardiansNotified} notification(s) sent, ${results.failed} failed.`, ...results });
+  } catch (error) { fail(res, error, 'Could not send absence notices.'); }
+});
+
+// ---------------------------------------------------------------- parent portal
+// Guardians with portal access sign in with email + password (credentials are
+// emailed at student registration). Sessions are JWTs scoped to one guardian.
+const parentLoginLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, max: 30, policyName: 'school-parent-login' });
+
+const parentChildrenQuery = (guardianId, tenant) => prisma.$queryRaw`
+  SELECT st.id, st."admissionNo", st."firstName", st."middleName", st."lastName", st.gender, st."dateOfBirth",
+         st.status AS "studentStatus", c.name AS "className", y.name AS "yearName", sg."isPrimary", sg."canPayFees"
+  FROM school_student_guardians sg
+  JOIN school_students st ON st.id = sg."studentId"
+  LEFT JOIN school_classes c ON c.id = st."classId"
+  LEFT JOIN school_academic_years y ON y.id = c."academicYearId"
+  WHERE sg."guardianId" = ${guardianId} AND sg."tenantId" = ${tenant}
+  ORDER BY sg."isPrimary" DESC, st."lastName", st."firstName"`;
+
+parentRouter.post('/parent/login', parentLoginLimiter, async (req, res) => {
+  try {
+    const email = text(req.body.email).toLowerCase();
+    const password = String(req.body.password || '');
+    const schoolSlug = text(req.body.schoolSlug).toLowerCase() || null;
+    if (!email || !password) return res.status(400).json({ error: 'Email and password are required.' });
+    const candidates = await prisma.$queryRaw`
+      SELECT g.id AS "guardianId", g."tenantId", g.name, g.email, g.phone, g."photoUrl", g."passwordHash",
+             t.name AS "tenantName", t.slug AS "tenantSlug", t.logo AS "tenantLogo"
+      FROM school_guardians g JOIN tenants t ON t.id = g."tenantId"
+      WHERE g."passwordHash" IS NOT NULL AND lower(g.email) = ${email}`;
+    const matchesByKey = new Map();
+    for (const candidate of candidates) {
+      if (schoolSlug && candidate.tenantSlug !== schoolSlug) continue;
+      if (await bcrypt.compare(password, candidate.passwordHash)) {
+        matchesByKey.set(`${candidate.tenantId}:${candidate.guardianId}`, candidate);
+      }
+    }
+    const matches = [...matchesByKey.values()];
+    if (!matches.length) return res.status(401).json({ error: 'Invalid credentials or portal access is not enabled for this email.' });
+    if (matches.length > 1) {
+      return res.status(409).json({
+        error: 'This email is linked to more than one school. Choose your school to continue.',
+        schools: matches.map(m => ({ tenantId: m.tenantId, name: m.tenantName, slug: m.tenantSlug })),
+      });
+    }
+    const match = matches[0];
+    const token = jwt.sign({ type: 'school_parent', guardianId: match.guardianId, tenantId: match.tenantId, email: match.email }, getJwtSecret(), { expiresIn: '7d' });
+    await prisma.$executeRaw`UPDATE school_guardians SET "portalLastLoginAt" = NOW(), "updatedAt" = NOW() WHERE id = ${match.guardianId}`;
+    const children = await parentChildrenQuery(match.guardianId, match.tenantId);
+    res.json({
+      token,
+      guardian: { id: match.guardianId, name: match.name, email: match.email, phone: match.phone, photoUrl: match.photoUrl },
+      tenant: { id: match.tenantId, name: match.tenantName, slug: match.tenantSlug, logo: match.tenantLogo },
+      children,
+    });
+  } catch (error) { fail(res, error, 'Could not sign in to the parent portal.'); }
+});
+
+const requireSchoolParent = async (req, res, next) => {
+  try {
+    const header = String(req.headers.authorization || '');
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    if (!token) return res.status(401).json({ error: 'Parent sign-in required.' });
+    const decoded = jwt.verify(token, getJwtSecret());
+    if (decoded?.type !== 'school_parent' || !decoded.guardianId || !decoded.tenantId) {
+      return res.status(401).json({ error: 'Invalid parent session.' });
+    }
+    const [guardian] = await prisma.$queryRaw`
+      SELECT id, "tenantId", name, email, phone, "photoUrl" FROM school_guardians
+      WHERE id = ${decoded.guardianId} AND "tenantId" = ${decoded.tenantId} AND "passwordHash" IS NOT NULL`;
+    if (!guardian) return res.status(401).json({ error: 'Parent account is no longer active.' });
+    req.schoolParent = { guardianId: guardian.id, tenantId: guardian.tenantId, name: guardian.name, email: guardian.email, phone: guardian.phone, photoUrl: guardian.photoUrl };
+    next();
+  } catch {
+    res.status(401).json({ error: 'Parent session expired. Please sign in again.' });
+  }
+};
+
+// Parent portal respects the same school.* SaaS feature gates as staff routes.
+const parentRequireFeature = (featureName) => async (req, res, next) => {
+  try {
+    const features = await getTenantFeatures(req.schoolParent.tenantId);
+    if (!hasFeatureAccess(features, featureName)) {
+      return res.status(403).json({ error: 'This school feature is not available.' });
+    }
+    next();
+  } catch {
+    res.status(500).json({ error: 'Could not verify feature access.' });
+  }
+};
+
+parentRouter.get('/parent/dashboard', requireSchoolParent, async (req, res) => {
+  try {
+    const { guardianId, tenantId: tenant } = req.schoolParent;
+    const [tenantRow, tenantFeatures] = await Promise.all([
+      prisma.$queryRaw`SELECT name, slug, logo FROM tenants WHERE id = ${tenant}`,
+      getTenantFeatures(tenant),
+    ]);
+    const area = (name) => hasFeatureAccess(tenantFeatures, name);
+    const features = {
+      students: area('school.students'), attendance: area('school.attendance'), academics: area('school.academics'),
+      assessments: area('school.assessments'), fees: area('school.fees'), notifications: area('school.notifications'),
+      wellness: area('school.wellness'), transport: area('school.transport'), pickups: area('school.pickups'), messages: area('school.messages'),
+    };
+    const children = await parentChildrenQuery(guardianId, tenant);
+    const today = new Date().toISOString().slice(0, 10);
+    const since = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+    const result = [];
+    for (const child of children) {
+      const [attendanceTodayRows, attendanceCounts, recentAttendance, transportEvents, pickupEvents, medicalVisits, feeTotals, recentFees] = await Promise.all([
+        features.attendance ? prisma.$queryRaw`SELECT status, note, "sessionDate" FROM school_attendance WHERE "tenantId" = ${tenant} AND "studentId" = ${child.id} AND "sessionDate" = ${today}::date LIMIT 1` : Promise.resolve([]),
+        features.attendance ? prisma.$queryRaw`SELECT status, COUNT(*)::int AS count FROM school_attendance WHERE "tenantId" = ${tenant} AND "studentId" = ${child.id} AND "sessionDate" >= ${since}::date GROUP BY status` : Promise.resolve([]),
+        features.attendance ? prisma.$queryRaw`SELECT "sessionDate", status, note FROM school_attendance WHERE "tenantId" = ${tenant} AND "studentId" = ${child.id} ORDER BY "sessionDate" DESC LIMIT 10` : Promise.resolve([]),
+        features.transport ? prisma.$queryRaw`SELECT e."eventType", e."eventDate", e."eventTime", e."stopName", e.notes, r.name AS "routeName", v.name AS "vehicleName",
+            ds.name AS "driverName", ds."photoUrl" AS "driverPhoto", cs.name AS "conductorName", cs."photoUrl" AS "conductorPhoto", v."vehicleType"
+          FROM school_transport_events e
+          LEFT JOIN school_transport_routes r ON r.id = e."routeId"
+          LEFT JOIN school_transport_vehicles v ON v.id = e."vehicleId"
+          LEFT JOIN school_transport_staff ds ON ds.id = e."driverId"
+          LEFT JOIN school_transport_staff cs ON cs.id = e."conductorId"
+          WHERE e."tenantId" = ${tenant} AND e."studentId" = ${child.id} ORDER BY e."eventTime" DESC LIMIT 15` : Promise.resolve([]),
+        features.pickups ? prisma.$queryRaw`SELECT "eventType", "eventAt", "personName", relationship, phone, "vehiclePlate", "vehicleType", "staffName", notes, authorized FROM school_pickup_events WHERE "tenantId" = ${tenant} AND "studentId" = ${child.id} ORDER BY "eventAt" DESC LIMIT 15` : Promise.resolve([]),
+        features.wellness ? prisma.$queryRaw`SELECT "visitDate", "timeIn", "timeOut", temperature, symptoms, diagnosis, treatment, status FROM school_medical_visits WHERE "tenantId" = ${tenant} AND "studentId" = ${child.id} ORDER BY "visitDate" DESC, "timeIn" DESC LIMIT 10` : Promise.resolve([]),
+        features.fees ? prisma.$queryRaw`SELECT COALESCE(SUM(amount - "paidAmount"), 0)::float AS outstanding, COUNT(*) FILTER (WHERE status = 'pending')::int AS "pendingCount" FROM school_fees WHERE "tenantId" = ${tenant} AND "studentId" = ${child.id} AND status <> 'waived'` : Promise.resolve([{ outstanding: 0, pendingCount: 0 }]),
+        features.fees ? prisma.$queryRaw`SELECT description, amount::float AS amount, "paidAmount"::float AS "paidAmount", status, "dueDate" FROM school_fees WHERE "tenantId" = ${tenant} AND "studentId" = ${child.id} AND status <> 'waived' ORDER BY "createdAt" DESC LIMIT 10` : Promise.resolve([]),
+      ]);
+      result.push({
+        ...child,
+        attendanceToday: attendanceTodayRows[0] || null,
+        attendanceSummary: { since, counts: attendanceCounts, recent: recentAttendance },
+        transportEvents, pickupEvents, medicalVisits,
+        fees: { outstanding: feeTotals[0]?.outstanding || 0, pendingCount: feeTotals[0]?.pendingCount || 0, items: recentFees },
+      });
+    }
+    res.json({
+      guardian: { id: guardianId, name: req.schoolParent.name, email: req.schoolParent.email, phone: req.schoolParent.phone, photoUrl: req.schoolParent.photoUrl },
+      tenant: tenantRow || null,
+      features,
+      children: result,
+    });
+  } catch (error) { fail(res, error, 'Could not load the parent portal.'); }
+});
+
+// ---- Parent profile: password reset & photo ----
+parentRouter.post('/parent/profile/password', requireSchoolParent, async (req, res) => {
+  try {
+    const currentPassword = String(req.body.currentPassword || '');
+    const newPassword = String(req.body.newPassword || '');
+    if (newPassword.length < 8) return res.status(400).json({ error: 'New password must be at least 8 characters.' });
+    const [guardian] = await prisma.$queryRaw`SELECT "passwordHash" FROM school_guardians WHERE id = ${req.schoolParent.guardianId}`;
+    if (!guardian?.passwordHash || !(await bcrypt.compare(currentPassword, guardian.passwordHash))) {
+      return res.status(401).json({ error: 'Current password is incorrect.' });
+    }
+    const hash = await bcrypt.hash(newPassword, 10);
+    await prisma.$executeRaw`UPDATE school_guardians SET "passwordHash" = ${hash}, "updatedAt" = NOW() WHERE id = ${req.schoolParent.guardianId}`;
+    res.json({ message: 'Password updated.' });
+  } catch (error) { fail(res, error, 'Could not update the password.'); }
+});
+
+parentRouter.post('/parent/profile/photo', requireSchoolParent, imageUpload.single('file'), async (req, res) => {
+  try {
+    if (!req.file || !String(req.file.mimetype || '').startsWith('image/')) {
+      return res.status(400).json({ error: 'Choose an image file (JPEG, PNG or WebP).' });
+    }
+    const result = await uploadBufferToCloudinary(req.file.buffer, {
+      folder: `jibusales/school/${req.schoolParent.tenantId}/guardians`,
+      publicId: `${Date.now()}-${safeCloudinaryId(req.file.originalname)}`,
+      resourceType: 'image',
+    });
+    await prisma.$executeRaw`UPDATE school_guardians SET "photoUrl" = ${result.secure_url}, "updatedAt" = NOW() WHERE id = ${req.schoolParent.guardianId}`;
+    res.status(201).json({ url: result.secure_url });
+  } catch (error) { fail(res, error, 'Could not upload the photo.'); }
+});
+
+// ---- Parent notifications feed (outbound notification log + unread messages) ----
+parentRouter.get('/parent/notifications', requireSchoolParent, async (req, res) => {
+  try {
+    const { guardianId, tenantId: tenant } = req.schoolParent;
+    const [notifications, threads] = await Promise.all([
+      prisma.$queryRaw`SELECT n.id, n.type, n.channel, n.status, n."sentAt", n."createdAt", n.subject, st."firstName" || ' ' || st."lastName" AS "studentName"
+        FROM school_notifications n LEFT JOIN school_students st ON st.id = n."studentId"
+        WHERE n."tenantId" = ${tenant} AND n."guardianId" = ${guardianId}
+        ORDER BY n."createdAt" DESC LIMIT 30`,
+      prisma.$queryRaw`SELECT COALESCE(SUM("parentUnreadCount"), 0)::int AS unread FROM school_parent_threads WHERE "tenantId" = ${tenant} AND "guardianId" = ${guardianId}`,
+    ]);
+    res.json({ notifications, unreadMessages: threads[0]?.unread || 0 });
+  } catch (error) { fail(res, error, 'Could not load notifications.'); }
+});
+
+// ---- Parent calendar (published events only) ----
+parentRouter.get('/parent/calendar', requireSchoolParent, parentRequireFeature('school.academics'), async (req, res) => {
+  try {
+    const events = await prisma.$queryRaw`SELECT id, title, description, type, "eventDate", "endDate", "startTime", "endTime", location FROM school_events WHERE "tenantId" = ${req.schoolParent.tenantId} AND "isPublished" = TRUE ORDER BY "eventDate" DESC LIMIT 200`;
+    res.json({ events });
+  } catch (error) { fail(res, error, 'Could not load the school calendar.'); }
+});
+
+// ---- Parent <-> school messaging ----
+const parentThreadFor = async (guardianId, tenant) => {
+  const [thread] = await prisma.$queryRaw`SELECT * FROM school_parent_threads WHERE "tenantId" = ${tenant} AND "guardianId" = ${guardianId}`;
+  return thread || null;
+};
+
+parentRouter.get('/parent/threads', requireSchoolParent, parentRequireFeature('school.messages'), async (req, res) => {
+  try {
+    const threads = await prisma.$queryRaw`SELECT t.*, st."firstName" || ' ' || st."lastName" AS "studentName",
+        (SELECT m.body FROM school_parent_messages m WHERE m."threadId" = t.id ORDER BY m."createdAt" DESC LIMIT 1) AS "lastMessage"
+      FROM school_parent_threads t LEFT JOIN school_students st ON st.id = t."studentId"
+      WHERE t."tenantId" = ${req.schoolParent.tenantId} AND t."guardianId" = ${req.schoolParent.guardianId} ORDER BY t."lastMessageAt" DESC NULLS LAST, t."createdAt" DESC`;
+    res.json({ threads });
+  } catch (error) { fail(res, error, 'Could not load message threads.'); }
+});
+
+parentRouter.post('/parent/threads', requireSchoolParent, parentRequireFeature('school.messages'), async (req, res) => {
+  try {
+    const body = text(req.body.body);
+    if (!body) return res.status(400).json({ error: 'Message text is required.' });
+    const { guardianId, tenantId: tenant } = req.schoolParent;
+    let thread = await parentThreadFor(guardianId, tenant);
+    if (!thread) {
+      const studentId = text(req.body.studentId) || null;
+      const threadId = id();
+      await prisma.$executeRaw`INSERT INTO school_parent_threads (id, "tenantId", "guardianId", "studentId", subject) VALUES (${threadId}, ${tenant}, ${guardianId}, ${studentId}, ${text(req.body.subject) || null})`;
+      thread = { id: threadId };
+    }
+    const messageId = id();
+    await prisma.$executeRaw`INSERT INTO school_parent_messages (id, "tenantId", "threadId", "senderType", "senderId", "senderName", body) VALUES (${messageId}, ${tenant}, ${thread.id}, 'parent', ${guardianId}, ${req.schoolParent.name}, ${body})`;
+    await prisma.$executeRaw`UPDATE school_parent_threads SET "staffUnreadCount" = "staffUnreadCount" + 1, "lastMessageAt" = NOW(), "updatedAt" = NOW() WHERE id = ${thread.id}`;
+    res.status(201).json({ id: messageId, threadId: thread.id });
+  } catch (error) { fail(res, error, 'Could not send the message.'); }
+});
+
+parentRouter.get('/parent/threads/:id/messages', requireSchoolParent, parentRequireFeature('school.messages'), async (req, res) => {
+  try {
+    const thread = await parentThreadFor(req.schoolParent.guardianId, req.schoolParent.tenantId);
+    if (!thread || thread.id !== req.params.id) return res.status(404).json({ error: 'Thread not found.' });
+    const messages = await prisma.$queryRaw`SELECT id, "senderType", "senderName", body, "createdAt", "readAt" FROM school_parent_messages WHERE "threadId" = ${thread.id} ORDER BY "createdAt" ASC LIMIT 500`;
+    await prisma.$executeRaw`UPDATE school_parent_threads SET "parentUnreadCount" = 0, "updatedAt" = NOW() WHERE id = ${thread.id}`;
+    await prisma.$executeRaw`UPDATE school_parent_messages SET "readAt" = NOW() WHERE "threadId" = ${thread.id} AND "senderType" = 'staff' AND "readAt" IS NULL`;
+    res.json({ thread, messages });
+  } catch (error) { fail(res, error, 'Could not load messages.'); }
+});
+
+parentRouter.post('/parent/threads/:id/messages', requireSchoolParent, parentRequireFeature('school.messages'), async (req, res) => {
+  try {
+    const body = text(req.body.body);
+    if (!body) return res.status(400).json({ error: 'Message text is required.' });
+    const thread = await parentThreadFor(req.schoolParent.guardianId, req.schoolParent.tenantId);
+    if (!thread || thread.id !== req.params.id) return res.status(404).json({ error: 'Thread not found.' });
+    const messageId = id();
+    await prisma.$executeRaw`INSERT INTO school_parent_messages (id, "tenantId", "threadId", "senderType", "senderId", "senderName", body) VALUES (${messageId}, ${req.schoolParent.tenantId}, ${thread.id}, 'parent', ${req.schoolParent.guardianId}, ${req.schoolParent.name}, ${body})`;
+    await prisma.$executeRaw`UPDATE school_parent_threads SET "staffUnreadCount" = "staffUnreadCount" + 1, "lastMessageAt" = NOW(), "updatedAt" = NOW() WHERE id = ${thread.id}`;
+    res.status(201).json({ id: messageId });
+  } catch (error) { fail(res, error, 'Could not send the message.'); }
+});
+
+// ---------------------------------------------------------------- school calendar (staff)
+const CAL_EVENT_TYPES = ['event', 'holiday', 'exam', 'meeting', 'sports', 'other'];
+
+router.get('/calendar/events', requireSchoolFeature('school.academics'), requireAnyPermission(['canViewSchoolAcademics', 'canManageSchoolAcademics']), async (req, res) => {
+  try {
+    const events = await prisma.$queryRaw`SELECT e.*, u.fname || ' ' || u.lname AS "createdByName" FROM school_events e LEFT JOIN users u ON u.id = e."createdByUserId" WHERE e."tenantId" = ${tenantId(req)} ORDER BY e."eventDate" DESC, e."startTime" ASC NULLS LAST LIMIT 500`;
+    res.json({ events });
+  } catch (error) { fail(res, error, 'Could not load calendar events.'); }
+});
+
+router.post('/calendar/events', requireSchoolFeature('school.academics'), requireAnyPermission(['canCreateSchoolAcademics', 'canManageSchoolAcademics']), async (req, res) => {
+  try {
+    const title = text(req.body.title);
+    const eventDate = dateOrNull(req.body.eventDate);
+    if (!title || !eventDate) return res.status(400).json({ error: 'Title and event date are required.' });
+    const type = CAL_EVENT_TYPES.includes(text(req.body.type)) ? text(req.body.type) : 'event';
+    const eventId = id();
+    await prisma.$executeRaw`INSERT INTO school_events (id, "tenantId", title, description, type, "eventDate", "endDate", "startTime", "endTime", location, "isPublished", "createdByUserId")
+      VALUES (${eventId}, ${tenantId(req)}, ${title}, ${text(req.body.description) || null}, ${type}, ${eventDate}, ${dateOrNull(req.body.endDate) ?? null}, ${text(req.body.startTime) || null}, ${text(req.body.endTime) || null}, ${text(req.body.location) || null}, ${req.body.isPublished !== false}, ${req.user.id})`;
+    res.status(201).json({ id: eventId });
+  } catch (error) { fail(res, error, 'Could not save the event.'); }
+});
+
+router.patch('/calendar/events/:id', requireSchoolFeature('school.academics'), requireAnyPermission(['canEditSchoolAcademics', 'canManageSchoolAcademics']), async (req, res) => {
+  try {
+    const type = CAL_EVENT_TYPES.includes(text(req.body.type)) ? text(req.body.type) : null;
+    const updated = await prisma.$executeRaw`UPDATE school_events SET
+      title = COALESCE(${text(req.body.title) || null}, title),
+      description = COALESCE(${text(req.body.description) || null}, description),
+      type = COALESCE(${type}, type),
+      "eventDate" = COALESCE(${dateOrNull(req.body.eventDate) ?? null}, "eventDate"),
+      "endDate" = COALESCE(${dateOrNull(req.body.endDate) ?? null}, "endDate"),
+      "startTime" = COALESCE(${text(req.body.startTime) || null}, "startTime"),
+      "endTime" = COALESCE(${text(req.body.endTime) || null}, "endTime"),
+      location = COALESCE(${text(req.body.location) || null}, location),
+      "isPublished" = COALESCE(${typeof req.body.isPublished === 'boolean' ? req.body.isPublished : null}, "isPublished"),
+      "updatedAt" = NOW()
+      WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
+    if (!updated) return res.status(404).json({ error: 'Event not found.' });
+    res.json({ message: 'Event updated.' });
+  } catch (error) { fail(res, error, 'Could not update the event.'); }
+});
+
+router.delete('/calendar/events/:id', requireSchoolFeature('school.academics'), requireAnyPermission(['canDeleteSchoolAcademics', 'canManageSchoolAcademics']), async (req, res) => {
+  try {
+    await prisma.$executeRaw`DELETE FROM school_events WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
+    res.json({ message: 'Event deleted.' });
+  } catch (error) { fail(res, error, 'Could not delete the event.'); }
+});
+
+// ---------------------------------------------------------------- parent messages inbox (staff)
+const staffThreadOr404 = async (req, res) => {
+  const [thread] = await prisma.$queryRaw`SELECT t.*, g.name AS "guardianName", g.email AS "guardianEmail", st."firstName" || ' ' || st."lastName" AS "studentName" FROM school_parent_threads t JOIN school_guardians g ON g.id = t."guardianId" LEFT JOIN school_students st ON st.id = t."studentId" WHERE t.id = ${req.params.id} AND t."tenantId" = ${tenantId(req)}`;
+  if (!thread) { res.status(404).json({ error: 'Thread not found.' }); return null; }
+  return thread;
+};
+
+router.get('/messages/threads', requireSchoolFeature('school.messages'), requireAnyPermission(['canViewSchoolParentMessages', 'canCreateSchoolParentMessages']), async (req, res) => {
+  try {
+    const threads = await prisma.$queryRaw`SELECT t.*, g.name AS "guardianName", g.email AS "guardianEmail", g.phone AS "guardianPhone", st."firstName" || ' ' || st."lastName" AS "studentName",
+        (SELECT m.body FROM school_parent_messages m WHERE m."threadId" = t.id ORDER BY m."createdAt" DESC LIMIT 1) AS "lastMessage",
+        (SELECT m."createdAt" FROM school_parent_messages m WHERE m."threadId" = t.id ORDER BY m."createdAt" DESC LIMIT 1) AS "lastMessageAt"
+      FROM school_parent_threads t JOIN school_guardians g ON g.id = t."guardianId" LEFT JOIN school_students st ON st.id = t."studentId"
+      WHERE t."tenantId" = ${tenantId(req)} ORDER BY t."lastMessageAt" DESC NULLS LAST, t."createdAt" DESC LIMIT 300`;
+    res.json({ threads });
+  } catch (error) { fail(res, error, 'Could not load parent messages.'); }
+});
+
+router.get('/messages/threads/:id/messages', requireSchoolFeature('school.messages'), requireAnyPermission(['canViewSchoolParentMessages', 'canCreateSchoolParentMessages']), async (req, res) => {
+  try {
+    const thread = await staffThreadOr404(req, res);
+    if (!thread) return;
+    const messages = await prisma.$queryRaw`SELECT id, "senderType", "senderName", body, "createdAt", "readAt" FROM school_parent_messages WHERE "threadId" = ${thread.id} ORDER BY "createdAt" ASC LIMIT 500`;
+    await prisma.$executeRaw`UPDATE school_parent_threads SET "staffUnreadCount" = 0, "updatedAt" = NOW() WHERE id = ${thread.id}`;
+    await prisma.$executeRaw`UPDATE school_parent_messages SET "readAt" = NOW() WHERE "threadId" = ${thread.id} AND "senderType" = 'parent' AND "readAt" IS NULL`;
+    res.json({ thread, messages });
+  } catch (error) { fail(res, error, 'Could not load messages.'); }
+});
+
+router.post('/messages/threads/:id/messages', requireSchoolFeature('school.messages'), requireAnyPermission(['canCreateSchoolParentMessages']), async (req, res) => {
+  try {
+    const body = text(req.body.body);
+    if (!body) return res.status(400).json({ error: 'Message text is required.' });
+    const thread = await staffThreadOr404(req, res);
+    if (!thread) return;
+    const senderName = [req.user.fname, req.user.lname].map(text).filter(Boolean).join(' ') || req.user.email || 'School staff';
+    const messageId = id();
+    await prisma.$executeRaw`INSERT INTO school_parent_messages (id, "tenantId", "threadId", "senderType", "senderId", "senderName", body) VALUES (${messageId}, ${tenantId(req)}, ${thread.id}, 'staff', ${req.user.id}, ${senderName}, ${body})`;
+    await prisma.$executeRaw`UPDATE school_parent_threads SET "parentUnreadCount" = "parentUnreadCount" + 1, "lastMessageAt" = NOW(), "updatedAt" = NOW() WHERE id = ${thread.id}`;
+    res.status(201).json({ id: messageId });
+  } catch (error) { fail(res, error, 'Could not send the reply.'); }
 });
 
 function escapeHtml(value) {

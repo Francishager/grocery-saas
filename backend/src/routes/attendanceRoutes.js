@@ -21,6 +21,13 @@ const requireHRPermission = (permissionCode) => async (req, res, next) => {
   if (await hrPermissionService.hasPermission(tenantId, req.user.id, permissionCode)) return next();
   return res.status(403).json({ success: false, message: 'Permission denied', required: permissionCode });
 };
+const requireHRAnyPermission = (...codes) => async (req, res, next) => {
+  const tenantId = req.tenant?.id || req.user?.tenantId || req.user?.tenant_id;
+  for (const code of codes) {
+    if (await hrPermissionService.hasPermission(tenantId, req.user.id, code)) return next();
+  }
+  return res.status(403).json({ success: false, message: 'Permission denied', required: codes.join(' or ') });
+};
 const requireAttendanceRecordPermission = async (req, res, next) => {
   const tenantId = req.tenant?.id || req.user?.tenantId || req.user?.tenant_id;
   const canRecordAnyone = await hrPermissionService.hasPermission(tenantId, req.user.id, 'ATTENDANCE_RECORD');
@@ -108,6 +115,41 @@ router.post('/attendance/checkout', requireAttendanceRecordPermission, async (re
 
     const record = await attendanceService.checkOut(tenantId, await attendanceEmployeeId(req, employeeId), location, req.user.id, coordinates);
     res.json({ success: true, data: record, message: 'Check-out recorded' });
+  } catch (error) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+});
+
+// QR badge directory for HR users printing employee check-in/out codes.
+// Returns only the minimal identity fields needed to render a badge.
+router.get('/attendance/qr-options', requireHRAnyPermission('ATTENDANCE_VIEW', 'ATTENDANCE_CONFIG', 'HR_EMPLOYEE_VIEW'), async (req, res) => {
+  try {
+    const employees = await prisma.employee.findMany({
+      where: { tenantId: req.tenant.id, status: { not: 'terminated' } },
+      select: { id: true, firstName: true, lastName: true, employeeNumber: true, branchId: true },
+      orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }],
+    });
+    res.set('Cache-Control', 'no-store');
+    res.json({ success: true, data: employees });
+  } catch (error) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+});
+
+// QR badge payload for one employee. The QR encodes a deep link to the
+// attendance check page; the page offers check-in or check-out based on
+// the employee's current status, so one code serves both actions.
+router.get('/attendance/qr/:employeeId', requireHRAnyPermission('ATTENDANCE_VIEW', 'ATTENDANCE_CONFIG', 'HR_EMPLOYEE_VIEW'), async (req, res) => {
+  try {
+    const employee = await prisma.employee.findFirst({
+      where: { id: req.params.employeeId, tenantId: req.tenant.id, status: { not: 'terminated' } },
+      select: { id: true, firstName: true, lastName: true, employeeNumber: true },
+    });
+    if (!employee) return res.status(404).json({ success: false, message: 'Employee not found' });
+    const origin = (process.env.FRONTEND_ORIGIN || process.env.FRONTEND_URL || 'https://core.jibusales.app').replace(/\/$/, '');
+    const url = `${origin}/tenant/hr/attendance/check?employee=${encodeURIComponent(employee.id)}`;
+    res.set('Cache-Control', 'no-store');
+    res.json({ success: true, data: { employee, url } });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
   }

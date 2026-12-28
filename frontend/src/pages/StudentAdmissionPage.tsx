@@ -35,11 +35,11 @@ type ScoreRow = { subject: string; score: string; maxScore: string }
 type GuardianForm = {
   enabled: boolean; firstName: string; middleName: string; lastName: string
   nationalId: string; relationship: string; phone: string; email: string
-  photoUrl: string; photoName: string; studentIds: string[]
+  photoUrl: string; photoName: string; studentIds: string[]; portalAccess: boolean
 }
 const emptyGuardian = (relationship: string, isPrimary: boolean): GuardianForm => ({
   enabled: isPrimary, firstName: '', middleName: '', lastName: '', nationalId: '',
-  relationship, phone: '', email: '', photoUrl: '', photoName: '', studentIds: [],
+  relationship, phone: '', email: '', photoUrl: '', photoName: '', studentIds: [], portalAccess: true,
 })
 
 function PhotoPicker({ label, value, name, uploading, onPick }: { label: string; value: string; name: string; uploading: boolean; onPick: (file: File) => void }) {
@@ -95,6 +95,13 @@ function GuardianCard({ title, guardian, students, onChange, onRemove, required,
           </Field>
           <PhotoPicker label="Photo" value={guardian.photoUrl} name={guardian.photoName} uploading={uploading} onPick={onPickPhoto} />
         </div>
+        <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border bg-muted/30 p-3 text-sm">
+          <input type="checkbox" className="mt-0.5" checked={guardian.portalAccess} onChange={e => onChange({ portalAccess: e.target.checked })} />
+          <span>
+            <span className="font-medium">Create parent portal account</span>
+            <span className="block text-xs text-muted-foreground">The parent consents to portal access — login credentials are emailed to {guardian.email.trim() || 'their email'} on registration. They can view attendance, transport, pick-ups, sick bay visits and fees, and receive notifications. If this email already has a portal account, this child is linked to it automatically.</span>
+          </span>
+        </label>
         <div>
           <div className="mb-1 flex items-center justify-between">
             <span className={labelClass}>Other children in this school ({linkedCount} selected)</span>
@@ -180,6 +187,7 @@ export default function StudentAdmissionPage() {
           firstName: g.firstName, middleName: g.middleName, lastName: g.lastName,
           nationalId: g.nationalId, relationship: g.relationship, phone: g.phone, email: g.email,
           photoUrl: g.photoUrl || undefined, studentIds: g.studentIds, isPrimary: i === 0,
+          portalAccess: g.portalAccess !== false,
         }))
       await request('/api/school/students', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },

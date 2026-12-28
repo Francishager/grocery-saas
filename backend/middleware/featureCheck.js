@@ -221,6 +221,93 @@ export function requireAllFeatures(...featureNames) {
   };
 }
 
+// Education Institute sub-areas. 'education_management' is the module master
+// switch; each school.* flag gates its own area of the module.
+export const SCHOOL_AREA_FEATURES = [
+  'school.students',
+  'school.attendance',
+  'school.academics',
+  'school.assessments',
+  'school.fees',
+  'school.notifications',
+  'school.wellness',
+  'school.transport',
+  'school.pickups',
+  'school.messages',
+];
+
+function schoolFeatureContext(req, res) {
+  if (!req.user) {
+    res.status(401).json({ message: 'Authentication required' });
+    return null;
+  }
+  if (PLATFORM_ROLES.includes(req.user.role) || req.user.isPlatformUser) {
+    return { bypass: true };
+  }
+  const tenantId = req.user.tenantId || req.user.tenant_id || req.user.business_id;
+  if (!tenantId) {
+    res.status(403).json({ message: 'Tenant access required', code: 'TENANT_REQUIRED' });
+    return null;
+  }
+  return { tenantId };
+}
+
+/**
+ * Middleware: require a school sub-area feature (e.g. 'school.transport').
+ * Passes when ALL listed features are enabled. Platform admins bypass.
+ */
+export function requireSchoolFeature(...featureNames) {
+  return async (req, res, next) => {
+    const ctx = schoolFeatureContext(req, res);
+    if (!ctx) return;
+    if (ctx.bypass) return next();
+    try {
+      const features = await getTenantFeatures(ctx.tenantId);
+      const missing = featureNames.find((fn) => !hasFeatureAccess(features, fn));
+      if (missing) {
+        return res.status(403).json({
+          message: 'This feature is not available on your current subscription plan.',
+          code: 'FEATURE_NOT_ENABLED',
+          feature: missing,
+        });
+      }
+      req.tenantFeatures = features;
+      next();
+    } catch (err) {
+      console.error('Feature check error:', err);
+      res.status(500).json({ message: 'Failed to verify feature access' });
+    }
+  };
+}
+
+/**
+ * Middleware: pass when ANY of the listed school sub-area features is enabled.
+ * Used for shared read endpoints (student/academic lookups) consumed by
+ * several school areas.
+ */
+export function requireAnySchoolFeature(featureNames) {
+  return async (req, res, next) => {
+    const ctx = schoolFeatureContext(req, res);
+    if (!ctx) return;
+    if (ctx.bypass) return next();
+    try {
+      const features = await getTenantFeatures(ctx.tenantId);
+      if (!featureNames.some((fn) => hasFeatureAccess(features, fn))) {
+        return res.status(403).json({
+          message: 'This feature is not available on your current subscription plan.',
+          code: 'FEATURE_NOT_ENABLED',
+          feature: featureNames[0],
+        });
+      }
+      req.tenantFeatures = features;
+      next();
+    } catch (err) {
+      console.error('Feature check error:', err);
+      res.status(500).json({ message: 'Failed to verify feature access' });
+    }
+  };
+}
+
 /**
  * Middleware factory: requireAnyFeature(['name.one', 'name.two'])
  * Passes if any of the provided feature names is enabled for the tenant.

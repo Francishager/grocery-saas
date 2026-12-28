@@ -129,9 +129,9 @@ export default function AttendanceCheckPage() {
         const rows: EmployeeOption[] = Array.isArray(body.data) ? body.data : []
         setEmployees(rows)
         setCanRecordAnyone(Boolean(body.canRecordAnyone))
-        setEmployeeId((current) => rows.some((row) => row.id === current)
-          ? current
-          : body.ownEmployeeId || rows[0]?.id || '')
+        const qrEmployeeId = new URLSearchParams(window.location.search).get('employee')
+        const qrMatch = qrEmployeeId && rows.some((row) => row.id === qrEmployeeId) ? qrEmployeeId : null
+        setEmployeeId((current) => qrMatch || (rows.some((row) => row.id === current) ? current : body.ownEmployeeId || rows[0]?.id || ''))
         if (!rows.length) setEmployeeError('No active employee profile is available for your login. Contact your HR administrator.')
       } catch (error) {
         if (!active) return
