@@ -3027,6 +3027,9 @@ router.post('/sales', authenticateToken, requireTenant, loadUserPermissions, (re
           data: { nextBillingDate: advanceContractPeriod(contractPeriod, transactionServiceContract.billingCycle) },
         })
       }
+      // Clinical/hospital invoices are exempt from the customer credit limit —
+      // care is billed on account and settled later regardless of credit headroom.
+      const exemptFromCreditLimit = sourceType === 'hospital_charges' || sourceType === 'clinic_encounter'
       if (remainingOnCredit > 0.01) {
         const duplicateProfiles = await findStrongCustomerIdentityDuplicates(tx, {
           tenantId: scope.tenantId,
@@ -3041,12 +3044,14 @@ router.post('/sales', authenticateToken, requireTenant, loadUserPermissions, (re
               : 'Another customer profile has the same phone number or email. Reconcile the customer records before recording this credit sale so balances and credit limits cannot be split.',
           ), { statusCode: 409, code: 'DUPLICATE_CUSTOMER_CREDIT_REVIEW_REQUIRED' })
         }
+        if (!exemptFromCreditLimit) {
+          const creditCheck = validateCustomerCreditSaleLimit({
+            ...customer,
+            balance: Math.max(0, toMoney(customerBalanceBefore?.balance)),
+          }, remainingOnCredit)
+          if (!creditCheck.valid) throw Object.assign(new Error(creditCheck.message), { statusCode: creditCheck.statusCode || 400, code: creditCheck.code })
+        }
       }
-      const creditCheck = validateCustomerCreditSaleLimit({
-        ...customer,
-        balance: Math.max(0, toMoney(customerBalanceBefore?.balance)),
-      }, remainingOnCredit)
-      if (!creditCheck.valid) throw Object.assign(new Error(creditCheck.message), { statusCode: creditCheck.statusCode || 400, code: creditCheck.code })
 
       if (sourceType === 'restaurant_order' && transactionRestaurantOrder) {
         await tx.restaurantOrder.update({

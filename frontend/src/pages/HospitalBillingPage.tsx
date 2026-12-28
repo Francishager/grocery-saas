@@ -245,7 +245,11 @@ export default function HospitalBillingPage({ section = 'bills' }: { section?: '
               {canCreateCharges && <form className="space-y-3 rounded-md border border-border p-4" onSubmit={addCharge}>
                 <h2 className="flex items-center gap-2 font-semibold"><Plus className="h-4 w-4" />Add charge</h2>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <select className={inputClass + ' w-full'} value={chargeForm.chargeType} onChange={e => setChargeForm({ ...chargeForm, chargeType: e.target.value })}>{CHARGE_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+                  <select className={inputClass + ' w-full'} value={chargeForm.chargeType} onChange={e => {
+                    const chargeType = e.target.value
+                    const preset = chargeType === 'consultation' ? rules.consultationFee : chargeType === 'admission_deposit' ? rules.admissionDeposit : null
+                    setChargeForm({ ...chargeForm, chargeType, unitPrice: preset !== null && preset !== undefined && preset !== '' ? String(preset) : chargeForm.unitPrice })
+                  }}>{CHARGE_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
                   <Input required placeholder="Description" value={chargeForm.description} onChange={e => setChargeForm({ ...chargeForm, description: e.target.value })} />
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2"><Input type="number" min="0.0001" step="any" placeholder="Quantity" value={chargeForm.quantity} onChange={e => setChargeForm({ ...chargeForm, quantity: e.target.value })} /><Input required type="number" min="0.01" step="0.01" placeholder="Unit price" value={chargeForm.unitPrice} onChange={e => setChargeForm({ ...chargeForm, unitPrice: e.target.value })} /></div>
