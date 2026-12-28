@@ -64,6 +64,11 @@ export default function ClinicalSafetyPage({ section = 'patient' }: { section?: 
 
   useEffect(() => { void load() }, [load])
   useEffect(() => { void loadPatient() }, [loadPatient])
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(''), 4000)
+    return () => clearTimeout(timer)
+  }, [notice])
 
   const run = async (path: string, body: unknown, method = 'POST', success = 'Saved.') => {
     setSaving(true); setError(''); setNotice('')

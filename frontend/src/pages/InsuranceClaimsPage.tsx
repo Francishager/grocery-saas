@@ -45,6 +45,11 @@ export default function InsuranceClaimsPage() {
   }, [hasPermission])
 
   useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(''), 4000)
+    return () => clearTimeout(timer)
+  }, [notice])
 
   const openDetail = async (claimId: string) => {
     try { setDetail(await request<any>(`/api/hospital/claims/${claimId}`)) }

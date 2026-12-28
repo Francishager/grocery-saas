@@ -77,6 +77,11 @@ export default function PharmacyManagementPage({ section }: { section: PharmacyS
 
   useEffect(() => { void load() }, [load])
   useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(''), 4000)
+    return () => clearTimeout(timer)
+  }, [notice])
+  useEffect(() => {
     if (section !== 'queue' || !clinicPharmacyLinkEnabled || !canAccessPrescriptionQueue) return
     let active = true
     const refreshQueue = async () => {

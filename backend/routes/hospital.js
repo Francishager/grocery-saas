@@ -534,7 +534,7 @@ router.post('/patients/:customerId/problems', requirePermission('canManageClinic
     const patient = await requireClinicPatient(tenant, req.params.customerId);
     if (!patient) return res.status(404).json({ error: 'Clinic patient not found.' });
     const problemId = id();
-    await prisma.$executeRaw`INSERT INTO patient_problems (id, "tenantId", "customerId", "icdCode", label, "onsetDate", notes, "createdByUserId") VALUES (${problemId}, ${tenant}, ${req.params.customerId}, ${text(req.body.icdCode) || null}, ${label}, ${onset}, ${text(req.body.notes) || null}, ${req.user.id})`;
+    await prisma.$executeRaw`INSERT INTO patient_problems (id, "tenantId", "customerId", "icdCode", label, "onsetDate", notes, "createdByUserId") VALUES (${problemId}, ${tenant}, ${req.params.customerId}, ${text(req.body.icdCode) || null}, ${label}, ${onset}::date, ${text(req.body.notes) || null}, ${req.user.id})`;
     res.status(201).json({ id: problemId, message: 'Problem added to the patient record.' });
   } catch (error) { fail(res, error, 'Could not add patient problem.'); }
 });
@@ -546,7 +546,7 @@ router.patch('/problems/:id', requirePermission('canManageClinicalSafety'), asyn
   const resolved = dateOnly(req.body.resolvedDate);
   if (onset === undefined || resolved === undefined) return res.status(400).json({ error: 'Enter valid dates.' });
   try {
-    const result = await prisma.$executeRaw`UPDATE patient_problems SET "icdCode" = COALESCE(${req.body.icdCode === undefined ? null : text(req.body.icdCode)}, "icdCode"), label = COALESCE(${req.body.label === undefined ? null : text(req.body.label) || null}, label), status = COALESCE(${status}, status), "onsetDate" = COALESCE(${onset}, "onsetDate"), "resolvedDate" = CASE WHEN ${status === 'resolved'} THEN COALESCE(${resolved}, CURRENT_DATE) WHEN ${status === 'active'} THEN NULL ELSE "resolvedDate" END, notes = COALESCE(${req.body.notes === undefined ? null : text(req.body.notes)}, notes), "updatedAt" = NOW() WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
+    const result = await prisma.$executeRaw`UPDATE patient_problems SET "icdCode" = COALESCE(${req.body.icdCode === undefined ? null : text(req.body.icdCode)}, "icdCode"), label = COALESCE(${req.body.label === undefined ? null : text(req.body.label) || null}, label), status = COALESCE(${status}, status), "onsetDate" = COALESCE(${onset}::date, "onsetDate"), "resolvedDate" = CASE WHEN ${status === 'resolved'} THEN COALESCE(${resolved}::date, CURRENT_DATE) WHEN ${status === 'active'} THEN NULL ELSE "resolvedDate" END, notes = COALESCE(${req.body.notes === undefined ? null : text(req.body.notes)}, notes), "updatedAt" = NOW() WHERE id = ${req.params.id} AND "tenantId" = ${tenantId(req)}`;
     if (!result) return res.status(404).json({ error: 'Problem not found.' });
     res.json({ message: 'Problem updated.' });
   } catch (error) { fail(res, error, 'Could not update problem.'); }

@@ -53,6 +53,11 @@ export default function WardManagementPage({ section = 'wards' }: { section?: 'w
   }, [hasPermission, section])
 
   useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(''), 4000)
+    return () => clearTimeout(timer)
+  }, [notice])
 
   const run = async (path: string, body: unknown, method = 'POST', success = 'Saved.') => {
     setSaving(true); setError(''); setNotice('')

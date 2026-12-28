@@ -132,6 +132,11 @@ export default function ClinicManagementPage({ section }: { section: ClinicSecti
   }, [canAccessFeature, hasPermission, section])
 
   useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(''), 4000)
+    return () => clearTimeout(timer)
+  }, [notice])
   const save = async (path: string, body: unknown, success: string) => {
     setSaving(true); setError(''); setNotice('')
     try { await request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); setNotice(success); await load(); return true }
