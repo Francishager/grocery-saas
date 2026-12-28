@@ -1152,7 +1152,7 @@ export default function AccountingPage() {
         </head>
         <body>
           <h1>${escapeHtml(selectedHistoryAccountLabel)}</h1>
-          <div class="subtitle">Transaction history behind this account balance${selectedHistoryAccount.children?.length ? ' including sub-accounts.' : '.'}</div>
+          <div class="subtitle">Transaction history behind this account balance${selectedHistoryAccount.children?.length ? ' including sub-accounts.' : '.'} Generated ${escapeHtml(new Date().toLocaleString('en-GB'))}</div>
           <div class="summary">
             <div><div class="label">Current Balance</div><div class="value">${escapeHtml(formatCurrency(accountHistoryCurrentBalance))}</div></div>
             <div><div class="label">Total Debit</div><div class="value">${escapeHtml(formatCurrency(accountHistoryTotalDebit))}</div></div>

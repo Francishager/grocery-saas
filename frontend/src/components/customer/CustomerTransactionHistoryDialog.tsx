@@ -194,7 +194,7 @@ function escapeAgreementHtml(value: string) {
 }
 
 function agreementHtml(title: string, body: string) {
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeAgreementHtml(title)}</title><style>body{font:14px/1.6 Arial,sans-serif;color:#171717;margin:24mm}h1{font-size:22px}h2{font-size:17px;margin-top:24px}strong{font-weight:700}.meta{color:#555}</style></head><body>${body}</body></html>`
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeAgreementHtml(title)}</title><style>body{font:14px/1.6 Arial,sans-serif;color:#171717;margin:24mm}h1{font-size:22px}h2{font-size:17px;margin-top:24px}strong{font-weight:700}.meta{color:#555}</style></head><body>${body}<hr><p class="meta">Generated ${new Date().toLocaleString('en-GB')} · JibuSales</p></body></html>`
 }
 
 const normalizeText = (value?: string | null) => String(value || '').replace(/_/g, ' ')

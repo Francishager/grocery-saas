@@ -1123,7 +1123,7 @@ router.get('/students/:id/report-card/pdf', requireAnyPermission(['canViewSchool
     doc.text(`Class position: ${summary.position ? `${summary.position.rank} of ${summary.position.outOf}` : '—'}   Attendance rate: ${summary.attendanceRate === null ? '—' : `${summary.attendanceRate}%`} (${summary.attendanceDays} days)`);
     doc.text(`Outstanding fee balance: ${summary.feeBalance.toFixed(2)}`);
     doc.moveDown(1.5);
-    doc.fontSize(8).fillColor('#777').text(`Generated on ${new Date().toLocaleDateString()} via JibuSales · This is a computer-generated report card.`, { align: 'center' });
+    doc.fontSize(8).fillColor('#777').text(`Generated on ${new Date().toLocaleString()} via JibuSales · This is a computer-generated report card.`, { align: 'center' });
     doc.end();
   } catch (error) { fail(res, error, 'Could not generate report card PDF.'); }
 });
