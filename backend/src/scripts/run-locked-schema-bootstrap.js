@@ -54,6 +54,7 @@ const requiredScripts = [
   'ensure-audit-subject-branch-schema.js',
   'ensure-business-type-categories-schema.js',
   'ensure-granular-sales-report-permissions-schema.js',
+  'ensure-unified-chat-schema.js',
   'ensure-sales-quotations-schema.js',
   'ensure-customer-profile-permissions-schema.js',
   'ensure-restaurant-menu-schema.js',

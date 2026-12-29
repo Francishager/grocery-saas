@@ -40,8 +40,12 @@ const REPORT_GROUPS = [
   ['reports_manufacturing', 'manufacturing.reports', [['mfgProductionSummary','Production Summary'],['mfgByProduct','Production by Product'],['mfgWasteReport','Waste Report'],['mfgCostAnalysis','Production Cost Analysis'],['mfgBOMReport','BOM / Recipe Report']]],
   ['reports_analysis', 'reports', [['executiveSummary','Executive Summary & Insights']]],
   ['reports_hospital', 'clinic_management', [['hospitalSummary','Hospital Operations Summary'],['bedOccupancyByWard','Bed Occupancy by Ward'],['admissionsRegister','Admissions Register'],['wardMovements','Ward Movements & Discharges'],['labOrdersByStatus','Lab Orders by Status'],['labTopTests','Top Laboratory Tests'],['labCriticalResults','Critical Laboratory Results'],['claimsByStatus','Insurance Claims by Status'],['claimsByInsurer','Claims by Insurer'],['allergiesBySeverity','Allergies by Severity'],['topClinicalProblems','Most Common Active Problems']]],
+  ['reports_hospitality', ['restaurant.reports', 'bar.reports'], [['hospitalitySalesSummary','Hospitality Sales Summary'],['hospitalityByOrderType','Hospitality Sales by Order Type'],['hospitalityPaymentMethods','Hospitality Payment Methods'],['hospitalityTopItems','Hospitality Top Items'],['hospitalityOrdersByWaiter','Hospitality Orders by Waiter'],['hospitalityWaiterSummary','Hospitality Waiter Summary']]],
 ];
-export const OTHER_REPORT_PERMISSION_ITEMS = REPORT_GROUPS.flatMap(([category, feature, items]) => items.map(([id, name]) => [id, name, category, feature]));
+export const OTHER_REPORT_PERMISSION_ITEMS = REPORT_GROUPS.flatMap(([category, feature, items]) => {
+  const features = Array.isArray(feature) ? feature : [feature];
+  return items.map(([id, name]) => [id, name, category, features]);
+});
 export const REPORT_PERMISSION_ITEMS = [
   ...SALES_REPORT_PERMISSION_ITEMS.map(([id, name]) => [id, name, 'reports_sales', 'reports.sales']),
   ...OTHER_REPORT_PERMISSION_ITEMS,
@@ -64,7 +68,7 @@ const reportPermissionMetadata = Object.fromEntries(REPORT_PERMISSION_ITEMS.map(
   name: `View ${name}`, description: `Open only the ${name.toLowerCase()} report.`,
 }]));
 const PERMISSION_TO_FEATURES = {
-  ...Object.fromEntries(REPORT_PERMISSION_ITEMS.map(([id, , , feature]) => [reportPermissionKey(id), [feature]])),
+  ...Object.fromEntries(REPORT_PERMISSION_ITEMS.map(([id, , , feature]) => [reportPermissionKey(id), Array.isArray(feature) ? feature : [feature]])),
   ...Object.fromEntries(SERVICE_PERMISSION_DEFINITIONS.map(p => [p.id, [p.feature, 'service']])),
   canViewDashboard: [],
   canUseBusinessAI: ['dashboard'],

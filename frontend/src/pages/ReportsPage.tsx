@@ -740,7 +740,7 @@ const CATEGORIES: ReportCategory[] = [
   },
   {
     id: 'hospitality', label: 'Restaurant & Bar Reports', icon: UtensilsCrossed,
-    permission: ['canViewRestaurant', 'canViewBarOrders'], capability: 'hospitality',
+    permission: ['canViewReportHospitalitySalesSummary', 'canViewReportHospitalityByOrderType', 'canViewReportHospitalityPaymentMethods', 'canViewReportHospitalityTopItems', 'canViewReportHospitalityOrdersByWaiter', 'canViewReportHospitalityWaiterSummary'], capability: 'hospitality',
     feature: ['restaurant.reports', 'bar.reports'],
     items: [
       { id: 'hospitalitySalesSummary', label: 'Hospitality Sales Summary', renderType: 'summary',

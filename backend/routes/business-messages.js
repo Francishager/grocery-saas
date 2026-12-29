@@ -11,7 +11,7 @@ const userFields = { id: true, fname: true, lname: true, role: true, avatar: tru
 const ONLINE_WINDOW_MS = 60_000;
 const MESSAGE_REACTION_EMOJIS = new Set(['👍', '❤️', '😂', '😮', '😢', '🙏']);
 const messageDetails = {
-  id: true, conversationId: true, senderId: true, recipientId: true, body: true, imageUrl: true,
+  id: true, threadId: true, senderId: true, recipientId: true, body: true, imageUrl: true,
   deliveredAt: true, readAt: true, createdAt: true,
   replyToMessage: { select: { id: true, senderId: true, body: true } },
   reactions: { select: { id: true, userId: true, emoji: true } },
@@ -33,16 +33,29 @@ function conversationView(row, currentUserId, unreadCounts = new Map()) {
   };
 }
 
+async function tenantThread(id, tenantId, userId) {
+  return prisma.chatThread.findFirst({
+    where: { id, kind: 'tenant', scopeKey: tenantId, OR: [{ participantOneId: userId }, { participantTwoId: userId }] },
+    select: { id: true, participantOneId: true, participantTwoId: true, participantOneTypingAt: true, participantTwoTypingAt: true },
+  });
+}
+
 router.use(...access);
 
 router.post('/presence', requirePermission('canViewTeamMessaging'), async (req, res) => {
   const tenantId = req.user.tenantId || req.user.tenant_id || req.user.business_id;
   const now = new Date();
   await prisma.user.updateMany({ where: { id: req.user.id, tenantId, isActive: true }, data: { teamMessagingLastSeenAt: now } });
-  await prisma.businessMessage.updateMany({
-    where: { tenantId, recipientId: req.user.id, deliveredAt: null },
-    data: { deliveredAt: now },
+  const threads = await prisma.chatThread.findMany({
+    where: { kind: 'tenant', scopeKey: tenantId, OR: [{ participantOneId: req.user.id }, { participantTwoId: req.user.id }] },
+    select: { id: true },
   });
+  if (threads.length) {
+    await prisma.chatMessage.updateMany({
+      where: { threadId: { in: threads.map((t) => t.id) }, recipientId: req.user.id, deliveredAt: null },
+      data: { deliveredAt: now },
+    });
+  }
   res.json({ online: true });
 });
 
@@ -58,8 +71,8 @@ router.get('/people', requirePermission('canViewTeamMessaging'), requirePermissi
 
 router.get('/conversations', requirePermission('canViewTeamMessaging'), async (req, res) => {
   const tenantId = req.user.tenantId || req.user.tenant_id || req.user.business_id;
-  const rows = await prisma.businessConversation.findMany({
-    where: { tenantId, OR: [{ participantOneId: req.user.id }, { participantTwoId: req.user.id }] },
+  const rows = await prisma.chatThread.findMany({
+    where: { kind: 'tenant', scopeKey: tenantId, OR: [{ participantOneId: req.user.id }, { participantTwoId: req.user.id }] },
     include: {
       participantOne: { select: userFields },
       participantTwo: { select: userFields },
@@ -68,19 +81,20 @@ router.get('/conversations', requirePermission('canViewTeamMessaging'), async (r
     orderBy: { updatedAt: 'desc' },
     take: 100,
   });
-  const unreadRows = rows.length ? await prisma.businessMessage.groupBy({
-    by: ['conversationId'],
-    where: { tenantId, recipientId: req.user.id, readAt: null, conversationId: { in: rows.map(({ id }) => id) } },
+  const threadIds = rows.map(({ id }) => id);
+  const unreadRows = threadIds.length ? await prisma.chatMessage.groupBy({
+    by: ['threadId'],
+    where: { recipientId: req.user.id, readAt: null, threadId: { in: threadIds } },
     _count: { _all: true },
   }) : [];
-  const unreadCounts = new Map(unreadRows.map((row) => [row.conversationId, row._count._all]));
-  const unreadMessages = rows.length ? await prisma.businessMessage.findMany({
-    where: { tenantId, recipientId: req.user.id, readAt: null, conversationId: { in: rows.map(({ id }) => id) } },
+  const unreadCounts = new Map(unreadRows.map((row) => [row.threadId, row._count._all]));
+  const unreadMessages = threadIds.length ? await prisma.chatMessage.findMany({
+    where: { recipientId: req.user.id, readAt: null, threadId: { in: threadIds } },
     orderBy: { createdAt: 'desc' },
-    select: { ...messageDetails, conversationId: true },
+    select: { ...messageDetails, threadId: true },
   }) : [];
   const unreadLatest = new Map();
-  for (const message of unreadMessages) if (!unreadLatest.has(message.conversationId)) unreadLatest.set(message.conversationId, message);
+  for (const message of unreadMessages) if (!unreadLatest.has(message.threadId)) unreadLatest.set(message.threadId, message);
   res.json({ conversations: rows.map((row) => ({
     ...conversationView(row, req.user.id, unreadCounts),
     latestUnread: unreadLatest.get(row.id) || null,
@@ -94,29 +108,26 @@ router.post('/conversations', requirePermission('canViewTeamMessaging'), require
   const recipient = await prisma.user.findFirst({ where: { id: recipientId, tenantId, isActive: true }, select: userFields });
   if (!recipient) return res.status(404).json({ error: 'That team member is not available in this business.' });
   const [participantOneId, participantTwoId] = [req.user.id, recipientId].sort((a, b) => a.localeCompare(b));
-  const conversation = await prisma.businessConversation.upsert({
-    where: { tenantId_participantOneId_participantTwoId: { tenantId, participantOneId, participantTwoId } },
-    create: { tenantId, participantOneId, participantTwoId },
+  const thread = await prisma.chatThread.upsert({
+    where: { scopeKey_participantOneId_participantTwoId: { scopeKey: tenantId, participantOneId, participantTwoId } },
+    create: { kind: 'tenant', scopeKey: tenantId, tenantId, participantOneId, participantTwoId, status: 'accepted' },
     update: {},
   });
-  res.status(200).json({ conversation: { id: conversation.id, participant: { ...recipient, name: displayName(recipient) }, updatedAt: conversation.updatedAt } });
+  res.status(200).json({ conversation: { id: thread.id, participant: { ...recipient, name: displayName(recipient) }, updatedAt: thread.updatedAt } });
 });
 
 router.get('/conversations/:id/messages', requirePermission('canViewTeamMessaging'), async (req, res) => {
   const tenantId = req.user.tenantId || req.user.tenant_id || req.user.business_id;
-  const conversation = await prisma.businessConversation.findFirst({
-    where: { id: req.params.id, tenantId, OR: [{ participantOneId: req.user.id }, { participantTwoId: req.user.id }] },
-    select: { id: true, participantOneId: true, participantTwoId: true, participantOneTypingAt: true, participantTwoTypingAt: true },
-  });
+  const conversation = await tenantThread(req.params.id, tenantId, req.user.id);
   if (!conversation) return res.status(404).json({ error: 'Conversation not found.' });
-  const messages = await prisma.businessMessage.findMany({
-    where: { tenantId, conversationId: conversation.id },
+  const messages = await prisma.chatMessage.findMany({
+    where: { threadId: conversation.id },
     orderBy: { createdAt: 'desc' }, take: 100,
     select: messageDetails,
   });
   const readAt = new Date();
-  await prisma.businessMessage.updateMany({
-    where: { tenantId, conversationId: conversation.id, recipientId: req.user.id, readAt: null },
+  await prisma.chatMessage.updateMany({
+    where: { threadId: conversation.id, recipientId: req.user.id, readAt: null },
     data: { deliveredAt: readAt, readAt },
   });
   const peerTypingAt = conversation.participantOneId === req.user.id
@@ -128,46 +139,41 @@ router.get('/conversations/:id/messages', requirePermission('canViewTeamMessagin
 
 router.post('/conversations/:id/typing', requirePermission('canViewTeamMessaging'), requirePermission('canSendTeamMessages'), async (req, res) => {
   const tenantId = req.user.tenantId || req.user.tenant_id || req.user.business_id;
-  const conversation = await prisma.businessConversation.findFirst({
-    where: { id: req.params.id, tenantId, OR: [{ participantOneId: req.user.id }, { participantTwoId: req.user.id }] },
-    select: { id: true, participantOneId: true },
-  });
+  const conversation = await tenantThread(req.params.id, tenantId, req.user.id);
   if (!conversation) return res.status(404).json({ error: 'Conversation not found.' });
   const field = conversation.participantOneId === req.user.id ? 'participantOneTypingAt' : 'participantTwoTypingAt';
   const typingAt = req.body?.typing === true ? new Date() : null;
-  await prisma.businessConversation.update({ where: { id: conversation.id }, data: { [field]: typingAt } });
+  await prisma.chatThread.update({ where: { id: conversation.id }, data: { [field]: typingAt } });
   res.json({ ok: true });
 });
 
 router.post('/conversations/:id/messages/:messageId/reactions', requirePermission('canViewTeamMessaging'), requirePermission('canSendTeamMessages'), async (req, res) => {
-  const tenantId = req.user.tenantId || req.user.tenant_id || req.user.business_id;
   const emoji = String(req.body?.emoji || '');
   if (!MESSAGE_REACTION_EMOJIS.has(emoji)) return res.status(400).json({ error: 'Choose a supported reaction.' });
-  const message = await prisma.businessMessage.findFirst({
+  const message = await prisma.chatMessage.findFirst({
     where: {
       id: req.params.messageId,
-      conversationId: req.params.id,
-      tenantId,
-      conversation: { OR: [{ participantOneId: req.user.id }, { participantTwoId: req.user.id }] },
+      threadId: req.params.id,
+      thread: { kind: 'tenant', scopeKey: (req.user.tenantId || req.user.tenant_id || req.user.business_id), OR: [{ participantOneId: req.user.id }, { participantTwoId: req.user.id }] },
     },
     select: { id: true },
   });
   if (!message) return res.status(404).json({ error: 'Message not found.' });
-  const existing = await prisma.businessMessageReaction.findUnique({
+  const existing = await prisma.chatMessageReaction.findUnique({
     where: { messageId_userId: { messageId: message.id, userId: req.user.id } },
     select: { id: true, emoji: true },
   });
   if (existing?.emoji === emoji) {
-    await prisma.businessMessageReaction.delete({ where: { id: existing.id } });
+    await prisma.chatMessageReaction.delete({ where: { id: existing.id } });
   } else {
-    await prisma.businessMessageReaction.upsert({
+    await prisma.chatMessageReaction.upsert({
       where: { messageId_userId: { messageId: message.id, userId: req.user.id } },
-      create: { tenantId, messageId: message.id, userId: req.user.id, emoji },
+      create: { messageId: message.id, userId: req.user.id, emoji },
       update: { emoji, createdAt: new Date() },
     });
   }
-  const reactions = await prisma.businessMessageReaction.findMany({
-    where: { tenantId, messageId: message.id },
+  const reactions = await prisma.chatMessageReaction.findMany({
+    where: { messageId: message.id },
     select: { id: true, userId: true, emoji: true },
     orderBy: { createdAt: 'asc' },
   });
@@ -182,21 +188,18 @@ router.post('/conversations/:id/messages', requirePermission('canViewTeamMessagi
   if ((!body && !req.file) || body.length > 4000) return res.status(400).json({ error: 'Write a message of up to 4,000 characters or choose an image.' });
   if (clientMessageId && !validClientMessageId(clientMessageId)) return res.status(400).json({ error: 'Invalid message request ID.' });
   if (req.file && verifiedChatImageMime(req.file.buffer) !== req.file.mimetype) return res.status(400).json({ error: 'Choose a valid JPEG, PNG, or WebP image.' });
-  const conversation = await prisma.businessConversation.findFirst({
-    where: { id: req.params.id, tenantId, OR: [{ participantOneId: req.user.id }, { participantTwoId: req.user.id }] },
-    select: { id: true, participantOneId: true, participantTwoId: true },
-  });
+  const conversation = await tenantThread(req.params.id, tenantId, req.user.id);
   if (!conversation) return res.status(404).json({ error: 'Conversation not found.' });
   if (clientMessageId) {
-    const existing = await prisma.businessMessage.findUnique({ where: { id: clientMessageId }, select: messageDetails });
+    const existing = await prisma.chatMessage.findUnique({ where: { clientMessageId }, select: messageDetails });
     if (existing) {
-      if (existing.conversationId !== conversation.id || existing.senderId !== req.user.id) return res.status(409).json({ error: 'Message request ID has already been used.' });
+      if (existing.threadId !== conversation.id || existing.senderId !== req.user.id) return res.status(409).json({ error: 'Message request ID has already been used.' });
       return res.json({ message: existing });
     }
   }
   if (replyToMessageId) {
-    const original = await prisma.businessMessage.findFirst({
-      where: { id: replyToMessageId, tenantId, conversationId: conversation.id },
+    const original = await prisma.chatMessage.findFirst({
+      where: { id: replyToMessageId, threadId: conversation.id },
       select: { id: true },
     });
     if (!original) return res.status(400).json({ error: 'You can only reply to a message in this conversation.' });
@@ -215,16 +218,16 @@ router.post('/conversations/:id/messages', requirePermission('canViewTeamMessagi
       if (!uploaded?.secure_url || !uploaded?.public_id) throw new Error('Image upload did not return a usable asset.');
     }
     const [message] = await prisma.$transaction([
-      prisma.businessMessage.create({
+      prisma.chatMessage.create({
         data: {
-          ...(clientMessageId ? { id: clientMessageId } : {}),
-          tenantId, conversationId: conversation.id, senderId: req.user.id, recipientId, body, replyToMessageId,
+          ...(clientMessageId ? { clientMessageId } : {}),
+          threadId: conversation.id, senderId: req.user.id, recipientId, body, replyToMessageId,
           imageUrl: uploaded?.secure_url || null, imagePublicId: uploaded?.public_id || null,
           deliveredAt: recipientOnline ? now : null,
         },
         select: messageDetails,
       }),
-      prisma.businessConversation.update({
+      prisma.chatThread.update({
         where: { id: conversation.id },
         data: {
           updatedAt: new Date(),
@@ -236,8 +239,8 @@ router.post('/conversations/:id/messages', requirePermission('canViewTeamMessagi
   } catch (error) {
     if (uploaded?.public_id) await deleteCloudinaryAsset(uploaded.public_id).catch((cleanupError) => console.warn('Could not remove an unused chat image.', cleanupError.message));
     if (clientMessageId && error?.code === 'P2002') {
-      const existing = await prisma.businessMessage.findUnique({ where: { id: clientMessageId }, select: messageDetails });
-      if (existing?.conversationId === conversation.id && existing.senderId === req.user.id) return res.json({ message: existing });
+      const existing = await prisma.chatMessage.findUnique({ where: { clientMessageId }, select: messageDetails });
+      if (existing?.threadId === conversation.id && existing.senderId === req.user.id) return res.json({ message: existing });
     }
     throw error;
   }

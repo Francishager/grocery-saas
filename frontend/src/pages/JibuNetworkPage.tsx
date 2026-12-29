@@ -443,8 +443,8 @@ export default function JibuNetworkPage({ embedded = false, onClose }: { embedde
               const current = reactions.get(reaction.emoji) || { count: 0, mine: false }
               reactions.set(reaction.emoji, { count: current.count + 1, mine: current.mine || reaction.userId === profile.id })
             }
-            return <div key={message.id} className={`flex items-end gap-2 ${own ? 'justify-end flex-row-reverse' : 'justify-start'}`}>
-              <Avatar person={sender} size="sm" />
+            return <div key={message.id} className={`flex items-start gap-2 ${own ? 'justify-end' : 'justify-start'}`}>
+              {own && <Avatar person={sender} size="sm" />}
               <div className="relative min-w-0 max-w-[calc(100%_-_2.75rem)]">
                 {activeReactionMessageId === message.id && canManageNetwork && selectedChat.status === 'accepted' && <div role="group" aria-label="Choose a reaction" className={`absolute -top-11 z-20 flex items-center gap-1 rounded-full border bg-card p-1 shadow-lg ${own ? 'right-0' : 'left-0'}`}>{CHAT_REACTION_EMOJIS.map((emoji) => <button key={emoji} type="button" aria-label={`React ${emoji}`} onClick={() => void reactToMessage(message, emoji)} className="grid size-8 place-items-center rounded-full text-lg hover:bg-muted">{emoji}</button>)}</div>}
                 <div className={`rounded-xl px-3 py-2 text-sm ${own ? 'bg-emerald-700 text-white' : 'border bg-card'}`}>
@@ -459,6 +459,7 @@ export default function JibuNetworkPage({ embedded = false, onClose }: { embedde
                   <button type="button" disabled={!canManageNetwork || selectedChat.status !== 'accepted'} aria-label="React to message" title="React to message" aria-expanded={activeReactionMessageId === message.id} onClick={() => setActiveReactionMessageId((current) => current === message.id ? null : message.id)} className="grid size-8 place-items-center rounded-full border bg-card text-foreground shadow-sm transition-colors hover:border-emerald-500 hover:bg-emerald-50 hover:text-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 disabled:cursor-not-allowed disabled:opacity-60 dark:hover:bg-emerald-950 dark:hover:text-emerald-200"><Smile className="h-4 w-4" /></button>
                 </div>
               </div>
+              {!own && <Avatar person={sender} size="sm" />}
             </div>
           })}</div>
           {selectedChat.status === 'pending' && selectedChat.incoming ? <div className="shrink-0 border-t bg-muted/30 p-3"><p className="mb-2 text-center text-xs text-muted-foreground">Accept this request to continue the conversation.</p><div className="flex gap-2"><Button className="flex-1" disabled={busy || !canManageNetwork} onClick={() => void run(async () => { await request(`/chats/${selectedChat.id}/accept`, json({})); setSelectedChat((current) => current ? { ...current, status: 'accepted' } : current) }, 'Message request accepted.') }><Check className="mr-1.5 h-4 w-4" />Accept</Button><Button className="flex-1" variant="outline" disabled={busy || !canManageNetwork} onClick={() => void run(async () => { await request(`/chats/${selectedChat.id}/decline`, json({})); setSelectedChat(null) }, 'Message request declined.')}><X className="mr-1.5 h-4 w-4" />Decline</Button></div></div> : selectedChat.status === 'pending' ? <div className="shrink-0 border-t px-4 py-3 text-center text-xs text-muted-foreground">Your first message was sent. You can reply here after they accept.</div> : <form onSubmit={sendMessage} className="shrink-0 border-t p-3">

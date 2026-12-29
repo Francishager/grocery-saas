@@ -261,6 +261,7 @@ model Tenant {
   businessConversations    BusinessConversation[]
   businessMessages         BusinessMessage[]
   businessMessageReactions BusinessMessageReaction[]
+  chatThreads              ChatThread[]
   pushTokens               PushToken[]
   integrations             IntegrationConfig[]
   restaurantTables         RestaurantTable[]
@@ -754,6 +755,10 @@ model User {
   jibuNetworkBlocksReceived   JibuNetworkBlock[]           @relation("JibuNetworkBlocked")
   jibuNetworkReportsGiven     JibuNetworkReport[]          @relation("JibuNetworkReporter")
   jibuNetworkReportsReceived  JibuNetworkReport[]          @relation("JibuNetworkReported")
+  chatThreadsAsOne            ChatThread[]                 @relation("ChatThreadParticipantOne")
+  chatThreadsAsTwo            ChatThread[]                 @relation("ChatThreadParticipantTwo")
+  chatMessages                ChatMessage[]                @relation("ChatMessageSender")
+  chatMessageReactions        ChatMessageReaction[]        @relation("ChatMessageReactionUser")
 
   @@map("users")
 }
@@ -1257,6 +1262,12 @@ model UserPermission {
   canViewReportClaimsByInsurer           Boolean  @default(false)
   canViewReportAllergiesBySeverity       Boolean  @default(false)
   canViewReportTopClinicalProblems       Boolean  @default(false)
+  canViewReportHospitalitySalesSummary   Boolean  @default(false)
+  canViewReportHospitalityByOrderType    Boolean  @default(false)
+  canViewReportHospitalityPaymentMethods Boolean  @default(false)
+  canViewReportHospitalityTopItems       Boolean  @default(false)
+  canViewReportHospitalityOrdersByWaiter Boolean  @default(false)
+  canViewReportHospitalityWaiterSummary  Boolean  @default(false)
   canViewInventoryReport                 Boolean  @default(false)
   canViewFinancialReport                 Boolean  @default(false)
   canViewCustomerReport                  Boolean  @default(false)
@@ -3121,6 +3132,74 @@ model BusinessMessageReaction {
   @@map("business_message_reactions")
 }
 
+// Unified chat: one thread model for internal team chats (kind = 'tenant',
+// scopeKey = tenantId) and JibuSales Network chats (kind = 'network',
+// scopeKey = 'network'). Existing business/network conversations are backfilled
+// by ensure-unified-chat-schema.js preserving their ids.
+model ChatThread {
+  id                     String            @id @default(cuid())
+  kind                   String            @default("tenant")
+  scopeKey               String
+  tenantId               String?
+  tenant                 Tenant?           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  participantOneId       String
+  participantOne         User              @relation("ChatThreadParticipantOne", fields: [participantOneId], references: [id], onDelete: Cascade)
+  participantTwoId       String
+  participantTwo         User              @relation("ChatThreadParticipantTwo", fields: [participantTwoId], references: [id], onDelete: Cascade)
+  requestedById          String?
+  status                 String            @default("accepted")
+  participantOneTypingAt DateTime?
+  participantTwoTypingAt DateTime?
+  messages               ChatMessage[]
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
+
+  @@unique([scopeKey, participantOneId, participantTwoId])
+  @@index([scopeKey, updatedAt])
+  @@index([scopeKey, participantOneId, updatedAt])
+  @@index([scopeKey, participantTwoId, updatedAt])
+  @@map("chat_threads")
+}
+
+model ChatMessage {
+  id               String              @id @default(cuid())
+  threadId         String
+  thread           ChatThread          @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  senderId         String
+  sender           User                @relation("ChatMessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  recipientId      String?
+  body             String
+  imageUrl         String?
+  imagePublicId    String?
+  replyToMessageId String?
+  replyToMessage   ChatMessage?        @relation("ChatMessageReplies", fields: [replyToMessageId], references: [id], onDelete: SetNull)
+  replies          ChatMessage[]       @relation("ChatMessageReplies")
+  reactions        ChatMessageReaction[]
+  deliveredAt      DateTime?
+  readAt           DateTime?
+  clientMessageId  String?             @unique
+  createdAt        DateTime            @default(now())
+
+  @@index([threadId, createdAt])
+  @@index([senderId, createdAt])
+  @@index([recipientId, readAt])
+  @@map("chat_messages")
+}
+
+model ChatMessageReaction {
+  id        String      @id @default(cuid())
+  messageId String
+  message   ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User        @relation("ChatMessageReactionUser", fields: [userId], references: [id], onDelete: Cascade)
+  emoji     String
+  createdAt DateTime    @default(now())
+
+  @@unique([messageId, userId])
+  @@index([messageId])
+  @@map("chat_message_reactions")
+}
+
 model JibuNetworkConversation {
   id               String               @id @default(cuid())
   participantOneId String
@@ -3212,6 +3291,8 @@ model JibuNetworkUpdate {
   background    String   @default("emerald")
   imageUrl      String?
   imagePublicId String?
+  audience      String   @default("network")
+  tenantId      String?
   expiresAt     DateTime
   createdAt     DateTime @default(now())
 

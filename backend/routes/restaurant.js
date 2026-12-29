@@ -5,7 +5,7 @@ import prisma from '../src/db.js'
 import { authenticateToken, requireAnyPermission, requirePermission, loadUserPermissions, canUseTransactionAccountForPayment } from '../middleware/auth.js'
 import { getTenantFeatures, hasFeatureAccess, requireFeature } from '../middleware/featureCheck.js'
 import { handleBranchError, resolveBranchScope, scopedWhere } from '../src/utils/branchAccess.js'
-import { ALL_PERMISSION_KEYS, resolveEffectivePermissions } from '../src/utils/permissions.js'
+import { ALL_PERMISSION_KEYS, resolveEffectivePermissions, userHasReportAccess } from '../src/utils/permissions.js'
 import multer from 'multer'
 import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
@@ -218,6 +218,51 @@ function requireHospitalityReportFeature(req, res, next) {
     console.error('Hospitality reports feature check error:', error)
     res.status(500).json({ message: 'Failed to verify feature access' })
   })
+}
+// Granular hospitality report permissions mirror the Reports page: each
+// reportId maps to a canViewReport* key, and response sections are filtered to
+// the reports the user is actually allowed to see.
+const HOSPITALITY_REPORT_IDS = new Set([
+  'hospitalitySalesSummary', 'hospitalityByOrderType', 'hospitalityPaymentMethods',
+  'hospitalityTopItems', 'hospitalityOrdersByWaiter', 'hospitalityWaiterSummary',
+])
+const HOSPITALITY_SALES_SECTIONS = [
+  ['summary', 'hospitalitySalesSummary'], ['byDay', 'hospitalitySalesSummary'],
+  ['byOrderType', 'hospitalityByOrderType'],
+  ['byPaymentStatus', 'hospitalityPaymentMethods'], ['byPaymentMethod', 'hospitalityPaymentMethods'],
+  ['topItems', 'hospitalityTopItems'],
+]
+function requireHospitalityReportPermission(req, res, next) {
+  if (!req.user) return res.status(401).json({ message: 'Authentication required' })
+  if (['saas_admin', 'platform_admin', 'super_admin'].includes(req.user.role) || req.user.isPlatformUser) {
+    req.hospitalityReportAccess = null
+    return next()
+  }
+  const reportId = String(req.query.reportId || '').trim()
+  if (reportId && !HOSPITALITY_REPORT_IDS.has(reportId)) {
+    return res.status(400).json({ error: 'Unknown hospitality report.', required: 'valid reportId' })
+  }
+  const candidates = reportId ? [reportId] : [...HOSPITALITY_REPORT_IDS]
+  prisma.userPermission.findUnique({ where: { userId: req.user.id } })
+    .then((record) => {
+      const allowed = candidates.filter((id) => userHasReportAccess(id, req.user.permissions, record))
+      if (!allowed.length) {
+        const requiredId = candidates[0] || 'hospitalitySalesSummary'
+        return res.status(403).json({ error: 'Permission denied', required: `canViewReport${requiredId[0].toUpperCase()}${requiredId.slice(1)}` })
+      }
+      req.hospitalityReportAccess = new Set(allowed)
+      next()
+    })
+    .catch(() => res.status(500).json({ error: 'Failed to check permission' }))
+}
+function filterHospitalitySections(payload, sections, access) {
+  if (!access) return payload
+  const filtered = {}
+  for (const [key, reportId] of sections) {
+    const ids = Array.isArray(reportId) ? reportId : [reportId]
+    if (ids.some(id => access.has(id))) filtered[key] = payload[key]
+  }
+  return filtered
 }
 function requireRestaurantOrBarPermission(restaurantPermissions, barPermissions) {
   return (req, res, next) => requireAnyPermission(isBarModuleRequest(req) ? barPermissions : restaurantPermissions)(req, res, next)
@@ -2411,7 +2456,7 @@ router.get('/dashboard', authenticateToken, requireRestaurantOrBarPermission(['c
 })
 
 // ---------------------------------------------------------------- reports
-router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission(['canViewRestaurant'], ['canViewBarOrders']), requireModuleFeature('restaurant', 'bar'), requireHospitalityReportFeature, async (req, res) => {
+router.get('/reports/sales', authenticateToken, requireHospitalityReportPermission, requireModuleFeature('restaurant', 'bar'), requireHospitalityReportFeature, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const baseWhere = scopedWhere(scope)
@@ -2438,7 +2483,7 @@ router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission
     )` : Prisma.empty
     const barLineFilterSql = barOnly ? Prisma.sql`AND i.station = 'bar'` : Prisma.empty
 
-    const canViewSales = req.user.permissions?.includes('*') || req.user.permissions?.includes('canViewSale') || req.user.permissions?.includes('canViewReportSalesSummary') || (barOnly && req.user.permissions?.includes('canViewBarOrders'))
+    const canViewSales = req.user.permissions?.includes('*') || req.user.permissions?.includes('canViewSale') || req.user.permissions?.includes('canViewReportSalesSummary') || (barOnly && req.user.permissions?.includes('canViewBarOrders')) || req.hospitalityReportAccess !== undefined
     const money = (value) => (canViewSales ? value : null)
 
     if (barOnly) {
@@ -2455,7 +2500,7 @@ router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission
       for (const group of ['byDay', 'byOrderType', 'byPaymentStatus', 'byPaymentMethod', 'topItems']) {
         result[group] = result[group].map(row => ({ ...row, revenue: money(row.revenue) }))
       }
-      return res.json(result)
+      return res.json(filterHospitalitySections(result, HOSPITALITY_SALES_SECTIONS, req.hospitalityReportAccess))
     }
 
     const [totals, cancelled, byOrderType, byPaymentStatus, byPaymentMethod, byDay, topItems] = await Promise.all([
@@ -2507,7 +2552,7 @@ router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission
       byDayMap.set(day, row)
     }
     const byDayRows = [...byDayMap.values()].sort((a, b) => b.day.localeCompare(a.day)).slice(0, 62)
-    res.json({
+    res.json(filterHospitalitySections({
       summary: {
         completedOrders: orderCount,
         revenue: money(revenue),
@@ -2525,13 +2570,13 @@ router.get('/reports/sales', authenticateToken, requireRestaurantOrBarPermission
       byPaymentStatus: byPaymentStatus.map(r => ({ paymentStatus: r.paymentStatus, orders: r._count?._all || 0, revenue: money(Number(r._sum?.total || 0)) })),
       byPaymentMethod: byPaymentMethod.map(r => ({ ...r, revenue: money(Number(r.revenue)) })),
       topItems: topItems.map(r => ({ ...r, revenue: money(Number(r.revenue)) })),
-    })
+    }, HOSPITALITY_SALES_SECTIONS, req.hospitalityReportAccess))
   } catch (error) { handleBranchError(res, error) }
 })
 
 // Per-order report: every restaurant/bar order with its server/waiter, order
 // status and payment status so owners can audit paid, unpaid and cancelled work.
-router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermission(['canViewRestaurant'], ['canViewBarOrders']), requireModuleFeature('restaurant', 'bar'), requireHospitalityReportFeature, async (req, res) => {
+router.get('/reports/orders', authenticateToken, requireHospitalityReportPermission, requireModuleFeature('restaurant', 'bar'), requireHospitalityReportFeature, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req)
     const baseWhere = scopedWhere(scope)
@@ -2555,7 +2600,7 @@ router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermissio
       ...(barOnly ? { items: { some: { station: 'bar' } } } : {}),
     }
 
-    const canViewSales = req.user.permissions?.includes('*') || req.user.permissions?.includes('canViewSale') || req.user.permissions?.includes('canViewReportSalesSummary') || (barOnly && req.user.permissions?.includes('canViewBarOrders'))
+    const canViewSales = req.user.permissions?.includes('*') || req.user.permissions?.includes('canViewSale') || req.user.permissions?.includes('canViewReportSalesSummary') || (barOnly && req.user.permissions?.includes('canViewBarOrders')) || req.hospitalityReportAccess !== undefined
     const money = (value) => (canViewSales ? value : null)
 
     const [orders, waiterGroups, waiterDueGroups] = await Promise.all([
@@ -2677,11 +2722,17 @@ router.get('/reports/orders', authenticateToken, requireRestaurantOrBarPermissio
       }
     }
 
-    res.json({
+    // byWaiter also feeds the waiter filter dropdown on the orders report, so
+    // either orders-report permission unlocks it.
+    res.json(filterHospitalitySections({
       summary,
       byWaiter,
       orders: orderRows,
-    })
+    }, [
+      ['summary', 'hospitalityWaiterSummary'],
+      ['byWaiter', ['hospitalityWaiterSummary', 'hospitalityOrdersByWaiter']],
+      ['orders', 'hospitalityOrdersByWaiter'],
+    ], req.hospitalityReportAccess))
   } catch (error) { handleBranchError(res, error) }
 })
 

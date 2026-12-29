@@ -35,7 +35,7 @@ const reportReasons = new Set(['spam', 'harassment', 'impersonation', 'inappropr
 const messageReactionEmojis = new Set(['👍', '❤️', '😂', '😮', '😢', '🙏']);
 const publicUserSelect = { id: true, fname: true, lname: true, avatar: true, jibuId: true };
 const networkMessageSelect = {
-  id: true, conversationId: true, senderId: true, body: true, imageUrl: true,
+  id: true, threadId: true, senderId: true, body: true, imageUrl: true,
   replyToMessage: { select: { id: true, senderId: true, body: true } },
   reactions: { select: { id: true, userId: true, emoji: true } },
   deliveredAt: true, readAt: true, createdAt: true,
@@ -96,8 +96,8 @@ async function blockedEitherWay(oneId, twoId) {
   }));
 }
 async function chatForParticipant(id, userId) {
-  return prisma.jibuNetworkConversation.findFirst({
-    where: { id, OR: [{ participantOneId: userId }, { participantTwoId: userId }] },
+  return prisma.chatThread.findFirst({
+    where: { id, kind: 'network', OR: [{ participantOneId: userId }, { participantTwoId: userId }] },
   });
 }
 function requestView(row, userId) {
@@ -210,12 +210,12 @@ router.delete('/contacts/:jibuId', requirePermission('canSendTeamMessages'), asy
 });
 
 router.get('/chats', async (req, res) => {
-  const rows = await prisma.jibuNetworkConversation.findMany({
-    where: { OR: [{ participantOneId: req.user.id }, { participantTwoId: req.user.id }] },
+  const rows = await prisma.chatThread.findMany({
+    where: { kind: 'network', OR: [{ participantOneId: req.user.id }, { participantTwoId: req.user.id }] },
     include: {
       participantOne: { select: { ...publicUserSelect, jibuNetworkEnabled: true } },
       participantTwo: { select: { ...publicUserSelect, jibuNetworkEnabled: true } },
-      messages: { orderBy: { createdAt: 'desc' }, take: 1 },
+      messages: { orderBy: { createdAt: 'desc' }, take: 1, select: networkMessageSelect },
     },
     orderBy: { updatedAt: 'desc' }, take: 100,
   });
@@ -227,28 +227,28 @@ router.get('/chats', async (req, res) => {
     else visible.push(requestView(row, req.user.id));
   }
   if (visible.length) {
-    await prisma.jibuNetworkMessage.updateMany({
-      where: { conversationId: { in: visible.map((chat) => chat.id) }, senderId: { not: req.user.id }, deliveredAt: null },
+    await prisma.chatMessage.updateMany({
+      where: { threadId: { in: visible.map((chat) => chat.id) }, senderId: { not: req.user.id }, deliveredAt: null },
       data: { deliveredAt: new Date() },
     });
   }
   const unreadRows = visible.length
-    ? await prisma.jibuNetworkMessage.groupBy({
-      by: ['conversationId'],
-      where: { conversationId: { in: visible.map((chat) => chat.id) }, senderId: { not: req.user.id }, readAt: null },
+    ? await prisma.chatMessage.groupBy({
+      by: ['threadId'],
+      where: { threadId: { in: visible.map((chat) => chat.id) }, senderId: { not: req.user.id }, readAt: null },
       _count: { _all: true },
     })
     : [];
-  const unreadByConversation = new Map(unreadRows.map((row) => [row.conversationId, row._count._all]));
+  const unreadByConversation = new Map(unreadRows.map((row) => [row.threadId, row._count._all]));
   const unreadMessages = visible.length
-    ? await prisma.jibuNetworkMessage.findMany({
-      where: { conversationId: { in: visible.map((chat) => chat.id) }, senderId: { not: req.user.id }, readAt: null },
+    ? await prisma.chatMessage.findMany({
+      where: { threadId: { in: visible.map((chat) => chat.id) }, senderId: { not: req.user.id }, readAt: null },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      select: networkMessageSelect,
+      select: { ...networkMessageSelect, threadId: true },
     })
     : [];
   const latestUnreadByConversation = new Map();
-  for (const message of unreadMessages) if (!latestUnreadByConversation.has(message.conversationId)) latestUnreadByConversation.set(message.conversationId, message);
+  for (const message of unreadMessages) if (!latestUnreadByConversation.has(message.threadId)) latestUnreadByConversation.set(message.threadId, message);
   const chats = visible.map((chat) => ({
     ...chat,
     latestUnread: latestUnreadByConversation.get(chat.id) || null,
@@ -273,24 +273,24 @@ router.post('/requests', requirePermission('canSendTeamMessages'), async (req, r
   if (!recipient || recipient.id === req.user.id || await blockedEitherWay(req.user.id, recipient.id)) return fail(res, 404, 'That JibuSales member is not available.');
   const [participantOneId, participantTwoId] = [sender.id, recipient.id].sort();
   if (clientMessageId) {
-    const previousMessage = await prisma.jibuNetworkMessage.findUnique({
-      where: { id: clientMessageId },
-      include: { conversation: { select: { id: true, participantOneId: true, participantTwoId: true, status: true } } },
+    const previousMessage = await prisma.chatMessage.findUnique({
+      where: { clientMessageId },
+      include: { thread: { select: { id: true, kind: true, participantOneId: true, participantTwoId: true, status: true } } },
     });
     if (previousMessage) {
-      if (previousMessage.senderId !== sender.id || previousMessage.conversation.participantOneId !== participantOneId || previousMessage.conversation.participantTwoId !== participantTwoId) {
+      if (previousMessage.senderId !== sender.id || previousMessage.thread.kind !== 'network' || previousMessage.thread.participantOneId !== participantOneId || previousMessage.thread.participantTwoId !== participantTwoId) {
         return fail(res, 409, 'Message request ID has already been used.');
       }
-      return res.status(201).json({ chatId: previousMessage.conversation.id, status: previousMessage.conversation.status, existing: true });
+      return res.status(201).json({ chatId: previousMessage.thread.id, status: previousMessage.thread.status, existing: true });
     }
   }
   if (!await allowNetworkRate(req.user.id, 'request', 8, 60 * 60 * 1000)) return fail(res, 429, 'You have sent several chat requests recently. Try again later.');
-  const existing = await prisma.jibuNetworkConversation.findUnique({ where: { participantOneId_participantTwoId: { participantOneId, participantTwoId } } });
+  const existing = await prisma.chatThread.findUnique({ where: { scopeKey_participantOneId_participantTwoId: { scopeKey: 'network', participantOneId, participantTwoId } } });
   if (existing) {
     if (existing.status === 'accepted') {
       await prisma.$transaction(async (tx) => {
-        await tx.jibuNetworkMessage.create({ data: { ...(clientMessageId ? { id: clientMessageId } : {}), conversationId: existing.id, senderId: sender.id, body } });
-        await tx.jibuNetworkConversation.update({ where: { id: existing.id }, data: { updatedAt: new Date() } });
+        await tx.chatMessage.create({ data: { ...(clientMessageId ? { clientMessageId } : {}), threadId: existing.id, senderId: sender.id, recipientId: recipient.id, body } });
+        await tx.chatThread.update({ where: { id: existing.id }, data: { updatedAt: new Date() } });
       });
       notifyNetworkRecipient(recipient.id);
       return res.status(201).json({ chatId: existing.id, status: existing.status, existing: true });
@@ -299,19 +299,19 @@ router.post('/requests', requirePermission('canSendTeamMessages'), async (req, r
       return fail(res, 409, 'This member has already sent you a request. Open it in Chats and accept or decline it first.');
     }
     const reopened = await prisma.$transaction(async (tx) => {
-      const updated = await tx.jibuNetworkConversation.update({
+      const updated = await tx.chatThread.update({
         where: { id: existing.id },
         data: { status: 'pending', requestedById: sender.id, updatedAt: new Date() },
       });
-      await tx.jibuNetworkMessage.create({ data: { ...(clientMessageId ? { id: clientMessageId } : {}), conversationId: existing.id, senderId: sender.id, body } });
+      await tx.chatMessage.create({ data: { ...(clientMessageId ? { clientMessageId } : {}), threadId: existing.id, senderId: sender.id, recipientId: recipient.id, body } });
       return updated;
     });
     notifyNetworkRecipient(recipient.id, true);
     return res.status(201).json({ chatId: reopened.id, status: reopened.status, existing: true });
   }
   const chat = await prisma.$transaction(async (tx) => {
-    const created = await tx.jibuNetworkConversation.create({ data: { participantOneId, participantTwoId, requestedById: sender.id, status: 'pending' } });
-    await tx.jibuNetworkMessage.create({ data: { ...(clientMessageId ? { id: clientMessageId } : {}), conversationId: created.id, senderId: sender.id, body } });
+    const created = await tx.chatThread.create({ data: { kind: 'network', scopeKey: 'network', participantOneId, participantTwoId, requestedById: sender.id, status: 'pending' } });
+    await tx.chatMessage.create({ data: { ...(clientMessageId ? { clientMessageId } : {}), threadId: created.id, senderId: sender.id, recipientId: recipient.id, body } });
     return created;
   });
   notifyNetworkRecipient(recipient.id, true);
@@ -322,14 +322,14 @@ router.post('/chats/:id/accept', requirePermission('canSendTeamMessages'), async
   const chat = await chatForParticipant(req.params.id, req.user.id);
   if (!chat || chat.status !== 'pending' || chat.requestedById === req.user.id) return fail(res, 404, 'Incoming message request not found.');
   if (await blockedEitherWay(req.user.id, chat.requestedById)) return fail(res, 403, 'This request is unavailable.');
-  await prisma.jibuNetworkConversation.update({ where: { id: chat.id }, data: { status: 'accepted' } });
+  await prisma.chatThread.update({ where: { id: chat.id }, data: { status: 'accepted' } });
   res.json({ ok: true, status: 'accepted' });
 });
 
 router.post('/chats/:id/decline', requirePermission('canSendTeamMessages'), async (req, res) => {
   const chat = await chatForParticipant(req.params.id, req.user.id);
   if (!chat || chat.status !== 'pending' || chat.requestedById === req.user.id) return fail(res, 404, 'Incoming message request not found.');
-  await prisma.jibuNetworkConversation.update({ where: { id: chat.id }, data: { status: 'declined' } });
+  await prisma.chatThread.update({ where: { id: chat.id }, data: { status: 'declined' } });
   res.json({ ok: true, status: 'declined' });
 });
 
@@ -339,9 +339,9 @@ router.get('/chats/:id/messages', async (req, res) => {
   const peerId = chat.participantOneId === req.user.id ? chat.participantTwoId : chat.participantOneId;
   const peer = await prisma.user.findFirst({ where: { id: peerId, jibuNetworkEnabled: true, isActive: true }, select: { id: true } });
   if (!peer || await blockedEitherWay(req.user.id, peerId)) return fail(res, 404, 'Chat not found.');
-  await prisma.jibuNetworkMessage.updateMany({ where: { conversationId: chat.id, senderId: peerId, readAt: null }, data: { readAt: new Date(), deliveredAt: new Date() } });
-  const messages = (await prisma.jibuNetworkMessage.findMany({
-    where: { conversationId: chat.id }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 100,
+  await prisma.chatMessage.updateMany({ where: { threadId: chat.id, senderId: peerId, readAt: null }, data: { readAt: new Date(), deliveredAt: new Date() } });
+  const messages = (await prisma.chatMessage.findMany({
+    where: { threadId: chat.id }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 100,
     select: networkMessageSelect,
   })).reverse();
   res.json({ messages, status: chat.status, requestedById: chat.requestedById });
@@ -360,16 +360,16 @@ router.post('/chats/:id/messages', requirePermission('canSendTeamMessages'), par
   const peer = await prisma.user.findFirst({ where: { id: peerId, jibuNetworkEnabled: true, isActive: true }, select: { id: true } });
   if (!peer || await blockedEitherWay(req.user.id, peerId)) return fail(res, 404, 'Chat not found.');
   if (replyToMessageId) {
-    const original = await prisma.jibuNetworkMessage.findFirst({
-      where: { id: replyToMessageId, conversationId: chat.id },
+    const original = await prisma.chatMessage.findFirst({
+      where: { id: replyToMessageId, threadId: chat.id },
       select: { id: true },
     });
     if (!original) return fail(res, 400, 'You can only reply to a message in this chat.');
   }
   if (clientMessageId) {
-    const existing = await prisma.jibuNetworkMessage.findUnique({ where: { id: clientMessageId }, select: networkMessageSelect });
+    const existing = await prisma.chatMessage.findUnique({ where: { clientMessageId }, select: networkMessageSelect });
     if (existing) {
-      if (existing.conversationId !== chat.id || existing.senderId !== req.user.id) return fail(res, 409, 'Message request ID has already been used.');
+      if (existing.threadId !== chat.id || existing.senderId !== req.user.id) return fail(res, 409, 'Message request ID has already been used.');
       return res.json({ message: existing });
     }
   }
@@ -382,22 +382,22 @@ router.post('/chats/:id/messages', requirePermission('canSendTeamMessages'), par
       if (!uploaded?.secure_url || !uploaded?.public_id) throw new Error('Image upload did not return a usable asset.');
     }
     message = await prisma.$transaction(async (tx) => {
-      const row = await tx.jibuNetworkMessage.create({
+      const row = await tx.chatMessage.create({
         data: {
-          ...(clientMessageId ? { id: clientMessageId } : {}),
-          conversationId: chat.id, senderId: req.user.id, body, replyToMessageId,
+          ...(clientMessageId ? { clientMessageId } : {}),
+          threadId: chat.id, senderId: req.user.id, recipientId: peerId, body, replyToMessageId,
           imageUrl: uploaded?.secure_url || null, imagePublicId: uploaded?.public_id || null,
         },
         select: networkMessageSelect,
       });
-      await tx.jibuNetworkConversation.update({ where: { id: chat.id }, data: { updatedAt: new Date() } });
+      await tx.chatThread.update({ where: { id: chat.id }, data: { updatedAt: new Date() } });
       return row;
     });
   } catch (error) {
     if (uploaded?.public_id) await deleteCloudinaryAsset(uploaded.public_id).catch((cleanupError) => console.warn('Could not remove an unused chat image.', cleanupError.message));
     if (clientMessageId && error?.code === 'P2002') {
-      const existing = await prisma.jibuNetworkMessage.findUnique({ where: { id: clientMessageId }, select: networkMessageSelect });
-      if (existing?.conversationId === chat.id && existing.senderId === req.user.id) return res.json({ message: existing });
+      const existing = await prisma.chatMessage.findUnique({ where: { clientMessageId }, select: networkMessageSelect });
+      if (existing?.threadId === chat.id && existing.senderId === req.user.id) return res.json({ message: existing });
     }
     throw error;
   }
@@ -413,25 +413,25 @@ router.post('/chats/:id/messages/:messageId/reactions', requirePermission('canSe
   const peerId = chat.participantOneId === req.user.id ? chat.participantTwoId : chat.participantOneId;
   const peer = await prisma.user.findFirst({ where: { id: peerId, jibuNetworkEnabled: true, isActive: true }, select: { id: true } });
   if (!peer || await blockedEitherWay(req.user.id, peerId)) return fail(res, 404, 'Chat not found.');
-  const message = await prisma.jibuNetworkMessage.findFirst({
-    where: { id: req.params.messageId, conversationId: chat.id },
+  const message = await prisma.chatMessage.findFirst({
+    where: { id: req.params.messageId, threadId: chat.id },
     select: { id: true },
   });
   if (!message) return fail(res, 404, 'Message not found.');
-  const existing = await prisma.jibuNetworkMessageReaction.findUnique({
+  const existing = await prisma.chatMessageReaction.findUnique({
     where: { messageId_userId: { messageId: message.id, userId: req.user.id } },
     select: { id: true, emoji: true },
   });
   if (existing?.emoji === emoji) {
-    await prisma.jibuNetworkMessageReaction.delete({ where: { id: existing.id } });
+    await prisma.chatMessageReaction.delete({ where: { id: existing.id } });
   } else {
-    await prisma.jibuNetworkMessageReaction.upsert({
+    await prisma.chatMessageReaction.upsert({
       where: { messageId_userId: { messageId: message.id, userId: req.user.id } },
       create: { messageId: message.id, userId: req.user.id, emoji },
       update: { emoji, createdAt: new Date() },
     });
   }
-  const reactions = await prisma.jibuNetworkMessageReaction.findMany({
+  const reactions = await prisma.chatMessageReaction.findMany({
     where: { messageId: message.id },
     select: { id: true, userId: true, emoji: true },
     orderBy: { createdAt: 'asc' },
@@ -477,7 +477,7 @@ router.get('/updates', async (req, res) => {
   const followedIds = follows.map((row) => row.followeeId);
   const visibleIds = [...new Set([req.user.id, ...followedIds])];
   const updates = await prisma.jibuNetworkUpdate.findMany({
-    where: { userId: { in: visibleIds }, expiresAt: { gt: now }, user: { jibuNetworkEnabled: true, isActive: true } },
+    where: { userId: { in: visibleIds }, expiresAt: { gt: now }, audience: { not: 'team' }, user: { jibuNetworkEnabled: true, isActive: true } },
     include: { user: { select: publicUserSelect } }, orderBy: { createdAt: 'desc' }, take: 250,
   });
   const filtered = [];
