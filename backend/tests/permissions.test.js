@@ -13,14 +13,16 @@ test('returns explicit permissions from a user permission record', () => {
   assert.deepEqual(result, ['canViewDashboard', 'canViewSale']);
 });
 
-test('quotation actions have independent permission grants and sales feature scope', () => {
+test('quotation actions have independent permission grants and sales.quotes feature scope', () => {
   const keys = ['canViewQuotation', 'canCreateQuotation', 'canEditQuotation', 'canDeleteQuotation', 'canSendQuotation', 'canAcceptQuotation', 'canDeclineQuotation', 'canCancelQuotation', 'canConvertQuotationToSale'];
   for (const key of keys) {
     assert.ok(ALL_PERMISSION_KEYS.includes(key), `${key} should be independently assignable`);
     assert.equal(PERMISSION_METADATA[key]?.category, 'sales');
   }
-  const permissions = resolveEffectivePermissions({ role: 'attendant' }, { canCreateQuotation: true, canViewQuotation: false }, [], new Set(['sales']));
+  const permissions = resolveEffectivePermissions({ role: 'attendant' }, { canCreateQuotation: true, canViewQuotation: false }, [], new Set(['sales', 'sales.quotes']));
   assert.deepEqual(permissions.filter((key) => key.endsWith('Quotation')), ['canCreateQuotation']);
+  const salesOnly = resolveEffectivePermissions({ role: 'attendant' }, { canCreateQuotation: true, canViewQuotation: false }, [], new Set(['sales']));
+  assert.ok(!salesOnly.includes('canCreateQuotation'));
 });
 
 test('quotation and quotation permission fields are additive in the Prisma schema', () => {

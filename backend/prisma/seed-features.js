@@ -262,7 +262,7 @@ async function seedPlanFeatures() {
       case 'growth':
         planFeatureNames = [
           'dashboard', 'dashboard.analytics',
-          'sales', 'sales.pos', 'sales.returns', 'sales.discounts', 'sales.suspended',
+          'sales', 'sales.pos', 'sales.quotes', 'sales.returns', 'sales.discounts', 'sales.suspended',
           'customers', 'customers.credit_limits', 'customers.statements',
           'inventory', 'inventory.products', 'inventory.services', 'inventory.categories',
           'inventory.adjustments', 'inventory.multi_unit', 'inventory.expiry_tracking',
@@ -279,7 +279,7 @@ async function seedPlanFeatures() {
       case 'professional':
         planFeatureNames = [
           'dashboard', 'dashboard.analytics',
-          'sales', 'sales.pos', 'sales.returns', 'sales.discounts', 'sales.suspended',
+          'sales', 'sales.pos', 'sales.quotes', 'sales.returns', 'sales.discounts', 'sales.suspended',
           'customers', 'customers.credit_limits', 'customers.statements',
           'inventory', 'inventory.products', 'inventory.services', 'inventory.categories',
           'inventory.adjustments', 'inventory.multi_unit', 'inventory.expiry_tracking',

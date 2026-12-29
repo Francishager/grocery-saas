@@ -363,7 +363,7 @@ function App() {
           <Route path="dashboard" element={<FeatureGuard feature="dashboard"><DashboardPage /></FeatureGuard>} />
           <Route path="ai-advisor" element={<FeatureGuard feature="dashboard" permission="canUseBusinessAI"><BusinessAdvisorPage /></FeatureGuard>} />
           <Route path="sales" element={<FeatureGuard feature="sales"><SalesPage /></FeatureGuard>} />
-          <Route path="quotations" element={<FeatureGuard feature="sales" permission={['canViewQuotation', 'canCreateQuotation', 'canEditQuotation', 'canDeleteQuotation', 'canSendQuotation', 'canAcceptQuotation', 'canDeclineQuotation', 'canCancelQuotation', 'canConvertQuotationToSale']}><QuotationsPage /></FeatureGuard>} />
+          <Route path="quotations" element={<FeatureGuard feature="sales.quotes" permission={['canViewQuotation', 'canCreateQuotation', 'canEditQuotation', 'canDeleteQuotation', 'canSendQuotation', 'canAcceptQuotation', 'canDeclineQuotation', 'canCancelQuotation', 'canConvertQuotationToSale']}><QuotationsPage /></FeatureGuard>} />
           <Route path="inventory" element={<Navigate to="/tenant/inventory/products" replace />} />
           <Route path="inventory/rentals" element={<FeatureGuard feature="rentals" permission="canViewRental"><RentalItemsPage /></FeatureGuard>} />
           <Route path="inventory/storehouse" element={<FeatureGuard feature="inventory.storehouse" permission="canViewStorehouse"><StorehousePage /></FeatureGuard>} />

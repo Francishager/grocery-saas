@@ -90,7 +90,7 @@ async function quotePayload(scope, req, data, existing = null) {
   }
 }
 
-router.use(authenticateToken, requireTenant, requireFeature('sales'))
+router.use(authenticateToken, requireTenant, requireFeature('sales'), requireFeature('sales.quotes'))
 
 router.get('/', requirePermission('canViewQuotation'), async (req, res) => {
   try {

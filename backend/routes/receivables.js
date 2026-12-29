@@ -2484,6 +2484,7 @@ router.post('/sales', authenticateToken, requireTenant, loadUserPermissions, (re
     if (sourceType === 'quotation') {
       const features = await getTenantFeatures(scope.tenantId)
       if (!hasFeatureAccess(features, 'sales')) return res.status(403).json({ error: 'Sales are not enabled for this business.' })
+      if (!hasFeatureAccess(features, 'sales.quotes')) return res.status(403).json({ error: 'Quotations are not enabled for this business.' })
       if (!hasFeatureAccess(features, 'receivables')) return res.status(403).json({ error: 'Receivables must be enabled to convert a quotation into an unpaid customer invoice.' })
       linkedQuotation = await prisma.salesQuotation.findFirst({ where: { id: sourceId, tenantId: scope.tenantId, branchId: scope.branchId } })
       if (!linkedQuotation) return res.status(404).json({ error: 'Quotation not found in this branch.' })
