@@ -29,7 +29,13 @@ const ClinicalSafetyPage = lazy(() => import('@/pages/ClinicalSafetyPage'))
 const HospitalBillingPage = lazy(() => import('@/pages/HospitalBillingPage'))
 const PharmacyManagementPage = lazy(() => import('@/pages/PharmacyManagementPage'))
 const SchoolManagementPage = lazy(() => import('@/pages/SchoolManagementPage'))
-const SchoolCarePage = lazy(() => import('@/pages/SchoolCarePage'))
+const SchoolSickBayPage = lazy(() => import('@/pages/SchoolCarePage').then(m => ({ default: m.SchoolSickBayPage })))
+const SchoolTransportFleetPage = lazy(() => import('@/pages/SchoolCarePage').then(m => ({ default: m.SchoolTransportFleetPage })))
+const SchoolTransportStaffPage = lazy(() => import('@/pages/SchoolCarePage').then(m => ({ default: m.SchoolTransportStaffPage })))
+const SchoolTransportAssignmentsPage = lazy(() => import('@/pages/SchoolCarePage').then(m => ({ default: m.SchoolTransportAssignmentsPage })))
+const SchoolTransportEventsPage = lazy(() => import('@/pages/SchoolCarePage').then(m => ({ default: m.SchoolTransportEventsPage })))
+const SchoolPickupsPage = lazy(() => import('@/pages/SchoolCarePage').then(m => ({ default: m.SchoolPickupsPage })))
+const SchoolParentMessagesPage = lazy(() => import('@/pages/SchoolCarePage').then(m => ({ default: m.SchoolParentMessagesPage })))
 const ParentPortalPage = lazy(() => import('@/pages/ParentPortalPage'))
 const StudentAdmissionPage = lazy(() => import('@/pages/StudentAdmissionPage'))
 const ReportsPage = lazy(() => import('@/pages/ReportsPage'))
@@ -468,7 +474,15 @@ function App() {
           <Route path="school/students" element={<FeatureGuard feature="school.students" permission={['canViewSchoolStudents', 'canCreateSchoolStudents', 'canEditSchoolStudents']}><SchoolManagementPage section="students" /></FeatureGuard>} />
           <Route path="school/students/new" element={<FeatureGuard feature="school.students" permission={['canCreateSchoolStudents']}><StudentAdmissionPage /></FeatureGuard>} />
           <Route path="school/attendance" element={<FeatureGuard feature="school.attendance" permission={['canViewSchoolAttendance', 'canCreateSchoolAttendance', 'canEditSchoolAttendance']}><SchoolManagementPage section="attendance" /></FeatureGuard>} />
-          <Route path="school/care" element={<FeatureGuard feature={['school.wellness', 'school.transport', 'school.pickups', 'school.messages']} permission={['canViewSchoolWellness', 'canCreateSchoolWellness', 'canEditSchoolWellness', 'canViewSchoolTransport', 'canCreateSchoolTransport', 'canEditSchoolTransport', 'canDeleteSchoolTransport', 'canViewSchoolPickups', 'canCreateSchoolPickups', 'canEditSchoolPickups', 'canDeleteSchoolPickups', 'canViewSchoolParentMessages', 'canCreateSchoolParentMessages']}><SchoolCarePage /></FeatureGuard>} />
+          <Route path="school/care" element={<Navigate to="/tenant/school/sick-bay" replace />} />
+          <Route path="school/sick-bay" element={<FeatureGuard feature="school.wellness" permission={['canViewSchoolWellness', 'canCreateSchoolWellness', 'canEditSchoolWellness']}><SchoolSickBayPage /></FeatureGuard>} />
+          <Route path="school/transport" element={<Navigate to="/tenant/school/transport/fleet" replace />} />
+          <Route path="school/transport/fleet" element={<FeatureGuard feature="school.transport" permission={['canViewSchoolTransport', 'canCreateSchoolTransport', 'canEditSchoolTransport', 'canDeleteSchoolTransport']}><SchoolTransportFleetPage /></FeatureGuard>} />
+          <Route path="school/transport/staff" element={<FeatureGuard feature="school.transport" permission={['canViewSchoolTransport', 'canCreateSchoolTransport', 'canEditSchoolTransport', 'canDeleteSchoolTransport']}><SchoolTransportStaffPage /></FeatureGuard>} />
+          <Route path="school/transport/assignments" element={<FeatureGuard feature="school.transport" permission={['canViewSchoolTransport', 'canCreateSchoolTransport', 'canEditSchoolTransport', 'canDeleteSchoolTransport']}><SchoolTransportAssignmentsPage /></FeatureGuard>} />
+          <Route path="school/transport/events" element={<FeatureGuard feature="school.transport" permission={['canViewSchoolTransport', 'canCreateSchoolTransport', 'canEditSchoolTransport', 'canDeleteSchoolTransport']}><SchoolTransportEventsPage /></FeatureGuard>} />
+          <Route path="school/transport/pickups" element={<FeatureGuard feature="school.pickups" permission={['canViewSchoolPickups', 'canCreateSchoolPickups', 'canEditSchoolPickups', 'canDeleteSchoolPickups']}><SchoolPickupsPage /></FeatureGuard>} />
+          <Route path="school/messages" element={<FeatureGuard feature="school.messages" permission={['canViewSchoolParentMessages', 'canCreateSchoolParentMessages']}><SchoolParentMessagesPage /></FeatureGuard>} />
           <Route path="school/academics" element={<FeatureGuard feature="school.academics" permission={['canViewSchoolAcademics', 'canCreateSchoolAcademics', 'canEditSchoolAcademics', 'canDeleteSchoolAcademics']}><SchoolManagementPage section="academics" /></FeatureGuard>} />
           <Route path="school/assessments" element={<FeatureGuard feature="school.assessments" permission={['canViewSchoolAssessments', 'canCreateSchoolAssessments', 'canEditSchoolAssessments', 'canDeleteSchoolAssessments', 'canViewSchoolReports']}><SchoolManagementPage section="assessments" /></FeatureGuard>} />
           <Route path="school/fees" element={<FeatureGuard feature="school.fees" permission={['canViewSchoolFees', 'canCreateSchoolFees', 'canEditSchoolFees', 'canDeleteSchoolFees']}><SchoolManagementPage section="fees" /></FeatureGuard>} />

@@ -3,7 +3,7 @@ import { canViewReportItem, GRANULAR_REPORT_PERMISSION_KEYS } from '@/lib/report
 import { Outlet, NavLink, useNavigate, useSearchParams, useLocation } from 'react-router-dom'
 import { Fingerprint, MessageSquare, Trash2 } from 'lucide-react'
 import { trashPermissions } from '@/lib/trashPermissions'
-import { LayoutDashboard, ShoppingCart, Package, TrendingUp, LogOut, Menu, Users, ClipboardList, CreditCard, Building2, Wallet, GitBranch, ChevronDown, ChevronRight, DollarSign, FileText, BarChart3, Settings, Shield, Upload, Clock, Wrench, RotateCcw, Calculator, ArrowRightLeft, Bell, Plug, UtensilsCrossed, Sun, Moon, Gift, Fuel, Factory, Sprout, FileSpreadsheet, Gauge, Truck, TrendingUp as TrendingUpIcon, ClipboardList as ClipboardIcon, BadgeDollarSign, CreditCard as CardIcon, Droplet, ClipboardCheck, UserCog, Tags, Award, Leaf, ShoppingBag, Wrench as WrenchIcon, Receipt, CalendarClock, CalendarDays, Star, Badge, Calendar, Store, Handshake, Table2, Beaker, ChefHat, Wine, Home, Activity, Globe2, Warehouse, GraduationCap, BookOpen, FlaskConical, Syringe, BedDouble, ShieldCheck, ShieldAlert, Bus } from 'lucide-react'
+import { LayoutDashboard, ShoppingCart, Package, TrendingUp, LogOut, Menu, Users, ClipboardList, CreditCard, Building2, Wallet, GitBranch, ChevronDown, ChevronRight, DollarSign, FileText, BarChart3, Settings, Shield, Upload, Clock, Wrench, RotateCcw, Calculator, ArrowRightLeft, Bell, Plug, UtensilsCrossed, Sun, Moon, Gift, Fuel, Factory, Sprout, FileSpreadsheet, Gauge, Truck, TrendingUp as TrendingUpIcon, ClipboardList as ClipboardIcon, BadgeDollarSign, CreditCard as CardIcon, Droplet, ClipboardCheck, UserCog, Tags, Award, Leaf, ShoppingBag, Wrench as WrenchIcon, Receipt, CalendarClock, CalendarDays, Star, Badge, Calendar, Store, Handshake, Table2, Beaker, ChefHat, Wine, Home, Activity, Globe2, Warehouse, GraduationCap, BookOpen, FlaskConical, Syringe, BedDouble, ShieldCheck, ShieldAlert, Bus, Ambulance, UserCheck } from 'lucide-react'
 import { useState, useEffect, useRef, type ComponentType } from 'react'
 import { cacheTenantFormattingSettings, cn } from '@/lib/utils'
 import { getApiBaseUrl } from '@/lib/apiConfig'
@@ -114,15 +114,23 @@ const pharmacySubItems = [
   { group: 'Stock', to: '/tenant/pharmacy/batches', label: 'Batches & Expiry', icon: Clock, feature: 'pharmacy_management', permission: ['canViewPharmacyBatches', 'canCreatePharmacyBatches'] },
 ]
 
+const SCHOOL_FEATURES_ALL = ['school.students', 'school.attendance', 'school.academics', 'school.assessments', 'school.fees', 'school.wellness', 'school.transport', 'school.pickups', 'school.messages']
+const schoolTransportPerms = ['canViewSchoolTransport', 'canCreateSchoolTransport', 'canEditSchoolTransport', 'canDeleteSchoolTransport']
+
 const schoolSubItems = [
-  { to: '/tenant/school/overview', label: 'Overview', icon: LayoutDashboard, feature: ['school.students', 'school.attendance', 'school.academics', 'school.assessments', 'school.fees', 'school.wellness', 'school.transport', 'school.pickups', 'school.messages'], permission: ['canViewSchool', 'canViewSchoolStudents', 'canViewSchoolFees'] },
-  { to: '/tenant/school/students', label: 'Students & Guardians', icon: GraduationCap, feature: 'school.students', permission: ['canViewSchoolStudents', 'canCreateSchoolStudents', 'canEditSchoolStudents'] },
-  { to: '/tenant/school/students/new', label: 'New Admission', icon: Users, feature: 'school.students', permission: ['canCreateSchoolStudents'] },
-  { to: '/tenant/school/attendance', label: 'Attendance', icon: ClipboardCheck, feature: 'school.attendance', permission: ['canViewSchoolAttendance', 'canCreateSchoolAttendance', 'canEditSchoolAttendance'] },
-  { to: '/tenant/school/care', label: 'Care & Transport', icon: Bus, feature: ['school.wellness', 'school.transport', 'school.pickups', 'school.messages'], permission: ['canViewSchoolWellness', 'canCreateSchoolWellness', 'canEditSchoolWellness', 'canViewSchoolTransport', 'canCreateSchoolTransport', 'canEditSchoolTransport', 'canDeleteSchoolTransport', 'canViewSchoolPickups', 'canCreateSchoolPickups', 'canEditSchoolPickups', 'canDeleteSchoolPickups', 'canViewSchoolParentMessages', 'canCreateSchoolParentMessages'] },
-  { to: '/tenant/school/academics', label: 'Academics', icon: BookOpen, feature: 'school.academics', permission: ['canViewSchoolAcademics', 'canCreateSchoolAcademics', 'canEditSchoolAcademics', 'canDeleteSchoolAcademics'] },
-  { to: '/tenant/school/assessments', label: 'Assessments & Reports', icon: FileSpreadsheet, feature: 'school.assessments', permission: ['canViewSchoolAssessments', 'canCreateSchoolAssessments', 'canEditSchoolAssessments', 'canDeleteSchoolAssessments', 'canViewSchoolReports'] },
-  { to: '/tenant/school/fees', label: 'School Fees', icon: Wallet, feature: 'school.fees', permission: ['canViewSchoolFees', 'canCreateSchoolFees', 'canEditSchoolFees', 'canDeleteSchoolFees'] },
+  { to: '/tenant/school/overview', label: 'Overview', icon: LayoutDashboard, feature: SCHOOL_FEATURES_ALL, permission: ['canViewSchool', 'canViewSchoolStudents', 'canViewSchoolFees'] },
+  { to: '/tenant/school/students', label: 'Students & Guardians', group: 'Students', icon: GraduationCap, feature: 'school.students', permission: ['canViewSchoolStudents', 'canCreateSchoolStudents', 'canEditSchoolStudents'] },
+  { to: '/tenant/school/students/new', label: 'New Admission', group: 'Students', icon: Users, feature: 'school.students', permission: ['canCreateSchoolStudents'] },
+  { to: '/tenant/school/attendance', label: 'Attendance', group: 'Academics', icon: ClipboardCheck, feature: 'school.attendance', permission: ['canViewSchoolAttendance', 'canCreateSchoolAttendance', 'canEditSchoolAttendance'] },
+  { to: '/tenant/school/academics', label: 'Academics', group: 'Academics', icon: BookOpen, feature: 'school.academics', permission: ['canViewSchoolAcademics', 'canCreateSchoolAcademics', 'canEditSchoolAcademics', 'canDeleteSchoolAcademics'] },
+  { to: '/tenant/school/assessments', label: 'Assessments & Reports', group: 'Academics', icon: FileSpreadsheet, feature: 'school.assessments', permission: ['canViewSchoolAssessments', 'canCreateSchoolAssessments', 'canEditSchoolAssessments', 'canDeleteSchoolAssessments', 'canViewSchoolReports'] },
+  { to: '/tenant/school/fees', label: 'School Fees', group: 'Finance', icon: Wallet, feature: 'school.fees', permission: ['canViewSchoolFees', 'canCreateSchoolFees', 'canEditSchoolFees', 'canDeleteSchoolFees'] },
+  { to: '/tenant/school/sick-bay', label: 'Sick Bay', group: 'Care', icon: Ambulance, feature: 'school.wellness', permission: ['canViewSchoolWellness', 'canCreateSchoolWellness', 'canEditSchoolWellness'] },
+  { to: '/tenant/school/transport/fleet', label: 'Vehicles & Routes', group: 'Transport', icon: Bus, feature: 'school.transport', permission: schoolTransportPerms },
+  { to: '/tenant/school/transport/staff', label: 'Drivers & Conductors', group: 'Transport', icon: Users, feature: 'school.transport', permission: schoolTransportPerms },
+  { to: '/tenant/school/transport/assignments', label: 'Route Assignments', group: 'Transport', icon: ClipboardList, feature: 'school.transport', permission: schoolTransportPerms },
+  { to: '/tenant/school/transport/events', label: 'Trip Events', group: 'Transport', icon: CalendarClock, feature: 'school.transport', permission: schoolTransportPerms },
+  { to: '/tenant/school/transport/pickups', label: 'Pick-ups & Drop-offs', group: 'Transport', icon: UserCheck, feature: 'school.pickups', permission: ['canViewSchoolPickups', 'canCreateSchoolPickups', 'canEditSchoolPickups', 'canDeleteSchoolPickups'] },
 ]
 
 const procurementBuyerItems = [
@@ -190,6 +198,7 @@ const navItems = [
   { to: '/tenant/clinic/patients', label: 'Clinic Management', icon: Activity, feature: 'clinic_management', isClinic: true },
   { to: '/tenant/pharmacy/catalogue', label: 'Pharmacy Management', icon: Package, feature: 'pharmacy_management', isPharmacy: true },
   { to: '/tenant/school/overview', label: 'Education Institute', icon: GraduationCap, feature: 'education_management', isSchool: true },
+  { to: '/tenant/school/messages', label: 'Parent Messages', icon: MessageSquare, feature: 'school.messages', permission: ['canViewSchoolParentMessages', 'canCreateSchoolParentMessages'] },
   { to: '/tenant/fuel-station', label: 'Fuel Station', icon: Fuel, feature: 'fuel_station', permission: 'canViewFuelStation', isFuelStation: true },
   { to: '/tenant/manufacturing', label: 'Manufacturing', icon: Factory, feature: 'manufacturing', permission: 'canViewManufacturing' },
   { to: '/tenant/agriculture', label: 'Agriculture', icon: Sprout, feature: 'agriculture', permission: 'canViewAgriculture' },
@@ -872,6 +881,7 @@ export function TenantLayout() {
   const clinicNavGroups = groupSubItems(visibleClinicSubItems)
   const pharmacyNavGroups = groupSubItems(visiblePharmacySubItems)
   const visibleSchoolSubItems = schoolSubItems.filter(subItemVisible)
+  const schoolNavGroups = groupSubItems(visibleSchoolSubItems)
   const visibleRestaurantSubItems = restaurantSubItems.filter(subItemVisible).filter(item =>
     !waiterMode || ['/tenant/restaurant/orders', '/tenant/restaurant/menu'].includes(item.to)
   )
@@ -1306,7 +1316,7 @@ export function TenantLayout() {
                     {schoolExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                   </button>
                   {schoolExpanded && <div className="ml-4 mt-1 space-y-1 border-l border-white/10 pl-2">
-                    {visibleSchoolSubItems.map(sub => <NavLink key={sub.to} to={sub.to} onClick={() => setSidebarOpen(false)} className={({ isActive }) => cn('flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors', isActive ? 'bg-primary/20 font-medium text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white')}><sub.icon className="h-4 w-4" />{t(sub.label)}</NavLink>)}
+                    {schoolNavGroups.map(group => <div key={group.label || 'all'}>{group.label ? <p className="px-3 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">{group.label}</p> : null}{group.items.map(sub => <NavLink key={sub.to} to={sub.to} onClick={() => setSidebarOpen(false)} className={({ isActive }) => cn('flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors', isActive ? 'bg-primary/20 font-medium text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white')}><sub.icon className="h-4 w-4" />{t(sub.label)}</NavLink>)}</div>)}
                   </div>}
                 </div>
               ) : item.isReports ? (
