@@ -241,6 +241,7 @@ try {
     id TEXT PRIMARY KEY, "tenantId" TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
     name TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'driver',
     phone TEXT, email TEXT, "licenseNo" TEXT, "nationalId" TEXT,
+    experience TEXT, "employeeId" TEXT,
     "photoUrl" TEXT, "isActive" BOOLEAN NOT NULL DEFAULT TRUE,
     notes TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -331,6 +332,8 @@ try {
   await prisma.$executeRawUnsafe(`ALTER TABLE school_transport_vehicles ADD COLUMN IF NOT EXISTS "vehicleType" TEXT NOT NULL DEFAULT 'other'`);
   await prisma.$executeRawUnsafe(`ALTER TABLE school_transport_events ADD COLUMN IF NOT EXISTS "driverId" TEXT`);
   await prisma.$executeRawUnsafe(`ALTER TABLE school_transport_events ADD COLUMN IF NOT EXISTS "conductorId" TEXT`);
+  await prisma.$executeRawUnsafe(`ALTER TABLE school_transport_staff ADD COLUMN IF NOT EXISTS "experience" TEXT`);
+  await prisma.$executeRawUnsafe(`ALTER TABLE school_transport_staff ADD COLUMN IF NOT EXISTS "employeeId" TEXT`);
 
   await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS school_students_tenant_class_idx ON school_students("tenantId", "classId", status)');
   await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS school_students_tenant_name_idx ON school_students("tenantId", "lastName", "firstName")');

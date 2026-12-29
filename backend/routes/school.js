@@ -263,7 +263,7 @@ router.get('/academics', requireAnySchoolFeature(SCHOOL_AREA_FEATURES.filter((f)
 
 // Staff directory for teacher assignment — links class/subject teachers to
 // employee records so payroll and staff attendance stay integrated.
-router.get('/staff', requireAnySchoolFeature(SCHOOL_AREA_FEATURES.filter((f) => f !== 'school.notifications')), requireAnyPermission(['canViewSchoolAcademics', 'canCreateSchoolAcademics', 'canEditSchoolAcademics', 'canViewSchoolStudents', 'canViewSchoolAttendance', 'canViewSchoolAssessments', 'canViewSchoolFees', 'canViewHR']), async (req, res) => {
+router.get('/staff', requireAnySchoolFeature(SCHOOL_AREA_FEATURES.filter((f) => f !== 'school.notifications')), requireAnyPermission(['canViewSchoolAcademics', 'canCreateSchoolAcademics', 'canEditSchoolAcademics', 'canViewSchoolStudents', 'canViewSchoolAttendance', 'canViewSchoolAssessments', 'canViewSchoolFees', 'canViewHR', 'canViewSchoolTransport', 'canCreateSchoolTransport', 'canEditSchoolTransport', 'canDeleteSchoolTransport']), async (req, res) => {
   try {
     const employees = await prisma.employee.findMany({
       where: { tenantId: tenantId(req), status: { in: EMPLOYABLE_STATUSES } },
@@ -1573,7 +1573,9 @@ router.get('/transport', requireSchoolFeature('school.transport'), requireAnyPer
         LEFT JOIN school_transport_staff cs ON cs.id = e."conductorId"
         WHERE e."tenantId" = ${tenant} AND (${date}::date IS NULL OR e."eventDate" = ${date}::date) ORDER BY e."eventTime" DESC LIMIT 500`,
       prisma.$queryRaw`SELECT id, "firstName", "lastName", "admissionNo", "classId" FROM school_students WHERE "tenantId" = ${tenant} AND status = 'active' ORDER BY "lastName", "firstName" LIMIT 2000`,
-      prisma.$queryRaw`SELECT * FROM school_transport_staff WHERE "tenantId" = ${tenant} ORDER BY "isActive" DESC, name`,
+      prisma.$queryRaw`SELECT s.*, e."firstName" AS "employeeFirstName", e."lastName" AS "employeeLastName", e."employeeNumber" AS "employeeNumber", e."jobTitle" AS "employeeJobTitle"
+        FROM school_transport_staff s LEFT JOIN employees e ON e.id = s."employeeId" AND e."tenantId" = s."tenantId"
+        WHERE s."tenantId" = ${tenant} ORDER BY s."isActive" DESC, s.name`,
     ]);
     res.json({ vehicles, routes, stops, assignments, events, students, staff });
   } catch (error) { fail(res, error, 'Could not load transport data.'); }
@@ -1738,11 +1740,17 @@ const TRANSPORT_STAFF_ROLES = ['driver', 'conductor', 'driver_conductor'];
 
 router.post('/transport/staff', requireSchoolFeature('school.transport'), requireAnyPermission(['canCreateSchoolTransport']), async (req, res) => {
   try {
-    const name = text(req.body.name);
-    if (!name) return res.status(400).json({ error: 'Staff name is required.' });
     const role = TRANSPORT_STAFF_ROLES.includes(text(req.body.role)) ? text(req.body.role) : 'driver';
+    const employeeId = text(req.body.employeeId) || null;
+    let employee = null;
+    if (employeeId) {
+      employee = await findSchoolEmployee(tenantId(req), employeeId);
+      if (!employee) return res.status(400).json({ error: 'Linked staff member not found.' });
+    }
+    const name = employeeDisplayName(employee) || text(req.body.name);
+    if (!name) return res.status(400).json({ error: 'Staff name is required.' });
     const staffId = id();
-    await prisma.$executeRaw`INSERT INTO school_transport_staff (id, "tenantId", name, role, phone, email, "licenseNo", "nationalId", notes) VALUES (${staffId}, ${tenantId(req)}, ${name}, ${role}, ${text(req.body.phone) || null}, ${text(req.body.email) || null}, ${text(req.body.licenseNo) || null}, ${text(req.body.nationalId) || null}, ${text(req.body.notes) || null})`;
+    await prisma.$executeRaw`INSERT INTO school_transport_staff (id, "tenantId", name, role, phone, email, "licenseNo", "nationalId", experience, "employeeId", notes) VALUES (${staffId}, ${tenantId(req)}, ${name}, ${role}, ${text(req.body.phone) || null}, ${text(req.body.email) || null}, ${text(req.body.licenseNo) || null}, ${text(req.body.nationalId) || null}, ${text(req.body.experience) || null}, ${employeeId}, ${text(req.body.notes) || null})`;
     res.status(201).json({ id: staffId });
   } catch (error) { fail(res, error, 'Could not save the staff member.'); }
 });
@@ -1750,6 +1758,10 @@ router.post('/transport/staff', requireSchoolFeature('school.transport'), requir
 router.patch('/transport/staff/:id', requireSchoolFeature('school.transport'), requireAnyPermission(['canEditSchoolTransport']), async (req, res) => {
   try {
     const role = TRANSPORT_STAFF_ROLES.includes(text(req.body.role)) ? text(req.body.role) : null;
+    const employeeId = text(req.body.employeeId);
+    if (employeeId && !(await findSchoolEmployee(tenantId(req), employeeId))) {
+      return res.status(400).json({ error: 'Linked staff member not found.' });
+    }
     const updated = await prisma.$executeRaw`UPDATE school_transport_staff SET
       name = COALESCE(${text(req.body.name) || null}, name),
       role = COALESCE(${role}, role),
@@ -1757,6 +1769,8 @@ router.patch('/transport/staff/:id', requireSchoolFeature('school.transport'), r
       email = COALESCE(${text(req.body.email) || null}, email),
       "licenseNo" = COALESCE(${text(req.body.licenseNo) || null}, "licenseNo"),
       "nationalId" = COALESCE(${text(req.body.nationalId) || null}, "nationalId"),
+      experience = COALESCE(${text(req.body.experience) || null}, experience),
+      "employeeId" = COALESCE(${employeeId || null}, "employeeId"),
       notes = COALESCE(${text(req.body.notes) || null}, notes),
       "isActive" = COALESCE(${typeof req.body.isActive === 'boolean' ? req.body.isActive : null}, "isActive"),
       "updatedAt" = NOW()

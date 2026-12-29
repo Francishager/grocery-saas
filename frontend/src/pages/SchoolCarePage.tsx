@@ -261,7 +261,7 @@ function useTransportPage() {
   const [stopForm, setStopForm] = useState({ routeId: '', name: '', landmark: '', sequence: '' })
   const [assignForm, setAssignForm] = useState({ studentId: '', routeId: '', stopId: '', direction: 'both' })
   const [eventForm, setEventForm] = useState({ studentId: '', eventType: 'picked_up', routeId: '', vehicleId: '', driverId: '', conductorId: '', stopName: '', notes: '' })
-  const [staffForm, setStaffForm] = useState({ name: '', role: 'driver', phone: '', email: '', licenseNo: '', nationalId: '', notes: '' })
+  const [staffForm, setStaffForm] = useState({ name: '', role: 'driver', phone: '', email: '', licenseNo: '', nationalId: '', experience: '', employeeId: '', notes: '' })
 
   const load = useCallback(async () => {
     if (!canViewTransport) { setLoading(false); return }
@@ -407,6 +407,11 @@ function FleetSection({ t, data, canManage, driverOptions, conductorOptions }: a
 }
 
 function StaffSection({ t, data, canManage }: any) {
+  const [employees, setEmployees] = useState<Row[]>([])
+  useEffect(() => {
+    if (!canManage) return
+    request<any>('/api/school/staff').then(d => setEmployees(d.staff || [])).catch(() => {})
+  }, [canManage])
   return (
     <div className="grid gap-5 lg:grid-cols-5">
       {canManage && (
@@ -424,9 +429,20 @@ function StaffSection({ t, data, canManage }: any) {
               <Input className={inputClass} placeholder="License / permit no." value={t.staffForm.licenseNo} onChange={e => t.setStaffForm({ ...t.staffForm, licenseNo: e.target.value })} />
               <Input className={inputClass} placeholder="National ID" value={t.staffForm.nationalId} onChange={e => t.setStaffForm({ ...t.staffForm, nationalId: e.target.value })} />
             </div>
+            <div className="grid grid-cols-2 gap-2">
+              <Input className={inputClass} placeholder="Experience (e.g. 5 yrs, defensive driving)" value={t.staffForm.experience} onChange={e => t.setStaffForm({ ...t.staffForm, experience: e.target.value })} />
+              <Select value={t.staffForm.employeeId} onChange={v => {
+                const emp = employees.find((x: Row) => x.id === v)
+                t.setStaffForm({ ...t.staffForm, employeeId: v, name: emp ? (emp.name || `${emp.firstName || ''} ${emp.lastName || ''}`.trim()) : t.staffForm.name })
+              }}>
+                <option value="">Not linked to staff</option>
+                {employees.map((s: Row) => <option key={s.id} value={s.id}>{s.name}{s.jobTitle ? ` — ${s.jobTitle}` : ''}</option>)}
+              </Select>
+            </div>
+            <p className="text-xs text-muted-foreground">Link a teacher/staff member (e.g. a conductor who is also a teacher) — their name auto-fills and the link shows in the staff list.</p>
             <Input className={inputClass} placeholder="Email (optional)" value={t.staffForm.email} onChange={e => t.setStaffForm({ ...t.staffForm, email: e.target.value })} />
             <Input className={inputClass} placeholder="Notes (optional)" value={t.staffForm.notes} onChange={e => t.setStaffForm({ ...t.staffForm, notes: e.target.value })} />
-            <Button size="sm" disabled={t.saving || !t.staffForm.name} onClick={() => t.run(() => t.post('/api/school/transport/staff', t.staffForm).then(() => t.setStaffForm({ name: '', role: 'driver', phone: '', email: '', licenseNo: '', nationalId: '', notes: '' })), 'Staff member registered.')}><Plus className="mr-1 h-4 w-4" />Register</Button>
+            <Button size="sm" disabled={t.saving || !t.staffForm.name} onClick={() => t.run(() => t.post('/api/school/transport/staff', t.staffForm).then(() => t.setStaffForm({ name: '', role: 'driver', phone: '', email: '', licenseNo: '', nationalId: '', experience: '', employeeId: '', notes: '' })), 'Staff member registered.')}><Plus className="mr-1 h-4 w-4" />Register</Button>
             <p className="text-xs text-muted-foreground">Upload a photo/passport-style image from the staff list after registering.</p>
           </div>
         </div>
@@ -441,7 +457,13 @@ function StaffSection({ t, data, canManage }: any) {
                 <p className="font-medium">{s.name} {!s.isActive && <span className="text-xs text-muted-foreground">(inactive)</span>}</p>
                 <p className="text-xs text-muted-foreground">
                   {s.role === 'driver_conductor' ? 'Driver & conductor' : s.role}{s.phone ? ` · ${s.phone}` : ''}{s.licenseNo ? ` · Lic: ${s.licenseNo}` : ''}
+                  {s.experience ? ` · ${s.experience}` : ''}
                 </p>
+                {s.employeeId && (
+                  <p className="mt-0.5 text-xs text-emerald-600">
+                    Staff: {[s.employeeFirstName, s.employeeLastName].filter(Boolean).join(' ') || s.employeeNumber || 'linked'}{s.employeeJobTitle ? ` · ${s.employeeJobTitle}` : ''}
+                  </p>
+                )}
               </div>
               {canManage && (
                 <div className="flex items-center gap-1">

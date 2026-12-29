@@ -124,8 +124,8 @@ const schoolSubItems = [
   { to: '/tenant/school/attendance', label: 'Attendance', group: 'Academics', icon: ClipboardCheck, feature: 'school.attendance', permission: ['canViewSchoolAttendance', 'canCreateSchoolAttendance', 'canEditSchoolAttendance'] },
   { to: '/tenant/school/academics', label: 'Academics', group: 'Academics', icon: BookOpen, feature: 'school.academics', permission: ['canViewSchoolAcademics', 'canCreateSchoolAcademics', 'canEditSchoolAcademics', 'canDeleteSchoolAcademics'] },
   { to: '/tenant/school/assessments', label: 'Assessments & Reports', group: 'Academics', icon: FileSpreadsheet, feature: 'school.assessments', permission: ['canViewSchoolAssessments', 'canCreateSchoolAssessments', 'canEditSchoolAssessments', 'canDeleteSchoolAssessments', 'canViewSchoolReports'] },
-  { to: '/tenant/school/fees', label: 'School Fees', group: 'Finance', icon: Wallet, feature: 'school.fees', permission: ['canViewSchoolFees', 'canCreateSchoolFees', 'canEditSchoolFees', 'canDeleteSchoolFees'] },
-  { to: '/tenant/school/sick-bay', label: 'Sick Bay', group: 'Care', icon: Ambulance, feature: 'school.wellness', permission: ['canViewSchoolWellness', 'canCreateSchoolWellness', 'canEditSchoolWellness'] },
+  { to: '/tenant/school/fees', label: 'School Fees', icon: Wallet, feature: 'school.fees', permission: ['canViewSchoolFees', 'canCreateSchoolFees', 'canEditSchoolFees', 'canDeleteSchoolFees'] },
+  { to: '/tenant/school/sick-bay', label: 'Sick Bay', icon: Ambulance, feature: 'school.wellness', permission: ['canViewSchoolWellness', 'canCreateSchoolWellness', 'canEditSchoolWellness'] },
   { to: '/tenant/school/transport/fleet', label: 'Vehicles & Routes', group: 'Transport', icon: Bus, feature: 'school.transport', permission: schoolTransportPerms },
   { to: '/tenant/school/transport/staff', label: 'Drivers & Conductors', group: 'Transport', icon: Users, feature: 'school.transport', permission: schoolTransportPerms },
   { to: '/tenant/school/transport/assignments', label: 'Route Assignments', group: 'Transport', icon: ClipboardList, feature: 'school.transport', permission: schoolTransportPerms },
@@ -511,6 +511,7 @@ export function TenantLayout() {
   const [clinicExpanded, setClinicExpanded] = useState(false)
   const [pharmacyExpanded, setPharmacyExpanded] = useState(false)
   const [schoolExpanded, setSchoolExpanded] = useState(false)
+  const [openSchoolGroups, setOpenSchoolGroups] = useState<Set<string>>(new Set(['Students', 'Academics', 'Transport']))
   const [procurementExpanded, setProcurementExpanded] = useState(false)
   const [procurementBuyerExpanded, setProcurementBuyerExpanded] = useState(false)
   const [procurementSellerExpanded, setProcurementSellerExpanded] = useState(false)
@@ -806,6 +807,11 @@ export function TenantLayout() {
   const toggleClinic = () => toggleExpandedGroup('clinic', clinicExpanded)
   const togglePharmacy = () => toggleExpandedGroup('pharmacy', pharmacyExpanded)
   const toggleSchool = () => toggleExpandedGroup('school', schoolExpanded)
+  const toggleSchoolGroup = (label: string) => setOpenSchoolGroups(prev => {
+    const next = new Set(prev)
+    if (next.has(label)) next.delete(label); else next.add(label)
+    return next
+  })
   const toggleRestaurant = () => toggleExpandedGroup('restaurant', restaurantExpanded)
   const toggleBar = () => toggleExpandedGroup('bar', barExpanded)
   const togglePropertyManagement = () => toggleExpandedGroup('property-management', propertyManagementExpanded)
@@ -835,6 +841,12 @@ export function TenantLayout() {
     else if (path === '/tenant/reports' || searchParams.get('view') === 'reports') group = 'reports'
     else if (path.startsWith('/tenant/settings')) group = 'settings'
     setExpandedGroup(group)
+
+    if (group === 'school') {
+      const activeSchoolItem = schoolSubItems.find(item => path === item.to || path.startsWith(`${item.to}/`)) as { group?: string } | undefined
+      const schoolGroup = activeSchoolItem?.group
+      if (schoolGroup) setOpenSchoolGroups(prev => prev.has(schoolGroup) ? prev : new Set(prev).add(schoolGroup))
+    }
 
     if (location.pathname.startsWith('/tenant/procurement')) {
       if (location.pathname.startsWith('/tenant/procurement/buying')) setProcurementBuyerExpanded(true)
@@ -1316,7 +1328,20 @@ export function TenantLayout() {
                     {schoolExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                   </button>
                   {schoolExpanded && <div className="ml-4 mt-1 space-y-1 border-l border-white/10 pl-2">
-                    {schoolNavGroups.map(group => <div key={group.label || 'all'}>{group.label ? <p className="px-3 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">{group.label}</p> : null}{group.items.map(sub => <NavLink key={sub.to} to={sub.to} onClick={() => setSidebarOpen(false)} className={({ isActive }) => cn('flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors', isActive ? 'bg-primary/20 font-medium text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white')}><sub.icon className="h-4 w-4" />{t(sub.label)}</NavLink>)}</div>)}
+                    {schoolNavGroups.map(group => {
+                      const subLink = (sub: (typeof schoolSubItems)[number]) => <NavLink key={sub.to} to={sub.to} onClick={() => setSidebarOpen(false)} className={({ isActive }) => cn('flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors', isActive ? 'bg-primary/20 font-medium text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white')}><sub.icon className="h-4 w-4" />{t(sub.label)}</NavLink>
+                      if (!group.label) return <div key="all">{group.items.map(subLink)}</div>
+                      const open = openSchoolGroups.has(group.label)
+                      return (
+                        <div key={group.label}>
+                          <button type="button" onClick={() => toggleSchoolGroup(group.label!)} aria-expanded={open}
+                            className="flex w-full items-center gap-1 px-3 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500 hover:text-slate-300">
+                            {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}{group.label}
+                          </button>
+                          {open && <div className="space-y-1">{group.items.map(subLink)}</div>}
+                        </div>
+                      )
+                    })}
                   </div>}
                 </div>
               ) : item.isReports ? (
