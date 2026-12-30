@@ -159,6 +159,18 @@ export function CalculatorWidget() {
     setJustCalculated(false)
   }
 
+  const backspace = () => {
+    if (justCalculated) return
+    if (display.length > 1) {
+      const next = display.slice(0, -1)
+      setDisplay(next === '-' || next === '' ? '0' : next)
+      setExpression((prev) => prev.slice(0, -1))
+    } else {
+      setDisplay('0')
+      setExpression('')
+    }
+  }
+
   const toggleSign = () => {
     const val = parseFloat(display)
     if (val === 0) return
@@ -227,16 +239,7 @@ export function CalculatorWidget() {
       else if (key === '/') { performOperation('÷'); e.preventDefault() }
       else if (key === 'Enter' || key === '=') { performOperation('='); e.preventDefault() }
       else if (key === 'Escape' || key === 'c' || key === 'C') { clear(); e.preventDefault() }
-      else if (key === 'Backspace') {
-        if (display.length > 1) {
-          setDisplay(display.slice(0, -1))
-          setExpression(expression.slice(0, -1))
-        } else {
-          setDisplay('0')
-          setExpression('')
-        }
-        e.preventDefault()
-      }
+      else if (key === 'Backspace') { backspace(); e.preventDefault() }
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
@@ -342,7 +345,8 @@ export function CalculatorWidget() {
           <button className={btnNum} onClick={() => inputDigit('3')}>3</button>
           <button className={btnOp} onClick={() => performOperation('+')}>+</button>
 
-          <button className={`${btnNum} col-span-2`} onClick={() => inputDigit('0')}>0</button>
+          <button className={btnFn} onClick={backspace} aria-label="Backspace"><Delete className="h-5 w-5" /></button>
+          <button className={btnNum} onClick={() => inputDigit('0')}>0</button>
           <button className={btnNum} onClick={inputDecimal}>.</button>
           <button className={btnEq} onClick={() => performOperation('=')}>=</button>
         </div>
