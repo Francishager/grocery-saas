@@ -48,6 +48,24 @@ function requireReceiptAccess(req, res, next) {
   });
 }
 
+// Printing artifacts (PDF, ESC/POS) need the dedicated print grant; viewing
+// receipt data stays governed by requireReceiptAccess.
+function requireReceiptPrintAccess(req, res, next) {
+  if (!req.user) {
+    return res.status(401).json({ message: "Authentication required" });
+  }
+
+  const permissions = req.user.permissions || [];
+  if (permissions.includes("*") || permissions.includes("canPrintReceipt")) {
+    return next();
+  }
+
+  return res.status(403).json({
+    message: "Permission denied",
+    required: "canPrintReceipt",
+  });
+}
+
 async function getReceiptData(req) {
   const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
   const sale = await prisma.sale.findFirst({
@@ -150,7 +168,7 @@ router.get("/:saleId", authenticateReceipt, blockPlatformStaffFromTenantData, re
 });
 
 // Generate PDF receipt for a sale
-router.get("/:saleId/pdf", authenticateReceipt, blockPlatformStaffFromTenantData, requireReceiptAccess, async (req, res) => {
+router.get("/:saleId/pdf", authenticateReceipt, blockPlatformStaffFromTenantData, requireReceiptAccess, requireReceiptPrintAccess, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const sale = await prisma.sale.findFirst({
@@ -296,7 +314,7 @@ router.get("/:saleId/pdf", authenticateReceipt, blockPlatformStaffFromTenantData
 });
 
 // Get ESC/POS raw commands for thermal printing (sent via Web Serial API from frontend)
-router.get("/:saleId/escpos", authenticateReceipt, blockPlatformStaffFromTenantData, requireReceiptAccess, async (req, res) => {
+router.get("/:saleId/escpos", authenticateReceipt, blockPlatformStaffFromTenantData, requireReceiptAccess, requireReceiptPrintAccess, async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const sale = await prisma.sale.findFirst({

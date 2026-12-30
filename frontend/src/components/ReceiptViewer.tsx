@@ -21,6 +21,7 @@ import {
   printReceiptViaAgent,
 } from '@/lib/printAgent'
 import { useToast } from '@/hooks/use-toast'
+import { useJWTAuth } from '@/contexts/JWTAuthContext'
 import { formatCurrency, getTenantCurrency } from '@/lib/utils'
 import { hasNativePrinterBridge, listNativePrinters, printWithNativePrinter, type NativePrinter } from '@/lib/nativePrinter'
 import type { TransactionReceiptData } from '@/lib/transactionReceipt'
@@ -50,6 +51,10 @@ export default function ReceiptViewer({ saleId, receiptNo, onClose, transactionD
   const [agentPrinters, setAgentPrinters] = useState<PrintAgentPrinter[]>([])
   const [nativePrinters, setNativePrinters] = useState<NativePrinter[]>([])
   const { toast } = useToast()
+  const { hasPermission } = useJWTAuth()
+  // Sale receipts require the dedicated print grant; non-sale transaction
+  // receipts (payments, expenses, rent) are governed by their own permissions.
+  const canPrintReceipts = !saleId || hasPermission('canPrintReceipt')
   const directPrintAvailable = isDirectThermalPrintingAvailable()
   const baseCurrency = receipt?.baseCurrency || receipt?.business.currency || getTenantCurrency()
   const transactionCurrency = receipt?.transactionCurrency || baseCurrency
@@ -69,7 +74,7 @@ export default function ReceiptViewer({ saleId, receiptNo, onClose, transactionD
   }, [showPreview, receipt, loadingReceipt, saleId, transactionData])
 
   const handleDownloadPdf = async () => {
-    if (downloading) return
+    if (downloading || !canPrintReceipts) return
     setDownloading(true)
     try {
       if (!transactionData && !saleId) throw new Error('Receipt data is unavailable.')
@@ -204,6 +209,7 @@ export default function ReceiptViewer({ saleId, receiptNo, onClose, transactionD
   }
 
   const handlePrint = async () => {
+    if (!canPrintReceipts) return
     setPrinting(true)
     try {
       if (hasNativePrinterBridge()) {
@@ -320,6 +326,7 @@ export default function ReceiptViewer({ saleId, receiptNo, onClose, transactionD
   }
 
   const handleSystemPrint = () => {
+    if (!canPrintReceipts) return
     const opened = printReceiptInBrowser(loadReceiptForPrint, receiptNo)
     if (!opened) {
       toast({
@@ -333,7 +340,7 @@ export default function ReceiptViewer({ saleId, receiptNo, onClose, transactionD
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        <Button
+        {(previewOnTrigger || canPrintReceipts) && <Button
           type="button"
           variant="outline"
           size="sm"
@@ -341,9 +348,9 @@ export default function ReceiptViewer({ saleId, receiptNo, onClose, transactionD
           disabled={!previewOnTrigger && printing}
           className="flex items-center gap-1"
         >
-          {previewOnTrigger ? <FileText className="h-4 w-4" /> : <Printer className="h-4 w-4" />}
-          {previewOnTrigger ? (triggerLabel || 'Receipt') : (printing ? 'Printing...' : (triggerLabel || 'Print'))}
-        </Button>
+          {previewOnTrigger || !canPrintReceipts ? <FileText className="h-4 w-4" /> : <Printer className="h-4 w-4" />}
+          {previewOnTrigger || !canPrintReceipts ? (triggerLabel || 'Receipt') : (printing ? 'Printing...' : (triggerLabel || 'Print'))}
+        </Button>}
 
         {!previewOnTrigger && <Button
           type="button"
@@ -463,9 +470,9 @@ export default function ReceiptViewer({ saleId, receiptNo, onClose, transactionD
             <div className="flex items-center justify-between gap-2 border-b px-4 py-3">
               <p className="min-w-0 truncate text-sm font-semibold">Receipt {receipt?.receiptNo || receiptNo}</p>
               <div className="flex items-center gap-2">
-                <Button type="button" variant="ghost" size="icon" onClick={event => { event.preventDefault(); event.stopPropagation(); void handleDownloadPdf() }} disabled={downloading} aria-label="Download receipt PDF" title="Download receipt PDF">
+                {canPrintReceipts && <Button type="button" variant="ghost" size="icon" onClick={event => { event.preventDefault(); event.stopPropagation(); void handleDownloadPdf() }} disabled={downloading} aria-label="Download receipt PDF" title="Download receipt PDF">
                   {downloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-                </Button>
+                </Button>}
                 <Button type="button" variant="ghost" size="icon" onClick={() => setShowPreview(false)} aria-label="Close receipt">
                   <X className="h-4 w-4" />
                 </Button>
@@ -601,13 +608,15 @@ export default function ReceiptViewer({ saleId, receiptNo, onClose, transactionD
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2 border-t px-4 py-3">
-              <Button type="button" variant="outline" size="sm" onClick={handlePrint} disabled={printing}>
-                <Printer className="mr-2 h-4 w-4" />
-                {printing ? 'Printing...' : 'Print'}
-              </Button>
-              <Button type="button" variant="ghost" size="sm" onClick={handleSystemPrint}>
-                Browser Print / Save as PDF
-              </Button>
+              {canPrintReceipts && <>
+                <Button type="button" variant="outline" size="sm" onClick={handlePrint} disabled={printing}>
+                  <Printer className="mr-2 h-4 w-4" />
+                  {printing ? 'Printing...' : 'Print'}
+                </Button>
+                <Button type="button" variant="ghost" size="sm" onClick={handleSystemPrint}>
+                  Browser Print / Save as PDF
+                </Button>
+              </>}
             </div>
           </div>
         </div>

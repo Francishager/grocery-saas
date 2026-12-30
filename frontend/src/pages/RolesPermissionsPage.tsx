@@ -132,7 +132,7 @@ const PERM_LABELS: Record<string, string> = {
   canViewAuditReport:'Can view audit log', canExportReport:'Can export reports',
   canViewSettings:'Can view settings', canEditSettings:'Can edit settings', canGiveDiscount:'Can give discounts',
   canPaySubscriptionInvoice:'Can pay subscription invoices',
-  canViewReceipt:'Can view receipts', canCreateReceipt:'Can create receipts',
+  canViewReceipt:'Can view receipts', canCreateReceipt:'Can create receipts', canPrintReceipt:'Can print receipts',
   canViewTax:'Can view tax', canViewService:'Can view services', canCreateService:'Can create services', canEditService:'Can edit services', canDeleteService:'Can delete services', canViewRental:'Can view rentals', canCreateRental:'Can create rentals', canEditRental:'Can edit rentals', canDeleteRental:'Can cancel rentals', canProcessRentalReturn:'Can process returns',
   canViewRestaurant:'Can view restaurant', canCreateRestaurant:'Can create restaurant entries', canEditRestaurant:'Can edit restaurant entries', canDeleteRestaurant:'Can delete restaurant entries',
   canViewFuelStation:'Can view fuel station', canCreateFuelStation:'Can create fuel station entries', canEditFuelStation:'Can edit fuel station entries', canDeleteFuelStation:'Can delete fuel station entries',

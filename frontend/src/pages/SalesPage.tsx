@@ -766,7 +766,9 @@ export default function SalesPage() {
     return printReceiptInBrowser(() => Promise.resolve(preview), receiptNoValue, printWindow)
   }
 
+  const canPrintReceipts = hasPermission('canPrintReceipt')
   const autoPrintReceipt = async (saleId: string, fallbackReceiptNo?: string, printWindow?: Window | null) => {
+    if (!canPrintReceipts) { printWindow?.close(); return }
     const previewReceiptNo = fallbackReceiptNo || 'Receipt'
 
     try {
@@ -818,7 +820,7 @@ export default function SalesPage() {
     }
 
     setProcessing(true)
-    const browserPrintWindow = openReceiptPrintWindow('Receipt')
+    const browserPrintWindow = canPrintReceipts ? openReceiptPrintWindow('Receipt') : null
 
     if (!online) {
       // Offline checkout — save locally, queue for sync

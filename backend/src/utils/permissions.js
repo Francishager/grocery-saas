@@ -89,6 +89,7 @@ const PERMISSION_TO_FEATURES = {
   canGiveDiscount: ['sales.discounts', 'sales'],
   canViewReceipt: ['receipts', 'sales.receipts', 'sales.pos', 'sales'],
   canCreateReceipt: ['receipts', 'sales.receipts', 'sales.pos', 'sales'],
+  canPrintReceipt: ['receipts', 'sales.receipts', 'sales.pos', 'sales'],
   canCreateProduct: ['inventory.products', 'inventory'],
   canViewProduct: ['inventory.products', 'inventory'],
   canViewPriceHistory: ['inventory.products', 'inventory'],
@@ -714,7 +715,7 @@ export const ALL_PERMISSION_KEYS = [
   "canViewSettings", "canEditSettings",
   "canPaySubscriptionInvoice",
   // Receipts
-  "canViewReceipt", "canCreateReceipt",
+  "canViewReceipt", "canCreateReceipt", "canPrintReceipt",
   // Discounts
   "canGiveDiscount",
   // Tax
@@ -967,6 +968,10 @@ const PERMISSION_DETAIL_OVERRIDES = {
   canCreateReceipt: {
     name: 'Create receipts',
     description: 'Generate receipts for eligible sales and payment transactions.',
+  },
+  canPrintReceipt: {
+    name: 'Print receipts',
+    description: 'Print, reprint, and download sales and transaction receipts.',
   },
   canCreateProduct: {
     name: 'Create products and services',

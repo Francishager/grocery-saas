@@ -1285,6 +1285,7 @@ model UserPermission {
   // Receipts
   canViewReceipt                         Boolean  @default(false)
   canCreateReceipt                       Boolean  @default(false)
+  canPrintReceipt                        Boolean  @default(false)
   // Discounts
   canGiveDiscount                        Boolean  @default(false)
   // Tax

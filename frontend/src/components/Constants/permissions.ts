@@ -278,6 +278,7 @@ export const permissions: Permission[] = [
   // Receipts
   { id: 'canViewReceipt', name: 'View Receipts', description: 'View and print receipts', category: 'receipts', accessesBusinessData: true },
   { id: 'canCreateReceipt', name: 'Create Receipts', description: 'Generate receipts', category: 'receipts', accessesBusinessData: true },
+  { id: 'canPrintReceipt', name: 'Print Receipts', description: 'Print, reprint, and download receipts', category: 'receipts', accessesBusinessData: true },
   
   // Discounts
   { id: 'canGiveDiscount', name: 'Give Discounts', description: 'Apply discounts to sales', category: 'sales', accessesBusinessData: true },
