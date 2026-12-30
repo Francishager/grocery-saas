@@ -690,9 +690,10 @@ model User {
   // =========================
   // LEGACY RELATIONS
   // =========================
-  sales       Sale[]
-  purchases   Purchase[]
-  invitations Invitation[] @relation("CreatedBy")
+  sales          Sale[]
+  salesCollected Sale[] @relation("SaleCollectedBy")
+  purchases      Purchase[]
+  invitations    Invitation[] @relation("CreatedBy")
 
   // =========================
   // NEW RELATIONS
@@ -2074,6 +2075,8 @@ model Sale {
   branch             Branch?          @relation(fields: [branchId], references: [id], onDelete: SetNull)
   userId             String
   user               User             @relation(fields: [userId], references: [id])
+  collectedById      String?
+  collectedBy        User?            @relation("SaleCollectedBy", fields: [collectedById], references: [id], onDelete: SetNull)
   total              Float
   subtotal           Float
   tax                Float            @default(0)

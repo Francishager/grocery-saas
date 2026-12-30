@@ -1868,7 +1868,7 @@ router.post('/orders/:id/complete', authenticateToken, requireRestaurantOrBarPer
 
       let deductedStockNow = false
       if (settlingServedSale) {
-        await tx.sale.update({ where: { id: sale.id }, data: { paymentMethod: method, total: collectedSale.total, amountPaid: collectedSale.total, notes: `Served ${barOnlyOrder ? 'Bar' : 'Restaurant'} order ${order.orderNo}; balance settled by ${method}.` } })
+        await tx.sale.update({ where: { id: sale.id }, data: { paymentMethod: method, total: collectedSale.total, amountPaid: collectedSale.total, collectedById: req.user.id, notes: `Served ${barOnlyOrder ? 'Bar' : 'Restaurant'} order ${order.orderNo}; balance settled by ${method}.` } })
       } else if (!order.stockDeductedAt) {
         await deductRestaurantOrderInventory(tx, order.tenantId, order.items)
         deductedStockNow = true

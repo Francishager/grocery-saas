@@ -938,8 +938,12 @@ router.get("/", authenticateToken, blockPlatformStaffFromTenantData, requirePerm
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const { from, to, page = 1, limit = 50, userId, staffId } = req.query;
+    const visibility = salesUserWhere(req, userId || staffId);
     const where = scopedWhere(scope, {
-      ...salesUserWhere(req, userId || staffId),
+      // Staff see sales they created plus served-order sales they collected payment for.
+      ...(visibility.userId
+        ? { OR: [{ userId: visibility.userId }, { collectedById: visibility.userId }] }
+        : visibility),
       status: { notIn: ['cancelled', 'refunded'] },
     });
     if (from || to) {
@@ -947,7 +951,7 @@ router.get("/", authenticateToken, blockPlatformStaffFromTenantData, requirePerm
       if (from) where.createdAt.gte = new Date(from);
       if (to) where.createdAt.lte = new Date(to);
     }
-    const sales = await prisma.sale.findMany({ where, include: { items: { include: { product: { select: { id: true, name: true } } } }, branch: true, user: { select: { id: true, fname: true, lname: true } } }, orderBy: { createdAt: "desc" }, skip: (Number(page) - 1) * Number(limit), take: Number(limit) });
+    const sales = await prisma.sale.findMany({ where, include: { items: { include: { product: { select: { id: true, name: true } } } }, branch: true, user: { select: { id: true, fname: true, lname: true } }, collectedBy: { select: { id: true, fname: true, lname: true } } }, orderBy: { createdAt: "desc" }, skip: (Number(page) - 1) * Number(limit), take: Number(limit) });
     const count = await prisma.sale.count({ where });
     res.json({ sales, total: count, page: Number(page), limit: Number(limit) });
   } catch (err) {
