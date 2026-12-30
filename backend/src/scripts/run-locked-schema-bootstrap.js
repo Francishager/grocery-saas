@@ -58,6 +58,7 @@ const requiredScripts = [
   'ensure-sales-quotations-schema.js',
   'ensure-customer-profile-permissions-schema.js',
   'ensure-receipt-print-permission-schema.js',
+  'ensure-order-adjust-permission-schema.js',
   'ensure-restaurant-menu-schema.js',
   'ensure-restaurant-table-guests-schema.js',
   'ensure-waiter-table-permission-schema.js',

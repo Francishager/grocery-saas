@@ -428,6 +428,7 @@ const PERMISSION_TO_FEATURES = {
   canEditRestaurant: ['restaurant', 'restaurant.orders'],
   canDeleteRestaurant: ['restaurant', 'restaurant.orders'],
   canCancelRestaurantOrders: ['restaurant', 'restaurant.orders'],
+  canAdjustOrderItems: ['restaurant', 'restaurant.orders', 'bar'],
   canViewBarQueue: ['bar', 'restaurant.bar'],
   canUpdateBarQueue: ['bar', 'restaurant.bar'],
   canViewManufacturing: ['manufacturing', 'manufacturing.production_orders'],
@@ -736,7 +737,7 @@ export const ALL_PERMISSION_KEYS = [
   "canRecordPropertySalePayment", "canVoidPropertySalePayment", "canCancelPropertySale", "canManagePropertyLandInventory", "canCreatePropertyLandInventory", "canEditPropertyLandInventory",
   "canViewPropertyLandPurchases", "canCreatePropertyLandPurchase", "canRecordPropertyLandPurchasePayment",
   // Restaurant & Bar
-  "canViewRestaurant", "canCreateRestaurant", "canEditRestaurant", "canDeleteRestaurant", "canCancelRestaurantOrders", "canViewBarMenu", "canCreateBarMenu", "canEditBarMenu", "canDeleteBarMenu", "canViewBarOrders", "canCreateBarOrders", "canEditBarOrders", "canCancelBarOrders", "canCollectBarPayments", "canViewBarQueue", "canUpdateBarQueue",
+  "canViewRestaurant", "canCreateRestaurant", "canEditRestaurant", "canDeleteRestaurant", "canCancelRestaurantOrders", "canAdjustOrderItems", "canViewBarMenu", "canCreateBarMenu", "canEditBarMenu", "canDeleteBarMenu", "canViewBarOrders", "canCreateBarOrders", "canEditBarOrders", "canCancelBarOrders", "canCollectBarPayments", "canViewBarQueue", "canUpdateBarQueue",
   "canViewBarTables", "canCreateBarTables", "canEditBarTables", "canDeleteBarTables", "canMergeBarTables",
   "canViewBarServers", "canCreateBarServers", "canEditBarServers", "canDeleteBarServers",
   "canDeactivateBarServer", "canReactivateBarServer",
@@ -1610,6 +1611,10 @@ const PERMISSION_DETAIL_OVERRIDES = {
     name: 'Cancel restaurant orders',
     description: 'Cancel open restaurant orders without permission to edit orders or delete other restaurant records. Does not allow serving orders.',
   },
+  canAdjustOrderItems: {
+    name: 'Adjust order items',
+    description: 'Change the items on served, unpaid restaurant or bar orders. Does not allow editing orders before serving or touching paid orders.',
+  },
   canViewFuelStation: {
     name: 'View fuel station operations',
     description: 'Open fuel station pumps, fuel sales, meter readings, and fuel inventory summaries.',
@@ -2031,6 +2036,7 @@ const PERMISSION_CATEGORY_OVERRIDES = {
   canViewHospitalBilling: 'hospital_billing', canCreateHospitalBilling: 'hospital_billing', canEditHospitalBilling: 'hospital_billing',
   canViewHospitalReports: 'clinic_management',
   canCollectBarPayments: 'bar_orders',
+  canAdjustOrderItems: 'restaurant',
   canViewBarTables: 'bar_tables', canCreateBarTables: 'bar_tables', canEditBarTables: 'bar_tables', canDeleteBarTables: 'bar_tables', canMergeBarTables: 'bar_tables',
   canViewBarServers: 'bar_servers', canCreateBarServers: 'bar_servers', canEditBarServers: 'bar_servers', canDeleteBarServers: 'bar_servers', canDeactivateBarServer: 'bar_servers', canReactivateBarServer: 'bar_servers',
   canViewBarReservations: 'bar_reservations', canCreateBarReservations: 'bar_reservations', canEditBarReservations: 'bar_reservations', canCancelBarReservations: 'bar_reservations', canDeleteBarReservations: 'bar_reservations',

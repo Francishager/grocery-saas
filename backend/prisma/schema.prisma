@@ -1415,6 +1415,7 @@ model UserPermission {
   canEditRestaurant                      Boolean  @default(false)
   canDeleteRestaurant                    Boolean  @default(false)
   canCancelRestaurantOrders              Boolean  @default(false)
+  canAdjustOrderItems                    Boolean  @default(false)
   canViewRestaurantReport                Boolean  @default(false)
   // Clinic Management
   canViewClinic                          Boolean  @default(false)

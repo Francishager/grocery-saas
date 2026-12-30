@@ -1899,7 +1899,7 @@ router.post('/orders/:id/complete', authenticateToken, requireRestaurantOrBarPer
 // Adjust items on a served, unpaid tab. The unsettled waiter_due sale is
 // voided (cancelled + journal reversed) and recreated from the corrected
 // items; stock is restored for removed lines and deducted for added lines.
-router.post('/orders/:id/adjust-items', authenticateToken, requireRestaurantOrBarPermission(['canEditRestaurant'], ['canEditBarOrders']), loadUserPermissions, requireModuleFeature('restaurant.orders', 'bar'), async (req, res) => {
+router.post('/orders/:id/adjust-items', authenticateToken, requireRestaurantOrBarPermission(['canAdjustOrderItems'], ['canAdjustOrderItems']), loadUserPermissions, requireModuleFeature('restaurant.orders', 'bar'), async (req, res) => {
   try {
     const { items } = req.body
     if (!Array.isArray(items) || items.length === 0 || items.length > 60) return res.status(400).json({ error: 'Send the full corrected item list (1-60 items).' })
@@ -1914,7 +1914,6 @@ router.post('/orders/:id/adjust-items', authenticateToken, requireRestaurantOrBa
       if (!order) throw Object.assign(new Error('Order not found'), { statusCode: 404 })
       const barOnly = hasBarOnlyAccess(req)
       if (barOnly && order.items.some(item => item.station !== 'bar')) throw Object.assign(new Error('Order not found'), { statusCode: 404 })
-      if (hasBarPaymentCollectionOnlyAccess(req)) throw Object.assign(new Error('Bar payment collection accounts cannot adjust order items.'), { statusCode: 403 })
       if (order.status !== 'served') throw Object.assign(new Error('Only served orders can be adjusted. Use order editing before serving.'), { statusCode: 409 })
       if (order.paymentStatus === 'paid') throw Object.assign(new Error('This order is already paid. Process a return from the Returns page instead.'), { statusCode: 409 })
       const linkedSale = order.saleId
@@ -1933,8 +1932,7 @@ router.post('/orders/:id/adjust-items', authenticateToken, requireRestaurantOrBa
       if (barOnly && menuEntries.some(entry => entry.station !== 'bar')) throw Object.assign(new Error('Standalone Bar orders can only include items assigned to the bar station.'), { statusCode: 403 })
       if (order.orderType === 'bar' && menuEntries.some(entry => entry.station !== 'bar')) throw Object.assign(new Error('Bar service orders can only include bar menu items.'), { statusCode: 400 })
       const granted = Array.isArray(req.user?.permissions) ? req.user.permissions : []
-      if (menuEntries.some(entry => entry.station === 'bar') && !granted.includes('*') && !granted.includes('canEditBarOrders')) throw Object.assign(new Error('You do not have permission to adjust bar order items.'), { statusCode: 403 })
-      if (menuEntries.some(entry => entry.station !== 'bar') && !granted.includes('*') && !granted.includes('canEditRestaurant')) throw Object.assign(new Error('You do not have permission to adjust restaurant order items.'), { statusCode: 403 })
+      if (!granted.includes('*') && !granted.includes('canAdjustOrderItems')) throw Object.assign(new Error('You do not have permission to adjust order items.'), { statusCode: 403 })
 
       const baseOrderItems = items.map(item => {
         const menuEntry = menuByProductId.get(item.productId)
