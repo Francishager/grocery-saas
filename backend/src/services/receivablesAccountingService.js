@@ -385,14 +385,14 @@ export function creditNoteRecognitionLines(config, { amount, taxAmount = 0, refu
   return lines
 }
 
-export function posReturnRecognitionLines(config, { transactionAccountId, amount, taxAmount = 0, returnedCogs = 0, reference }) {
+export function posReturnRecognitionLines(config, { transactionAccountId, amount, taxAmount = 0, returnedCogs = 0, reference, creditDescription = 'Refund paid from transaction account' }) {
   const total = money(amount)
   const tax = money(taxAmount)
   const stockCost = money(returnedCogs)
   if (tax < 0 || tax - total > 0.01 || stockCost < 0) throw Object.assign(new Error('POS return tax or cost is outside the return total.'), { statusCode: 400 })
   const lines = [
     { accountId: config.salesReturnsAccountId, debit: money(total - tax), credit: 0, description: `Sales return ${reference || ''}`.trim() },
-    { accountId: transactionAccountId, debit: 0, credit: total, description: 'Refund paid from transaction account' },
+    { accountId: transactionAccountId, debit: 0, credit: total, description: creditDescription },
   ]
   if (tax > 0) lines.push({ accountId: config.taxPayableAccountId, debit: tax, credit: 0, description: 'Reverse output tax on return' })
   if (stockCost > 0) lines.push(

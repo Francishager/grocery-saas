@@ -273,7 +273,7 @@ export default function ReturnsPage() {
         </div>)}</CardContent>
       </Card>}
       {unpaidWaiterSales.length > 0 && <Card>
-        <CardHeader><h2 className="font-semibold">Unpaid server orders</h2><p className="text-sm text-muted-foreground">Recorded receipts awaiting collection. These are not cash refunds.</p></CardHeader>
+        <CardHeader><h2 className="font-semibold">Unpaid server orders</h2><p className="text-sm text-muted-foreground">Recorded receipts awaiting collection. Settle the order first, then process the return from the paid receipt.</p></CardHeader>
         <CardContent className="space-y-2">{unpaidWaiterSales.map(sale => <div key={sale.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm">
           <span className="break-all font-medium">{sale.receiptNo}</span>
           <span>{sale.customerName || 'Walk-in Customer'} · {formatDisplayDate(sale.createdAt)}{sale.servedBy ? ` · Server: ${sale.servedBy}` : ''}</span>
@@ -321,7 +321,7 @@ export default function ReturnsPage() {
                     ) : (
                       returnableSales.map((sale) => (
                         <SelectItem key={sale.id} value={sale.id}>
-                          {sale.receiptNo} - {sale.customerName || 'Walk-in Customer'} - {formatCurrency(sale.total)}
+                          {sale.receiptNo} - {sale.customerName || 'Walk-in Customer'} - {formatCurrency(sale.total)}{sale.paymentMethod === 'waiter_due' ? ' (unpaid tab)' : ''}
                         </SelectItem>
                       ))
                     )}
@@ -335,6 +335,7 @@ export default function ReturnsPage() {
                     <Receipt className="h-4 w-4 text-muted-foreground" />
                     <span className="font-medium">{selectedSale.receiptNo}</span>
                     <Badge variant="outline">{paymentLabel(selectedSale.paymentMethod)}</Badge>
+                    {selectedSale.paymentMethod === 'waiter_due' && <Badge variant="secondary">Unpaid tab - return reduces amount due</Badge>}
                     <span className="text-muted-foreground">{formatDisplayDate(selectedSale.createdAt)}</span>
                   </div>
                 </div>
@@ -391,7 +392,7 @@ export default function ReturnsPage() {
                 )}
                 {items.length > 0 && (
                   <div className="text-right text-sm font-medium">
-                    Refund Total: {formatCurrency(selectedTotal)}
+                    {selectedSale?.paymentMethod === 'waiter_due' ? 'Amount Due Reduced: ' : 'Refund Total: '}{formatCurrency(selectedTotal)}
                   </div>
                 )}
               </div>

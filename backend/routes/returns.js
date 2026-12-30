@@ -1,6 +1,6 @@
 import { Router } from "express";
 import prisma from "../src/db.js";
-import { authenticateToken, requirePermission, requireCashAccount, canUsePaymentMethodOrAssignedCash } from "../middleware/auth.js";
+import { authenticateToken, requirePermission, requireAnyPermission, canUsePaymentMethodOrAssignedCash } from "../middleware/auth.js";
 import { requireFeature } from "../middleware/featureCheck.js";
 import { resolveBranchScope, scopedWhere, handleBranchError } from "../src/utils/branchAccess.js";
 import { syncLinkedTransactionAccountBalance } from "../src/utils/accountingSync.js";
@@ -10,6 +10,8 @@ import { returnItemTaxAmount } from "../src/utils/saleTaxAllocation.js";
 const router = Router();
 const CREDIT_NOTE_STOCK_RETURN_METHOD = "credit_note_stock";
 const DIRECT_REFUND_METHODS = new Set(["cash", "safe", "mobile_money", "bank", "bank_transfer", "cheque", "card"]);
+const WAITER_DUE_METHOD = "waiter_due";
+const SERVED_ORDER_SALE_SOURCE_TYPES = ["BAR_WAITER_ORDER_SALE", "RESTAURANT_SERVED_ORDER_SALE"];
 
 function httpError(statusCode, message) {
   return Object.assign(new Error(message), { statusCode });
@@ -151,7 +153,7 @@ router.get("/", authenticateToken, requireFeature("sales.returns"), async (req, 
 });
 
 // List POS sales that still have returnable stock-tracked items.
-router.get("/eligible-sales", authenticateToken, requirePermission("canViewSale"), requireFeature("sales.returns"), async (req, res) => {
+router.get("/eligible-sales", authenticateToken, requireAnyPermission(["canViewSale", "canRefundSale"]), requireFeature("sales.returns"), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const limit = Math.min(Math.max(Number(req.query.limit || 100), 1), 500);
@@ -160,11 +162,15 @@ router.get("/eligible-sales", authenticateToken, requirePermission("canViewSale"
     const sales = await prisma.sale.findMany({
       where: scopedWhere(scope, {
         status: { not: "cancelled" },
-        ...(saleId ? { id: saleId } : {}),
-        ...(search ? {
-          OR: [
-            { receiptNo: { contains: search, mode: "insensitive" } },
-            { customerName: { contains: search, mode: "insensitive" } },
+        ...(saleId || search ? {
+          AND: [
+            ...(saleId ? [{ OR: [{ id: saleId }, { receiptNo: saleId }] }] : []),
+            ...(search ? [{
+              OR: [
+                { receiptNo: { contains: search, mode: "insensitive" } },
+                { customerName: { contains: search, mode: "insensitive" } },
+              ],
+            }] : []),
           ],
         } : {}),
       }),
@@ -197,7 +203,7 @@ router.get("/eligible-sales", authenticateToken, requirePermission("canViewSale"
         .map(saleSelectPayload)
         .filter(sale => sale.items.length > 0),
       sales: sales
-        .filter((sale) => DIRECT_REFUND_METHODS.has(normalizePaymentMethod(sale.paymentMethod)))
+        .filter((sale) => DIRECT_REFUND_METHODS.has(normalizePaymentMethod(sale.paymentMethod)) || normalizePaymentMethod(sale.paymentMethod) === WAITER_DUE_METHOD)
         .map(saleSelectPayload)
         .filter((sale) => sale.items.length > 0),
     });
@@ -227,7 +233,7 @@ router.get("/:id", authenticateToken, requireFeature("sales.returns"), async (re
 });
 
 // Create return for a normal POS sale only. Credit sale returns belong on Credit & Debit Notes.
-router.post("/", authenticateToken, requirePermission("canRefundSale"), requireFeature("sales.returns"), requireCashAccount, async (req, res) => {
+router.post("/", authenticateToken, requirePermission("canRefundSale"), requireFeature("sales.returns"), async (req, res) => {
   try {
     const scope = await resolveBranchScope(prisma, req, { source: "body", allowOwnerAll: true });
     const { saleId, items = [], reason, refundMethod } = req.body;
@@ -254,15 +260,16 @@ router.post("/", authenticateToken, requirePermission("canRefundSale"), requireF
       if (!sale) throw httpError(404, "Original sale receipt was not found");
 
       const originalPaymentMethod = normalizePaymentMethod(sale.paymentMethod);
-      if (!DIRECT_REFUND_METHODS.has(originalPaymentMethod)) {
-        throw httpError(400, "Returns page only handles paid sales. Use Credit & Debit Notes for credit sale returns.");
+      const isWaiterDueReturn = originalPaymentMethod === WAITER_DUE_METHOD;
+      if (!isWaiterDueReturn && !DIRECT_REFUND_METHODS.has(originalPaymentMethod)) {
+        throw httpError(400, "Returns page only handles paid sales and unpaid served-order tabs. Use Credit & Debit Notes for credit sale returns.");
       }
 
       const requestedRefundMethod = refundMethod ? normalizePaymentMethod(refundMethod) : originalPaymentMethod;
       if (requestedRefundMethod !== originalPaymentMethod) {
         throw httpError(400, `Refund method must match the original sale payment method: ${originalPaymentMethod}`);
       }
-      if (!canUsePaymentMethodOrAssignedCash(req, requestedRefundMethod, req.userCashAccountId)) {
+      if (!isWaiterDueReturn && !canUsePaymentMethodOrAssignedCash(req, requestedRefundMethod, req.userCashAccountId)) {
         throw httpError(403, `You do not have permission to use ${requestedRefundMethod} as a payment method. Please contact your administrator.`);
       }
 
@@ -331,12 +338,16 @@ router.post("/", authenticateToken, requirePermission("canRefundSale"), requireF
       total = toMoney(total);
       if (!returnItems.length || total <= 0) throw httpError(400, "Select at least one valid returned sale item");
 
-      const refundAccount = await resolveRefundAccount(tx, scope, sale, req);
-      if (!refundAccount) {
-        throw httpError(400, "No payment account was found for this sale refund. Link or assign a transaction account before refunding.");
-      }
-      if (Number(refundAccount.balance || 0) < total) {
-        throw httpError(400, `Insufficient funds in ${refundAccount.name} to refund ${total.toFixed(2)}`);
+      // Unpaid served-order (waiter_due) sales have no cash to refund — the
+      // return reduces the amount the waiter still owes instead.
+      const refundAccount = isWaiterDueReturn ? null : await resolveRefundAccount(tx, scope, sale, req);
+      if (!isWaiterDueReturn) {
+        if (!refundAccount) {
+          throw httpError(400, "No payment account was found for this sale refund. Link or assign a transaction account before refunding.");
+        }
+        if (Number(refundAccount.balance || 0) < total) {
+          throw httpError(400, `Insufficient funds in ${refundAccount.name} to refund ${total.toFixed(2)}`);
+        }
       }
 
       // Restore stock the same way it was deducted: recipe-based sale items
@@ -376,8 +387,47 @@ router.post("/", authenticateToken, requirePermission("canRefundSale"), requireF
 
       await tx.sale.update({
         where: { id: sale.id },
-        data: { status: remainingAfterReturn ? "refunded" : "completed" },
+        data: {
+          status: remainingAfterReturn ? "refunded" : "completed",
+          ...(isWaiterDueReturn ? { total: toMoney(Math.max(0, Number(sale.total || 0) - total)) } : {}),
+        },
       });
+
+      if (isWaiterDueReturn) {
+        // The waiter is still being charged from the linked restaurant order at
+        // collection time, so reduce its items and total to match the return.
+        const linkedOrder = await tx.restaurantOrder.findFirst({
+          where: { saleId: sale.id, tenantId: scope.tenantId, paymentStatus: { not: "paid" } },
+          include: { items: true },
+        });
+        if (linkedOrder) {
+          const returnQtyByProduct = new Map();
+          for (const item of returnItems) {
+            const entry = returnQtyByProduct.get(item.productId) || { qty: 0 };
+            entry.qty += Number(item.enteredQuantity || 0);
+            returnQtyByProduct.set(item.productId, entry);
+          }
+          for (const orderItem of linkedOrder.items || []) {
+            const pending = returnQtyByProduct.get(orderItem.productId);
+            if (!pending || pending.qty <= 0) continue;
+            const takeQty = Math.min(Number(orderItem.quantity || 0), pending.qty);
+            if (takeQty <= 0) continue;
+            const unitTotal = Number(orderItem.quantity || 0) > 0 ? Number(orderItem.total || 0) / Number(orderItem.quantity) : 0;
+            pending.qty -= takeQty;
+            await tx.restaurantOrderItem.update({
+              where: { id: orderItem.id },
+              data: {
+                quantity: Number(orderItem.quantity || 0) - takeQty,
+                total: toMoney(Math.max(0, Number(orderItem.total || 0) - unitTotal * takeQty)),
+              },
+            });
+          }
+          await tx.restaurantOrder.update({
+            where: { id: linkedOrder.id },
+            data: { total: toMoney(Math.max(0, Number(linkedOrder.total || 0) - total)) },
+          });
+        }
+      }
 
       const createdReturn = await tx.saleReturn.create({
         data: {
@@ -403,34 +453,56 @@ router.post("/", authenticateToken, requirePermission("canRefundSale"), requireF
         },
       });
 
-      const updatedAccount = await tx.cashAccount.update({
-        where: { id: refundAccount.id },
-        data: { balance: { decrement: total } },
-      });
-      await tx.cashTransaction.create({
-        data: {
-          tenantId: scope.tenantId,
-          accountId: refundAccount.id,
-          type: "refund",
-          amount: total,
-          balanceAfter: updatedAccount.balance,
-          reference: returnNo,
-          description: `Sales return ${returnNo} for ${sale.receiptNo}`,
-          userId: req.user.id,
-        },
-      });
-      await syncLinkedTransactionAccountBalance(tx, scope.tenantId, refundAccount.id);
+      if (!isWaiterDueReturn) {
+        const updatedAccount = await tx.cashAccount.update({
+          where: { id: refundAccount.id },
+          data: { balance: { decrement: total } },
+        });
+        await tx.cashTransaction.create({
+          data: {
+            tenantId: scope.tenantId,
+            accountId: refundAccount.id,
+            type: "refund",
+            amount: total,
+            balanceAfter: updatedAccount.balance,
+            reference: returnNo,
+            description: `Sales return ${returnNo} for ${sale.receiptNo}`,
+            userId: req.user.id,
+          },
+        });
+        await syncLinkedTransactionAccountBalance(tx, scope.tenantId, refundAccount.id);
+      }
 
       if (arConfig?.isEnabled) {
         if (createdReturn.taxAmount == null && Number(sale.tax || 0) > 0) throw httpError(409, 'Exact tax for this return is not available from the original sale lines. No refund or stock change was committed.');
-        const linkedAccount = await tx.account.findFirst({ where: { tenantId: scope.tenantId, description: { contains: `cashAccount:${refundAccount.id}` }, isActive: true } });
-        if (!linkedAccount) throw httpError(409, `No linked chart account exists for ${refundAccount.name}. Link this transaction account in Accounting first.`);
-        await postReceivablesJournal(tx, {
-          tenantId: scope.tenantId, branchId: sale.branchId || scope.branchId || null, userId: req.user.id,
-          sourceType: 'POS_SALE_RETURN', sourceId: createdReturn.id, date: createdReturn.createdAt,
-          reference: returnNo, description: `POS sales return ${returnNo}`,
-          lines: posReturnRecognitionLines(arConfig, { transactionAccountId: linkedAccount.id, amount: total, taxAmount: createdReturn.taxAmount || 0, returnedCogs, reference: returnNo }),
-        });
+        if (isWaiterDueReturn) {
+          // No cash moved — reverse the served-order receivable instead, but only
+          // when the original serve-time journal was actually posted.
+          const serveJournal = await tx.journalEntry.findFirst({
+            where: { tenantId: scope.tenantId, sourceType: { in: SERVED_ORDER_SALE_SOURCE_TYPES }, sourceId: sale.id },
+            select: { id: true },
+          });
+          const dueAccount = serveJournal
+            ? await tx.account.findFirst({ where: { tenantId: scope.tenantId, description: { contains: 'JibuSales system accounting role: barWaiterOrderReceivableAccountId' }, isActive: true } })
+            : null;
+          if (dueAccount) {
+            await postReceivablesJournal(tx, {
+              tenantId: scope.tenantId, branchId: sale.branchId || scope.branchId || null, userId: req.user.id,
+              sourceType: 'POS_SALE_RETURN', sourceId: createdReturn.id, date: createdReturn.createdAt,
+              reference: returnNo, description: `POS sales return ${returnNo} - reduces served order amount due`,
+              lines: posReturnRecognitionLines(arConfig, { transactionAccountId: dueAccount.id, amount: total, taxAmount: createdReturn.taxAmount || 0, returnedCogs, reference: returnNo, creditDescription: 'Served order receivable reduced by return' }),
+            });
+          }
+        } else {
+          const linkedAccount = await tx.account.findFirst({ where: { tenantId: scope.tenantId, description: { contains: `cashAccount:${refundAccount.id}` }, isActive: true } });
+          if (!linkedAccount) throw httpError(409, `No linked chart account exists for ${refundAccount.name}. Link this transaction account in Accounting first.`);
+          await postReceivablesJournal(tx, {
+            tenantId: scope.tenantId, branchId: sale.branchId || scope.branchId || null, userId: req.user.id,
+            sourceType: 'POS_SALE_RETURN', sourceId: createdReturn.id, date: createdReturn.createdAt,
+            reference: returnNo, description: `POS sales return ${returnNo}`,
+            lines: posReturnRecognitionLines(arConfig, { transactionAccountId: linkedAccount.id, amount: total, taxAmount: createdReturn.taxAmount || 0, returnedCogs, reference: returnNo }),
+          });
+        }
       }
 
       return createdReturn;
