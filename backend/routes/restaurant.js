@@ -1868,7 +1868,7 @@ router.post('/orders/:id/complete', authenticateToken, requireRestaurantOrBarPer
 
       let deductedStockNow = false
       if (settlingServedSale) {
-        await tx.sale.update({ where: { id: sale.id }, data: { paymentMethod: method, total: collectedSale.total, amountPaid: collectedSale.total, collectedById: req.user.id, notes: `Served ${barOnlyOrder ? 'Bar' : 'Restaurant'} order ${order.orderNo}; balance settled by ${method}.` } })
+        await tx.sale.update({ where: { id: sale.id }, data: { paymentMethod: method, total: collectedSale.total, amountPaid: collectedSale.total, collectedById: req.user.id, branchId: sale.branchId || order.branchId || scope.branchId || null, notes: `Served ${barOnlyOrder ? 'Bar' : 'Restaurant'} order ${order.orderNo}; balance settled by ${method}.` } })
       } else if (!order.stockDeductedAt) {
         await deductRestaurantOrderInventory(tx, order.tenantId, order.items)
         deductedStockNow = true
@@ -1885,7 +1885,7 @@ router.post('/orders/:id/complete', authenticateToken, requireRestaurantOrBarPer
       }
       const updatedOrder = await tx.restaurantOrder.update({
         where: { id: order.id },
-        data: { status: 'completed', paymentStatus: 'paid', paymentMethod, discount: promotionDiscount + finalDiscount, tipAmount: finalTip, total, saleId: sale.id, ...(deductedStockNow ? { stockDeductedAt: new Date() } : {}) }
+        data: { status: 'completed', paymentStatus: 'paid', paymentMethod, discount: promotionDiscount + finalDiscount, tipAmount: finalTip, total, saleId: sale.id, branchId: order.branchId || scope.branchId || null, ...(deductedStockNow ? { stockDeductedAt: new Date() } : {}) }
       })
       if (order.tableId) await updateTableAfterOrderChange(tx, order.tableId, order.tenantId, order.branchId, 'cleaning')
       return { order: updatedOrder, sale }

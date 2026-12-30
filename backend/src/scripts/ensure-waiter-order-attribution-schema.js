@@ -68,6 +68,30 @@ try {
         AND sale."receiptNo" = txn.reference
         AND sale."collectedById" IS NULL
     `);
+    // Branchless served-order sales are invisible to branch-restricted staff.
+    // Attribute them to the branch of the account the collection landed in.
+    const cashTable = await prisma.$queryRawUnsafe(`
+      SELECT EXISTS (
+        SELECT 1 FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_name = 'cash_accounts'
+      ) AS exists
+    `);
+    if (cashTable[0]?.exists) {
+      await prisma.$executeRawUnsafe(`
+        UPDATE "sales" AS sale
+        SET "branchId" = acct."branchId"
+        FROM (
+          SELECT DISTINCT ON (ct."tenantId", ct.reference) ct."tenantId", ct.reference, ca."branchId"
+          FROM "cash_transactions" AS ct
+          JOIN "cash_accounts" AS ca ON ca.id = ct."accountId"
+          WHERE ct.type = 'sale' AND ct.reference IS NOT NULL AND ca."branchId" IS NOT NULL
+          ORDER BY ct."tenantId", ct.reference, ct."createdAt" DESC
+        ) AS acct
+        WHERE sale."tenantId" = acct."tenantId"
+          AND sale."receiptNo" = acct.reference
+          AND sale."branchId" IS NULL
+      `);
+    }
   }
   console.log('Waiter-only order attribution schema is ready.');
 } catch (error) {

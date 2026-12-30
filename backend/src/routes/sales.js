@@ -939,11 +939,14 @@ router.get("/", authenticateToken, blockPlatformStaffFromTenantData, requirePerm
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const { from, to, page = 1, limit = 50, userId, staffId } = req.query;
     const visibility = salesUserWhere(req, userId || staffId);
-    const where = scopedWhere(scope, {
-      // Staff see sales they created plus served-order sales they collected payment for.
-      ...(visibility.userId
-        ? { OR: [{ userId: visibility.userId }, { collectedById: visibility.userId }] }
-        : visibility),
+    // Branchless records (e.g. waiter orders from branchless waiters) stay
+    // visible to branch staff, mirroring orderScopeWhere in restaurant routes.
+    const andFilters = [];
+    if (scope.branchId) andFilters.push({ OR: [{ branchId: scope.branchId }, { branchId: null }] });
+    // Staff see sales they created plus served-order sales they collected payment for.
+    if (visibility.userId) andFilters.push({ OR: [{ userId: visibility.userId }, { collectedById: visibility.userId }] });
+    const where = scopedWhere({ ...scope, branchId: null }, {
+      ...(andFilters.length ? { AND: andFilters } : {}),
       status: { notIn: ['cancelled', 'refunded'] },
     });
     if (from || to) {

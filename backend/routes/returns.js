@@ -48,10 +48,11 @@ function itemBaseQuantity(item, quantity = item?.quantity) {
 }
 
 function normalReturnWhere(scope, extra = {}) {
-  return scopedWhere(scope, {
+  return scopedWhere({ ...scope, branchId: null }, {
     saleId: { not: null },
     refundMethod: { not: CREDIT_NOTE_STOCK_RETURN_METHOD },
     status: { not: "cancelled" },
+    ...(scope.branchId ? { OR: [{ branchId: scope.branchId }, { branchId: null }] } : {}),
     ...extra,
   });
 }
@@ -159,20 +160,19 @@ router.get("/eligible-sales", authenticateToken, requireAnyPermission(["canViewS
     const limit = Math.min(Math.max(Number(req.query.limit || 100), 1), 500);
     const search = String(req.query.search || "").trim();
     const saleId = String(req.query.saleId || "").trim();
+    const saleFilters = [];
+    if (scope.branchId) saleFilters.push({ OR: [{ branchId: scope.branchId }, { branchId: null }] });
+    if (saleId) saleFilters.push({ OR: [{ id: saleId }, { receiptNo: saleId }] });
+    if (search) saleFilters.push({
+      OR: [
+        { receiptNo: { contains: search, mode: "insensitive" } },
+        { customerName: { contains: search, mode: "insensitive" } },
+      ],
+    });
     const sales = await prisma.sale.findMany({
-      where: scopedWhere(scope, {
+      where: scopedWhere({ ...scope, branchId: null }, {
         status: { not: "cancelled" },
-        ...(saleId || search ? {
-          AND: [
-            ...(saleId ? [{ OR: [{ id: saleId }, { receiptNo: saleId }] }] : []),
-            ...(search ? [{
-              OR: [
-                { receiptNo: { contains: search, mode: "insensitive" } },
-                { customerName: { contains: search, mode: "insensitive" } },
-              ],
-            }] : []),
-          ],
-        } : {}),
+        ...(saleFilters.length ? { AND: saleFilters } : {}),
       }),
       include: {
         items: { include: { product: { select: { id: true, name: true, sku: true, itemType: true, baseUnit: true } } } },
@@ -188,7 +188,8 @@ router.get("/eligible-sales", authenticateToken, requireAnyPermission(["canViewS
     });
 
     const unlinkedOrders = saleId ? [] : await prisma.restaurantOrder.findMany({
-      where: scopedWhere(scope, {
+      where: scopedWhere({ ...scope, branchId: null }, {
+        ...(scope.branchId ? { OR: [{ branchId: scope.branchId }, { branchId: null }] } : {}),
         status: 'served', saleId: null, stockDeductedAt: { not: null },
         ...(search ? { orderNo: { contains: search, mode: 'insensitive' } } : {}),
       }),
@@ -245,9 +246,12 @@ router.post("/", authenticateToken, requirePermission("canRefundSale"), requireF
 
     const ret = await prisma.$transaction(async (tx) => {
       const sale = await tx.sale.findFirst({
-        where: scopedWhere(scope, {
-          OR: [{ id: saleId }, { receiptNo: saleId }],
+        where: scopedWhere({ ...scope, branchId: null }, {
           status: { not: "cancelled" },
+          AND: [
+            ...(scope.branchId ? [{ OR: [{ branchId: scope.branchId }, { branchId: null }] }] : []),
+            { OR: [{ id: saleId }, { receiptNo: saleId }] },
+          ],
         }),
         include: {
           items: { include: { product: { select: { id: true, name: true, sku: true, itemType: true, baseUnit: true } } } },
