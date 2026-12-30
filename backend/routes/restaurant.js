@@ -1896,6 +1896,165 @@ router.post('/orders/:id/complete', authenticateToken, requireRestaurantOrBarPer
   } catch (error) { handleBranchError(res, error) }
 })
 
+// Adjust items on a served, unpaid tab. The unsettled waiter_due sale is
+// voided (cancelled + journal reversed) and recreated from the corrected
+// items; stock is restored for removed lines and deducted for added lines.
+router.post('/orders/:id/adjust-items', authenticateToken, requireRestaurantOrBarPermission(['canEditRestaurant'], ['canEditBarOrders']), loadUserPermissions, requireModuleFeature('restaurant.orders', 'bar'), async (req, res) => {
+  try {
+    const { items } = req.body
+    if (!Array.isArray(items) || items.length === 0 || items.length > 60) return res.status(400).json({ error: 'Send the full corrected item list (1-60 items).' })
+    if (items.some(i => !i.productId || !Number.isInteger(Number(i.quantity)) || Number(i.quantity) < 1)) return res.status(400).json({ error: 'All items must have a product and a whole quantity of at least 1.' })
+    const scope = await resolveBranchScope(prisma, req)
+    const result = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM restaurant_orders WHERE id = ${req.params.id} AND "tenantId" = ${scope.tenantId} FOR UPDATE`
+      const order = await tx.restaurantOrder.findFirst({
+        where: orderScopeWhere(scope, { id: req.params.id }),
+        include: { items: { include: { product: true } }, table: true, waiter: { select: { id: true, name: true, phone: true, code: true, isActive: true, cashAccountId: true } }, customer: true },
+      })
+      if (!order) throw Object.assign(new Error('Order not found'), { statusCode: 404 })
+      const barOnly = hasBarOnlyAccess(req)
+      if (barOnly && order.items.some(item => item.station !== 'bar')) throw Object.assign(new Error('Order not found'), { statusCode: 404 })
+      if (hasBarPaymentCollectionOnlyAccess(req)) throw Object.assign(new Error('Bar payment collection accounts cannot adjust order items.'), { statusCode: 403 })
+      if (order.status !== 'served') throw Object.assign(new Error('Only served orders can be adjusted. Use order editing before serving.'), { statusCode: 409 })
+      if (order.paymentStatus === 'paid') throw Object.assign(new Error('This order is already paid. Process a return from the Returns page instead.'), { statusCode: 409 })
+      const linkedSale = order.saleId
+        ? await tx.sale.findFirst({ where: { id: order.saleId, tenantId: order.tenantId } })
+        : null
+      const adjustableSale = linkedSale && linkedSale.paymentMethod === 'waiter_due' ? linkedSale : null
+      if (order.saleId && !adjustableSale) throw Object.assign(new Error('This order is linked to a settled sale. Use the Returns page for corrections.'), { statusCode: 409 })
+
+      const menuProductIds = [...new Set(items.map(item => item.productId))]
+      const menuEntries = await tx.restaurantMenuEntry.findMany({
+        where: menuEntryScopeWhere(scope, { productId: { in: menuProductIds }, isAvailable: true, product: { isActive: true } }),
+        select: { productId: true, price: true, station: true, product: { select: { baseUnit: true, contentsUnit: true, contentsPerBaseUnit: true, itemType: true, units: { select: { unitName: true, conversionFactor: true } } } } },
+      })
+      const menuByProductId = new Map(menuEntries.map(entry => [entry.productId, entry]))
+      if (menuEntries.length !== menuProductIds.length) throw Object.assign(new Error('One or more selected items are unavailable or not on the restaurant menu.'), { statusCode: 400 })
+      if (barOnly && menuEntries.some(entry => entry.station !== 'bar')) throw Object.assign(new Error('Standalone Bar orders can only include items assigned to the bar station.'), { statusCode: 403 })
+      if (order.orderType === 'bar' && menuEntries.some(entry => entry.station !== 'bar')) throw Object.assign(new Error('Bar service orders can only include bar menu items.'), { statusCode: 400 })
+      const granted = Array.isArray(req.user?.permissions) ? req.user.permissions : []
+      if (menuEntries.some(entry => entry.station === 'bar') && !granted.includes('*') && !granted.includes('canEditBarOrders')) throw Object.assign(new Error('You do not have permission to adjust bar order items.'), { statusCode: 403 })
+      if (menuEntries.some(entry => entry.station !== 'bar') && !granted.includes('*') && !granted.includes('canEditRestaurant')) throw Object.assign(new Error('You do not have permission to adjust restaurant order items.'), { statusCode: 403 })
+
+      const baseOrderItems = items.map(item => {
+        const menuEntry = menuByProductId.get(item.productId)
+        const price = Number(menuEntry.price)
+        return {
+          productId: item.productId,
+          quantity: Number(item.quantity),
+          price,
+          discount: 0,
+          total: price * Number(item.quantity),
+          station: menuEntry.station,
+          specialInstructions: item.specialInstructions,
+          promotionId: typeof item.promotionId === 'string' && item.promotionId.trim() ? item.promotionId.trim().slice(0, 64) : null,
+        }
+      })
+      const features = req.tenantFeatures || await getTenantFeatures(scope.tenantId)
+      const usesBarHappyHour = order.orderType === 'bar' && (barOnly || isBarModuleRequest(req))
+      const happyHourFeature = usesBarHappyHour ? 'bar.happy_hour' : 'restaurant.happy_hour'
+      const tenant = await tx.tenant.findUnique({ where: { id: scope.tenantId }, select: { timezone: true } })
+      const happyHourRules = hasFeatureAccess(features, happyHourFeature)
+        ? await loadActiveHappyHourRules(tx, { tenantId: scope.tenantId, branchId: scope.branchId, timezone: tenant?.timezone })
+        : []
+      const pricedItems = applyHappyHourToItems(baseOrderItems, happyHourRules, new Map(menuEntries.map(entry => [entry.productId, entry.product])))
+      const subtotal = baseOrderItems.reduce((sum, item) => sum + item.total, 0)
+      const total = pricedItems.reduce((sum, item) => sum + item.total, 0)
+      const discount = pricedItems.reduce((sum, item) => sum + item.discount, 0)
+
+      // Stock delta per menu product: restore removed quantities first so a
+      // same-product swap never trips the insufficient-stock guard, then
+      // deduct added quantities through the recipe-aware service.
+      const oldQtyByProduct = new Map()
+      for (const item of order.items) oldQtyByProduct.set(item.productId, (oldQtyByProduct.get(item.productId) || 0) + Number(item.quantity || 0))
+      const newQtyByProduct = new Map()
+      for (const item of pricedItems) newQtyByProduct.set(item.productId, (newQtyByProduct.get(item.productId) || 0) + Number(item.quantity || 0))
+      const deltaProductIds = [...new Set([...oldQtyByProduct.keys(), ...newQtyByProduct.keys()])]
+        .filter(productId => (newQtyByProduct.get(productId) || 0) !== (oldQtyByProduct.get(productId) || 0))
+      const deltaProducts = deltaProductIds.length
+        ? await tx.product.findMany({ where: { tenantId: scope.tenantId, id: { in: deltaProductIds } }, select: { id: true, itemType: true } })
+        : []
+      const itemTypeByProductId = new Map(deltaProducts.map(product => [product.id, product.itemType]))
+      const recipeCache = new Map()
+      const recipeFor = async (productId) => {
+        if (!recipeCache.has(productId)) {
+          recipeCache.set(productId, await tx.recipe.findFirst({
+            where: { productId, tenantId: scope.tenantId, isActive: true },
+            include: { ingredients: true },
+          }))
+        }
+        return recipeCache.get(productId)
+      }
+      for (const productId of deltaProductIds) {
+        const delta = (newQtyByProduct.get(productId) || 0) - (oldQtyByProduct.get(productId) || 0)
+        if (delta >= 0) continue
+        const restoreQty = -delta
+        const recipe = await recipeFor(productId)
+        if (recipe?.ingredients?.length) {
+          for (const ingredient of recipe.ingredients) {
+            const restoredQty = Number(ingredient.quantity || 0) * restoreQty
+            if (restoredQty > 0) await tx.product.update({ where: { id: ingredient.productId }, data: { quantity: { increment: restoredQty } } })
+          }
+        } else if (itemTypeByProductId.get(productId) !== 'service') {
+          await tx.product.update({ where: { id: productId }, data: { quantity: { increment: restoreQty } } })
+        }
+      }
+      const deductionItems = deltaProductIds
+        .map(productId => ({ productId, quantity: (newQtyByProduct.get(productId) || 0) - (oldQtyByProduct.get(productId) || 0) }))
+        .filter(entry => entry.quantity > 0)
+        .map(entry => ({ ...entry, product: { itemType: itemTypeByProductId.get(entry.productId) } }))
+      if (deductionItems.length) await deductRestaurantOrderInventory(tx, scope.tenantId, deductionItems)
+
+      await tx.restaurantOrderItem.deleteMany({ where: { orderId: order.id } })
+      await tx.restaurantOrderItem.createMany({
+        data: pricedItems.map(({ promotionId, ...item }) => ({ ...item, orderId: order.id, status: 'served' })),
+      })
+      await tx.restaurantOrder.update({
+        where: { id: order.id },
+        data: { subtotal, discount, total, ...(adjustableSale ? { saleId: null } : {}) },
+      })
+
+      if (adjustableSale) {
+        await tx.sale.update({
+          where: { id: adjustableSale.id },
+          data: { status: 'cancelled', notes: [adjustableSale.notes, `Voided: order ${order.orderNo} items adjusted`].filter(Boolean).join('\n') },
+        })
+        const serveJournal = await tx.journalEntry.findFirst({
+          where: { tenantId: scope.tenantId, sourceId: adjustableSale.id, sourceType: { in: SERVED_ORDER_SALE_SOURCE_TYPES } },
+          select: { sourceType: true },
+        })
+        if (serveJournal) {
+          await reverseReceivablesJournal(tx, {
+            tenantId: scope.tenantId, sourceType: serveJournal.sourceType, sourceId: adjustableSale.id,
+            userId: req.user.id, reason: `Order ${order.orderNo} items adjusted`,
+          })
+        }
+      }
+
+      let recognizedSale = null
+      if (adjustableSale) {
+        const refreshed = await tx.restaurantOrder.findUnique({
+          where: { id: order.id },
+          include: { items: { include: { product: true } }, table: true, waiter: { select: { id: true, name: true } }, customer: true },
+        })
+        // Keep the original server's attribution on the recreated tab sale.
+        const saleActor = { ...req.user, id: adjustableSale.userId }
+        const recognized = await recognizeServedOrder(tx, saleActor, refreshed)
+        recognizedSale = recognized?.saleId
+          ? await tx.sale.findUnique({ where: { id: recognized.saleId }, select: { id: true, receiptNo: true, total: true } })
+          : null
+      }
+
+      const finalOrder = await tx.restaurantOrder.findUnique({
+        where: { id: order.id },
+        include: { items: { include: { product: true } }, table: true, waiter: { select: { id: true, name: true, phone: true, code: true, isActive: true } }, customer: true, user: { select: { fname: true, lname: true } } },
+      })
+      return { order: finalOrder, sale: recognizedSale, voidedSaleId: adjustableSale?.id || null }
+    }, { isolationLevel: 'Serializable' })
+    res.json(result)
+  } catch (error) { handleBranchError(res, error) }
+})
+
 // Split bill
 router.post('/orders/:id/split', authenticateToken, requireRestaurantOrBarPermission(['canEditRestaurant'], ['canSplitBarBills']), loadUserPermissions, requireModuleFeature('restaurant.split_bills', 'bar.split_bills'), async (req, res) => {
   try {

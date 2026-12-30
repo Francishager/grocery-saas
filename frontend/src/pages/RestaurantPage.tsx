@@ -272,6 +272,10 @@ export default function RestaurantPage() {
   const [orderForm, setOrderForm] = useState({ tableId: '', waiterId: '', orderType: 'dine_in', guestCount: 1, specialInstructions: '' })
   const [orderItems, setOrderItems] = useState<{ productId: string; quantity: number; station: string; promotionId?: string | null }[]>([])
   const [bulkPromotionId, setBulkPromotionId] = useState('')
+  const [adjustOrder, setAdjustOrder] = useState<Order | null>(null)
+  const [adjustItems, setAdjustItems] = useState<{ productId: string; quantity: number; specialInstructions: string }[]>([])
+  const [adjustSearchQuery, setAdjustSearchQuery] = useState('')
+  const [adjustSaving, setAdjustSaving] = useState(false)
   const [recipeForm, setRecipeForm] = useState({ productId: '', name: '', yield: '', ingredients: [{ productId: '', quantity: 0, unit: 'Piece' }] })
   const [happyHourForm, setHappyHourForm] = useState(EMPTY_HAPPY_HOUR_FORM)
   const [comboForm, setComboForm] = useState({ name: '', description: '', price: 0, items: [{ productId: '', quantity: 1 }] })
@@ -734,6 +738,36 @@ export default function RestaurantPage() {
   const openCompleteModal = (o: Order) => { setCompleteOrderData(o); setCompleteForm({ paymentMethod: 'cash', discount: 0, tipAmount: 0, tipWaiterId: canCollectBarPaymentsOnly ? '' : (o.waiter?.id || '') }); setShowCompleteModal(true) }
   const openMoveModal = (o: Order) => { setMoveOrder(o); setOrderForm({ ...orderForm, tableId: '' }); setShowMoveModal(true) }
   const openSplitModal = (o: Order) => { setSplitOrder(o); setSplitForm([{ itemIds: [], paymentMethod: 'cash', tipAmount: 0 }]); setShowSplitModal(true) }
+  const adjustBarOnly = Boolean(adjustOrder && (adjustOrder.orderType === 'bar' || adjustOrder.items.every(item => item.station === 'bar')))
+  const openAdjustModal = (o: Order) => {
+    setAdjustOrder(o)
+    setAdjustItems(o.items.map(item => ({ productId: item.productId, quantity: item.quantity, specialInstructions: item.specialInstructions || '' })))
+    setAdjustSearchQuery('')
+  }
+  const updateAdjustItem = (idx: number, field: 'productId' | 'quantity' | 'specialInstructions', value: string) =>
+    setAdjustItems(adjustItems.map((item, x) => x === idx ? { ...item, [field]: field === 'quantity' ? Math.max(0, Number(value) || 0) : value } : item))
+  const removeAdjustItem = (idx: number) => setAdjustItems(adjustItems.filter((_, x) => x !== idx))
+  const addAdjustItem = () => setAdjustItems([...adjustItems, { productId: '', quantity: 1, specialInstructions: '' }])
+  const estimateAdjustTotal = () => adjustItems.reduce((sum, item) => {
+    const entry = menuEntries.find(candidate => candidate.productId === item.productId)
+    return sum + (Number(entry?.price) || 0) * item.quantity
+  }, 0)
+  const submitAdjustItems = async () => {
+    if (!adjustOrder) return
+    if (adjustItems.length === 0) { toast({ variant: 'destructive', title: 'Keep at least one item on the order' }); return }
+    if (adjustItems.some(i => !i.productId || !Number.isInteger(i.quantity) || i.quantity < 1)) { toast({ variant: 'destructive', title: 'All items must have a product and a whole quantity of at least 1' }); return }
+    setAdjustSaving(true)
+    try {
+      const res = await apiFetch(`/api/restaurant/orders/${adjustOrder.id}/adjust-items`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items: adjustItems.map(i => ({ productId: i.productId, quantity: i.quantity, specialInstructions: i.specialInstructions || undefined })) }) })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || 'Could not adjust items')
+      toast({ title: `Items adjusted${data.sale?.receiptNo ? ` · ${data.sale.receiptNo}` : ''}` })
+      setAdjustOrder(null)
+      fetchOrders()
+      void refreshTableOccupancy()
+    } catch (e) { toast({ variant: 'destructive', title: e instanceof Error ? e.message : 'Could not adjust items' }) }
+    finally { setAdjustSaving(false) }
+  }
   const updateItemStatus = async (orderId: string, itemId: string, status: string) => {
     try {
       const res = await apiFetch(`/api/restaurant/orders/${orderId}/items/${itemId}/status`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) })
@@ -1453,7 +1487,7 @@ export default function RestaurantPage() {
                   <div className="flex justify-between font-medium border-t pt-2 mt-1"><span>Total</span><span>{o.total.toLocaleString()}</span></div>
                   {canCollectBarPaymentsOnly && o.status !== 'served' && <p className="mt-2 rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">Waiting for the server to mark this order served before payment can be collected.</p>}
                   {orderInvoices[o.id] && <div className="mt-2 rounded-md bg-muted px-3 py-2 text-sm"><div className="flex justify-between gap-3"><span>Receivable · {orderInvoices[o.id].receiptNo}</span><span className="font-medium">Balance {Number(orderInvoices[o.id].balance || 0).toLocaleString()}</span></div></div>}
-                  {o.status !== 'completed' && o.status !== 'cancelled' && (canUpdateOrder(o) || canEditRestaurant || canCancelOrder || canSplitBills || canCollectOrderPayment(o) || (canInvoiceOrder(o) && o.status === 'served' && !o.saleId && !orderInvoices[o.id])) && <div className="mt-3 flex justify-end"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for order ${o.orderNo}`} title="Order actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canUpdateOrder(o) && o.items.every(item => item.station === 'bar') && ['pending', 'preparing', 'ready'].includes(o.status) && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'served')}>Mark served</DropdownMenuItem>}{canUpdateOrder(o) && !o.items.every(item => item.station === 'bar') && o.status === 'pending' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'preparing')}>Start preparing</DropdownMenuItem>}{canUpdateOrder(o) && !o.items.every(item => item.station === 'bar') && o.status === 'preparing' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'ready')}>Mark ready</DropdownMenuItem>}{canUpdateOrder(o) && !o.items.every(item => item.station === 'bar') && o.status === 'ready' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'served')}>Mark served</DropdownMenuItem>}{canInvoiceOrder(o) && o.status === 'served' && !o.saleId && !orderInvoices[o.id] && <DropdownMenuItem onClick={() => { setInvoiceOrder(o); setInvoiceOrderCustomerId(o.customerId || o.customer?.id || '') }}>Invoice to customer</DropdownMenuItem>}{canEditRestaurant && o.status === 'served' && <DropdownMenuItem onClick={() => openCompleteModal(o)}>Complete and pay</DropdownMenuItem>}{canCollectOrderPayment(o) && <DropdownMenuItem onClick={() => openCompleteModal(o)}>Collect payment</DropdownMenuItem>}{canSplitBills && (barWorkspace ? hasFeature('bar.split_bills') : hasFeature('restaurant.split_bills')) && o.status === 'served' && !o.saleId && <DropdownMenuItem onClick={() => openSplitModal(o)}>Split bill</DropdownMenuItem>}{canEditRestaurant && o.table && <DropdownMenuItem onClick={() => openMoveModal(o)}>Move table</DropdownMenuItem>}{canCancelOrder && <DropdownMenuItem onClick={() => o.saleId ? navigate(`/tenant/returns?saleId=${encodeURIComponent(o.saleId)}`) : updateOrderStatus(o.id, 'cancelled')}>{o.saleId ? 'Return / correct served order' : 'Cancel order'}</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></div>}
+                  {o.status !== 'completed' && o.status !== 'cancelled' && (canUpdateOrder(o) || canEditRestaurant || canCancelOrder || canSplitBills || canCollectOrderPayment(o) || (canInvoiceOrder(o) && o.status === 'served' && !o.saleId && !orderInvoices[o.id])) && <div className="mt-3 flex justify-end"><DropdownMenu><DropdownMenuTrigger aria-label={`Actions for order ${o.orderNo}`} title="Order actions"><MoreHorizontal className="h-4 w-4" /></DropdownMenuTrigger><DropdownMenuContent>{canUpdateOrder(o) && o.items.every(item => item.station === 'bar') && ['pending', 'preparing', 'ready'].includes(o.status) && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'served')}>Mark served</DropdownMenuItem>}{canUpdateOrder(o) && !o.items.every(item => item.station === 'bar') && o.status === 'pending' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'preparing')}>Start preparing</DropdownMenuItem>}{canUpdateOrder(o) && !o.items.every(item => item.station === 'bar') && o.status === 'preparing' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'ready')}>Mark ready</DropdownMenuItem>}{canUpdateOrder(o) && !o.items.every(item => item.station === 'bar') && o.status === 'ready' && <DropdownMenuItem onClick={() => updateOrderStatus(o.id, 'served')}>Mark served</DropdownMenuItem>}{canInvoiceOrder(o) && o.status === 'served' && !o.saleId && !orderInvoices[o.id] && <DropdownMenuItem onClick={() => { setInvoiceOrder(o); setInvoiceOrderCustomerId(o.customerId || o.customer?.id || '') }}>Invoice to customer</DropdownMenuItem>}{canEditRestaurant && o.status === 'served' && <DropdownMenuItem onClick={() => openCompleteModal(o)}>Complete and pay</DropdownMenuItem>}{canCollectOrderPayment(o) && <DropdownMenuItem onClick={() => openCompleteModal(o)}>Collect payment</DropdownMenuItem>}{canEditRestaurant && o.status === 'served' && o.paymentStatus !== 'paid' && <DropdownMenuItem onClick={() => openAdjustModal(o)}>Adjust items</DropdownMenuItem>}{canSplitBills && (barWorkspace ? hasFeature('bar.split_bills') : hasFeature('restaurant.split_bills')) && o.status === 'served' && !o.saleId && <DropdownMenuItem onClick={() => openSplitModal(o)}>Split bill</DropdownMenuItem>}{canEditRestaurant && o.table && <DropdownMenuItem onClick={() => openMoveModal(o)}>Move table</DropdownMenuItem>}{canCancelOrder && <DropdownMenuItem onClick={() => o.saleId ? navigate(`/tenant/returns?saleId=${encodeURIComponent(o.saleId)}`) : updateOrderStatus(o.id, 'cancelled')}>{o.saleId ? 'Return / correct served order' : 'Cancel order'}</DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></div>}
                   {o.status === 'completed' && o.saleId && <div className="mt-3 flex justify-end"><Button variant="outline" size="sm" onClick={() => void printPaidReceipt(o.saleId!, o.items.some(item => item.station === 'bar') ? o.createdAt : undefined)}><Printer className="mr-1 h-4 w-4" />Receipt</Button></div>}
                 </CardContent>
               </Card>
@@ -1745,6 +1779,30 @@ export default function RestaurantPage() {
             <div><Label>Special Instructions</Label><Input value={orderForm.specialInstructions} onChange={e => setOrderForm({ ...orderForm, specialInstructions: e.target.value })} placeholder="No onions, extra spicy..." /></div>
           </div>
           <DialogFooter><Button variant="outline" onClick={() => setShowOrderModal(false)}>Cancel</Button><Button onClick={createOrder} disabled={!canStartOrder || orderItems.length === 0}>Create Order</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Adjust served order items */}
+      <Dialog open={Boolean(adjustOrder)} onOpenChange={open => { if (!open) setAdjustOrder(null) }}>
+        <DialogContent className="max-w-2xl"><DialogHeader><DialogTitle>Adjust items — {adjustOrder?.orderNo}</DialogTitle><DialogDescription>Correct the items on this unpaid served order (e.g. swap a drink). Removed items return to stock, added items are deducted, and the tab is re-totalled automatically. Active promotions are re-applied to the new items.</DialogDescription></DialogHeader>
+          <div className="space-y-3 max-h-[60vh] overflow-y-auto">
+            <div><Label>Items</Label>
+              <Input value={adjustSearchQuery} onChange={event => setAdjustSearchQuery(event.target.value)} placeholder="Search menu items" className="mb-2" />
+              <div className="space-y-2">{adjustItems.map((item, idx) => {
+                return (
+                <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                  <div className="col-span-5"><Select value={item.productId} onValueChange={v => updateAdjustItem(idx, 'productId', v)}><SelectTrigger><SelectValue placeholder="Select menu item" /></SelectTrigger><SelectContent>{menuEntries.filter(entry => entry.isAvailable && entry.product.name.toLowerCase().includes(adjustSearchQuery.toLowerCase()) && (!adjustBarOnly || entry.station === 'bar')).map(entry => <SelectItem key={entry.productId} value={entry.productId}>{entry.product.name} · {entry.price.toLocaleString()}</SelectItem>)}</SelectContent></Select></div>
+                  <div className="col-span-2"><Input type="number" min={1} step={1} value={item.quantity || ''} onChange={e => updateAdjustItem(idx, 'quantity', e.target.value)} /></div>
+                  <div className="col-span-4"><Input value={item.specialInstructions} onChange={e => updateAdjustItem(idx, 'specialInstructions', e.target.value)} placeholder="Note (optional)" className="h-9 text-sm" /></div>
+                  <div className="col-span-1"><Button size="sm" variant="ghost" onClick={() => removeAdjustItem(idx)}>✕</Button></div>
+                </div>
+                )
+              })}</div>
+              <Button size="sm" variant="outline" onClick={addAdjustItem} className="mt-2"><Plus className="h-3 w-3 mr-1" /> Add Item</Button>
+            </div>
+            <p className="text-sm text-muted-foreground">Estimated total before promotions: {estimateAdjustTotal().toLocaleString()}</p>
+          </div>
+          <DialogFooter><Button variant="outline" onClick={() => setAdjustOrder(null)}>Cancel</Button><Button onClick={() => void submitAdjustItems()} disabled={adjustSaving || adjustItems.length === 0}>{adjustSaving ? 'Adjusting…' : 'Save adjustments'}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 
