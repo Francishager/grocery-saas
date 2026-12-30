@@ -2036,7 +2036,7 @@ const PERMISSION_CATEGORY_OVERRIDES = {
   canViewHospitalBilling: 'hospital_billing', canCreateHospitalBilling: 'hospital_billing', canEditHospitalBilling: 'hospital_billing',
   canViewHospitalReports: 'clinic_management',
   canCollectBarPayments: 'bar_orders',
-  canAdjustOrderItems: 'restaurant',
+  canAdjustOrderItems: 'bar_orders',
   canViewBarTables: 'bar_tables', canCreateBarTables: 'bar_tables', canEditBarTables: 'bar_tables', canDeleteBarTables: 'bar_tables', canMergeBarTables: 'bar_tables',
   canViewBarServers: 'bar_servers', canCreateBarServers: 'bar_servers', canEditBarServers: 'bar_servers', canDeleteBarServers: 'bar_servers', canDeactivateBarServer: 'bar_servers', canReactivateBarServer: 'bar_servers',
   canViewBarReservations: 'bar_reservations', canCreateBarReservations: 'bar_reservations', canEditBarReservations: 'bar_reservations', canCancelBarReservations: 'bar_reservations', canDeleteBarReservations: 'bar_reservations',
