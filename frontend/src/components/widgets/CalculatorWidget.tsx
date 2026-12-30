@@ -214,8 +214,10 @@ export function CalculatorWidget() {
   // Keyboard support
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
-      // Only handle if calculator area is focused or hovered
-      if (!inputRef.current?.closest(':hover') && document.activeElement?.tagName !== 'BODY') return
+      // Only capture keys while focus is inside the calculator, so it never
+      // steals typing from the rest of the app while left open.
+      const active = document.activeElement
+      if (!active || !inputRef.current?.contains(active)) return
       const key = e.key
       if (key >= '0' && key <= '9') { inputDigit(key); e.preventDefault() }
       else if (key === '.') { inputDecimal(); e.preventDefault() }

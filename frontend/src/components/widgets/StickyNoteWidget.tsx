@@ -284,8 +284,7 @@ export function StickyNoteWidget() {
         num++
         return { ...l, number: num }
       }
-      // Reset counter when a non-numbered line appears
-      if (l.type !== 'numbered') num = 0
+      num = 0
       return l
     })
   }
