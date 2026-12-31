@@ -19,6 +19,7 @@ type PermissionDefinition = {
   name: string
   description?: string
   category: string
+  available?: boolean
 }
 
 type PermissionCategoryDefinition = {
@@ -343,6 +344,7 @@ function getPermissionGroups(schema: PermissionSchema | null, search: string) {
       name: definition?.name || PERM_LABELS[key] || fallbackPermissionName(key),
       description: definition?.description,
       category: categoryId,
+      available: (definition as PermissionDefinition | undefined)?.available !== false,
     }
 
     if (query) {
@@ -389,20 +391,22 @@ function PermissionMatrix({
 }) {
   const allKeys = [...new Set([...(schema?.keys || []), ...Object.keys(PERM_LABELS)])].filter(key => !LEGACY_SERVICE_PERMISSION_KEYS.includes(key) && !HIDDEN_LEGACY_PERMISSION_KEYS.has(key))
   const groups = getPermissionGroups(schema, search)
+  const unavailableIds = new Set((schema?.permissions || []).filter(p => p.available === false).map(p => p.id))
 
   const setAll = (checked: boolean) => {
     const next: Record<string, boolean> = { ...values }
-    allKeys.forEach((key) => { next[key] = checked })
+    allKeys.forEach((key) => { if (!unavailableIds.has(key)) next[key] = checked })
     onChange(next)
   }
 
   const setGroup = (keys: string[], checked: boolean) => {
     const next = { ...values }
-    keys.forEach((key) => { next[key] = checked })
+    keys.forEach((key) => { if (!unavailableIds.has(key)) next[key] = checked })
     onChange(next)
   }
 
   const setPermission = (key: string, checked: boolean) => {
+    if (unavailableIds.has(key)) return
     onChange({ ...values, [key]: checked })
   }
 
@@ -422,8 +426,9 @@ function PermissionMatrix({
       <div className="mt-4 space-y-4">
         {groups.map((group) => {
           const groupKeys = group.permissions.map(permission => permission.id)
-          const selectedCount = groupKeys.filter(key => values[key]).length
-          const allSelected = groupKeys.length > 0 && selectedCount === groupKeys.length
+          const selectableKeys = group.permissions.filter(permission => permission.available !== false).map(permission => permission.id)
+          const selectedCount = selectableKeys.filter(key => values[key]).length
+          const allSelected = selectableKeys.length > 0 && selectedCount === selectableKeys.length
           return (
             <div key={group.id} className="rounded-md border bg-muted/20 p-3">
               <label className="flex cursor-pointer items-center justify-between gap-3 text-sm font-semibold">
@@ -437,14 +442,17 @@ function PermissionMatrix({
                   />
                   {group.name}
                 </span>
-                <span className="text-xs font-normal text-muted-foreground">{selectedCount}/{groupKeys.length}</span>
+                <span className="text-xs font-normal text-muted-foreground">{selectedCount}/{selectableKeys.length}</span>
               </label>
               <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-                {group.permissions.map(permission => (
-                  <label key={permission.id} className="flex min-h-16 cursor-pointer items-start gap-2 rounded-md border bg-background px-3 py-2 text-xs">
+                {group.permissions.map(permission => {
+                  const unavailable = permission.available === false
+                  return (
+                  <label key={permission.id} className={`flex min-h-16 items-start gap-2 rounded-md border px-3 py-2 text-xs ${unavailable ? 'bg-muted/40 opacity-70' : 'cursor-pointer bg-background'}`}>
                     <input
                       type="checkbox"
-                      checked={!!values[permission.id]}
+                      checked={unavailable ? false : !!values[permission.id]}
+                      disabled={unavailable}
                       onChange={e => setPermission(permission.id, e.target.checked)}
                       className="mt-0.5 rounded"
                     />
@@ -453,9 +461,13 @@ function PermissionMatrix({
                       {permission.description && (
                         <span className="mt-0.5 block text-muted-foreground">{permission.description}</span>
                       )}
+                      {unavailable && (
+                        <span className="mt-0.5 block text-amber-600">Not included in your subscription plan</span>
+                      )}
                     </span>
                   </label>
-                ))}
+                  )
+                })}
               </div>
             </div>
           )
@@ -689,10 +701,12 @@ export default function RolesPermissionsPage() {
     if (savingPermissionsFor) return
     setSavingPermissionsFor(id)
     try {
-      const saved = await staffApi.updatePermissions(id, permissions)
+      const unavailableIds = new Set((permSchema?.permissions || []).filter(p => p.available === false).map(p => p.id))
+      const payload = Object.fromEntries(Object.entries(permissions).filter(([key]) => !unavailableIds.has(key)))
+      const saved = await staffApi.updatePermissions(id, payload)
       const persisted = await staffApi.getPermissions(id)
       const savedPermissions = saved?.permissions || {}
-      const keys = Object.keys(permissions)
+      const keys = Object.keys(payload)
       const mismatchedKey = keys.find(key =>
         Boolean(permissions[key]) !== Boolean(savedPermissions[key]) ||
         Boolean(permissions[key]) !== Boolean(persisted?.[key]),

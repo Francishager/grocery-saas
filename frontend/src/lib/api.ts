@@ -1265,7 +1265,7 @@ export const staffApi = {
     api.get<{
       keys: string[]
       defaults: Record<string, Record<string, boolean>>
-      permissions?: Array<{ id: string; name: string; description?: string; category: string }>
+      permissions?: Array<{ id: string; name: string; description?: string; category: string; available?: boolean }>
       categories?: Array<{ id: string; name: string; description?: string }>
     }>('/api/staff/permissions/schema'),
 

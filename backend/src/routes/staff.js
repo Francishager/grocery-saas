@@ -54,7 +54,10 @@ router.get("/permissions/schema", authenticateToken, requirePermission("canViewS
       Object.fromEntries(Object.entries(perms || {}).filter(([key]) => !LEGACY_COMBINED_PERMISSION_KEYS.includes(key))),
     ])),
     categories: PERMISSION_CATEGORIES,
-    permissions: editableKeys.map((key) => PERMISSION_METADATA[key] || { id: key, name: key, category: "settings" }),
+    permissions: editableKeys.map((key) => ({
+      ...(PERMISSION_METADATA[key] || { id: key, name: key, category: "settings" }),
+      available: permissionAllowedForTenant(key, req.tenantFeatures || []),
+    })),
   });
 });
 
