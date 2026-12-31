@@ -11,13 +11,13 @@ const backendRoute = readFileSync(path.join(root, '../backend/src/routes/propert
 const permissionCatalog = readFileSync(path.join(root, 'src/components/Constants/permissions.ts'), 'utf8');
 
 test('unchecking an individual or grouped permission sends false instead of omitting the key', () => {
-  assert.match(page, /keys\.forEach\(\(key\) => \{ next\[key\] = checked \}\)/);
+  assert.match(page, /keys\.forEach\(\(key\) => \{ if \(!unavailableIds\.has\(key\)\) next\[key\] = checked \}\)/);
   assert.match(page, /onChange\(\{ \.\.\.values, \[key\]: checked \}\)/);
   assert.doesNotMatch(page, /delete next\[key\]/);
 });
 
 test('permission save verifies persisted values before reporting success', () => {
-  assert.match(page, /const saved = await staffApi\.updatePermissions\(id, permissions\)/);
+  assert.match(page, /const saved = await staffApi\.updatePermissions\(id, payload\)/);
   assert.match(page, /const persisted = await staffApi\.getPermissions\(id\)/);
   assert.match(page, /Boolean\(permissions\[key\]\) !== Boolean\(savedPermissions\[key\]\)/);
   assert.match(page, /Boolean\(permissions\[key\]\) !== Boolean\(persisted\?\.\[key\]\)/);
