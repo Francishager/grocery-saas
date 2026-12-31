@@ -1081,7 +1081,7 @@ function normalizedPaymentMethod(value) {
   if (["card", "debit_card", "credit_card"].includes(method)) return "card";
   if (method === "safe") return "safe";
   if (method === "credit" || method === "on_credit") return "credit";
-  if (["accrual", "non_cash", "noncash", "payable", "unpaid"].includes(method)) return "accrual";
+  if (["accrual", "non_cash", "noncash", "payable", "unpaid", "waiter_due"].includes(method)) return "accrual";
   return "cash";
 }
 
@@ -2384,9 +2384,9 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
       totalSales += grossAmount;
       netRevenue += saleNetRevenue(sale);
       taxCollected += Number(sale.tax || 0);
-      const cashAmount = method === "credit" ? 0 : grossAmount;
+      const cashAmount = method === "credit" || method === "accrual" ? 0 : grossAmount;
       const creditAmount = method === "credit" ? grossAmount : 0;
-      salesBreakdown[method] += cashAmount || creditAmount;
+      addPaymentBreakdown(salesBreakdown, method, method === "accrual" ? grossAmount : cashAmount || creditAmount);
       cogs += saleCogsForItems(sale.items);
       addStaff(sale.user, { sales: sale.total, ...staffSalesValues(method, cashAmount || creditAmount) });
       const servedByName = String(sale.servedBy || "").trim();
@@ -2513,6 +2513,9 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
     const effectiveCreditNotes = effectiveCreditNoteRows(creditNotes).filter((note) => note.effectiveAmount > 0);
     for (const note of effectiveCreditNotes) {
       if (!paymentMethodMatches("credit", requestedMethod)) continue;
+      // Notes linked to a sale record are already netted inside the
+      // receivable-sales view; only standalone notes adjust revenue here.
+      if (note.saleId) continue;
       const stockReturn = stockReturnsByNo.get(`RET-${note.noteNo}`);
       const stockReturnValue = Number((stockReturn?.items || []).reduce((sum, item) => sum + Number(item.total || 0), 0));
       const adjustmentValue = stockReturn && stockReturnValue > 0 ? toMoney(stockReturnValue) : Number(note.effectiveAmount || 0);
@@ -2578,7 +2581,13 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
     for (const returned of saleReturns) {
       const method = normalizedPaymentMethod(returned.refundMethod);
       if (!paymentMethodMatches(method, requestedMethod)) continue;
+      // Fully refunded/cancelled sales are already excluded from revenue, so
+      // returning their stock must not reduce it a second time.
+      if (["cancelled", "refunded"].includes(String(returned.sale?.status || "").toLowerCase())) continue;
       const amount = Number(returned.total || 0);
+      // waiter_due returns reduce the linked sale's total at return time, so
+      // only their inventory cost still needs to leave COGS.
+      const saleTotalAlreadyReduced = String(returned.refundMethod || "").toLowerCase() === "waiter_due";
       const returnTax = returned.taxAmount != null
         ? Number(returned.taxAmount)
         : (returned.items || []).every((item) => item.taxAmount != null) && (returned.items || []).length
@@ -2591,9 +2600,11 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
       subtractReturnedProducts(returned.items, returned.sale?.items || []);
       salesReturns += amount;
       posReturnAdjustments += amount;
-      returnedTax += returnTax;
-      taxCollected -= returnTax;
-      netRevenue -= amount;
+      if (!saleTotalAlreadyReduced) {
+        returnedTax += returnTax;
+        taxCollected -= returnTax;
+        netRevenue -= amount;
+      }
       returnedCogs += returnCogs;
       cogs -= returnCogs;
       transactionRows.push({
@@ -2607,9 +2618,9 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
         staffId: returned.userId,
         branch: returned.branch?.name || "",
         amount,
-        revenue: -amount,
-        taxAmount: -returnTax,
-        taxAdjustment: -returnTax,
+        revenue: saleTotalAlreadyReduced ? 0 : -amount,
+        taxAmount: saleTotalAlreadyReduced ? 0 : -returnTax,
+        taxAdjustment: saleTotalAlreadyReduced ? 0 : -returnTax,
         cogs: -returnCogs,
         cashAmount: 0,
         creditAmount: amount,
@@ -2917,6 +2928,7 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
         moduleRevenue: moduleRevenueTotal,
         cashSales: toMoney(cashSales),
         creditSales: toMoney(salesBreakdown.credit),
+        accrualSales: toMoney(salesBreakdown.accrual || 0),
         mobileMoneySales: toMoney(salesBreakdown.mobile_money),
         bankSales: toMoney(salesBreakdown.bank),
         cardSales: toMoney(salesBreakdown.card),

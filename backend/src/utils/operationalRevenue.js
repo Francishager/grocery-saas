@@ -13,7 +13,16 @@ export const moduleMonthKey = (date) => {
   return `${value.getFullYear()}-${value.getMonth()}`;
 };
 
-const SALE_JOURNAL_SOURCE_TYPES = ['POS_SALE', 'RECEIVABLE_SALE'];
+// Journal source types whose economics are already captured by `sale`,
+// `saleRecord`, `saleReturn` or `creditNote` rows. Reports that read those
+// tables must not count the matching journals again as module revenue.
+// Reversal entries resolve to their original's source type before matching.
+const SALE_JOURNAL_SOURCE_TYPES = [
+  'POS_SALE', 'RECEIVABLE_SALE',
+  'BAR_WAITER_ORDER_SALE', 'RESTAURANT_SERVED_ORDER_SALE',
+  'BAR_WAITER_DUE_SETTLEMENT', 'POS_SALE_RETURN',
+  'RECEIVABLE_CREDIT_NOTE', 'FUEL_CUSTOMER_INVOICE',
+];
 
 function journalBranchClause(scope) {
   return scope.branchId ? [{ OR: [{ branchId: scope.branchId }, { branchId: null }] }] : [];
@@ -145,11 +154,23 @@ async function operationalJournalEntries(scope, dateRange) {
       createdAt: true,
       sourceType: true,
       sourceId: true,
+      reversalOfId: true,
       reference: true,
       description: true,
       status: true,
       lines: { select: { debit: true, credit: true, account: { select: { name: true, type: true, subType: true } } } },
     },
+  });
+  const reversalOfIds = [...new Set(entries.map((entry) => entry.reversalOfId).filter(Boolean))];
+  const originals = reversalOfIds.length
+    ? await prisma.journalEntry.findMany({ where: { tenantId: scope.tenantId, id: { in: reversalOfIds } }, select: { id: true, sourceType: true } })
+    : [];
+  const originalSourceTypeById = new Map(originals.map((original) => [original.id, original.sourceType]));
+  return entries.filter((entry) => {
+    const sourceType = entry.reversalOfId
+      ? originalSourceTypeById.get(entry.reversalOfId) ?? entry.sourceType
+      : entry.sourceType;
+    return !SALE_JOURNAL_SOURCE_TYPES.includes(String(sourceType || '').toUpperCase());
   });
 }
 
