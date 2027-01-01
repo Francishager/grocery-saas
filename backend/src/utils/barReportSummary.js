@@ -1,8 +1,10 @@
 import { businessDayKey, normalizeTradingHours } from './tradingHours.js';
 
 // Allocate order-level adjustments proportionally to each line's net value.
+// Revenue is cash-basis: only completed (paid) orders count. Served unpaid
+// tabs stay visible as amountDue instead of inflating sales totals.
 export function summarizeBarOrders(orders, timeZone = 'UTC', tradingHours = null) {
-  const summary = { completedOrders: 0, revenue: 0, averageBill: 0, covers: 0, subtotal: 0, tax: 0, tips: 0, discounts: 0, cancelledOrders: 0, cancelledValue: 0 };
+  const summary = { completedOrders: 0, revenue: 0, averageBill: 0, covers: 0, subtotal: 0, tax: 0, tips: 0, discounts: 0, cancelledOrders: 0, cancelledValue: 0, unpaidOrders: 0, unpaidValue: 0 };
   const days = new Map(), types = new Map(), statuses = new Map(), methods = new Map(), products = new Map();
   const dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
   const hours = normalizeTradingHours(tradingHours);
@@ -21,15 +23,25 @@ export function summarizeBarOrders(orders, timeZone = 'UTC', tradingHours = null
     const barNet = lines.reduce((sum, item) => sum + Number(item.total || 0), 0);
     const share = allNet > 0 ? barNet / allNet : (lines.length === order.items.length ? 1 : 0);
     const revenue = Number(order.total || 0) * share;
-    add(statuses, order.paymentStatus, { paymentStatus: order.paymentStatus, orders: 0, revenue: 0 }, { orders: 1, revenue });
-    if (order.status === 'cancelled') {
+    const cancelled = order.status === 'cancelled';
+    const collected = order.status === 'completed';
+    const servedUnpaid = order.status === 'served' && order.paymentStatus !== 'paid';
+    add(statuses, order.paymentStatus, { paymentStatus: order.paymentStatus, orders: 0, revenue: 0, amountDue: 0 }, {
+      orders: 1,
+      revenue: collected ? revenue : 0,
+      amountDue: servedUnpaid ? revenue : 0,
+    });
+    if (cancelled) {
       summary.cancelledOrders++;
       summary.cancelledValue += revenue;
       continue;
     }
-    // Served orders count once a sale exists or stock was relieved at serve
-    // time; waiter-app serves only create the Sale row at checkout.
-    if (order.status !== 'completed' && !(order.status === 'served' && (order.saleId || order.stockDeductedAt))) continue;
+    if (servedUnpaid) {
+      summary.unpaidOrders++;
+      summary.unpaidValue += revenue;
+      continue;
+    }
+    if (!collected) continue;
     summary.completedOrders++;
     summary.revenue += revenue;
     summary.covers += Number(order.guestCount || 0);

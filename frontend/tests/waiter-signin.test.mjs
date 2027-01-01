@@ -33,6 +33,16 @@ test('waiter menu and order item names wrap instead of being truncated', async (
   assert.doesNotMatch(page, /className="truncate font-medium">\{entry\.product\.name\}/)
 })
 
+test('waiter portal pauses background polls on hidden tabs and times out stalled requests', async () => {
+  const page = await read('../src/pages/auth/WaiterPortalPage.tsx')
+  assert.match(page, /WAITER_REQUEST_TIMEOUT_MS = 20000/)
+  assert.match(page, /timeout\.abort\(new Error\('The waiter service is taking too long/)
+  assert.match(page, /document\.visibilityState === 'visible' && navigator\.onLine !== false/)
+  assert.match(page, /document\.addEventListener\('visibilitychange', refreshWhenVisible\)/)
+  assert.match(page, /window\.addEventListener\('online', refreshWhenVisible\)/)
+  assert.match(page, /\[token, portalReady, selectedItems, orderType\]/)
+})
+
 test('waiter portal pins the new-order panel and groups paged receipts by business date', async () => {
   const page = await read('../src/pages/auth/WaiterPortalPage.tsx')
   assert.match(page, /orders\?limit=30/)

@@ -2572,10 +2572,9 @@ router.get('/dashboard', authenticateToken, requireRestaurantOrBarPermission(['c
     const orderWhere = orderScopeWhere(scope)
     const barWorkspace = String(req.headers['x-jibusales-module'] || '').toLowerCase() === 'bar'
     const ordersWhere = barWorkspace ? { ...orderWhere, items: { some: { station: 'bar' } } } : orderWhere
-    // A served order counts as recognized revenue once it is linked to a sale
-    // OR its stock was already relieved at serve time (waiter-app orders only
-    // get a Sale row at checkout, but stockDeductedAt marks them as consumed).
-    const recognizedWhere = { OR: [{ status: 'completed' }, { status: 'served', OR: [{ saleId: { not: null } }, { stockDeductedAt: { not: null } }] }] }
+    // Revenue is cash-basis: only completed (paid) orders count. Served unpaid
+    // tabs remain visible on order-level reports instead of inflating sales.
+    const recognizedWhere = { status: 'completed' }
 
     const [ordersToday, floorTables, kitchenOrders, barOrders, completedToday] = await Promise.all([
       prisma.restaurantOrder.count({ where: { ...ordersWhere, createdAt: { gte: todayRange.from, lt: todayRange.toExclusive } } }),
@@ -2625,13 +2624,11 @@ router.get('/reports/sales', authenticateToken, requireHospitalityReportPermissi
     const dateFilter = (validFrom || validToExclusive) ? { createdAt: { ...(validFrom ? { gte: validFrom } : {}), ...(validToExclusive ? { lt: validToExclusive } : {}) } } : {}
     const barOnly = isBarModuleRequest(req) || req.query.barOnly === 'true' || req.query.barOnly === '1'
     const barOrderFilter = barOnly ? { items: { some: { station: 'bar' } } } : {}
-    // Served orders count once a sale exists or stock was relieved at serve
-    // time (waiter-app serves only create the Sale at checkout).
-    const recognizedOrderSql = Prisma.sql`(status = 'completed' OR (status = 'served' AND ("saleId" IS NOT NULL OR "stockDeductedAt" IS NOT NULL)))`
-    const completedWhere = { ...baseWhere, ...barOrderFilter, ...dateFilter, OR: [
-      { status: 'completed' },
-      { status: 'served', OR: [{ saleId: { not: null } }, { stockDeductedAt: { not: null } }] },
-    ] }
+    // Revenue is cash-basis: completed orders are paid; served unpaid tabs are
+    // reported separately as amount due instead of recognized revenue.
+    const recognizedOrderSql = Prisma.sql`status = 'completed'`
+    const completedWhere = { ...baseWhere, ...barOrderFilter, ...dateFilter, status: 'completed' }
+    const unpaidTabWhere = { ...baseWhere, ...barOrderFilter, ...dateFilter, status: 'served', paymentStatus: { not: 'paid' } }
     const cancelledWhere = { ...baseWhere, ...barOrderFilter, status: 'cancelled', ...dateFilter }
     const paymentStatusWhere = { ...baseWhere, ...barOrderFilter, ...dateFilter }
     const barItemExistsSql = barOnly ? Prisma.sql`AND EXISTS (
@@ -2653,14 +2650,14 @@ router.get('/reports/sales', authenticateToken, requireHospitalityReportPermissi
         },
       })
       const result = summarizeBarOrders(orders, range.timeZone, tenant?.tradingHours)
-      for (const key of ['revenue', 'averageBill', 'subtotal', 'tax', 'tips', 'discounts', 'cancelledValue']) result.summary[key] = money(result.summary[key])
+      for (const key of ['revenue', 'averageBill', 'subtotal', 'tax', 'tips', 'discounts', 'cancelledValue', 'unpaidValue']) result.summary[key] = money(result.summary[key])
       for (const group of ['byDay', 'byOrderType', 'byPaymentStatus', 'byPaymentMethod', 'topItems']) {
-        result[group] = result[group].map(row => ({ ...row, revenue: money(row.revenue) }))
+        result[group] = result[group].map(row => ({ ...row, revenue: money(row.revenue), amountDue: money(row.amountDue ?? 0) }))
       }
       return res.json(filterHospitalitySections(result, HOSPITALITY_SALES_SECTIONS, req.hospitalityReportAccess))
     }
 
-    const [totals, cancelled, byOrderType, byPaymentStatus, byPaymentMethod, byDay, topItems] = await Promise.all([
+    const [totals, cancelled, unpaidTabs, byOrderType, byPaymentStatus, byPaymentMethod, byDay, topItems] = await Promise.all([
       prisma.restaurantOrder.aggregate({
         where: completedWhere,
         _count: { _all: true },
@@ -2668,8 +2665,9 @@ router.get('/reports/sales', authenticateToken, requireHospitalityReportPermissi
         _avg: { total: true },
       }),
       prisma.restaurantOrder.aggregate({ where: cancelledWhere, _count: { _all: true }, _sum: { total: true } }),
+      prisma.restaurantOrder.aggregate({ where: unpaidTabWhere, _count: { _all: true }, _sum: { total: true } }),
       prisma.restaurantOrder.groupBy({ by: ['orderType'], where: completedWhere, _count: { _all: true }, _sum: { total: true, guestCount: true } }),
-      prisma.restaurantOrder.groupBy({ by: ['paymentStatus'], where: paymentStatusWhere, _count: { _all: true }, _sum: { total: true } }),
+      prisma.restaurantOrder.groupBy({ by: ['paymentStatus', 'status'], where: paymentStatusWhere, _count: { _all: true }, _sum: { total: true } }),
       prisma.$queryRaw`
         SELECT COALESCE(NULLIF("paymentMethod", ''), ' unspecified') AS method, COUNT(*)::int AS orders,
           COALESCE(SUM(total), 0)::float AS revenue
@@ -2689,7 +2687,7 @@ router.get('/reports/sales', authenticateToken, requireHospitalityReportPermissi
         JOIN restaurant_orders o ON o.id = i."orderId"
         JOIN products p ON p.id = i."productId"
         WHERE o."tenantId" = ${scope.tenantId} ${scope.branchId ? Prisma.sql`AND o."branchId" = ${scope.branchId}` : Prisma.empty}
-          AND (o.status = 'completed' OR (o.status = 'served' AND (o."saleId" IS NOT NULL OR o."stockDeductedAt" IS NOT NULL))) ${validFrom ? Prisma.sql`AND o."createdAt" >= ${validFrom}` : Prisma.empty}
+          AND o.status = 'completed' ${validFrom ? Prisma.sql`AND o."createdAt" >= ${validFrom}` : Prisma.empty}
           ${validToExclusive ? Prisma.sql`AND o."createdAt" < ${validToExclusive}` : Prisma.empty} ${barLineFilterSql}
         GROUP BY p.name ORDER BY revenue DESC LIMIT 15`,
     ])
@@ -2709,10 +2707,23 @@ router.get('/reports/sales', authenticateToken, requireHospitalityReportPermissi
       byDayMap.set(day, row)
     }
     const byDayRows = [...byDayMap.values()].sort((a, b) => b.day.localeCompare(a.day)).slice(0, 62)
+    const paymentStatusMap = new Map()
+    for (const row of byPaymentStatus) {
+      const key = row.paymentStatus || 'unspecified'
+      const entry = paymentStatusMap.get(key) || { paymentStatus: key, orders: 0, revenue: 0, amountDue: 0 }
+      entry.orders += row._count?._all || 0
+      const value = Number(row._sum?.total || 0)
+      if (row.status === 'completed') entry.revenue += value
+      else if (row.status === 'served' && row.paymentStatus !== 'paid') entry.amountDue += value
+      paymentStatusMap.set(key, entry)
+    }
+    const byPaymentStatusRows = [...paymentStatusMap.values()]
     res.json(filterHospitalitySections({
       summary: {
         completedOrders: orderCount,
         revenue: money(revenue),
+        unpaidOrders: unpaidTabs._count?._all || 0,
+        unpaidValue: money(Number(unpaidTabs._sum?.total || 0)),
         averageBill: money(orderCount > 0 ? revenue / orderCount : 0),
         covers: totals._sum?.guestCount || 0,
         subtotal: money(Number(totals._sum?.subtotal || 0)),
@@ -2724,7 +2735,7 @@ router.get('/reports/sales', authenticateToken, requireHospitalityReportPermissi
       },
       byDay: byDayRows.map(r => ({ ...r, revenue: money(Number(r.revenue)) })),
       byOrderType: byOrderType.map(r => ({ orderType: r.orderType, orders: r._count?._all || 0, revenue: money(Number(r._sum?.total || 0)), covers: r._sum?.guestCount || 0 })),
-      byPaymentStatus: byPaymentStatus.map(r => ({ paymentStatus: r.paymentStatus, orders: r._count?._all || 0, revenue: money(Number(r._sum?.total || 0)) })),
+      byPaymentStatus: byPaymentStatusRows.map(r => ({ paymentStatus: r.paymentStatus, orders: r.orders, revenue: money(r.revenue), amountDue: money(r.amountDue) })),
       byPaymentMethod: byPaymentMethod.map(r => ({ ...r, revenue: money(Number(r.revenue)) })),
       topItems: topItems.map(r => ({ ...r, revenue: money(Number(r.revenue)) })),
     }, HOSPITALITY_SALES_SECTIONS, req.hospitalityReportAccess))
@@ -2833,7 +2844,7 @@ router.get('/reports/orders', authenticateToken, requireHospitalityReportPermiss
         ...row,
         name: row.waiterId ? waiterNameById.get(row.waiterId) || 'Former waiter' : row.userId ? userNameById.get(row.userId) || 'Staff' : 'Unassigned',
         amountDue: money(dueByPerson.get(row.key) || 0),
-        revenue: money(row.revenue + (dueByPerson.get(row.key) || 0)),
+        revenue: money(row.revenue),
       }))
       .sort((a, b) => b.orders - a.orders)
 

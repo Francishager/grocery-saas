@@ -151,6 +151,55 @@ test('daily report nets credit notes and POS returns, reverses returned COGS, an
   assert.equal(withTaxSnapshots.accountingReconciliation.tax.estimatedAdjustments, 0);
 });
 
+test('daily report keeps unpaid waiter tabs out of collected revenue while stock activity stays visible', async (t) => {
+  const date = new Date('2026-09-01T12:00:00Z');
+  const paidSale = {
+    id: 'paid-sale', receiptNo: 'PAID-1', total: 1000, subtotal: 1000, tax: 0, discount: 0,
+    paymentMethod: 'cash', status: 'completed', createdAt: date, customerName: 'Walk-in',
+    user: { id: 'staff', fname: 'Staff' }, branch: null,
+    items: [{ productId: 'paid-product', quantity: 1, conversionFactor: 1, cost: 100, total: 1000, price: 1000, product: { id: 'paid-product', name: 'Paid Item', sku: 'P', quantity: 10, cost: 100 } }],
+  };
+  const unpaidSale = {
+    id: 'unpaid-tab', receiptNo: 'TAB-1', total: 400, subtotal: 500, tax: 0, discount: 0,
+    paymentMethod: 'waiter_due', status: 'completed', createdAt: date, customerName: 'Bar Customer',
+    servedBy: 'Waiter One',
+    user: { id: 'waiter-user', fname: 'Waiter' }, branch: null,
+    items: [{ productId: 'bar-product', quantity: 2, conversionFactor: 1, cost: 50, total: 500, price: 250, product: { id: 'bar-product', name: 'Beer', sku: 'B', quantity: 20, cost: 50 } }],
+  };
+  t.mock.method(prisma.sale, 'findMany', async () => [paidSale, unpaidSale]);
+  t.mock.method(prisma.saleReturn, 'findMany', async () => [{
+    id: 'tab-return', returnNo: 'RET-TAB-1', total: 100, reason: 'Customer changed mind', refundMethod: 'waiter_due', status: 'completed',
+    taxAmount: 0, createdAt: date, userId: 'waiter-user', user: { id: 'waiter-user', fname: 'Waiter' }, customer: null,
+    items: [{ productId: 'bar-product', quantity: 1, conversionFactor: 1, price: 250, total: 100, product: { name: 'Beer' } }],
+    sale: unpaidSale,
+  }]);
+
+  let result;
+  const handler = reports.stack.find((layer) => layer.route?.path === '/daily-business').route.stack.at(-1).handle;
+  await handler({
+    user: { id: 'owner', role: 'owner', tenantId: 'tenant', permissions: ['*'] },
+    query: { from: '2026-09-01', to: '2026-09-01' },
+  }, { json(body) { result = body; }, status(code) { throw Error('Unexpected HTTP ' + code); } });
+
+  assert.equal(result.summary.totalSales, 1000);
+  assert.equal(result.summary.netSales, 1000);
+  assert.equal(result.summary.unpaidTabCount, 1);
+  assert.equal(result.summary.unpaidTabAmount, 400);
+  assert.equal(result.profitability.cogs, 100);
+  assert.equal(result.profitability.grossProfit, 900);
+  assert.equal(result.summary.salesReturns, 0);
+  assert.equal(result.transactions.some((row) => row.kind === 'unpaid-sale' && row.reference === 'TAB-1'), true);
+  assert.equal(result.transactions.some((row) => row.kind === 'unpaid-return' && row.reference === 'RET-TAB-1'), true);
+  assert.equal(result.transactions.find((row) => row.kind === 'unpaid-sale').paymentMethod, 'accrual');
+
+  const barProduct = result.productActivity.find((row) => row.id === 'bar-product');
+  assert.equal(barProduct.quantitySold, 1);
+  assert.equal(barProduct.unpaidQuantity, 1);
+  assert.equal(barProduct.unpaidValue, 400);
+  assert.equal(barProduct.salesValue, 0);
+  assert.equal(barProduct.cogs, 0);
+});
+
 test('bank report recognizes incoming transfers and reconstructs the opening balance', async (t) => {
   t.mock.method(prisma.cashAccount, 'findMany', async () => [
     { id: 'bank', name: 'Business Bank', type: 'bank', balance: 800 },

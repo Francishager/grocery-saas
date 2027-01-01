@@ -42,7 +42,7 @@ function WaiterMenuCard({ entry, quantity, quotedItem, onQuantityChange }: { ent
 
   return <Card><CardContent className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-3 p-3">
     <p className="col-span-2 min-w-0 break-words whitespace-normal text-base font-semibold leading-snug">{entry.product.name}</p>
-    {entry.product.image ? <img src={entry.product.image} alt="" className="h-[4.5rem] w-[4.5rem] rounded-lg object-cover" /> : <div className="grid h-[4.5rem] w-[4.5rem] place-items-center rounded-lg bg-muted"><UtensilsCrossed className="h-8 w-8 text-muted-foreground" /></div>}
+    {entry.product.image ? <img src={entry.product.image} alt="" loading="lazy" decoding="async" className="h-[4.5rem] w-[4.5rem] rounded-lg object-cover" /> : <div className="grid h-[4.5rem] w-[4.5rem] place-items-center rounded-lg bg-muted"><UtensilsCrossed className="h-8 w-8 text-muted-foreground" /></div>}
     <div className="min-w-0">{promotions.map((promotion, index) => <div key={`${promotion.name}-${index}`}><Badge className="my-1 max-w-full whitespace-normal break-words bg-emerald-700 text-white">{promotion.name} · {barPromotionLabel(promotion)}</Badge>{barPromotionThresholdNote(promotion) && <p className="break-words text-xs text-muted-foreground">{barPromotionThresholdNote(promotion)}</p>}</div>)}
       <p className="text-sm text-muted-foreground">{displayedUnitPrice < Number(entry.price) && <span className="mr-1 line-through">{Number(entry.price).toLocaleString()}</span>}{displayedUnitPrice.toLocaleString()} UGX{quantity > 0 ? ' per item at selected quantity' : ''}</p>
       {quantity > 0 && <p className="mt-1 text-xs font-medium text-foreground">Selected {quantity} · {lineTotal.toLocaleString()} UGX{lineDiscount > 0 ? <span className="text-emerald-700 dark:text-emerald-300"> (save {lineDiscount.toLocaleString()})</span> : null}</p>}
@@ -57,16 +57,37 @@ function WaiterMenuCard({ entry, quantity, quotedItem, onQuantityChange }: { ent
   </CardContent></Card>
 }
 
+const WAITER_REQUEST_TIMEOUT_MS = 20000
+
 async function waiterRequest(path: string, token: string, init: RequestInit = {}) {
   const headers = new Headers(init.headers)
   headers.set('X-JibuSales-Waiter-Session', token)
-  const response = await fetch(buildApiUrl(`/api/restaurant/waiter-session${path}`), {
-    ...init,
-    headers,
-  })
-  const data = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(data.error || 'The waiter service is unavailable.')
-  return data
+  // Waiters often run on very slow data: never let a request hang forever.
+  const timeout = new AbortController()
+  const timeoutId = window.setTimeout(() => timeout.abort(new Error('The waiter service is taking too long. Check your connection and try again.')), WAITER_REQUEST_TIMEOUT_MS)
+  const externalSignal = init.signal
+  const onExternalAbort = () => timeout.abort(externalSignal?.reason)
+  if (externalSignal) {
+    if (externalSignal.aborted) timeout.abort(externalSignal.reason)
+    else externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+  }
+  try {
+    const response = await fetch(buildApiUrl(`/api/restaurant/waiter-session${path}`), {
+      ...init,
+      headers,
+      signal: timeout.signal,
+    })
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(data.error || 'The waiter service is unavailable.')
+    return data
+  } finally {
+    window.clearTimeout(timeoutId)
+    externalSignal?.removeEventListener('abort', onExternalAbort)
+  }
+}
+
+function portalUsable() {
+  return document.visibilityState === 'visible' && navigator.onLine !== false
 }
 
 export default function WaiterPortalPage() {
@@ -95,6 +116,7 @@ export default function WaiterPortalPage() {
   const [quoteLoading, setQuoteLoading] = useState(false)
   const [quoteError, setQuoteError] = useState('')
   const quoteRequestId = useRef(0)
+  const pollInFlight = useRef(false)
   const [mergeTableIds, setMergeTableIds] = useState<string[]>([])
   const [primaryMergeId, setPrimaryMergeId] = useState('')
   const [statusMessage, setStatusMessage] = useState('')
@@ -143,10 +165,13 @@ export default function WaiterPortalPage() {
   useEffect(() => {
     if (isLogin || !token || !portal?.happyHourEnabled) return
     const timer = window.setInterval(() => {
+      if (pollInFlight.current || !portalUsable()) return
+      pollInFlight.current = true
       void waiterRequest('/menu', token).then((menuData: PortalData) => {
         if (activeTokenRef.current !== token) return
         setPortal(current => activeTokenRef.current === token && current ? { ...current, entries: menuData.entries } : current)
       }).catch(cause => { if (activeTokenRef.current === token) setError(cause instanceof Error ? cause.message : 'Could not refresh active offers.') })
+        .finally(() => { pollInFlight.current = false })
     }, 10000)
     return () => window.clearInterval(timer)
   }, [isLogin, token, portal?.happyHourEnabled])
@@ -154,13 +179,29 @@ export default function WaiterPortalPage() {
   useEffect(() => {
     if (isLogin || !token) return
     const timer = window.setInterval(() => {
+      if (pollInFlight.current || !portalUsable()) return
+      pollInFlight.current = true
       void waiterRequest('/orders?limit=30', token).then((orderData: WaiterOrdersPage) => {
         setOrders(current => activeTokenRef.current === token ? mergeWaiterOrders(current, orderData.orders || []) : current)
       })
         .catch(() => {})
+        .finally(() => { pollInFlight.current = false })
     }, 20000)
     return () => window.clearInterval(timer)
   }, [isLogin, token])
+
+  // Paused polls above mean the screen can be stale after the phone sleeps or
+  // the connection drops — refresh once as soon as the waiter looks again.
+  useEffect(() => {
+    if (isLogin || !token) return
+    const refreshWhenVisible = () => { if (portalUsable()) void loadPortal(token) }
+    document.addEventListener('visibilitychange', refreshWhenVisible)
+    window.addEventListener('online', refreshWhenVisible)
+    return () => {
+      document.removeEventListener('visibilitychange', refreshWhenVisible)
+      window.removeEventListener('online', refreshWhenVisible)
+    }
+  }, [isLogin, token, loadPortal])
 
   const groupedMenu = useMemo(() => portal?.entries.reduce<Record<string, MenuEntry[]>>((groups, entry) => {
     ;(groups[entry.category || 'Menu'] ||= []).push(entry)
@@ -171,9 +212,13 @@ export default function WaiterPortalPage() {
     .filter(([, quantity]) => quantity > 0)
     .map(([productId, quantity]) => ({ productId, quantity })), [quantities])
 
+  // The menu poll replaces `portal` every 10s; the quote only needs to know
+  // the menu finished loading, so depend on readiness — not the object — or
+  // every poll would fire another quote request on slow connections.
+  const portalReady = Boolean(portal)
   useEffect(() => {
     const requestId = ++quoteRequestId.current
-    if (!token || !portal || !selectedItems.length) {
+    if (!token || !portalReady || !selectedItems.length) {
       setOrderQuote(null)
       setQuoteLoading(false)
       setQuoteError('')
@@ -205,7 +250,7 @@ export default function WaiterPortalPage() {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [token, portal, selectedItems, orderType])
+  }, [token, portalReady, selectedItems, orderType])
 
   const groupedOrders = useMemo(() => {
     const timeZone = portal?.business.timezone || 'Africa/Kampala'
@@ -412,7 +457,7 @@ export default function WaiterPortalPage() {
   if (!portal) return <main className="grid min-h-screen place-items-center p-4"><div className="max-w-md text-center"><p role="alert" className="text-sm text-destructive">{error || 'Could not load waiter orders.'}</p><Button className="mt-4" onClick={() => void loadPortal(token)} disabled={busy}><RefreshCw className="mr-2 h-4 w-4" />Try again</Button><Button className="mt-4 ml-2" variant="outline" onClick={signOut}>Sign out</Button></div></main>
 
   return <main className="min-h-screen bg-muted/20 pb-10 text-foreground">
-    <header className="sticky top-0 z-20 border-b bg-background/95 shadow-sm backdrop-blur"><div className="flex items-center justify-between gap-3 px-4 py-3"><div className="flex min-w-0 items-center gap-3">{portal.business.logo ? <img src={portal.business.logo} alt="" className="h-9 w-9 rounded object-contain" /> : <div className="grid h-9 w-9 place-items-center rounded bg-primary text-primary-foreground"><UtensilsCrossed className="h-5 w-5" /></div>}<div className="min-w-0"><p className="truncate font-semibold">{portal.business.name}</p><p className="truncate text-xs text-muted-foreground">Waiter · {portal.waiter.name}</p></div></div><div className="flex shrink-0 gap-2"><Button variant="outline" size="icon" aria-label="Refresh orders" onClick={() => void loadPortal(token)} disabled={busy}><RefreshCw className="h-4 w-4" /></Button><Button variant="outline" size="sm" onClick={signOut}><LogOut className="mr-2 h-4 w-4" /><span className="hidden sm:inline">Sign out</span></Button></div></div></header>
+    <header className="sticky top-0 z-20 border-b bg-background/95 shadow-sm backdrop-blur"><div className="flex items-center justify-between gap-3 px-4 py-3"><div className="flex min-w-0 items-center gap-3">{portal.business.logo ? <img src={portal.business.logo} alt="" loading="lazy" decoding="async" className="h-9 w-9 rounded object-contain" /> : <div className="grid h-9 w-9 place-items-center rounded bg-primary text-primary-foreground"><UtensilsCrossed className="h-5 w-5" /></div>}<div className="min-w-0"><p className="truncate font-semibold">{portal.business.name}</p><p className="truncate text-xs text-muted-foreground">Waiter · {portal.waiter.name}</p></div></div><div className="flex shrink-0 gap-2"><Button variant="outline" size="icon" aria-label="Refresh orders" onClick={() => void loadPortal(token)} disabled={busy}><RefreshCw className="h-4 w-4" /></Button><Button variant="outline" size="sm" onClick={signOut}><LogOut className="mr-2 h-4 w-4" /><span className="hidden sm:inline">Sign out</span></Button></div></div></header>
     <div className="grid gap-6 px-4 py-5 lg:grid-cols-[1.15fr_.85fr] xl:px-6 2xl:px-10">
       <section className="space-y-4"><div><h1 className="text-xl font-semibold">Menu</h1></div>
         {portal.happyHourEnabled && <p className="rounded-md border border-emerald-700/25 bg-emerald-700/5 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-200">Offers apply automatically. For a bundle, mix items listed under the same offer to reach its target. Only that offer’s eligible items count; extra items remain at their regular or other offer price.</p>}

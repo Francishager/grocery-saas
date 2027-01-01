@@ -254,6 +254,13 @@ function scopedSaleWhere(req, scope, extra = {}) {
   return scopedWhere(scope, { ...df(req), status: { notIn: ["cancelled", "refunded"] }, ...extra, ...saleVisibilityFilter(req) });
 }
 
+// Revenue reports are cash-basis: served tabs still marked waiter_due are
+// receivables, not collected sales. Inventory/stock ledgers keep using
+// scopedSaleWhere so served stock remains visible at serve time.
+function scopedCollectedSaleWhere(req, scope, extra = {}) {
+  return scopedSaleWhere(req, scope, { ...extra, paymentMethod: { not: "waiter_due" } });
+}
+
 async function paymentAccountDetails(tenantId, payments, expectedType) {
   const paymentReferences = (payment) => [...new Set([
     payment.reference,
@@ -1085,6 +1092,10 @@ function normalizedPaymentMethod(value) {
   return "cash";
 }
 
+function isUnpaidWaiterSale(sale) {
+  return String(sale?.paymentMethod || "").toLowerCase() === "waiter_due";
+}
+
 function paymentAccountLabel(method) {
   const normalized = normalizedPaymentMethod(method);
   if (normalized === "mobile_money") return "Mobile Money";
@@ -1644,7 +1655,7 @@ function financialInventoryBalanceRow(product) {
 async function loadFinancialReportData(req, scope, createdAtRange = null) {
   const dateRange = createdAtRange !== null ? createdAtRange : dateRangeFromQuery(req);
   const createdWhere = dateRange && Object.keys(dateRange).length ? { createdAt: dateRange } : {};
-  const saleWhere = scopedWhere(scope, { ...createdWhere, ...saleVisibilityFilter(req), status: { notIn: ["cancelled", "refunded"] } });
+  const saleWhere = scopedWhere(scope, { ...createdWhere, ...saleVisibilityFilter(req), status: { notIn: ["cancelled", "refunded"] }, paymentMethod: { not: "waiter_due" } });
   const expenseWhere = scopedExpenseWhere(scope, expenseDateWhere(dateRange || {}));
   const journalDateWhere = dateRange && Object.keys(dateRange).length ? dateRange : {};
   const taxWhere = scopedWhere(scope, dateRange && Object.keys(dateRange).length ? { dateOfPayment: dateRange } : {});
@@ -1965,10 +1976,12 @@ function enrichBalanceRows(rows, { title, entityType, entityKey, balanceLabel = 
 router.get("/sales", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const where = scopedSaleWhere(req, s);
-    const [sales, saleRecords, moduleRevenue] = await Promise.all([
+    const where = scopedCollectedSaleWhere(req, s);
+    const unpaidWhere = scopedSaleWhere(req, s, { paymentMethod: "waiter_due" });
+    const [sales, saleRecords, unpaidSales, moduleRevenue] = await Promise.all([
       prisma.sale.findMany({ where, include: { items: { include: { product: true } }, user: { select: { fname: true, lname: true } } }, orderBy: { createdAt: "desc" } }),
       salesView.findMany({ where, include: { items: { include: { product: true } }, User: { select: { fname: true, lname: true } } }, orderBy: { createdAt: "desc" } }),
+      prisma.sale.findMany({ where: unpaidWhere, include: { items: { include: { product: true } }, user: { select: { fname: true, lname: true } }, branch: { select: { name: true } } }, orderBy: { createdAt: "desc" } }),
       moduleRevenueForRequest(req, s, df(req, "date").date || null),
     ]);
     const allSales = [...sales, ...saleRecords];
@@ -1977,10 +1990,13 @@ router.get("/sales", authenticateToken, async (req, res) => {
     const salesRevenue = Math.max(0, grossSales - totalTax);
     res.json({
       sales: allSales,
+      unpaidSales,
       moduleRevenue: moduleRevenue.rows,
       summary: {
         count: allSales.length + moduleRevenue.rows.length,
         salesCount: allSales.length,
+        unpaidCount: unpaidSales.length,
+        unpaidTotal: toMoney(unpaidSales.reduce((sum, sale) => sum + Number(sale.total || 0), 0)),
         grossSales: toMoney(grossSales + moduleRevenue.revenue),
         salesRevenue: toMoney(salesRevenue),
         moduleRevenue: moduleRevenue.revenue,
@@ -2019,7 +2035,7 @@ router.get("/expenses", authenticateToken, async (req, res) => {
 router.get("/profit", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const where = scopedSaleWhere(req, s);
+    const where = scopedCollectedSaleWhere(req, s);
     const revenueRange = dateRangeFromQuery(req);
     const [salesAgg, saleRecordAgg, expensesAgg, salesWithItems, saleRecordsWithItems, moduleRevenue] = await Promise.all([
       prisma.sale.aggregate({ where, _sum: { total: true, tax: true } }),
@@ -2273,6 +2289,8 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
     let netRevenue = 0;
     let taxCollected = 0;
     let cogs = 0;
+    let unpaidTabCount = 0;
+    let unpaidTabAmount = 0;
     let historicalCostFallbackLines = 0;
 
     const addStaff = (user, values = {}) => {
@@ -2288,6 +2306,7 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
         cardSales: 0,
         collections: 0,
         expenses: 0,
+        unpaidSales: 0,
         cashHeld: 0,
       };
       Object.entries(values).forEach(([key, value]) => { row[key] = Number(row[key] || 0) + Number(value || 0); });
@@ -2305,6 +2324,7 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
         phone: customer?.phone || null,
         cashSales: 0,
         creditSales: 0,
+        unpaidSales: 0,
         payments: 0,
         currentBalance: customer?.id ? customerBalanceById.get(customer.id) ?? Number(customer.balance || 0) : 0,
         creditLimit: Number(customer?.creditLimit || 0),
@@ -2320,7 +2340,7 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
       return row;
     };
 
-    const addProducts = (items = []) => {
+    const addProducts = (items = [], { unpaid = false } = {}) => {
       items.forEach((item) => {
         const product = item.product;
         if (!product?.id) return;
@@ -2329,20 +2349,28 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
           name: product.name,
           sku: product.sku,
           quantitySold: 0,
+          unpaidQuantity: 0,
+          unpaidValue: 0,
           salesValue: 0,
           cogs: 0,
           grossProfit: 0,
           currentStock: Number(product.quantity ?? 0),
         };
-        row.quantitySold += Number(item.quantity || 0);
-        row.salesValue += Number(item.total || 0);
-        row.cogs += saleLineCogs(item);
-        row.grossProfit = row.salesValue - row.cogs;
+        const quantity = Number(item.quantity || 0);
+        row.quantitySold += quantity;
+        if (unpaid) {
+          row.unpaidQuantity = Number(row.unpaidQuantity || 0) + quantity;
+          row.unpaidValue = Number(row.unpaidValue || 0) + Number(item.total || 0);
+        } else {
+          row.salesValue += Number(item.total || 0);
+          row.cogs += saleLineCogs(item);
+          row.grossProfit = row.salesValue - row.cogs;
+        }
         productMap.set(product.id, row);
       });
     };
 
-    const subtractReturnedProducts = (returnItems = [], saleItems = []) => {
+    const subtractReturnedProducts = (returnItems = [], saleItems = [], { unpaid = false } = {}) => {
       returnItems.forEach((item) => {
         const sourceItems = saleItems.filter((saleItem) => saleItem.productId === item.productId);
         const sourceQuantity = sourceItems.reduce((sum, saleItem) => {
@@ -2357,6 +2385,8 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
           name: product.name || "Returned product",
           sku: product.sku || "",
           quantitySold: 0,
+          unpaidQuantity: 0,
+          unpaidValue: 0,
           quantityReturned: 0,
           salesValue: 0,
           cogs: 0,
@@ -2365,11 +2395,17 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
         };
         const baseQuantity = Number(item.quantity || 0);
         const returnedCost = returnedInventoryCost([item], sourceItems);
+        const soldQuantity = baseToSellingFactor > 0 ? baseQuantity / baseToSellingFactor : baseQuantity;
         row.quantityReturned = Number(row.quantityReturned || 0) + baseQuantity;
-        row.quantitySold -= baseToSellingFactor > 0 ? baseQuantity / baseToSellingFactor : baseQuantity;
-        row.salesValue -= Number(item.total || 0);
-        row.cogs -= returnedCost;
-        row.grossProfit = row.salesValue - row.cogs;
+        row.quantitySold -= soldQuantity;
+        if (unpaid) {
+          row.unpaidQuantity = Math.max(0, Number(row.unpaidQuantity || 0) - soldQuantity);
+          row.unpaidValue = Math.max(0, Number(row.unpaidValue || 0) - Number(item.total || 0));
+        } else {
+          row.salesValue -= Number(item.total || 0);
+          row.cogs -= returnedCost;
+          row.grossProfit = row.salesValue - row.cogs;
+        }
         productMap.set(item.productId, row);
       });
     };
@@ -2377,10 +2413,53 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
     const findMatchingMovement = (...references) => references.filter(Boolean).map((reference) => cashMovementsByReference.get(reference)).find(Boolean) || null;
 
     for (const sale of sales) {
-      const method = normalizedPaymentMethod(sale.paymentMethod);
+      const unpaidTab = isUnpaidWaiterSale(sale);
+      const method = unpaidTab ? "accrual" : normalizedPaymentMethod(sale.paymentMethod);
       if (!paymentMethodMatches(method, requestedMethod)) continue;
-      historicalCostFallbackLines += (sale.items || []).filter((item) => item.cost === null || item.cost === undefined || item.cost === "").length;
       const grossAmount = Number(sale.total || 0);
+      const servedByName = String(sale.servedBy || "").trim();
+      const distinctServer = servedByName && servedByName !== "Server not recorded" && servedByName !== userLabel(sale.user) ? servedByName : null;
+      const matchedCustomer = sale.customerName ? customersByName.get(String(sale.customerName).trim().toLowerCase()) : null;
+      const customer = addCustomer(matchedCustomer || (sale.customerName ? { name: sale.customerName } : null));
+      if (unpaidTab) {
+        unpaidTabCount += 1;
+        unpaidTabAmount += grossAmount;
+        addStaff(sale.user, { unpaidSales: grossAmount });
+        customer.unpaidSales += grossAmount;
+        const row = {
+          id: sale.id,
+          kind: "unpaid-sale",
+          date: sale.createdAt,
+          reference: sale.receiptNo,
+          customer: customer.name,
+          customerId: customer.customerId,
+          customerBalance: customer.currentBalance,
+          customerCreditLimit: customer.creditLimit,
+          staff: userLabel(sale.user),
+          staffId: sale.user?.id,
+          servedBy: distinctServer,
+          branch: sale.branch?.name || "",
+          amount: grossAmount,
+          amountDue: grossAmount,
+          revenue: 0,
+          taxAmount: 0,
+          cogs: 0,
+          cashAmount: 0,
+          creditAmount: 0,
+          debit: 0,
+          credit: 0,
+          paymentMethod: "accrual",
+          status: "unpaid",
+          saleStatus: sale.status,
+          unpaidTab: true,
+          items: sale.items.map((item) => ({ productId: item.product?.id, product: item.product?.name || item.customName, quantity: item.quantity, unitPrice: item.price, total: item.total, taxAmount: item.taxAmount ?? null, cost: saleLineCogs(item), profit: 0 })),
+        };
+        customer.transactions.push({ ...row, type: "UNPAID_TAB" });
+        transactionRows.push(row);
+        addProducts(sale.items, { unpaid: true });
+        continue;
+      }
+      historicalCostFallbackLines += (sale.items || []).filter((item) => item.cost === null || item.cost === undefined || item.cost === "").length;
       totalSales += grossAmount;
       netRevenue += saleNetRevenue(sale);
       taxCollected += Number(sale.tax || 0);
@@ -2389,10 +2468,6 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
       addPaymentBreakdown(salesBreakdown, method, method === "accrual" ? grossAmount : cashAmount || creditAmount);
       cogs += saleCogsForItems(sale.items);
       addStaff(sale.user, { sales: sale.total, ...staffSalesValues(method, cashAmount || creditAmount) });
-      const servedByName = String(sale.servedBy || "").trim();
-      const distinctServer = servedByName && servedByName !== "Server not recorded" && servedByName !== userLabel(sale.user) ? servedByName : null;
-      const matchedCustomer = sale.customerName ? customersByName.get(String(sale.customerName).trim().toLowerCase()) : null;
-      const customer = addCustomer(matchedCustomer || (sale.customerName ? { name: sale.customerName } : null));
       customer[method === "credit" ? "creditSales" : "cashSales"] += cashAmount || creditAmount;
       const row = {
         id: sale.id,
@@ -2596,20 +2671,25 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
       if (returned.taxAmount != null || ((returned.items || []).length && (returned.items || []).every((item) => item.taxAmount != null))) taxSnapshotAdjustments += 1;
       else if (returnTax > 0) estimatedTaxAdjustments += 1;
       const returnCogs = returnedInventoryCost(returned.items, returned.sale?.items || []);
-      if (returnCogs) historicalCostFallbackLines += (returned.sale?.items || []).filter((item) => item.cost === null || item.cost === undefined || item.cost === "").length;
-      subtractReturnedProducts(returned.items, returned.sale?.items || []);
-      salesReturns += amount;
-      posReturnAdjustments += amount;
+      const unpaidTabReturn = saleTotalAlreadyReduced && isUnpaidWaiterSale(returned.sale);
+      if (returnCogs && !unpaidTabReturn) historicalCostFallbackLines += (returned.sale?.items || []).filter((item) => item.cost === null || item.cost === undefined || item.cost === "").length;
+      subtractReturnedProducts(returned.items, returned.sale?.items || [], { unpaid: unpaidTabReturn });
+      if (!unpaidTabReturn) {
+        salesReturns += amount;
+        posReturnAdjustments += amount;
+      }
       if (!saleTotalAlreadyReduced) {
         returnedTax += returnTax;
         taxCollected -= returnTax;
         netRevenue -= amount;
       }
-      returnedCogs += returnCogs;
-      cogs -= returnCogs;
+      if (!unpaidTabReturn) {
+        returnedCogs += returnCogs;
+        cogs -= returnCogs;
+      }
       transactionRows.push({
         id: `sale-return-${returned.id}`,
-        kind: "sales-adjustment",
+        kind: unpaidTabReturn ? "unpaid-return" : "sales-adjustment",
         date: returned.createdAt,
         reference: returned.returnNo,
         customer: returned.customer?.name || returned.sale?.customerName || "Walk-in",
@@ -2621,15 +2701,16 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
         revenue: saleTotalAlreadyReduced ? 0 : -amount,
         taxAmount: saleTotalAlreadyReduced ? 0 : -returnTax,
         taxAdjustment: saleTotalAlreadyReduced ? 0 : -returnTax,
-        cogs: -returnCogs,
+        cogs: unpaidTabReturn ? 0 : -returnCogs,
         cashAmount: 0,
-        creditAmount: amount,
+        creditAmount: unpaidTabReturn ? 0 : amount,
         debit: 0,
-        credit: amount,
-        paymentMethod: method,
+        credit: unpaidTabReturn ? 0 : amount,
+        paymentMethod: unpaidTabReturn ? "accrual" : method,
         status: returned.status,
         reason: returned.reason,
-        adjustmentType: "POS sale return",
+        adjustmentType: unpaidTabReturn ? "Served tab return (unpaid)" : "POS sale return",
+        unpaidTab: unpaidTabReturn,
         linkedSale: returned.sale?.receiptNo || null,
         items: (returned.items || []).map((item) => ({
           productId: item.productId,
@@ -2917,6 +2998,8 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
       summary: {
         totalSales: toMoney(totalSales),
         grossSales: toMoney(totalSales),
+        unpaidTabCount,
+        unpaidTabAmount: toMoney(unpaidTabAmount),
         salesReturns,
         creditNoteAdjustments,
         posReturnAdjustments,
@@ -2962,9 +3045,9 @@ router.get("/daily-business", authenticateToken, async (req, res) => {
           status: historicalCostFallbackLines ? "estimated_for_legacy_lines" : "sale_cost_snapshots_available",
         },
       },
-      customerActivity: [...customerMap.values()].sort((a, b) => (b.cashSales + b.creditSales + b.payments) - (a.cashSales + a.creditSales + a.payments)),
-      staffActivity: [...staffMap.values()].sort((a, b) => b.sales - a.sales),
-      productActivity: [...productMap.values()].sort((a, b) => b.salesValue - a.salesValue),
+      customerActivity: [...customerMap.values()].sort((a, b) => (b.cashSales + b.creditSales + b.payments + (b.unpaidSales || 0)) - (a.cashSales + a.creditSales + a.payments + (a.unpaidSales || 0))),
+      staffActivity: [...staffMap.values()].sort((a, b) => (b.sales + (b.unpaidSales || 0)) - (a.sales + (a.unpaidSales || 0))),
+      productActivity: [...productMap.values()].sort((a, b) => (b.salesValue - a.salesValue) || (b.quantitySold - a.quantitySold)),
       expenses: filteredExpenses.map(expenseReportRow),
       transactions: transactionRows
         .map((row) => ({
@@ -3000,7 +3083,7 @@ router.get("/sales/summary", authenticateToken, async (req, res) => {
         ...(req.query.to ? { lte: end } : {}),
       };
     }
-    const where = scopedSaleWhere(req, s, dateFilter);
+    const where = scopedCollectedSaleWhere(req, s, dateFilter);
     const [agg, recordAgg, count, recordCount, moduleRevenue] = await Promise.all([
       prisma.sale.aggregate({ where, _sum: { total: true, discount: true, cashDiscount: true, tax: true, subtotal: true } }),
       salesView.aggregate({ where, _sum: { total: true, discount: true, cashDiscount: true, tax: true, subtotal: true } }),
@@ -3030,7 +3113,7 @@ router.get("/sales/summary", authenticateToken, async (req, res) => {
 router.get("/sales/daily", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const where = scopedSaleWhere(req, s);
+    const where = scopedCollectedSaleWhere(req, s);
     const [sales, saleRecords] = await Promise.all([
       prisma.sale.findMany({ 
         where,
@@ -3101,8 +3184,8 @@ router.get("/sales/weekly", authenticateToken, async (req, res) => {
     const { start, end } = dayRange(from, to, timeZone, tenant?.tradingHours);
     const duration = end.getTime() - start.getTime() + 1;
     const previousWhere = { gte: new Date(start.getTime() - duration), lte: new Date(start.getTime() - 1) };
-    const where = scopedSaleWhere(req, s, { createdAt: { gte: start, lte: end } });
-    const priorWhere = scopedSaleWhere(req, s, { createdAt: previousWhere });
+    const where = scopedCollectedSaleWhere(req, s, { createdAt: { gte: start, lte: end } });
+    const priorWhere = scopedCollectedSaleWhere(req, s, { createdAt: previousWhere });
     const [sales, saleRecords, previousSales, previousSaleRecords, moduleRevenue, previousModuleRevenue] = await Promise.all([
       prisma.sale.findMany({ where, select: { id: true, receiptNo: true, total: true, discount: true, cashDiscount: true, tax: true, status: true, createdAt: true, customerName: true, paymentMethod: true, items: { select: { productId: true, quantity: true, price: true, total: true, productRevenue: true, serviceRevenue: true, taxAmount: true, discount: true, cashDiscount: true, unitName: true, product: { select: { id: true, name: true, itemType: true } } } }, user: { select: { id: true, fname: true, lname: true } }, branch: { select: { id: true, name: true } } }, orderBy: { createdAt: "asc" } }),
       salesView.findMany({ where, select: { id: true, receiptNo: true, total: true, discount: true, cashDiscount: true, tax: true, paymentStatus: true, amountPaid: true, customerId: true, customer: { select: { id: true, name: true } }, status: true, createdAt: true, paymentMethod: true, items: { select: { productId: true, quantity: true, price: true, total: true, productRevenue: true, serviceRevenue: true, taxAmount: true, discount: true, cashDiscount: true, unitName: true, product: { select: { id: true, name: true, itemType: true } } } }, User: { select: { id: true, fname: true, lname: true } }, branch: { select: { id: true, name: true } } }, orderBy: { createdAt: "asc" } }),
@@ -3217,7 +3300,7 @@ router.get("/sales/weekly", authenticateToken, async (req, res) => {
 router.get("/sales/monthly", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const where = scopedSaleWhere(req, s);
+    const where = scopedCollectedSaleWhere(req, s);
     const [sales, saleRecords, moduleRevenue] = await Promise.all([
       prisma.sale.findMany({ where, select: { id: true, receiptNo: true, total: true, discount: true, tax: true, status: true, createdAt: true }, orderBy: { createdAt: "asc" } }),
       salesView.findMany({ where, select: { id: true, receiptNo: true, total: true, discount: true, tax: true, paymentStatus: true, status: true, createdAt: true }, orderBy: { createdAt: "asc" } }),
@@ -3252,7 +3335,7 @@ router.get("/sales/monthly", authenticateToken, async (req, res) => {
 router.get("/sales/by-product", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const where = scopedSaleWhere(req, s);
+    const where = scopedCollectedSaleWhere(req, s);
     const [sales, saleRecords, moduleRevenue] = await Promise.all([
       prisma.sale.findMany({ where, include: { items: { include: { product: true } } } }),
       salesView.findMany({ where, include: { items: { include: { product: true } } } }),
@@ -3282,7 +3365,7 @@ router.get("/sales/by-product", authenticateToken, async (req, res) => {
 router.get("/sales/by-category", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const where = scopedSaleWhere(req, s);
+    const where = scopedCollectedSaleWhere(req, s);
     const [sales, saleRecords, moduleRevenue] = await Promise.all([
       prisma.sale.findMany({ where, include: { items: { include: { product: { include: { category: true } } } } } }),
       salesView.findMany({ where, include: { items: { include: { product: { include: { category: true } } } } } }),
@@ -3310,7 +3393,7 @@ router.get("/sales/by-customer", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
     const [records, moduleRevenue] = await Promise.all([
-      salesView.findMany({ where: scopedSaleWhere(req, s), include: { customer: true } }),
+      salesView.findMany({ where: scopedCollectedSaleWhere(req, s), include: { customer: true } }),
       moduleRevenueForRequest(req, s, df(req, "date").date || null),
     ]);
     const map = {};
@@ -3331,7 +3414,7 @@ router.get("/sales/by-customer", authenticateToken, async (req, res) => {
 router.get("/sales/by-user", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const where = scopedSaleWhere(req, s);
+    const where = scopedCollectedSaleWhere(req, s);
     const [sales, saleRecords] = await Promise.all([
       prisma.sale.findMany({ where, include: { user: { select: { fname: true, lname: true } } } }),
       salesView.findMany({ where, include: { User: { select: { fname: true, lname: true } } } }),
@@ -3350,7 +3433,7 @@ router.get("/sales/by-user", authenticateToken, async (req, res) => {
 router.get("/sales/by-branch", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const where = scopedSaleWhere(req, s);
+    const where = scopedCollectedSaleWhere(req, s);
     const [sales, saleRecords] = await Promise.all([
       prisma.sale.findMany({ where, include: { branch: { select: { name: true } } } }),
       salesView.findMany({ where, include: { branch: { select: { name: true } } } }),
@@ -3371,7 +3454,7 @@ router.get("/sales/discounts", authenticateToken, async (req, res) => {
     const discountWhere = { ...df(req), OR: [{ discount: { gt: 0 } }, { cashDiscount: { gt: 0 } }] };
     const [sales, saleRecords] = await Promise.all([
       prisma.sale.findMany({
-        where: scopedSaleWhere(req, s, discountWhere),
+        where: scopedCollectedSaleWhere(req, s, discountWhere),
         include: {
           items: { include: { product: { select: { name: true } } } },
           user: { select: { fname: true, lname: true } },
@@ -3380,7 +3463,7 @@ router.get("/sales/discounts", authenticateToken, async (req, res) => {
         orderBy: { createdAt: "desc" },
       }),
       salesView.findMany({
-        where: scopedSaleWhere(req, s, discountWhere),
+        where: scopedCollectedSaleWhere(req, s, discountWhere),
         include: {
           items: { include: { product: { select: { name: true } } } },
           User: { select: { fname: true, lname: true } },
@@ -6022,7 +6105,7 @@ router.get("/inventory/product-ledger", authenticateToken, async (req, res) => {
 router.get("/decision-support", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const saleWhere = scopedSaleWhere(req, s);
+    const saleWhere = scopedCollectedSaleWhere(req, s);
     const [sales, saleRecords, purchases, products, expenses, suppliers, salesWithItems, saleRecordsWithItems] = await Promise.all([
       prisma.sale.findMany({ where: saleWhere, select: { total: true, tax: true } }),
       salesView.findMany({ where: saleWhere, select: { total: true, tax: true } }),
@@ -6374,7 +6457,7 @@ router.get("/payables/overdue", authenticateToken, async (req, res) => {
 router.get("/performance/branch", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const where = scopedSaleWhere(req, s);
+    const where = scopedCollectedSaleWhere(req, s);
     const [sales, saleRecords] = await Promise.all([
       prisma.sale.findMany({ where, include: { branch: { select: { name: true } } } }),
       salesView.findMany({ where, include: { branch: { select: { name: true } } } }),
@@ -6393,7 +6476,7 @@ router.get("/performance/branch", authenticateToken, async (req, res) => {
 router.get("/performance/product", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const where = scopedSaleWhere(req, s);
+    const where = scopedCollectedSaleWhere(req, s);
     const [sales, saleRecords] = await Promise.all([
       prisma.sale.findMany({ where, include: { items: { include: { product: true } } } }),
       salesView.findMany({ where, include: { items: { include: { product: true } } } }),
@@ -6416,7 +6499,7 @@ router.get("/performance/product", authenticateToken, async (req, res) => {
 router.get("/performance/category", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const where = scopedSaleWhere(req, s);
+    const where = scopedCollectedSaleWhere(req, s);
     const [sales, saleRecords] = await Promise.all([
       prisma.sale.findMany({ where, include: { items: { include: { product: { include: { category: true } } } } } }),
       salesView.findMany({ where, include: { items: { include: { product: { include: { category: true } } } } } }),
@@ -6454,7 +6537,7 @@ router.get("/performance/user-activity", authenticateToken, async (req, res) => 
 router.get("/performance/top-products", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const where = scopedSaleWhere(req, s);
+    const where = scopedCollectedSaleWhere(req, s);
     const [sales, saleRecords] = await Promise.all([
       prisma.sale.findMany({ where, include: { items: { include: { product: true } } } }),
       salesView.findMany({ where, include: { items: { include: { product: true } } } }),
@@ -6476,7 +6559,7 @@ router.get("/performance/top-products", authenticateToken, async (req, res) => {
 router.get("/performance/least-products", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const where = scopedSaleWhere(req, s);
+    const where = scopedCollectedSaleWhere(req, s);
     const [sales, saleRecords] = await Promise.all([
       prisma.sale.findMany({ where, include: { items: { include: { product: true } } } }),
       salesView.findMany({ where, include: { items: { include: { product: true } } } }),
@@ -6500,7 +6583,7 @@ router.get("/services/summary", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
     const where = { ...scopedWhere(s), itemType: "service", isActive: { not: false } };
-    const saleWhere = scopedSaleWhere(req, s);
+    const saleWhere = scopedCollectedSaleWhere(req, s);
     const [agg, count] = await Promise.all([
       prisma.product.aggregate({ where, _sum: { price: true }, _avg: { price: true } }),
       prisma.product.count({ where }),
@@ -6545,7 +6628,7 @@ router.get("/services/list", authenticateToken, async (req, res) => {
 router.get("/services/sales", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const saleWhere = scopedSaleWhere(req, s);
+    const saleWhere = scopedCollectedSaleWhere(req, s);
     const saleItems = await prisma.saleItem.findMany({
       where: { product: { ...scopedWhere(s), itemType: "service" }, sale: saleWhere },
       include: { product: { select: { name: true, serviceCategory: true } }, sale: { select: { receiptNo: true, createdAt: true } } },
@@ -6567,7 +6650,7 @@ router.get("/services/sales", authenticateToken, async (req, res) => {
 router.get("/services/by-category", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const saleWhere = scopedSaleWhere(req, s);
+    const saleWhere = scopedCollectedSaleWhere(req, s);
     const saleItems = await prisma.saleItem.findMany({
       where: { product: { ...scopedWhere(s), itemType: "service" }, sale: saleWhere },
       include: { product: { select: { name: true, serviceCategory: true } } },
@@ -6587,7 +6670,7 @@ router.get("/services/by-category", authenticateToken, async (req, res) => {
 router.get("/services/by-branch", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const saleWhere = scopedSaleWhere(req, s);
+    const saleWhere = scopedCollectedSaleWhere(req, s);
     const saleItems = await prisma.saleItem.findMany({
       where: { product: { ...scopedWhere(s), itemType: "service" }, sale: saleWhere },
       include: { product: { select: { name: true } }, sale: { select: { branch: { select: { name: true } } } } },
@@ -6606,7 +6689,7 @@ router.get("/services/by-branch", authenticateToken, async (req, res) => {
 router.get("/services/top", authenticateToken, async (req, res) => {
   try {
     const s = await getScope(req);
-    const saleWhere = scopedSaleWhere(req, s);
+    const saleWhere = scopedCollectedSaleWhere(req, s);
     const saleItems = await prisma.saleItem.findMany({
       where: { product: { ...scopedWhere(s), itemType: "service" }, sale: saleWhere },
       include: { product: { select: { name: true } } },
@@ -6693,7 +6776,7 @@ router.get("/service-business/feedback", authenticateToken, async (req, res) => 
 router.get('/sales/service-jobs', requireServiceFeature('service.job_cards'), async (req, res) => {
   try {
     const scope = await getScope(req);
-    const cards = await prisma.serviceJobCard.findMany({ where: scopedWhere(scope, { sale: scopedSaleWhere(req, scope), saleId: { not: null } }), include: saleJobInclude, orderBy: { createdAt: 'desc' } });
+    const cards = await prisma.serviceJobCard.findMany({ where: scopedWhere(scope, { sale: scopedCollectedSaleWhere(req, scope), saleId: { not: null } }), include: saleJobInclude, orderBy: { createdAt: 'desc' } });
     res.json({ data: cards.map(saleJobReportRow) });
   } catch (err) { handleBranchError(res, err); }
 });

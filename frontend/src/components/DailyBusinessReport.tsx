@@ -60,7 +60,7 @@ const numberValue = (value: unknown) => {
   return Number.isFinite(number) ? number : 0
 }
 const money = (value: unknown) => formatCurrency(numberValue(value))
-const text = (value: unknown) => normalizePaymentMethod(value) === 'accrual' ? 'Accrued / Payable' : String(value || '-').replace(/_/g, ' ')
+const text = (value: unknown) => normalizePaymentMethod(value) === 'accrual' ? 'Accrued / Payable' : String(value || '-').replace(/[_-]+/g, ' ')
 const normalizePaymentMethod = (value: unknown) => {
   const raw = String(value || '').trim()
   if (!raw) return 'cash'
@@ -312,7 +312,7 @@ function TransactionModal({ row, onClose, nouns }: { row: any; onClose: () => vo
   const fields: [string, any][] = [
     ['Reference', displayReference(row.reference, row.id, row.type || row.kind || 'TRX')],
     ['Date / Time', row.date ? new Date(row.date).toLocaleString() : '-'],
-    ['Type', row.kind === 'module-revenue' ? (row.module || 'Module Revenue') : row.kind === 'credit-sale' ? L('Credit Sale') : row.kind === 'sales-adjustment' ? row.adjustmentType || L('Sales Return / Credit Note') : row.kind === 'collection' ? L('Customer Payment') : row.kind === 'expense' ? 'Expense' : row.kind === 'transfer' ? 'Cash Transfer' : L('Sale')],
+    ['Type', row.kind === 'module-revenue' ? (row.module || 'Module Revenue') : row.kind === 'credit-sale' ? L('Credit Sale') : row.kind === 'unpaid-sale' ? 'Unpaid Tab / Awaiting Payment' : row.kind === 'unpaid-return' ? 'Unpaid Tab Return' : row.kind === 'sales-adjustment' ? row.adjustmentType || L('Sales Return / Credit Note') : row.kind === 'collection' ? L('Customer Payment') : row.kind === 'expense' ? 'Expense' : row.kind === 'transfer' ? 'Cash Transfer' : L('Sale')],
     [businessNouns.party, row.customer || '-'],
     ['Customer Balance', money(row.customerBalance)],
     ['Staff', row.staff || '-'],
@@ -553,6 +553,8 @@ export default function DailyBusinessReport({ data: rawData, nouns }: { data: Da
       bankSales: fromSummary(summary.bankSales, methodTotal('bank'), saleRows.length > 0),
       cardSales: fromSummary(summary.cardSales, methodTotal('card'), saleRows.length > 0),
       debtCollections: fromSummary(summary.debtCollections, collectionTotal, transactions.some((row) => row.kind === 'collection')),
+      unpaidTabs: metricValue(summary.unpaidTabAmount),
+      unpaidTabCount: metricValue(summary.unpaidTabCount),
       expenses: fromSummary(summary.expenses, expenseTotal, expenseRows.length > 0),
       cashAtHand: fromSummary(cash.cashAtHand ?? summary.cashAtHand, derivedCashAtHand, Boolean(data.cashLedger?.length || methodTotal('cash') > 0 || cashCollectionTotal > 0 || cashExpenseTotal > 0 || cashTransfersInTotal > 0 || cashTransfersOutTotal > 0 || otherPhysicalCashIn > 0 || otherPhysicalCashOut > 0)),
       netCashMovement: fromSummary(cash.netCashMovement ?? summary.netCashMovement, derivedNetCashMovement, Boolean(data.cashLedger?.length || transactions.length || expenseRows.length)),
@@ -568,6 +570,7 @@ export default function DailyBusinessReport({ data: rawData, nouns }: { data: Da
     { label: L('Mobile Money Sales'), value: cardTotals.mobileMoneySales, kinds: ['sale', 'credit-sale'], methods: ['mobile_money'], icon: Smartphone },
     { label: L('Bank / Card Sales'), value: cardTotals.bankSales + cardTotals.cardSales, kinds: ['sale', 'credit-sale'], methods: ['bank', 'card'], icon: ArrowUpFromLine },
     { label: L('Debt Collections'), value: cardTotals.debtCollections, kinds: ['collection'], icon: ReceiptText },
+    { label: 'Unpaid Tabs', value: cardTotals.unpaidTabs, kinds: ['unpaid-sale', 'unpaid-return'], icon: WalletCards },
     { label: L('Operating Expenses'), value: cardTotals.expenses, kinds: ['expense'], icon: ArrowDownToLine },
     { label: L('Sales Tax Collected'), value: cardTotals.taxCollected, kinds: ['sale', 'credit-sale', 'sales-adjustment'], icon: ReceiptText },
   ]
@@ -933,19 +936,19 @@ export default function DailyBusinessReport({ data: rawData, nouns }: { data: Da
         <Card>
           <CardHeader><CardTitle className="flex items-center gap-2 text-base"><UsersRound className="h-4 w-4" />Customer Activity</CardTitle></CardHeader>
           <CardContent className="max-h-[520px] space-y-2 overflow-auto">
-            {data.customerActivity?.length ? data.customerActivity.map((row: any) => <button key={row.id} className="flex w-full min-w-0 items-center justify-between gap-3 rounded-md border p-3 text-left hover:bg-muted/40" onClick={() => setCustomer(row)}><span className="min-w-0"><span className="block break-words font-medium text-primary">{row.name}</span><span className="text-xs text-muted-foreground">Cash {money(row.cashSales)} - Credit {money(row.creditSales)} - Paid {money(row.payments)}</span></span><span className="shrink-0 text-right text-sm"><span className="block font-semibold">{money(row.currentBalance)}</span><span className="text-xs text-muted-foreground">Balance</span></span></button>) : <p className="text-sm text-muted-foreground">No customer activity.</p>}
+            {data.customerActivity?.length ? data.customerActivity.map((row: any) => <button key={row.id} className="flex w-full min-w-0 items-center justify-between gap-3 rounded-md border p-3 text-left hover:bg-muted/40" onClick={() => setCustomer(row)}><span className="min-w-0"><span className="block break-words font-medium text-primary">{row.name}</span><span className="text-xs text-muted-foreground">Cash {money(row.cashSales)} - Credit {money(row.creditSales)} - Paid {money(row.payments)}{numberValue(row.unpaidSales) > 0 ? ` - Unpaid ${money(row.unpaidSales)}` : ''}</span></span><span className="shrink-0 text-right text-sm"><span className="block font-semibold">{money(row.currentBalance)}</span><span className="text-xs text-muted-foreground">Balance</span></span></button>) : <p className="text-sm text-muted-foreground">No customer activity.</p>}
           </CardContent>
         </Card>
         <Card>
           <CardHeader><CardTitle className="flex items-center gap-2 text-base"><UserRound className="h-4 w-4" />Staff Activity</CardTitle></CardHeader>
           <CardContent className="max-h-[520px] space-y-2 overflow-auto">
-            {data.staffActivity?.length ? data.staffActivity.map((row: any) => <button key={row.id} className="grid w-full min-w-0 grid-cols-1 gap-2 rounded-md border p-3 text-left hover:bg-muted/40" onClick={() => openRows(`${row.name} Activity`, transactions.filter((tx) => tx.staffId === row.id))}><span className="min-w-0 break-words border-b pb-2 font-medium">{row.name}</span><span className="grid min-w-0 grid-cols-1 gap-1 text-sm"><span className="flex min-w-0 items-start justify-between gap-3 border-b pb-1"><span className="shrink-0 font-semibold">Sales</span><span className="min-w-0 break-words text-right font-semibold tabular-nums">{money(row.sales)}</span></span><span className="flex min-w-0 items-start justify-between gap-3 border-b pb-1"><span className="shrink-0 text-muted-foreground">Collections</span><span className="min-w-0 break-words text-right text-muted-foreground tabular-nums">{money(row.collections)}</span></span><span className="flex min-w-0 items-start justify-between gap-3"><span className="shrink-0 text-muted-foreground">Expenses</span><span className="min-w-0 break-words text-right text-muted-foreground tabular-nums">{money(row.expenses)}</span></span></span></button>) : <p className="text-sm text-muted-foreground">No staff activity.</p>}
+            {data.staffActivity?.length ? data.staffActivity.map((row: any) => <button key={row.id} className="grid w-full min-w-0 grid-cols-1 gap-2 rounded-md border p-3 text-left hover:bg-muted/40" onClick={() => openRows(`${row.name} Activity`, transactions.filter((tx) => tx.staffId === row.id))}><span className="min-w-0 break-words border-b pb-2 font-medium">{row.name}</span><span className="grid min-w-0 grid-cols-1 gap-1 text-sm"><span className="flex min-w-0 items-start justify-between gap-3 border-b pb-1"><span className="shrink-0 font-semibold">Sales</span><span className="min-w-0 break-words text-right font-semibold tabular-nums">{money(row.sales)}</span></span><span className="flex min-w-0 items-start justify-between gap-3 border-b pb-1"><span className="shrink-0 text-muted-foreground">Collections</span><span className="min-w-0 break-words text-right text-muted-foreground tabular-nums">{money(row.collections)}</span></span><span className="flex min-w-0 items-start justify-between gap-3 border-b pb-1"><span className="shrink-0 text-muted-foreground">Unpaid Tabs</span><span className="min-w-0 break-words text-right text-muted-foreground tabular-nums">{money(row.unpaidSales)}</span></span><span className="flex min-w-0 items-start justify-between gap-3"><span className="shrink-0 text-muted-foreground">Expenses</span><span className="min-w-0 break-words text-right text-muted-foreground tabular-nums">{money(row.expenses)}</span></span></span></button>) : <p className="text-sm text-muted-foreground">No staff activity.</p>}
           </CardContent>
         </Card>
         <Card>
           <CardHeader><CardTitle className="flex items-center gap-2 text-base"><Package className="h-4 w-4" />Product Activity</CardTitle></CardHeader>
           <CardContent className="max-h-[520px] space-y-2 overflow-auto">
-            {data.productActivity?.length ? data.productActivity.slice(0, 20).map((row: any) => <div key={row.id} className="flex items-center justify-between gap-3 rounded-md border p-3"><span className="min-w-0"><span className="block break-words font-medium">{row.name}</span><span className="text-xs text-muted-foreground">Qty {numberValue(row.quantitySold)} - Stock {row.currentStock === null || row.currentStock === undefined ? '—' : numberValue(row.currentStock)} - Profit {money(row.grossProfit)}</span></span><span className="shrink-0 font-semibold">{money(row.salesValue)}</span></div>) : <p className="text-sm text-muted-foreground">No product activity.</p>}
+            {data.productActivity?.length ? data.productActivity.slice(0, 20).map((row: any) => <div key={row.id} className="flex items-center justify-between gap-3 rounded-md border p-3"><span className="min-w-0"><span className="block break-words font-medium">{row.name}</span><span className="text-xs text-muted-foreground">Qty {numberValue(row.quantitySold)}{numberValue(row.unpaidQuantity) > 0 ? ` (${money(row.unpaidValue)} unpaid)` : ''} - Stock {row.currentStock === null || row.currentStock === undefined ? '—' : numberValue(row.currentStock)} - Profit {money(row.grossProfit)}</span></span><span className="shrink-0 font-semibold">{money(row.salesValue)}</span></div>) : <p className="text-sm text-muted-foreground">No product activity.</p>}
           </CardContent>
         </Card>
       </div>
@@ -1021,10 +1024,11 @@ export default function DailyBusinessReport({ data: rawData, nouns }: { data: Da
               <div className="min-w-0">
                 <h2 className="break-words text-xl font-bold">{customer.name}</h2>
                 <p className="text-sm text-muted-foreground">{customer.phone || 'No phone recorded'}</p>
-                <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                <div className="mt-3 grid gap-2 sm:grid-cols-4">
                   <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Current Credit Balance</p><p className="font-semibold">{money(customer.currentBalance)}</p></div>
                   <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Cash Sales Today</p><p className="font-semibold">{money(customer.cashSales)}</p></div>
                   <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Credit Sales Today</p><p className="font-semibold">{money(customer.creditSales)}</p></div>
+                  <div className="rounded-md border p-3"><p className="text-xs text-muted-foreground">Unpaid Tabs Today</p><p className="font-semibold">{money(customer.unpaidSales)}</p></div>
                 </div>
               </div>
               <Button variant="ghost" size="icon" onClick={() => setCustomer(null)} aria-label="Close customer quick view"><X className="h-5 w-5" /></Button>

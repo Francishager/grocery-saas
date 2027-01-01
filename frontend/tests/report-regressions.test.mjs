@@ -187,15 +187,16 @@ test('daily report adds a payment-type sales mix beside the activity trend', () 
 });
 
 test('Staff Activity stacks the staff name and lets collection and expense amounts wrap', () => {
-  const tree = render({ staffActivity: [{ id: 'staff-1', name: 'A long staff member name', sales: 500, collections: 1234567890123, expenses: 987654321098 }] });
+  const tree = render({ staffActivity: [{ id: 'staff-1', name: 'A long staff member name', sales: 500, collections: 1234567890123, unpaidSales: 456, expenses: 987654321098 }] });
   const row = nodes(tree).find(node => node.type === 'button' && textOf(node).includes('A long staff member name'));
   assert.ok(row);
   assert.match(row.props.className, /grid-cols-1/);
   assert.doesNotMatch(row.props.className, /sm:grid-cols-\[/);
   assert.match(row.props.children[0].props.className, /border-b/);
   assert.doesNotMatch(row.props.children[1].props.className, /sm:grid-cols-3/);
-  assert.equal(row.props.children[1].props.children.length, 3, 'sales, collections, and expenses each use their own row');
+  assert.equal(row.props.children[1].props.children.length, 4, 'sales, collections, unpaid tabs, and expenses each use their own row');
   assert.match(textOf(row), /Collections\s+UGX 1234567890123\.00/);
+  assert.match(textOf(row), /Unpaid Tabs\s+UGX 456\.00/);
   assert.match(textOf(row), /Expenses\s+UGX 987654321098\.00/);
 });
 

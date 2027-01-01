@@ -293,7 +293,7 @@ router.get("/kpis", authenticateToken, async (req, res) => {
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const startOfLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
     const startOfNextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-    const visibleSales = { ...salesUserWhere(req), status: { notIn: ['cancelled', 'refunded'] } };
+    const visibleSales = { ...salesUserWhere(req), status: { notIn: ['cancelled', 'refunded'] }, paymentMethod: { not: 'waiter_due' } };
     const canViewFinance = financialReportsEnabled && hasAnyReportPermission(req, ["financialProfitLoss"]);
     const canViewFinancialBalances = financialReportsEnabled && (
       hasPermission(req, 'canViewReportFinancialBalanceSheet') || hasPermission(req, 'canViewReportFinancialGeneralLedger')
@@ -498,7 +498,7 @@ router.get("/sales-chart", authenticateToken, requireAnyPermission(["canViewSale
     const labels = [];
     const revenue = [];
     const expenses = [];
-    const visibleSales = { ...salesUserWhere(req), status: { notIn: ['cancelled', 'refunded'] } };
+    const visibleSales = { ...salesUserWhere(req), status: { notIn: ['cancelled', 'refunded'] }, paymentMethod: { not: 'waiter_due' } };
     const tenantFeatures = await getTenantFeatures(scope.tenantId);
     const salesEnabled = hasSalesFeature(tenantFeatures);
     const financialEnabled = hasFeatureAccess(tenantFeatures, 'reports.financial');
@@ -545,7 +545,7 @@ router.get("/profit-loss", authenticateToken, requireFeature('reports.financial'
     const labels = [];
     const grossProfit = [];
     const netProfit = [];
-    const visibleSales = { ...salesUserWhere(req), status: { notIn: ['cancelled', 'refunded'] } };
+    const visibleSales = { ...salesUserWhere(req), status: { notIn: ['cancelled', 'refunded'] }, paymentMethod: { not: 'waiter_due' } };
     const tenantFeatures = await getTenantFeatures(scope.tenantId);
     const trendStart = new Date(now.getFullYear(), now.getMonth() - 5, 1);
     const trendEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1);
@@ -612,7 +612,7 @@ router.get("/daily-performance", authenticateToken, requireAnyPermission(["canVi
     };
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const endOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-    const visibleSales = { ...salesUserWhere(req), status: { notIn: ['cancelled', 'refunded'] } };
+    const visibleSales = { ...salesUserWhere(req), status: { notIn: ['cancelled', 'refunded'] }, paymentMethod: { not: 'waiter_due' } };
 
     const [sales, saleRecords, expenses, journalExpenses] = await Promise.all([
       prisma.sale.findMany({
@@ -726,7 +726,7 @@ router.get("/top-products", authenticateToken, requireAnyPermission(["canViewSal
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const now = new Date();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    const visibleSales = { ...salesUserWhere(req), status: { notIn: ['cancelled', 'refunded'] } };
+    const visibleSales = { ...salesUserWhere(req), status: { notIn: ['cancelled', 'refunded'] }, paymentMethod: { not: 'waiter_due' } };
 
     const [saleItems, saleRecordItems] = await Promise.all([
       prisma.saleItem.groupBy({
@@ -766,7 +766,7 @@ router.get("/payment-methods", authenticateToken, requireAnyPermission(["canView
     const scope = await resolveBranchScope(prisma, req, { source: "query", allowOwnerAll: true });
     const now = new Date();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    const visibleSales = { ...salesUserWhere(req), status: { notIn: ['cancelled', 'refunded'] } };
+    const visibleSales = { ...salesUserWhere(req), status: { notIn: ['cancelled', 'refunded'] }, paymentMethod: { not: 'waiter_due' } };
 
     const [saleMethods, saleRecordMethods] = await Promise.all([
       prisma.sale.groupBy({

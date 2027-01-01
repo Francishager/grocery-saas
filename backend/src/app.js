@@ -1,5 +1,6 @@
 import express from "express";
 import cors from "cors";
+import compression from "compression";
 import dotenv from "dotenv";
 import path from "path";
 import prisma from "./db.js";
@@ -114,6 +115,10 @@ if (resolvedDatabaseUrl && !process.env.DATABASE_URL) {
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+// Gzip JSON/text responses — waiters and cashiers often run the portal on
+// slow mobile data, and report payloads compress ~5-10x.
+app.use(compression({ threshold: 1024 }));
 
 // Serve uploaded files
 app.use("/uploads", express.static(path.join(process.cwd(), "uploads")));
